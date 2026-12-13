@@ -1730,3 +1730,104 @@ fn a_childs_command_without_a_sandbox_runs_here_after_a_yes_and_leaves_no_grant(
     );
     assert_eq!(result["grants"], json!([]));
 }
+
+/// The shared case "a sandbox that failed during the turn ..." with the window silent instead of answering `failed`, as
+/// only the Rust loop can be: the cards offer the one command only and no answer leaves a grant.
+#[test]
+fn a_silent_window_offers_a_command_once_only() {
+    let shared = draggy_testkit::cases(AREA, "commands.json")
+        .into_iter()
+        .find(|case| {
+            case["name"] == "a sandbox that failed during the turn offers a direct request to leave it once only"
+        })
+        .expect("the shared case");
+    let mut input = shared["input"].clone();
+    input["commandPlaces"] = json!([]);
+    input["placesUnanswered"] = json!(true);
+    // A command meant for the sandbox is asked about too, as Ask first asks; neither card remembers anything.
+    input["passes"][0]["toolCalls"]
+        .as_array_mut()
+        .expect("calls")
+        .push(json!({"id": "call_1", "name": "run_command", "arguments": {"command": "npm test"}}));
+    input["tools"][0]["outputs"] = json!(["TOOL RESULT (run_command): Exit code 0.\n\nok"]);
+    input["approvals"] = json!(["workspace", "workspace"]);
+    let result = drive(&input).0["result"].clone();
+    let cards: Vec<Value> = result["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .map(|step| {
+            json!([
+                step["answer"],
+                step["approval"]["tool"],
+                step["approval"]["allows"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        cards,
+        [
+            json!(["workspace", "request_outside_sandbox", null]),
+            json!(["workspace", "run_command", null])
+        ]
+    );
+    assert_eq!(result["grants"], shared["expected"]["result"]["grants"]);
+    assert_eq!(result["grants"], json!([]));
+    let ran: Vec<Value> = result["toolRuns"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .map(|run| run["name"].clone())
+        .collect();
+    assert_eq!(
+        ran,
+        [json!("request_outside_sandbox"), json!("run_command")]
+    );
+}
+
+/// A child whose window is silent offers its request to leave the sandbox once only as well.
+#[test]
+fn a_childs_card_with_a_silent_window_offers_the_command_once_only() {
+    let mut input = draggy_testkit::cases(AREA, "subagent.json")
+        .into_iter()
+        .find(|case| {
+            case["name"] == "a grant given inside a child stays there and the parent asks again"
+        })
+        .expect("the child grant case")["input"]
+        .clone();
+    let commands =
+        command_case("a ready sandbox lets a direct request to leave it ask with grants");
+    let mut tools: Vec<Value> = commands["tools"].as_array().cloned().unwrap_or_default();
+    for tool in &mut tools {
+        tool["group"] = json!("shell");
+    }
+    tools.push(
+        input["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|tool| tool["name"] == "run_subagent"))
+            .cloned()
+            .expect("run_subagent"),
+    );
+    input["tools"] = json!(tools);
+    input["environment"] = json!({"hasFolder": true, "canRunCommands": true, "chatFolder": false, "commandSandbox": "vm"});
+    input["commandPlaces"] = json!([]);
+    input["placesUnanswered"] = json!(true);
+    input["subagent"] = json!({"openGroups": ["files", "shell"]});
+    input["passes"] = json!([
+        {"toolCalls": [{"id": "call_0", "name": "run_subagent", "arguments": {"task": "Install", "tools": "shell", "allow_edits": true}}]},
+        {"toolCalls": [{"id": "c_0", "name": "request_outside_sandbox", "arguments": {"command": "npm install", "reason": "needs the network"}}]},
+        {"content": ["Installed."]},
+        {"content": ["Done."]}
+    ]);
+    input["approvals"] = json!(["once", "workspace"]);
+    let result = drive(&input).0["result"].clone();
+    let card = &result["steps"][1]["subagent"]["steps"][0];
+    assert_eq!(card["approval"]["tool"], "request_outside_sandbox");
+    assert_eq!(card["answer"], "workspace");
+    assert!(card["approval"]["allows"].is_null(), "{card}");
+    assert_eq!(result["grants"], json!([]));
+    assert_eq!(
+        result["toolRuns"],
+        json!([{"name": "request_outside_sandbox", "args": {"command": "npm install", "reason": "needs the network"}}])
+    );
+}

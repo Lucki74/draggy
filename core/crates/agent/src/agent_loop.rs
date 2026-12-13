@@ -3384,7 +3384,11 @@ impl<'a> Turn<'a> {
             (asked_name, asked_args)
         };
         self.count_call(name);
-        let checked = self.check_permission(name, args, place, host_fallback);
+        let mut checked = self.check_permission(name, args, place, host_fallback);
+        // With no answer the sandbox may have gone since the turn began, so the card offers this one command only.
+        if read.is_err() {
+            checked.remembered.clear();
+        }
         let call = PlacedCall {
             asked_name,
             asked_args,
