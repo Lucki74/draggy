@@ -24,6 +24,7 @@ use super::RunContext;
 use super::events::{EventBody, EventEmitter, SandboxAsk};
 use super::hooks::TurnHooks;
 use super::prompts::{Deadline, PromptBroker};
+use super::spend::TurnSpend;
 
 /// The user's language: the words the window sent, English for the rest.
 #[derive(Debug, Clone, Default)]
@@ -64,6 +65,8 @@ pub struct AppTurnHost {
     pub hooks: Option<TurnHooks>,
     /// Takes what the chat's background tasks reported since the last pass, each item once.
     pub inbox: Option<TaskInbox>,
+    /// The turn's budget and prices; without it nothing is checked or priced here.
+    pub spend: Option<Arc<TurnSpend>>,
 }
 
 /// The chat's ended background tasks, as the task manager keeps them for its next turn.
@@ -176,10 +179,12 @@ impl TurnHost for AppTurnHost {
             .map_or_else(Vec::new, |steering| (steering.0)())
     }
 
-    fn on_child_metrics(&mut self, metrics: &GenerationMetrics) {
-        self.events.emit(EventBody::ChildMetrics {
-            metrics: metrics.clone(),
-        });
+    fn check_budget(&mut self, model: &str) -> Option<String> {
+        self.spend.as_ref()?.check(model, &[])
+    }
+
+    fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        self.spend.as_ref()?.pass(model, spent)
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {

@@ -1,13 +1,13 @@
 //! What the window and Rust say to each other about core-runtime chats, and the ports a later change moves to Rust.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::{PlanItem, TurnRequest};
 use draggy_agent::auto_continue::OutOfContextInfo;
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::task_manager::{
-    Attachment, CancelSignal, ChatContext, ChatSession, HostView, Message, MetricRow,
-    QueuedMessage, Seed,
+    Attachment, CancelSignal, ChatContext, ChatSession, HostView, Message, QueuedMessage, Seed,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::super::BuildParts;
 use super::super::events::AgentEvent;
 use super::super::host::Steering;
+use super::super::spend::{Prices, TurnSpend};
 use super::WindowError;
 
 /// What the window hears: whole chats and queues on `chats:state`, turn bookkeeping on `agent:tasks`, and the live
@@ -44,6 +45,8 @@ pub trait TurnWindow: Send + Sync {
 /// Builds a turn's request and parts from the window's setup and what Rust holds of the chat.
 pub trait Launch: Send + Sync {
     fn prepare(&self, setup: Value, start: TurnStart) -> Result<(TurnRequest, BuildParts), String>;
+    /// Where turns read prices and providers.
+    fn prices(&self) -> Arc<dyn Prices>;
 }
 
 /// What a turn starts from on the Rust side.
@@ -58,6 +61,8 @@ pub struct TurnStart {
     pub steering: Steering,
     /// The research run the person asked to carry on, from the Resume banner.
     pub resume_research_run_id: Option<String>,
+    /// The turn's budget and prices, which its hosts check and price through.
+    pub spend: Arc<TurnSpend>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,7 +74,6 @@ pub struct SetupRequest {
     pub is_continuation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_research_run_id: Option<String>,
-    pub over_budget: bool,
     /// The chat has its own context in Rust (a compare column, a routine, a Telegram chat), so a window that holds none
     /// for it must refuse the setup rather than run it with what is on screen.
     pub has_context: bool,
@@ -125,15 +129,6 @@ pub enum TasksEvent {
         aborted: bool,
         failed: bool,
         idle: bool,
-    },
-    /// A finished turn's figures, for the window to price, record and show on the reply.
-    Metrics {
-        chat_id: String,
-        /// The run the turn ran as, which its children's figures name too.
-        run_id: Option<String>,
-        message_id: Option<String>,
-        aborted: bool,
-        row: MetricRow,
     },
     SaveFailed {
         chat_id: String,
@@ -316,12 +311,6 @@ pub enum TaskCommand {
     DismissNotice {
         chat_id: String,
         message_id: String,
-    },
-    /// What the window priced a finished reply at, with its children on other models.
-    ReplyCost {
-        chat_id: String,
-        message_id: String,
-        cost: Value,
     },
 }
 

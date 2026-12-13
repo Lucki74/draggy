@@ -15,8 +15,11 @@ use crate::agent::chats::{
     TasksEvent, Timing, TurnStart,
 };
 use crate::agent::events::{AgentEvent, EVENT_CHANNEL};
+use crate::agent::spend::Prices;
 use crate::agent::{BuildParts, app_parts};
+use draggy_agent::budget::ProviderInstance;
 use draggy_agent::task_manager::ChatSession;
+use draggy_providers::cost::PriceTable;
 use draggy_storage::StorageError;
 
 pub const CHAT_STATE_CHANNEL: &str = "chats:state";
@@ -147,6 +150,7 @@ impl Launch for AppLaunch {
             turn.options.research = Some(super::research::ResumedRun::new(slot));
             turn.request.resume_research_prompt = Some(prompt);
         }
+        turn.options.spend = Some(start.spend);
         offer_tools(
             &self.0,
             &mut turn.request,
@@ -156,6 +160,37 @@ impl Launch for AppLaunch {
             turn.memories.as_ref(),
         );
         Ok((turn.request, app_parts(&self.0, turn.options)))
+    }
+
+    fn prices(&self) -> Arc<dyn Prices> {
+        Arc::new(AppPrices(self.0.clone()))
+    }
+}
+
+/// The app's price table and configured providers.
+struct AppPrices(AppHandle);
+
+impl Prices for AppPrices {
+    fn table(&self) -> Option<Arc<PriceTable>> {
+        super::pricing::price_table(&self.0)
+    }
+
+    fn instances(&self) -> Vec<ProviderInstance> {
+        super::providers::provider_instances(&self.0)
+    }
+
+    fn now(&self) -> f64 {
+        crate::agent::spend::system_now()
+    }
+
+    fn local_offset(&self, at: f64) -> Option<f64> {
+        let storage = self.0.state::<AppState>().storage.handle()?;
+        storage
+            .local_offset(at)
+            .map_err(
+                |error| tracing::warn!(target: "agent.budget", %error, "the zone was not read"),
+            )
+            .ok()
     }
 }
 

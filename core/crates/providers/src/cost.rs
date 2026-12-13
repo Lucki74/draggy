@@ -24,11 +24,12 @@ pub struct PriceEntry {
     pub tiers: Vec<PriceTier>,
 }
 
-/// Rates that replace the base ones for the whole request once its prompt passes `above_input_tokens`.
+/// Rates that replace the base ones for the whole request once its prompt passes `above_input_tokens`. The app's
+/// loader refuses a table whose tiers are not numbers, so they read as plain numbers.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceTier {
-    pub above_input_tokens: u64,
+    pub above_input_tokens: f64,
     pub input_per_m: Option<f64>,
     pub output_per_m: Option<f64>,
     pub cache_read_per_m: Option<f64>,
@@ -37,7 +38,10 @@ pub struct PriceTier {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PriceTable {
+    #[serde(default)]
+    pub generated_at: Option<String>,
     pub providers: HashMap<String, HashMap<String, PriceEntry>>,
 }
 
@@ -155,7 +159,7 @@ fn rates_for(price: &PriceEntry, prompt_tokens: u64) -> Rates {
     let mut tier: Option<&PriceTier> = None;
     for candidate in &price.tiers {
         let higher = tier.is_none_or(|t| candidate.above_input_tokens > t.above_input_tokens);
-        if prompt_tokens > candidate.above_input_tokens && higher {
+        if prompt_tokens as f64 > candidate.above_input_tokens && higher {
             tier = Some(candidate);
         }
     }

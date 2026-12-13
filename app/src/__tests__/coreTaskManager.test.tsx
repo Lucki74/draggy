@@ -11,8 +11,8 @@ import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import type { ChatSession, ChatStateEvent } from "../types";
-import { withChildCosts } from "../stats/pricing";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
+import SENT_VIEW from "../../../shared/fixtures/agentevents/configure-view.json";
 
 /** Under the hidden "core" runtime the Rust task manager owns every chat the window drives. The window forwards each
  * call, shows what Rust writes without saving it, and answers what a turn asks of it. */
@@ -198,31 +198,35 @@ describe("createCoreTaskManager", () => {
     await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "second" }]));
   });
 
-  it("answers a setup request with the setup, and a budget stop as refused", async () => {
-    let budget: string | null = null;
+  it("answers a setup request with the setup and leaves the budget to Rust", async () => {
+    const checkBudget = vi.fn(async () => "The monthly budget is spent.");
     const turnStart = vi.fn();
-    await started({ checkBudget: async () => budget, onTurnStart: turnStart });
-    const ask = (requestId: string, overBudget: boolean) =>
-      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, overBudget, hasContext: false, measuredKey: "" }));
-    ask("s1", false);
+    await started({ checkBudget, onTurnStart: turnStart });
+    act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" }));
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
     expect(replies()[0]).toEqual({ requestId: "s1", value: { model: "@cloud/a", workspaceId: "default", unattended: false } });
     expect(turnStart).toHaveBeenCalledTimes(1);
-    budget = "The monthly budget is spent.";
-    ask("s2", false);
-    await vi.waitFor(() => expect(replies()).toHaveLength(2));
-    expect(replies()[1]).toEqual({ requestId: "s2", value: { refused: "The monthly budget is spent." } });
-    // Retry on a reply the budget stopped goes over it once.
-    ask("s3", true);
-    await vi.waitFor(() => expect(replies()).toHaveLength(3));
-    expect(replies()[2]).toMatchObject({ requestId: "s3", value: { model: "@cloud/a" } });
+    expect(checkBudget).not.toHaveBeenCalled();
+  });
+
+  it("sends the budgets with its view as Rust reads them, again only when they change", async () => {
+    let settings = { ...defaultSettings, budgets: SENT_VIEW.view.budgets };
+    const { manager, host } = await started({ getSettings: () => settings });
+    expect(commands("configure")).toHaveLength(1);
+    expect(commands("configure")[0]).toMatchObject({ view: SENT_VIEW.view });
+    manager.configure(host);
+    expect(commands("configure")).toHaveLength(1);
+    settings = { ...settings, budgets: { ...settings.budgets, enabled: false } };
+    manager.configure(host);
+    await vi.waitFor(() => expect(commands("configure")).toHaveLength(2));
+    expect(commands("configure")[1]).toMatchObject({ view: { budgets: { enabled: false } } });
   });
 
   it("refuses the setup of a chat Rust keeps a context for when the window lost it, instead of using the screen's", async () => {
     const turnStart = vi.fn();
     const { manager } = await started({ onTurnStart: turnStart, getPermission: () => ({ mode: "auto" as const, grants: [] }) });
     const ask = (requestId: string) =>
-      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: true, overBudget: false, hasContext: true, measuredKey: "" }));
+      act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: true, hasContext: true, measuredKey: "" }));
     // After a reload: Rust still holds the compare column's plan-mode context, the window does not.
     ask("s1");
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
@@ -246,7 +250,7 @@ describe("createCoreTaskManager", () => {
       { requestId: "w2", value: null },
     ]);
     act(() =>
-      fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, overBudget: false, hasContext: false, growFrom: cut, measuredKey: "" }),
+      fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, hasContext: false, growFrom: cut, measuredKey: "" }),
     );
     await vi.waitFor(() => expect(replies()).toHaveLength(3));
     expect(ladder.grown).toEqual([["@local/a", 32768, 8192]]);
@@ -284,7 +288,7 @@ describe("createCoreTaskManager", () => {
       sandboxSettled: async () => void done.push("settled"),
       setUpSandbox: async () => void done.push("setUp"),
     });
-    act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" }));
+    act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" }));
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
     const answered = () => fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload);
     const emit = (event: CoreEventBody) => act(() => fake.agentEvents.emit({ ...event, runId: "run-1", chatId: "chat-1" } as CoreAgentEvent));
@@ -335,31 +339,16 @@ describe("createCoreTaskManager", () => {
     expect(web.turns).toBe(turns);
   });
 
-  it("prices a finished turn with its children, records it, and has Rust show the price on the reply", async () => {
-    const priced = { providerId: "p", kind: "billed" as const, costMicros: 10 };
+  it("never prices or records a turn: Rust saves its row and puts the cost on the reply", async () => {
+    const priceTurn = vi.fn();
     const recordMetrics = vi.fn();
-    await started({ priceTurn: async () => priced as never, recordMetrics });
-    const child = { model: "@cloud/b", promptTokens: 5, responseTokens: 1, responseMs: 1, loadMs: 0, totalMs: 1, promptMs: 0, tokensPerSecond: 1, timeToFirstTokenMs: null, contextWindow: 0, gpuPercent: null };
-    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "childMetrics", metrics: child } as CoreAgentEvent));
-    const row = { recordedAt: 1, workspaceId: "default", chatId: "chat-1", model: "@cloud/a", promptTokens: 100, responseTokens: 10, responseMs: 5, firstTokenMs: 1, loadMs: 0, taskMs: 9, loops: 1, tools: {}, aborted: false };
-    act(() => fake.agentTasks.emit({ type: "metrics", chatId: "chat-1", runId: "run-1", messageId: "r1", aborted: false, row }));
-    await vi.waitFor(() => expect(commands("replyCost")).toHaveLength(1));
-    expect(commands("replyCost")[0]).toEqual({ type: "replyCost", chatId: "chat-1", messageId: "r1", cost: withChildCosts(priced, [priced]) });
-    expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/a", chatId: "chat-1", costMicros: 10 }));
-    expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/b", taskMs: 0 }));
-  });
-
-  it("puts a child's price on the reply of its own run only", async () => {
-    const priced = { providerId: "p", kind: "billed" as const, costMicros: 10 };
-    await started({ priceTurn: async () => priced as never });
-    const child = { model: "@cloud/b", promptTokens: 5, responseTokens: 1, responseMs: 1, loadMs: 0, totalMs: 1, promptMs: 0, tokensPerSecond: 1, timeToFirstTokenMs: null, contextWindow: 0, gpuPercent: null };
-    const row = { recordedAt: 1, workspaceId: "default", chatId: "chat-1", model: "@cloud/a", promptTokens: 100, responseTokens: 10, responseMs: 5, firstTokenMs: 1, loadMs: 0, taskMs: 9, loops: 1, tools: {}, aborted: false };
-    // run-1 spawned a child and then failed, so it records no row; run-2 is the chat's next turn.
-    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "childMetrics", metrics: child } as CoreAgentEvent));
-    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "failed", message: "x" } as CoreAgentEvent));
-    act(() => fake.agentTasks.emit({ type: "metrics", chatId: "chat-1", runId: "run-2", messageId: "r2", aborted: false, row }));
-    await vi.waitFor(() => expect(commands("replyCost")).toHaveLength(1));
-    expect(commands("replyCost")[0]).toMatchObject({ messageId: "r2", cost: withChildCosts(priced, []) });
+    const onFinished = vi.fn();
+    await started({ priceTurn, recordMetrics, onFinished });
+    act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "done", result: { metrics: null } } as unknown as CoreAgentEvent));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, idle: true }));
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
+    expect(priceTurn).not.toHaveBeenCalled();
+    expect(recordMetrics).not.toHaveBeenCalled();
   });
 
   it("says when Rust could not read a chat, so a send that did nothing is not silent", async () => {

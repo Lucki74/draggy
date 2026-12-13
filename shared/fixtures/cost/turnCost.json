@@ -1,0 +1,203 @@
+{
+  "area": "cost",
+  "description": "A finished turn priced as pricing.ts does it: who answered, who pays and what it cost, and a parent's figure with its children's added. A case without a `table` input uses the file's `table`; null means none was loaded",
+  "table": {
+    "version": 1,
+    "generatedAt": "2026-12-01T06:00:00.000Z",
+    "providers": {
+      "openai": {
+        "gpt-5": { "inputPerM": 1.25, "outputPerM": 10, "cacheReadPerM": 0.125 },
+        "gpt-5-tiered": { "inputPerM": 1.0, "outputPerM": 2.0, "tiers": [{ "aboveInputTokens": 100000.0, "inputPerM": 3.0, "outputPerM": 4.0, "cacheReadPerM": null }, { "aboveInputTokens": 300000.0, "inputPerM": 5.0 }] }
+      },
+      "anthropic": { "claude-sonnet-4-5": { "inputPerM": 3, "outputPerM": 15, "cacheReadPerM": 0.3, "cacheWritePerM": 3.75 } },
+      "gemini": { "gemini-2.5-pro": { "inputPerM": 1.25, "outputPerM": 10, "tiers": [{ "aboveInputTokens": 200000, "inputPerM": 2.5, "outputPerM": 15 }] } }
+    }
+  },
+  "cases": [
+    {
+      "name": "a refreshed table's float tier size is read as a number: below it the base rates apply",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 50000, "responseTokens": 1000, "passUsage": [{ "input": 50000, "cacheRead": 0, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 50000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 52000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a refreshed table's float tier size is read as a number: past it the tier rates apply, and its null cache rate falls back",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 150000, "responseTokens": 1000, "passUsage": [{ "input": 140000, "cacheRead": 10000, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 140000, "cacheReadTokens": 10000, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 454000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a larger tier takes over past its size, and a rate it lacks falls back to the base",
+      "input": { "op": "costFields", "model": "@openai/gpt-5-tiered", "promptTokens": 350000, "responseTokens": 1000, "passUsage": [{ "input": 350000, "cacheRead": 0, "cacheWrite": 0, "output": 1000, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 350000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 1000, "reasoningTokens": 0, "costMicros": 1752000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a built-in model is local with no provider",
+      "input": { "op": "costFields", "model": "gguf:qwen3-8b-q4_k_m.gguf", "promptTokens": 1200, "responseTokens": 300, "instance": null },
+      "expected": { "providerId": null, "kind": "local", "inputTokens": null, "cacheReadTokens": null, "cacheWriteTokens": null, "outputTokens": null, "reasoningTokens": null, "costMicros": null, "costSource": null, "priceUpdatedAt": null }
+    },
+    {
+      "name": "a local instance is local and keeps its id",
+      "input": { "op": "costFields", "model": "@lan/qwen3.8-27b", "promptTokens": 900, "responseTokens": 120, "passUsage": [{ "input": 900, "cacheRead": 0, "cacheWrite": 0, "output": 120, "reasoning": 0, "source": "reported" }], "instance": { "id": "lan", "type": "ollama", "kind": "local", "label": "lan" } },
+      "expected": { "providerId": "lan", "kind": "local", "inputTokens": 900, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 120, "reasoningTokens": 0, "costMicros": null, "costSource": null, "priceUpdatedAt": null }
+    },
+    {
+      "name": "an unknown instance id is local",
+      "input": { "op": "costFields", "model": "@gone/gpt-5", "promptTokens": 1000, "responseTokens": 200, "instance": null },
+      "expected": { "providerId": "gone", "kind": "local", "inputTokens": null, "cacheReadTokens": null, "cacheWriteTokens": null, "outputTokens": null, "reasoningTokens": null, "costMicros": null, "costSource": null, "priceUpdatedAt": null }
+    },
+    {
+      "name": "an OpenAI key is billed from the table with the table's date",
+      "input": { "op": "costFields", "model": "@openai/gpt-5", "promptTokens": 3000, "responseTokens": 600, "passUsage": [{ "input": 1000, "cacheRead": 2000, "cacheWrite": 0, "output": 500, "reasoning": 100, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 2000, "cacheWriteTokens": 0, "outputTokens": 500, "reasoningTokens": 100, "costMicros": 7500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a custom cloud instance is billed with an unknown cost",
+      "input": { "op": "costFields", "model": "@my-server/gpt-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "my-server", "type": "custom", "kind": "cloud", "label": "my-server" } },
+      "expected": { "providerId": "my-server", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "a ChatGPT login is priced at OpenAI's list as account",
+      "input": { "op": "costFields", "model": "@chatgpt/gpt-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "chatgpt", "type": "chatgpt", "kind": "account", "label": "chatgpt" } },
+      "expected": { "providerId": "chatgpt", "kind": "account", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 3250, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a Claude login is priced at Anthropic's list as account",
+      "input": { "op": "costFields", "model": "@claude/claude-sonnet-4-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 600, "cacheRead": 300, "cacheWrite": 100, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "claude", "type": "claude", "kind": "account", "label": "claude" } },
+      "expected": { "providerId": "claude", "kind": "account", "inputTokens": 600, "cacheReadTokens": 300, "cacheWriteTokens": 100, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 5265, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a Google login is priced at the Gemini list as account",
+      "input": { "op": "costFields", "model": "@google/gemini-2.5-pro", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "google", "type": "google", "kind": "account", "label": "google" } },
+      "expected": { "providerId": "google", "kind": "account", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 3250, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "an unknown login type is account with an unknown cost",
+      "input": { "op": "costFields", "model": "@copilot/gpt-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "copilot", "type": "copilot", "kind": "account", "label": "copilot" } },
+      "expected": { "providerId": "copilot", "kind": "account", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "no passUsage on a billed model is one estimated pass",
+      "input": { "op": "costFields", "model": "@openai/gpt-5", "promptTokens": 2000, "responseTokens": 400, "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 2000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 6500, "costSource": "estimated", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "no passUsage on an unpriced billed model is estimated tokens at an unknown cost",
+      "input": { "op": "costFields", "model": "@my-server/qwen3", "promptTokens": 2000, "responseTokens": 400, "instance": { "id": "my-server", "type": "custom", "kind": "cloud", "label": "my-server" } },
+      "expected": { "providerId": "my-server", "kind": "billed", "inputTokens": 2000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "mixed reported and derived passes price from the table",
+      "input": { "op": "costFields", "model": "@openai/gpt-5", "promptTokens": 4000, "responseTokens": 700, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 300, "reasoning": 0, "source": "reported" }, { "input": 1500, "cacheRead": 1000, "cacheWrite": 0, "output": 400, "reasoning": 0, "source": "derived" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 2500, "cacheReadTokens": 1000, "cacheWriteTokens": 0, "outputTokens": 700, "reasoningTokens": 0, "costMicros": 10250, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a reported costUsd wins and carries no price date",
+      "input": { "op": "costFields", "model": "@openai/gpt-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported", "costUsd": 0.0042 }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 4200, "costSource": "reported", "priceUpdatedAt": null }
+    },
+    {
+      "name": "one unknown pass makes the turn unknown",
+      "input": { "op": "costFields", "model": "@openrouter/acme/unlisted-model:free", "promptTokens": 2000, "responseTokens": 400, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported", "costUsd": 0.001 }, { "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "openrouter", "type": "openrouter", "kind": "cloud", "label": "openrouter" } },
+      "expected": { "providerId": "openrouter", "kind": "billed", "inputTokens": 2000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "no table is unknown, not free",
+      "input": { "op": "costFields", "model": "@openai/gpt-5", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" }, "table": null },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "a model name with no slash has no model id and no price",
+      "input": { "op": "costFields", "model": "@openai", "promptTokens": 1000, "responseTokens": 200, "passUsage": [{ "input": 1000, "cacheRead": 0, "cacheWrite": 0, "output": 200, "reasoning": 0, "source": "reported" }], "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "tokens add over passes and each pass is priced on its own tier",
+      "input": { "op": "costFields", "model": "@gemini/gemini-2.5-pro", "promptTokens": 350000, "responseTokens": 300, "passUsage": [{ "input": 100000, "cacheRead": 0, "cacheWrite": 0, "output": 100, "reasoning": 0, "source": "reported" }, { "input": 240000, "cacheRead": 10000, "cacheWrite": 0, "output": 150, "reasoning": 50, "source": "reported" }], "instance": { "id": "gemini", "type": "gemini", "kind": "cloud", "label": "gemini" } },
+      "expected": { "providerId": "gemini", "kind": "billed", "inputTokens": 340000, "cacheReadTokens": 10000, "cacheWriteTokens": 0, "outputTokens": 250, "reasoningTokens": 50, "costMicros": 754000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "no instance has no price provider",
+      "input": { "op": "priceProviderOf", "instance": null },
+      "expected": null
+    },
+    {
+      "name": "a cloud key is priced under its own type",
+      "input": { "op": "priceProviderOf", "instance": { "id": "openai", "type": "openai", "kind": "cloud", "label": "openai" } },
+      "expected": "openai"
+    },
+    {
+      "name": "a custom server has no price provider",
+      "input": { "op": "priceProviderOf", "instance": { "id": "my-server", "type": "custom", "kind": "cloud", "label": "my-server" } },
+      "expected": null
+    },
+    {
+      "name": "a ChatGPT login is priced under openai",
+      "input": { "op": "priceProviderOf", "instance": { "id": "chatgpt", "type": "chatgpt", "kind": "account", "label": "chatgpt" } },
+      "expected": "openai"
+    },
+    {
+      "name": "a Claude login is priced under anthropic",
+      "input": { "op": "priceProviderOf", "instance": { "id": "claude", "type": "claude", "kind": "account", "label": "claude" } },
+      "expected": "anthropic"
+    },
+    {
+      "name": "a Google login is priced under gemini",
+      "input": { "op": "priceProviderOf", "instance": { "id": "google", "type": "google", "kind": "account", "label": "google" } },
+      "expected": "gemini"
+    },
+    {
+      "name": "an unknown login has no price provider",
+      "input": { "op": "priceProviderOf", "instance": { "id": "copilot", "type": "copilot", "kind": "account", "label": "copilot" } },
+      "expected": null
+    },
+    {
+      "name": "a local instance has no price provider",
+      "input": { "op": "priceProviderOf", "instance": { "id": "lan", "type": "ollama", "kind": "local", "label": "lan" } },
+      "expected": null
+    },
+    {
+      "name": "no children keeps own",
+      "input": { "op": "withChildCosts", "own": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, "children": [] },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a local parent with a billed child is billed with the child's figures",
+      "input": { "op": "withChildCosts", "own": { "providerId": "lan", "kind": "local", "inputTokens": 5000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 800, "reasoningTokens": 0, "costMicros": null, "costSource": null, "priceUpdatedAt": null }, "children": [{ "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "an account parent with a billed child is billed and summed",
+      "input": { "op": "withChildCosts", "own": { "providerId": "claude", "kind": "account", "inputTokens": 600, "cacheReadTokens": 300, "cacheWriteTokens": 100, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 4800, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, "children": [{ "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "claude", "kind": "billed", "inputTokens": 1600, "cacheReadTokens": 300, "cacheWriteTokens": 100, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 6300, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a billed parent with no price keeps own",
+      "input": { "op": "withChildCosts", "own": { "providerId": "my-server", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }, "children": [{ "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "my-server", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }
+    },
+    {
+      "name": "an estimated child makes the sum estimated",
+      "input": { "op": "withChildCosts", "own": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, "children": [{ "providerId": "anthropic", "kind": "billed", "inputTokens": 2000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 9000, "costSource": "estimated", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 3000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 10500, "costSource": "estimated", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "an absent own with two children takes the first child's provider",
+      "input": { "op": "withChildCosts", "own": null, "children": [{ "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, { "providerId": "claude", "kind": "account", "inputTokens": 600, "cacheReadTokens": 300, "cacheWriteTokens": 100, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 4800, "costSource": "reported", "priceUpdatedAt": null }] },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 1600, "cacheReadTokens": 300, "cacheWriteTokens": 100, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 6300, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "an absent own with no priced child stays absent",
+      "input": { "op": "withChildCosts", "own": null, "children": [{ "providerId": "lan", "kind": "local", "inputTokens": 5000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 800, "reasoningTokens": 0, "costMicros": null, "costSource": null, "priceUpdatedAt": null }, { "providerId": "my-server", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }] },
+      "expected": null
+    },
+    {
+      "name": "unpriced and local children are ignored",
+      "input": { "op": "withChildCosts", "own": { "providerId": "openai", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, "children": [{ "providerId": "lan", "kind": "local", "inputTokens": 5000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 800, "reasoningTokens": 0, "costMicros": null, "costSource": null, "priceUpdatedAt": null }, { "providerId": "my-server", "kind": "billed", "inputTokens": 1000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": null, "costSource": "unknown", "priceUpdatedAt": null }, { "providerId": "anthropic", "kind": "billed", "inputTokens": 2000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 9000, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "openai", "kind": "billed", "inputTokens": 3000, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 10500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    },
+    {
+      "name": "a null token bucket counts as 0",
+      "input": { "op": "withChildCosts", "own": { "providerId": "claude", "kind": "account", "inputTokens": 600, "cacheReadTokens": 300, "cacheWriteTokens": null, "outputTokens": 200, "reasoningTokens": null, "costMicros": 4800, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }, "children": [{ "providerId": "openai", "kind": "billed", "inputTokens": null, "cacheReadTokens": 0, "cacheWriteTokens": 0, "outputTokens": 200, "reasoningTokens": 0, "costMicros": 1500, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }] },
+      "expected": { "providerId": "claude", "kind": "billed", "inputTokens": 600, "cacheReadTokens": 300, "cacheWriteTokens": 0, "outputTokens": 400, "reasoningTokens": 0, "costMicros": 6300, "costSource": "table", "priceUpdatedAt": "2026-12-01T06:00:00.000Z" }
+    }
+  ]
+}

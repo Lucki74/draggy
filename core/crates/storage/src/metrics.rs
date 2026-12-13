@@ -359,6 +359,19 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Local time minus UTC, in milliseconds, at the instant `at` (milliseconds), in the system's zone as the statistics
+    /// buckets read it.
+    pub fn local_offset(&self, at: f64) -> Result<f64, StorageError> {
+        let seconds = (measure(at) / 1000.0).floor();
+        let conn = self.lock()?;
+        let offset: f64 = conn
+            .prepare_cached(
+                "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime') AS REAL) - ?1",
+            )?
+            .query_row(params![seconds], |row| row.get(0))?;
+        Ok(offset * 1000.0)
+    }
+
     /// Turns in `[since, until)` summed per model and local time bucket; the bucket size follows how much data
     /// the range holds, counted up to `until`, and hours need less than a week recorded in all.
     pub fn summarize_metrics(&self, since: f64, until: f64) -> Result<MetricSummary, StorageError> {

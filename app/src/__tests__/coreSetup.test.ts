@@ -52,7 +52,7 @@ async function setupFor(
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
   const before = replies().length;
   if (context) manager.setChatContext("chat-1", context);
-  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: Boolean(context), measuredKey: "" });
+  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, hasContext: Boolean(context), measuredKey: "" });
   await vi.waitFor(() => expect(replies()).toHaveLength(before + 1));
   stop?.();
   return replies()[before].value as Record<string, unknown>;

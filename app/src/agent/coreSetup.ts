@@ -41,7 +41,7 @@ export interface CoreHookSet {
 }
 
 /** What a Rust turn still takes from the window: `TurnSetup` of `src-tauri/src/ipc/agent.rs`. Rust holds the chat,
- * its messages, its notes and its plan. `refused` stops the turn before the model is called, with these words. */
+ * its messages, its notes and its plan. */
 export interface CoreTurnSetup {
   workspaceId: string;
   correlationId?: string;
@@ -78,7 +78,6 @@ export interface CoreTurnSetup {
   hooks: CoreHookSet;
   /** The saved memories the prompt shows, null with memory off, which also leaves out save_memory. */
   autoMemory: { user: Memory[]; project: Memory[]; proactive: boolean } | null;
-  refused?: string;
 }
 
 export interface SetupInput {

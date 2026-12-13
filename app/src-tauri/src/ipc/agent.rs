@@ -437,6 +437,7 @@ impl TurnSetup {
                 steering: None,
                 hooks: Some(hooks),
                 research: None,
+                spend: None,
             },
         })
     }

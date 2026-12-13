@@ -11,6 +11,7 @@ pub mod host;
 pub mod media;
 pub mod model;
 pub mod prompts;
+pub mod spend;
 pub mod subagent;
 pub mod tools;
 
@@ -99,6 +100,8 @@ pub struct HostOptions {
     /// The research run the turn carries on, shared with the research channels. Without one a run it starts gets a
     /// slot of its own.
     pub research: Option<crate::ipc::research::ResumedRun>,
+    /// The turn's budget and prices, shared with its children.
+    pub spend: Option<Arc<spend::TurnSpend>>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -113,6 +116,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             text: options.text.clone(),
             unattended: options.tools.unattended,
             profiles: options.tier_profiles.clone(),
+            spend: options.spend.clone(),
         };
         TurnParts {
             model: Box::new(GatewayModelClient {
@@ -153,6 +157,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 plan: options.plan,
                 steering: options.steering,
                 places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+                spend: options.spend,
             }),
             refs: Box::new(AppMessageRefs),
             children: Some(children),

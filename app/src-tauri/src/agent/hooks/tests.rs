@@ -69,6 +69,7 @@ fn hooked(gateway: &Gateway, root: &Path, user: Vec<HookEntry>) -> BuildParts {
             plan: None,
             steering: None,
             places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+            spend: None,
         });
         parts
     })
