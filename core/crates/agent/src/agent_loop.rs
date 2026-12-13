@@ -3617,6 +3617,9 @@ impl<'a> Turn<'a> {
             } else {
                 Ok(call.place)
             };
+            if self.ports.cancel.is_aborted() {
+                return CANCELLED_RESULT.to_string();
+            }
             if now == Ok(Some(CommandSandbox::Vm)) {
                 return self.execute(RUN_COMMAND, call.asked_args);
             }

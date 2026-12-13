@@ -596,8 +596,9 @@ struct HostState {
     turn_place: Option<CommandSandbox>,
     /// The window never answers where commands run. Rust-only: the web loop reads the place itself.
     unanswered: bool,
-    /// The user stops the turn while the window reads where commands run.
-    stop_at_place: Option<CancelSignal>,
+    /// The user stops the turn while the window reads where commands run, at this read (1-based).
+    stop_at_place: Option<(u64, CancelSignal)>,
+    place_reads: u64,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
 }
@@ -680,7 +681,10 @@ impl TurnHost for FakeHost {
 impl CommandPlaces for FakeHost {
     fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
         let mut state = self.state.borrow_mut();
-        if let Some(stop) = &state.stop_at_place {
+        state.place_reads += 1;
+        if let Some((read, stop)) = &state.stop_at_place
+            && *read == state.place_reads
+        {
             stop.abort();
         }
         if state.unanswered {
@@ -1270,7 +1274,10 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             }),
             turn_place: place(&input["environment"]["commandSandbox"]),
             unanswered: flag(input, "placesUnanswered"),
-            stop_at_place: flag(input, "stopAtPlace").then(|| cancel.clone()),
+            stop_at_place: input["stopAtPlace"]
+                .as_u64()
+                .map(|read| (read, cancel.clone())),
+            place_reads: 0,
         })),
         log: log.clone(),
     };
@@ -1515,8 +1522,22 @@ fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
 fn a_stop_while_the_place_is_read_starts_no_command() {
     let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
     input["commandPlaces"] = json!([]);
-    input["stopAtPlace"] = json!(true);
+    input["stopAtPlace"] = json!(1);
     let actual = drive(&input).0;
+    assert_eq!(actual["result"]["toolRuns"], json!([]));
+    assert_eq!(actual["result"]["aborted"], json!(true));
+
+    // The same after a yes, while the place is read again.
+    let mut input = command_case(
+        "a chat without a project and no sandbox set up asks to run once on this computer",
+    );
+    input["commandPlaces"] = json!([]);
+    input["stopAtPlace"] = json!(2);
+    let actual = drive(&input).0;
+    assert_eq!(
+        actual["result"]["approvals"].as_array().map(Vec::len),
+        Some(1)
+    );
     assert_eq!(actual["result"]["toolRuns"], json!([]));
     assert_eq!(actual["result"]["aborted"], json!(true));
 }
