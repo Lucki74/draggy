@@ -26,7 +26,7 @@ use draggy_providers::http::TransportError;
 use serde_json::{Value, json};
 
 use super::engine::{AppEngine, LocalEngine, Served};
-use super::events::{AgentEvent, EventBody, KeptEvents};
+use super::events::{AgentEvent, EventBody, EventSink, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
@@ -438,10 +438,15 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::sending_through(|kept| kept)
+    }
+
+    /// Events pass through the sink `through` makes before they are kept.
+    fn sending_through(through: impl FnOnce(Arc<dyn EventSink>) -> Arc<dyn EventSink>) -> Self {
         let sink = Arc::new(KeptEvents::default());
         let browser = Arc::new(Browser::default());
         let runs = Arc::new(Runs::new(
-            Arc::clone(&sink) as Arc<dyn super::events::EventSink>,
+            through(Arc::clone(&sink) as Arc<dyn EventSink>),
             Box::new(Arc::clone(&browser)),
         ));
         Self {
@@ -1157,6 +1162,77 @@ fn a_child_that_panics_fails_and_gives_its_slot_back() {
 
 /// The recorded life of one subagent, which `subagentCoreEvents.test.tsx` plays through the window's bridge.
 const RECORDING: &str = "../../shared/fixtures/agentevents/subagent.json";
+
+/// Keeps step snapshots back a while, as a busy parent thread does.
+struct SlowSteps(Arc<dyn EventSink>);
+
+impl EventSink for SlowSteps {
+    fn emit(&self, event: &AgentEvent) {
+        if matches!(
+            event.body,
+            EventBody::Steps { .. } | EventBody::Patch { .. }
+        ) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.0.emit(event);
+    }
+}
+
+#[test]
+fn a_message_a_child_takes_shows_taken_after_the_rows_before_it() {
+    let harness = Harness::sending_through(|kept| Arc::new(SlowSteps(kept)));
+    std::fs::write(harness.folder.path().join("notes.txt"), "the port is 8080").expect("notes");
+    let asked = Arc::new(AtomicBool::new(false));
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Find the port", false),
+                text_reply("All done."),
+            ],
+        )
+        .with_route(
+            "Find the port",
+            vec![
+                Answer::After(
+                    Arc::clone(&asked),
+                    Box::new(call_reply("r1", "read_file", &json!({"path": "notes.txt"}))),
+                ),
+                text_reply("It is 8080."),
+            ],
+        );
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Auto, children);
+    let (step_id, _) = harness.card("run-1", SubagentStatus::Running);
+    wait_until(|| gateway.bodies_for("Find the port").len() == 1);
+    assert!(
+        harness
+            .runs
+            .message_subagent(&step_id, "Also check the host.")
+    );
+    asked.store(true, Ordering::SeqCst);
+    harness.ended_run("run-1").expect("done");
+
+    let events = harness.events();
+    let shows = |kind: &str| {
+        events.iter().position(|body| {
+            card_of(body).is_some_and(|(_, card)| {
+                card.steps
+                    .iter()
+                    .any(|step| step.kind == kind && step.is_complete == Some(true))
+            })
+        })
+    };
+    let read = shows("reading").expect("the read row");
+    let steered = shows("steer").expect("the message row");
+    let taken = events
+        .iter()
+        .rposition(|body| {
+            matches!(body, EventBody::SubagentState { active: true, pending, .. } if pending.is_empty())
+        })
+        .expect("the message taken");
+    assert!(read < taken && taken < steered, "{events:?}");
+}
 
 /// What the window acts on for a subagent, without what timing decides: a card snapshot keeps the steps the card ends
 /// with, since a step dropped later shows only when a batch edge falls first; a snapshot repeating the last card is dropped.
