@@ -244,6 +244,25 @@ describe("the agent browser row", () => {
     expect(browserDriver.install).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [{ state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true }, "The agent browser is not available on this system because Chrome's sandbox cannot start."],
+    [{ state: "unavailable", reason: "arch" }, "The agent browser is not available on this computer."],
+  ])("leaves out Browser actions where the agent browser cannot run: %o", async (status, reason) => {
+    driver(status);
+    renderSettings("chat");
+
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Browser actions" })).toBeNull();
+  });
+
+  it("keeps Browser actions while the agent browser is only not set up", async () => {
+    driver(missing);
+    renderSettings("chat");
+
+    await screen.findByRole("button", { name: "Set up" });
+    expect(screen.getByRole("switch", { name: "Browser actions" })).toBeTruthy();
+  });
+
   it("removes a ready Chrome for Testing once confirmed", async () => {
     const browserDriver = driver({ state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" });
     renderSettings("chat");
