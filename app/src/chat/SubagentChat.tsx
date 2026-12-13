@@ -15,16 +15,18 @@ import type { ApprovalAnswer, SearchStep } from "../types";
 const ignore = () => undefined;
 
 /** A child run's whole conversation in the chat's own components. The user can message it and answer its approvals
- * while it runs; otherwise it is read only. */
+ * while it runs; otherwise it is read only, apart from undoing the files it changed. */
 export function SubagentChat({
   step,
   onClose,
   onApproval,
+  onRevert,
   t,
 }: {
   step: SearchStep;
   onClose: () => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
+  onRevert?: (checkpointId: number) => Promise<boolean>;
   t: (key: string) => string;
 }) {
   const settings = useContext(TurnSettingsContext) ?? defaultSettings;
@@ -82,6 +84,7 @@ export function SubagentChat({
             copyToClipboard={copy}
             settings={settings}
             onApproval={onApproval}
+            onRevert={onRevert}
             totalVersions={1}
             currentVersionIndex={0}
             t={t}
