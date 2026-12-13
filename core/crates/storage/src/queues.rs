@@ -136,7 +136,6 @@ fn has_queue(conn: &Connection, chat_id: &str) -> Result<bool, StorageError> {
     )?)
 }
 
-/// Removes a chat's queue. A database that never queued is left untouched.
 /// Replaces a chat's queue; an empty one deletes its rows.
 pub(crate) fn write_rows(
     conn: &Connection,
@@ -149,6 +148,7 @@ pub(crate) fn write_rows(
     replace_rows(conn, chat_id, items)
 }
 
+/// Removes a chat's queue. A database that never queued is left untouched.
 pub(crate) fn delete_rows(conn: &Connection, chat_id: &str) -> Result<(), StorageError> {
     if table_exists(conn, "chat_queues")? {
         conn.execute("DELETE FROM chat_queues WHERE chat_id = ?1", [chat_id])?;
