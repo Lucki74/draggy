@@ -247,11 +247,14 @@ describe("BrowserPane", () => {
     expect(tabCalls).toContainEqual(["new"]);
   });
 
-  it("hides the close button on the last tab", async () => {
+  it("closes the last tab too, leaving an empty tab in its place", async () => {
     render(<BrowserPane t={t} />);
     await act(async () => {});
     act(() => pushTabs([USER_TABS[0]]));
-    expect(screen.queryByRole("button", { name: new RegExp(t("browserCloseTab")) })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: `${t("browserCloseTab")} SQLite` }));
+    });
+    expect(tabCalls.slice(1)).toEqual([["new"], ["close", { index: 0 }]]);
   });
 
   it("brings the agent's tab forward as it starts, drawing its picture instead of the native page", async () => {

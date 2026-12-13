@@ -163,7 +163,11 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         agent={agent}
         viewingAgent={showAgent}
         onSelect={selectUserTab}
-        onClose={(index) => void pane?.tabs("close", { index })}
+        onClose={(index) => {
+          // Main always keeps one tab, so the last one makes way for an empty tab first.
+          if (tabs.length > 1) void pane?.tabs("close", { index });
+          else void pane?.tabs("new").then(() => pane?.tabs("close", { index }));
+        }}
         onNew={() => {
           setPaneView("user");
           void pane?.tabs("new");
