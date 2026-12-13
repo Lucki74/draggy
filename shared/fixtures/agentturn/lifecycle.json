@@ -163,6 +163,83 @@
       }
     },
     {
+      "name": "a stop mid-stream still counts what the pass spent",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris ",
+              "is the ",
+              "capital."
+            ],
+            "abortAfterChunks": 2
+          }
+        ],
+        "spentDetails": true
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the ",
+          "textContent": "Paris is the",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": true,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "spent": {
+            "promptTokens": 1763,
+            "responseTokens": 2
+          }
+        },
+        "events": [
+          {
+            "type": "patch",
+            "textContent": "Paris is the",
+            "stepTypes": [
+              "thinking"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "a stop during a tool ends the turn before the next pass",
       "input": {
         "date": "2026-04-12",

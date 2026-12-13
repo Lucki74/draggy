@@ -109,7 +109,6 @@ describe("budgetStop", () => {
     rows: async () => rows,
     instances: async () => instances,
     now: () => NOW,
-    locale: "en-US",
   });
   const spent = [row({ costMicros: 10_000_000 })];
 

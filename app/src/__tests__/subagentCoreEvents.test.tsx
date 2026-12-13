@@ -64,7 +64,6 @@ function stepStore() {
 
 function startTurn() {
   const store = stepStore();
-  const recordMetrics = vi.fn();
   const host = {
     getModel: () => "@scripted/model",
     getSettings: () => defaultSettings,
@@ -76,7 +75,6 @@ function startTurn() {
     addSession: vi.fn(),
     updateSession: vi.fn(),
     patchActiveMessage: vi.fn(),
-    recordMetrics,
     t: translate,
   } satisfies TaskHost;
   // Rust writes the reply and sends each write with the chat's revision; the store shows its steps.
@@ -96,7 +94,6 @@ function startTurn() {
     return card ? <WorkBlock step={card} t={translate} /> : null;
   }
   render(<Card />);
-  return { recordMetrics };
 }
 
 const WRITES = new Set(["patch", "steps", "metrics", "outOfContext", "plan"]);
@@ -178,12 +175,9 @@ describe("a subagent of the app's Rust loop", () => {
   });
 
   it.each(["failed", "done"] as const)("leaves no card interactive once the parent turn has %s", async (end) => {
-    const { recordMetrics } = startTurn();
+    startTurn();
     const { emit } = await coreRun();
     play(recorded, emit, runningCard);
-    const metrics = { promptTokens: 10, responseTokens: 2, totalMs: 5, model: "@cloud/other" };
-    emit({ type: "childMetrics", metrics } as CoreEventBody);
-    await vi.waitFor(() => expect(recordMetrics).toHaveBeenCalledWith(expect.objectContaining({ model: "@cloud/other", promptTokens: 10 })));
     expect(isSubagentRunning(STEP_ID)).toBe(true);
     expect(screen.getByRole("button", { name: "subagentStop" })).toBeTruthy();
 
