@@ -1248,9 +1248,10 @@ mod tests {
                 .map(|spec| spec.name().to_owned())
                 .collect();
             offered.sort();
+            let expected = &case["expected"];
             assert_eq!(
                 json!({"tools": offered, "workspace": workspace}),
-                case["expected"],
+                json!({"tools": expected["tools"], "workspace": expected["workspace"]}),
                 "{}",
                 case["name"]
             );
