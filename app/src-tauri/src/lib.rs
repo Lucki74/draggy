@@ -40,6 +40,8 @@ use tauri::{Manager, WindowEvent};
 
 pub struct AppState {
     pub agent: Arc<agent::Runs>,
+    /// The Rust owner of the chats the window drives under the "core" runtime, made when it is first asked for.
+    pub chats: std::sync::OnceLock<ipc::agent_tasks::CoreChats>,
     pub diag: Arc<Diagnostics>,
     pub registry: Arc<ipc::Registry>,
     pub quit: Arc<quit::Quit>,
@@ -418,6 +420,7 @@ pub fn run() {
             ));
             app.manage(AppState {
                 agent,
+                chats: std::sync::OnceLock::new(),
                 engines,
                 mcp,
                 storage,
@@ -545,10 +548,24 @@ pub(crate) fn begin_quit(app: &tauri::AppHandle) {
         let db = Arc::clone(&state.storage);
         tauri::async_runtime::spawn(async move {
             quit.flush(&app).await;
+            flush_core_chats(&app).await;
             // The window's last saves have landed by now, so nothing writes after this.
             db.close();
             app.exit(0);
         });
+    }
+}
+
+/// Saves the chats Rust drives as they stand and lets their turns go, without marking them stopped.
+async fn flush_core_chats(app: &tauri::AppHandle) {
+    let Some(turns) = app
+        .try_state::<AppState>()
+        .and_then(|state| state.chats.get().map(|core| Arc::clone(&core.turns)))
+    else {
+        return;
+    };
+    if let Err(error) = tauri::async_runtime::spawn_blocking(move || turns.flush()).await {
+        tracing::error!(target: "agent.chats", %error, "chats not flushed at quit");
     }
 }
 
@@ -558,6 +575,10 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
+    // The updater's hand-over skips the quit's flush, so the chats Rust drives are saved here too.
+    if let Some(core) = state.chats.get() {
+        core.turns.flush();
+    }
     // A turn still running stops before the gateway and engines it uses go away.
     state.agent.abort_all();
     // No engine child or open port may outlive the window.

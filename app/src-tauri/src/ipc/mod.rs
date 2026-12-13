@@ -23,6 +23,7 @@ macro_rules! register {
 }
 
 mod agent;
+pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
 pub(crate) mod browser;
@@ -100,6 +101,7 @@ impl Registry {
             warned: Mutex::new(HashSet::new()),
         };
         agent::register_all(&mut registry);
+        agent_tasks::register_all(&mut registry);
         app::register_all(&mut registry);
         cli_link::register_all(&mut registry);
         browser::register_all(&mut registry);
@@ -308,6 +310,8 @@ mod tests {
     fn agent_channels_are_refused_outside_the_main_window() {
         for channel in [
             "agent:run",
+            "agent:task",
+            "agent:host-reply",
             "agent:abort",
             "agent:approve",
             "agent:answer",

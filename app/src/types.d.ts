@@ -1468,11 +1468,14 @@ export interface StoredQueueItem {
   agent?: AgentTurn;
 }
 
-/** A chat whose stored state changed outside the window: its session, its queue, or both. */
+/** A chat whose state Rust changed: its session, its queue, its unread notes, or any of them. */
 export interface ChatStateEvent {
   chatId: string;
+  /** The chat's write count; the window drops anything older than what it holds. */
+  revision: number;
   session?: ChatSession;
-  queue?: StoredQueueItem[];
+  queue?: QueuedMessage[];
+  steers?: string[];
 }
 
 export type SearchProvider =
@@ -1907,6 +1910,11 @@ declare global {
         stopSubagent: (payload: { stepId: string }) => Promise<{ success: boolean; stopped?: boolean; error?: string }>;
         messageSubagent: (payload: { stepId: string; text: string }) => Promise<{ success: boolean; queued?: boolean; error?: string }>;
         onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => (() => void) & { ready?: Promise<void> };
+        /** One call of the task manager Rust runs under the "core" runtime. */
+        task: (command: import("./agent/coreTasks").CoreTaskCommand) => Promise<{ success: boolean; value?: unknown; error?: string }>;
+        /** The window's answer to what a turn asked of it on `agent:tasks`. */
+        hostReply: (reply: { requestId: string; value?: unknown; error?: string }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
+        onTasks: (callback: (event: import("./agent/coreTasks").CoreTasksEvent) => void) => (() => void) & { ready?: Promise<void> };
       };
       telegram: {
         status: () => Promise<TelegramStatus>;

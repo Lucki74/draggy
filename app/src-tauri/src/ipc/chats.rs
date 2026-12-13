@@ -2,6 +2,7 @@
 //! messages waiting behind a turn. None of them rewrites a whole chat, so they cannot undo a turn's save.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::task_manager::ChatSession;
@@ -9,7 +10,7 @@ use draggy_agent::turn_history::fork_at;
 use draggy_storage::{Chat, ChatMetaPatch, Message, StoredQueueItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use super::storage::{closed, js_string, refused, with_storage};
 use super::{IpcError, Registry};
@@ -42,8 +43,17 @@ async fn chats_patch_meta(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         Ok(patch) => patch,
         Err(answer) => return Ok(answer),
     };
+    // Under the "core" runtime Rust holds the chat, so its copy changes with the stored one.
+    let core = app
+        .state::<crate::AppState>()
+        .chats
+        .get()
+        .map(|core| Arc::clone(&core.turns));
     with_storage(&app, "chats", closed(), move |storage| {
-        let updated = storage.patch_chat_meta(&id, &patch)?;
+        let updated = match core {
+            Some(turns) => turns.patch_meta(&id, &patch)?,
+            None => storage.patch_chat_meta(&id, &patch)?,
+        };
         Ok(json!({ "success": true, "updated": updated }))
     })
     .await

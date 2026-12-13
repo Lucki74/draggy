@@ -43,27 +43,36 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:subagent-message" => subagent_message);
 }
 
-/// A turn as the window starts it: the chat, the model as the renderer probed it, and what the turn starts from.
+/// A turn as the window starts it: the chat, what the turn starts from, and its setup.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RunTurnPayload {
     chat_id: String,
-    #[serde(default)]
-    workspace_id: String,
     run_id: Option<String>,
-    correlation_id: Option<String>,
-    model: String,
-    profile: ProfilePayload,
     messages: Vec<Message>,
-    settings: SettingsPayload,
-    environment: EnvironmentPayload,
-    permission: Option<PermissionPayload>,
     #[serde(default)]
     is_continuation: bool,
     seed: Option<SeedPayload>,
     compaction: Option<CompactionState>,
-    context_base: Option<ContextBasePayload>,
     plan: Option<Vec<PlanItem>>,
+    #[serde(flatten)]
+    setup: TurnSetup,
+}
+
+/// What the window still works out for a turn: the model as it probed it, the settings, the environment and the
+/// permission, the project's memory, the skills and the user's words. Rust holds the rest of the chat.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TurnSetup {
+    #[serde(default)]
+    workspace_id: String,
+    correlation_id: Option<String>,
+    model: String,
+    profile: ProfilePayload,
+    settings: SettingsPayload,
+    environment: EnvironmentPayload,
+    permission: Option<PermissionPayload>,
+    context_base: Option<ContextBasePayload>,
     memory: Option<MemoryPayload>,
     #[serde(default)]
     skills: Vec<SkillPayload>,
@@ -237,18 +246,52 @@ enum SkillSurface {
     Both,
 }
 
-/// What `agent:run` hands the runs: the request, the run's options and its ids.
-struct Turn {
-    run_id: String,
-    chat_id: String,
-    request: TurnRequest,
-    options: HostOptions,
+/// What a run is handed: the request, the run's options and its ids.
+pub(crate) struct Turn {
+    pub run_id: String,
+    pub chat_id: String,
+    pub request: TurnRequest,
+    pub options: HostOptions,
+}
+
+/// What a turn starts from that Rust holds: the chat, its messages and the reply it carries on.
+pub(crate) struct TurnBasis {
+    pub run_id: String,
+    pub chat_id: String,
+    pub messages: Vec<Message>,
+    pub is_continuation: bool,
+    pub seed: Option<Seed>,
+    pub compaction: Option<CompactionState>,
+    pub plan: Option<Vec<PlanItem>>,
 }
 
 impl RunTurnPayload {
-    /// The turn, without its tools: the registry that lists them needs the app.
     fn into_turn(self, browser_awaits_setup: bool) -> Result<Turn, String> {
-        if self.chat_id.trim().is_empty() {
+        let basis = TurnBasis {
+            run_id: self.run_id.unwrap_or_else(new_run_id),
+            chat_id: self.chat_id,
+            messages: self.messages,
+            is_continuation: self.is_continuation,
+            seed: self.seed.map(|seed| Seed {
+                content: seed.content,
+                text_content: seed.text_content,
+                steps: seed.steps,
+            }),
+            compaction: self.compaction,
+            plan: self.plan,
+        };
+        self.setup.into_turn(basis, browser_awaits_setup)
+    }
+}
+
+impl TurnSetup {
+    /// The turn, without its tools: the registry that lists them needs the app.
+    pub(crate) fn into_turn(
+        self,
+        basis: TurnBasis,
+        browser_awaits_setup: bool,
+    ) -> Result<Turn, String> {
+        if basis.chat_id.trim().is_empty() {
             return Err("A turn needs a chat.".to_owned());
         }
         if self.model.trim().is_empty() {
@@ -296,8 +339,8 @@ impl RunTurnPayload {
             research_max_depth,
             image_ready: environment.image_ready,
             library_ready: environment.library_ready,
-            images: media::chat_images(&self.messages),
-            videos: media::chat_videos(&self.messages),
+            images: media::chat_images(&basis.messages),
+            videos: media::chat_videos(&basis.messages),
             unattended: self.unattended,
             subagents_enabled: self.settings.subagents != Some(false)
                 && !environment.read_only_tools,
@@ -355,14 +398,10 @@ impl RunTurnPayload {
             skills: self.skills.into_iter().map(installed_skill).collect(),
             date: self.date,
             now: self.now,
-            messages: self.messages,
-            is_continuation: self.is_continuation,
-            seed: self.seed.map(|seed| Seed {
-                content: seed.content,
-                text_content: seed.text_content,
-                steps: seed.steps,
-            }),
-            compaction: self.compaction,
+            messages: basis.messages,
+            is_continuation: basis.is_continuation,
+            seed: basis.seed,
+            compaction: basis.compaction,
             permission: self.permission.map(|permission| Permission {
                 mode: permission_mode(permission.mode),
                 grants: permission
@@ -383,17 +422,17 @@ impl RunTurnPayload {
             subagent,
         };
         if let Some(correlation_id) = &self.correlation_id {
-            tracing::info!(target: "agent", chat_id = %self.chat_id, %correlation_id, "turn requested");
+            tracing::info!(target: "agent", chat_id = %basis.chat_id, %correlation_id, "turn requested");
         }
         Ok(Turn {
-            run_id: self.run_id.unwrap_or_else(new_run_id),
-            chat_id: self.chat_id,
+            run_id: basis.run_id,
+            chat_id: basis.chat_id,
             request,
             options: HostOptions {
                 tools,
                 text: AppText(Arc::new(self.strings)),
                 sampling: Map::new(),
-                plan: self.plan,
+                plan: basis.plan,
                 tier_profiles,
                 steering: None,
             },
@@ -502,12 +541,12 @@ fn new_run_id() -> String {
 }
 
 /// The first argument as `T`. A shape the channel does not take is refused, never guessed at.
-fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
+pub(super) fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
     let first = args.into_iter().next().unwrap_or(Value::Null);
     serde_json::from_value(first).map_err(|error| format!("Invalid request: {error}"))
 }
 
-fn refused(error: String) -> Value {
+pub(super) fn refused(error: String) -> Value {
     json!({ "success": false, "error": error })
 }
 
@@ -524,19 +563,7 @@ async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         options,
     } = turn;
     let started = tauri::async_runtime::spawn_blocking(move || {
-        let (definitions, listed, groups) = tools::offered(
-            &app,
-            &options.tools,
-            options.text.clone(),
-            &run_id,
-            &chat_id,
-        );
-        request.subagent.open_groups = groups;
-        match request.profile.tool_access {
-            ToolAccess::Native => request.tools = definitions,
-            ToolAccess::Text => request.prompt_tools = listed,
-            ToolAccess::Unavailable => {}
-        }
+        offer_tools(&app, &mut request, &options, &run_id, &chat_id);
         let runs = Arc::clone(&app.state::<AppState>().agent);
         runs.start(&run_id, &chat_id, request, app_parts(&app, options))
             .map(|_| run_id)
@@ -547,6 +574,24 @@ async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Ok(run_id) => json!({ "success": true, "runId": run_id }),
         Err(error) => refused(error),
     })
+}
+
+/// Lists the turn's tools the way its model calls them.
+pub(crate) fn offer_tools(
+    app: &AppHandle,
+    request: &mut TurnRequest,
+    options: &HostOptions,
+    run_id: &str,
+    chat_id: &str,
+) {
+    let (definitions, listed, groups) =
+        tools::offered(app, &options.tools, options.text.clone(), run_id, chat_id);
+    request.subagent.open_groups = groups;
+    match request.profile.tool_access {
+        ToolAccess::Native => request.tools = definitions,
+        ToolAccess::Text => request.prompt_tools = listed,
+        ToolAccess::Unavailable => {}
+    }
 }
 
 #[derive(Debug, Deserialize)]

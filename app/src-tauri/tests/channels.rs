@@ -87,6 +87,8 @@ fn the_agent_channels_are_served_and_called() {
     let called = renderer_channels();
     for channel in [
         "agent:run",
+        "agent:task",
+        "agent:host-reply",
         "agent:abort",
         "agent:approve",
         "agent:answer",
