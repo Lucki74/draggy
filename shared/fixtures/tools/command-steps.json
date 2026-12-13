@@ -1,0 +1,381 @@
+{
+  "area": "tools",
+  "description": "What a command's step and result say, and where it is sent, as runInBox in commands.ts does it",
+  "cases": [
+    {
+      "name": "a command that ran says Ran and keeps its output",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "ok\n",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `npm test`",
+            "isComplete": true,
+            "stdout": "ok\n"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
+      }
+    },
+    {
+      "name": "a command that failed says Failed with its exit code",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "exitCode": 1,
+          "output": "1 failed",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandFailed `npm test` (exit 1)",
+            "isComplete": true,
+            "failed": true,
+            "stdout": "1 failed"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 1.\n\n1 failed"
+      }
+    },
+    {
+      "name": "a command the sandbox could not take says why",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "echo approved-ok"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "error": "The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.",
+          "sandbox": {
+            "state": "missing"
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "commandFailed `echo approved-ok`: The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval.",
+            "isComplete": true
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Could not run the command. The sandbox VM is not set up on this computer, so the command was not run. Ask with request_outside_sandbox to run it with the user's approval."
+      }
+    },
+    {
+      "name": "a sandbox that stopped answering is named in the user's words",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "ls"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "error": "The sandbox is not working, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval.",
+          "sandbox": {
+            "state": "failed",
+            "error": "wslc.exe did not answer"
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "commandFailed `ls`: sandboxNoAnswerRefused",
+            "isComplete": true
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Could not run the command. The sandbox is not working, so the command was not run. Draggy checks it again in the background. Ask with request_outside_sandbox to run it with the user's approval."
+      }
+    },
+    {
+      "name": "a command past its time limit in the sandbox says so and how to get out",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test",
+          "timeout_seconds": 30
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "exitCode": null,
+          "timedOut": true,
+          "output": "partial",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandTimedOut `npm test` (exit ?)",
+            "isComplete": true,
+            "failed": true,
+            "stdout": "partial"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command was still running after 30 seconds and was stopped. If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants.\n\npartial"
+      }
+    },
+    {
+      "name": "a command the user stopped says Stopped",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm run dev"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "cancelled": true,
+          "exitCode": null,
+          "output": ""
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandStopped `npm run dev`",
+            "isComplete": true,
+            "stdout": ""
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The user stopped the command."
+      }
+    },
+    {
+      "name": "a background command in the sandbox is refused",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm run dev",
+          "background": true
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "error": "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds."
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "commandFailed `npm run dev`: Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
+            "isComplete": true
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Could not run the command. Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds."
+      }
+    },
+    {
+      "name": "an approved request runs on this computer",
+      "input": {
+        "tool": "request_outside_sandbox",
+        "args": {
+          "command": "echo approved-ok",
+          "reason": "The sandbox VM is not available on this computer."
+        },
+        "place": "vm",
+        "mode": "ask",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "approved-ok\n",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `echo approved-ok`",
+            "isComplete": true,
+            "stdout": "approved-ok\n"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\napproved-ok\n"
+      }
+    },
+    {
+      "name": "an approved request may start in the background",
+      "input": {
+        "tool": "request_outside_sandbox",
+        "args": {
+          "command": "npm run dev",
+          "reason": "a server",
+          "background": true
+        },
+        "place": "vm",
+        "mode": "ask",
+        "reply": {
+          "success": true,
+          "background": true,
+          "taskId": "t1",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandBackground `npm run dev`",
+            "isComplete": true,
+            "stdout": "",
+            "taskId": "t1"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Started in the background as task t1. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends."
+      }
+    },
+    {
+      "name": "YOLO runs a command on this computer",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "host",
+        "mode": "auto",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "ok\n",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `npm test`",
+            "isComplete": true,
+            "stdout": "ok\n"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
+      }
+    },
+    {
+      "name": "YOLO starts a background command as a task",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm run dev",
+          "background": true
+        },
+        "place": "host",
+        "mode": "auto",
+        "reply": {
+          "success": true,
+          "background": true,
+          "taskId": "t2",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandBackground `npm run dev`",
+            "isComplete": true,
+            "stdout": "",
+            "taskId": "t2"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Started in the background as task t2. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends."
+      }
+    },
+    {
+      "name": "an Intel Mac runs a command on this computer",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "mac",
+        "mode": "turbo",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "ok\n",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `npm test`",
+            "isComplete": true,
+            "stdout": "ok\n"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
+      }
+    },
+    {
+      "name": "a command past its time limit on this computer gets no sandbox hint",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "mac",
+        "mode": "turbo",
+        "reply": {
+          "success": false,
+          "exitCode": null,
+          "timedOut": true,
+          "output": "",
+          "shell": "zsh"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandTimedOut `npm test` (exit ?)",
+            "isComplete": true,
+            "failed": true,
+            "stdout": ""
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command was still running after 120 seconds and was stopped.\n\n(no output)"
+      }
+    }
+  ]
+}

@@ -46,8 +46,8 @@ pub struct ToolSetup {
     pub browser_actions: bool,
     /// The model can read pictures.
     pub vision: bool,
-    /// Where commands run.
-    pub commands: super::commands::CommandPlace,
+    /// Where commands run and which command tools are offered.
+    pub commands: super::commands::Commands,
     /// Whether `run_command` and the task tools are offered. `None` matches `project_root.is_some()`.
     pub can_run_commands: Option<bool>,
     /// The chat has a folder of its own, where created files go.
@@ -234,8 +234,15 @@ fn registry_for(
         None
     };
     // Last, so MCP tool names are chosen around every built-in one.
-    super::commands::with_command_tools(registry, app, run, command_root.as_deref(), setup.commands)
-        .with_text(text)
+    super::commands::with_command_tools(
+        registry,
+        app,
+        run,
+        command_root.as_deref(),
+        setup.commands,
+        setup.project_root.is_some(),
+    )
+    .with_text(text)
 }
 
 /// What run `run_id` of `chat_id` offers the model: native definitions, the text-mode prompt's tools and their groups.

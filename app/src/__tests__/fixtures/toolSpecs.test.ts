@@ -88,6 +88,7 @@ describe("shared/tools group specs", () => {
           openWorld: Boolean(flags.openWorld),
           sandboxed: Boolean(flags.sandboxed),
           executes: Boolean(flags.executes),
+          ...(flags.outsideSandbox ? { outsideSandbox: true } : {}),
         },
       });
     },

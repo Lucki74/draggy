@@ -11,6 +11,7 @@ use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
 use crate::auto_continue::OutOfContextInfo;
+use crate::commands::{REQUEST_OUTSIDE_SANDBOX, RUN_AS_ADMIN, RUN_COMMAND, TASK_INPUT, input_for};
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
 use crate::context_fit::{
@@ -32,8 +33,8 @@ use crate::permissions::{
     add_grant, decide, denied_by_user, grants_for, paths_from_args, refusal_for, target_from_args,
 };
 use crate::prompts::{
-    ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
-    PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
+    CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
+    PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
     describe_skills, describe_tools_for_prompt, render_memory,
 };
 use crate::repetition::detect_repetition;
@@ -94,6 +95,8 @@ pub enum ApprovalAnswer {
     Task,
     Workspace,
     No,
+    /// The card's setup button: set the sandbox up and run the command in it.
+    Sandbox,
 }
 
 impl ApprovalAnswer {
@@ -103,6 +106,7 @@ impl ApprovalAnswer {
             Self::Task => "task",
             Self::Workspace => "workspace",
             Self::No => "no",
+            Self::Sandbox => "sandbox",
         }
     }
 }
@@ -952,6 +956,24 @@ pub trait TurnHost {
     fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
         Vec::new()
     }
+    /// The sandbox as the app sees it, read before each command. Without it a turn keeps the place it started with.
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        None
+    }
+}
+
+/// The window did not say where commands run: no answer in time, an answer that could not be read, or a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unanswered;
+
+/// `commandPlace`, `sandboxSettled` and `setUpSandbox` of the web loop's host. Each returns once the turn's stop fires.
+pub trait CommandPlaces {
+    /// Where commands run now. `Ok(None)` while the sandbox's state is not known yet.
+    fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered>;
+    /// Returns once a sandbox setup that is running has ended.
+    fn settled(&mut self);
+    /// Sets the sandbox up, as the user chose on an approval card, and returns once that has ended.
+    fn set_up(&mut self);
 }
 
 /// A call waiting for an answer.
@@ -1710,6 +1732,9 @@ struct Turn<'a> {
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     host_commands: bool,
+    /// Where commands run as the turn started, which `TurnHost::command_places` updates before each command.
+    command_sandbox: Option<CommandSandbox>,
+    no_sandbox: bool,
     /// The project folder; an edit that names a path outside it is asked about even in Turbo.
     project_root: Option<PathBuf>,
     wire: Vec<WireMessage>,
@@ -1780,6 +1805,27 @@ enum PreTool {
 
 /// What the model reads for a call the turn was stopped before.
 const CANCELLED_RESULT: &str = "Tool execution cancelled.";
+
+/// A call as the model asked for it and as it is checked: a command without a ready sandbox is checked as a request
+/// to run outside it, with why the card names this computer.
+struct PlacedCall<'a> {
+    asked_name: &'a str,
+    asked_args: &'a Value,
+    name: &'a str,
+    args: &'a Value,
+    place: Option<CommandSandbox>,
+    host_place: Option<CommandSandbox>,
+    host_fallback: bool,
+}
+
+/// The command line a call names, as the waiting step shows it.
+fn command_line(args: &Value) -> String {
+    match args.get("command") {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+        None => "undefined".to_string(),
+    }
+}
 
 /// A call's verdict, with what its approval card shows and what "always" would remember.
 struct Checked {
@@ -1907,6 +1953,8 @@ impl<'a> Turn<'a> {
             grants,
             rules,
             host_commands,
+            command_sandbox: request.environment.command_sandbox,
+            no_sandbox: request.environment.no_sandbox,
             project_root: request
                 .environment
                 .project_root
@@ -3123,7 +3171,9 @@ impl<'a> Turn<'a> {
                         continue;
                     }
                 };
-                let checked = self.check_permission(&call.name, &call.arguments);
+                // Only calls that run no command go out together, so where commands run is not asked here.
+                let place = self.command_sandbox;
+                let checked = self.check_permission(&call.name, &call.arguments, place, false);
                 if checked.verdict.decision == Decision::Allow {
                     batch.push((call, note));
                     continue;
@@ -3132,7 +3182,17 @@ impl<'a> Turn<'a> {
                     return;
                 }
                 self.ports.observer.on_tool_call(call);
-                let result = self.settle(&call.name, &call.arguments, checked);
+                self.count_call(&call.name);
+                let placed = PlacedCall {
+                    asked_name: &call.name,
+                    asked_args: &call.arguments,
+                    name: &call.name,
+                    args: &call.arguments,
+                    place,
+                    host_place: None,
+                    host_fallback: false,
+                };
+                let result = self.settle(&placed, checked);
                 if !self.take_native_result(call, with_note(result, note)) {
                     return;
                 }
@@ -3231,9 +3291,110 @@ impl<'a> Turn<'a> {
             PreTool::Run(note) => note,
             PreTool::Settled(result) => return result,
         };
-        let checked = self.check_permission(name, args);
-        let result = self.settle(name, args, checked);
+        let result = self.run_checked(name, args);
         with_note(result, note)
+    }
+
+    /// Where commands run now: the host's answer before each command, else the place the turn started with.
+    fn command_place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
+        match self.ports.host.command_places() {
+            Some(places) => places.place(),
+            None => Ok(self.command_sandbox),
+        }
+    }
+
+    /// `runCheckedTool` of the web loop: where a command runs, then the verdict, then the call. Without a ready sandbox
+    /// a command runs on this computer only after the user approves that one command.
+    fn run_checked(&mut self, asked_name: &str, asked_args: &Value) -> String {
+        let command = asked_name == RUN_COMMAND || asked_name == REQUEST_OUTSIDE_SANDBOX;
+        let mut read = if command {
+            self.command_place()
+        } else {
+            Ok(self.command_sandbox)
+        };
+        if command
+            && read == Ok(Some(CommandSandbox::SettingUp))
+            && self.ports.host.command_places().is_some()
+        {
+            let id = self.next_id();
+            let waiting = format!(
+                "{} `{}`",
+                self.ports.host.text("sandboxWaiting"),
+                command_line(asked_args)
+            );
+            self.push_step(step(&id, "command", &waiting, false));
+            self.flush_events();
+            if let Some(places) = self.ports.host.command_places() {
+                places.settled();
+            }
+            self.patch_step(&id, "isComplete", |step| step.is_complete = Some(true));
+            self.sync_steps();
+            if self.ports.cancel.is_aborted() {
+                return CANCELLED_RESULT.to_string();
+            }
+            read = self.command_place();
+        }
+        if command && self.ports.cancel.is_aborted() {
+            return CANCELLED_RESULT.to_string();
+        }
+        // Without an answer a command never runs on this computer on a guess: only a turn that began with the
+        // sandbox keeps it, and any other is asked about one command at a time, or refused with nobody to ask.
+        let guessed = read.is_err() && self.command_sandbox != Some(CommandSandbox::Vm);
+        if guessed && !self.ports.host.can_ask() {
+            return format!(
+                "TOOL RESULT ({asked_name}): The app did not say where commands run, so the command was not run."
+            );
+        }
+        let place = read.unwrap_or(self.command_sandbox);
+        if command && place.is_none() && self.no_sandbox {
+            return "TOOL RESULT (run_command): Commands cannot run here.".to_string();
+        }
+        let no_sandbox = command
+            && matches!(
+                place,
+                Some(
+                    CommandSandbox::NotSetUp | CommandSandbox::Failed | CommandSandbox::Unavailable
+                )
+            );
+        let host_place = if self.mode == PermissionMode::Auto || !command {
+            None
+        } else if no_sandbox || place == Some(CommandSandbox::Mac) {
+            place
+        } else {
+            None
+        };
+        // A direct request to leave a sandbox that is not ready gets the same per-command card.
+        let host_fallback = guessed
+            || host_place.is_some()
+            || (self.mode != PermissionMode::Auto
+                && asked_name == REQUEST_OUTSIDE_SANDBOX
+                && place != Some(CommandSandbox::Vm));
+        let rerouted;
+        let (name, args) = if no_sandbox && asked_name == RUN_COMMAND {
+            let mut args = asked_args.clone();
+            if let Some(fields) = args.as_object_mut() {
+                fields.insert(
+                    "reason".into(),
+                    json!("The sandbox VM is not available on this computer."),
+                );
+            }
+            rerouted = args;
+            (REQUEST_OUTSIDE_SANDBOX, &rerouted)
+        } else {
+            (asked_name, asked_args)
+        };
+        self.count_call(name);
+        let checked = self.check_permission(name, args, place, host_fallback);
+        let call = PlacedCall {
+            asked_name,
+            asked_args,
+            name,
+            args,
+            place,
+            host_place,
+            host_fallback,
+        };
+        self.settle(&call, checked)
     }
 
     /// A call is counted once it starts; a call a stop held back never does.
@@ -3242,8 +3403,16 @@ impl<'a> Turn<'a> {
     }
 
     /// The verdict on a call, and what an approval would show and remember.
-    fn check_permission(&mut self, name: &str, args: &Value) -> Checked {
+    fn check_permission(
+        &mut self,
+        name: &str,
+        args: &Value,
+        place: Option<CommandSandbox>,
+        host_fallback: bool,
+    ) -> Checked {
         let mut annotations = self.ports.tools.annotations(name);
+        // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
+        annotations.outside_sandbox |= place == Some(CommandSandbox::Mac) && name == RUN_COMMAND;
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
         let declared = declared_args(&self.prepared.definitions, name, args);
@@ -3254,10 +3423,11 @@ impl<'a> Turn<'a> {
         };
         // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
         let named = args.get("shell").and_then(|value| value.as_str());
-        let shell = if name == "run_as_admin" {
+        let sandboxed = !annotations.outside_sandbox && self.mode != PermissionMode::Auto;
+        let shell = if name == RUN_AS_ADMIN {
             Some("cmd")
         } else {
-            named.or((self.mode != PermissionMode::Auto).then_some("bash"))
+            named.or(sandboxed.then_some("bash"))
         };
         let paths = if annotations.executes {
             Vec::new()
@@ -3275,7 +3445,22 @@ impl<'a> Turn<'a> {
             };
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
-        let host_fallback = self.host_commands && annotations.executes;
+        // Typing into a task keeps the earlier behaviour; the card shows the text.
+        let typing = name == TASK_INPUT;
+        let typing_here = typing
+            && self.mode != PermissionMode::Auto
+            && matches!(
+                self.command_sandbox,
+                Some(
+                    CommandSandbox::NotSetUp
+                        | CommandSandbox::Failed
+                        | CommandSandbox::Unavailable
+                        | CommandSandbox::Mac
+                )
+            );
+        // A host whose every command is asked about, as an editor's outside its sandbox.
+        let host_fallback =
+            host_fallback || typing_here || (self.host_commands && annotations.executes);
         let verdict = decide(&PermissionQuery {
             mode: self.mode,
             tool: name,
@@ -3288,10 +3473,15 @@ impl<'a> Turn<'a> {
             host_fallback,
         });
         // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
-        let remembered = if host_fallback {
+        let remembered = if typing || host_fallback {
             Vec::new()
         } else {
             grants_for(name, target.as_deref(), annotations, shell)
+        };
+        let target = if typing {
+            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
+        } else {
+            target
         };
         Checked {
             verdict,
@@ -3301,9 +3491,9 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Runs, refuses or asks about a checked call, and counts it.
-    fn settle(&mut self, name: &str, args: &Value, checked: Checked) -> String {
-        self.count_call(name);
+    /// Runs, refuses or asks about a checked call.
+    fn settle(&mut self, call: &PlacedCall<'_>, checked: Checked) -> String {
+        let name = call.name;
         let Checked {
             verdict,
             target,
@@ -3311,7 +3501,7 @@ impl<'a> Turn<'a> {
             remembered,
         } = checked;
         match verdict.decision {
-            Decision::Allow => self.execute(name, args),
+            Decision::Allow => self.run_placed(call),
             Decision::Deny => {
                 let id = self.next_id();
                 let mut refused = step(&id, "approval", &self.ports.host.text("toolRefused"), true);
@@ -3327,19 +3517,19 @@ impl<'a> Turn<'a> {
                 self.push_step(refused);
                 refusal_for(name, &verdict)
             }
-            Decision::Ask => self.ask_then_run(name, args, target, &verdict, kind, &remembered),
+            Decision::Ask => self.ask_then_run(call, target, &verdict, kind, &remembered),
         }
     }
 
     fn ask_then_run(
         &mut self,
-        name: &str,
-        args: &Value,
+        call: &PlacedCall<'_>,
         target: Option<String>,
         verdict: &Verdict,
         kind: Option<&'static str>,
         remembered: &[Grant],
     ) -> String {
+        let name = call.name;
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
         if !self.ports.host.can_ask() || self.ports.cancel.is_aborted() {
             tracing::warn!(target: "agent.loop", tool = name, "no one to ask, call refused");
@@ -3357,14 +3547,22 @@ impl<'a> Turn<'a> {
             &self.ports.host.text("approvalNeeded"),
             false,
         );
-        pending.approval = Some(step_approval(
+        let mut approval = step_approval(
             &id,
             name,
             target.as_deref(),
             verdict,
             kind,
             kind.map(|_| allows.clone()),
-        ));
+        );
+        // Why a command would run on this computer, so the card offers that one command and the setup instead.
+        if let Some(place) = call.host_place {
+            approval.extra.insert("sandbox".into(), json!(place));
+            if call.asked_name == RUN_COMMAND {
+                approval.extra.insert("rerouted".into(), json!(true));
+            }
+        }
+        pending.approval = Some(approval);
         self.push_step(pending);
         // The card has to be on screen before the answer is awaited.
         self.flush_events();
@@ -3390,6 +3588,23 @@ impl<'a> Turn<'a> {
             tracing::info!(target: "agent.loop", tool = name, "tool call declined by user");
             return denied_by_user(name);
         }
+        // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
+        if answer == ApprovalAnswer::Sandbox {
+            if let Some(places) = self.ports.host.command_places() {
+                places.set_up();
+            }
+            if self.ports.cancel.is_aborted() {
+                return CANCELLED_RESULT.to_string();
+            }
+            let ready = match self.ports.host.command_places() {
+                Some(places) => places.place(),
+                None => Ok(call.place),
+            };
+            if ready != Ok(Some(CommandSandbox::Vm)) {
+                return self.run_checked(call.asked_name, call.asked_args);
+            }
+            return self.execute(RUN_COMMAND, call.asked_args);
+        }
         // "once" leaves nothing behind: the next call of the same tool asks again.
         if matches!(answer, ApprovalAnswer::Task | ApprovalAnswer::Workspace) {
             for grant in remembered {
@@ -3402,7 +3617,44 @@ impl<'a> Turn<'a> {
                 self.ports.host.on_grant(grant);
             }
         }
-        self.execute(name, args)
+        if call.host_fallback {
+            // A command meant for the sandbox runs there if it became ready while the card waited.
+            let now = if call.asked_name == RUN_COMMAND {
+                self.command_place()
+            } else {
+                Ok(call.place)
+            };
+            if self.ports.cancel.is_aborted() {
+                return CANCELLED_RESULT.to_string();
+            }
+            if now == Ok(Some(CommandSandbox::Vm)) {
+                return self.execute(RUN_COMMAND, call.asked_args);
+            }
+        }
+        self.run_placed(call)
+    }
+
+    /// `available` in commands.ts, checked where `runTool` checks it: a request to leave the sandbox is there while the
+    /// sandbox this call found is ready or not read yet, and run_as_admin when the turn offers it. The one command a
+    /// card asked about without a sandbox runs either way.
+    fn run_placed(&mut self, call: &PlacedCall<'_>) -> String {
+        let enabled = call.host_fallback
+            || match call.name {
+                REQUEST_OUTSIDE_SANDBOX => matches!(call.place, Some(CommandSandbox::Vm) | None),
+                RUN_AS_ADMIN => self
+                    .prepared
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.function.name == RUN_AS_ADMIN),
+                _ => true,
+            };
+        if !enabled {
+            return format!(
+                "TOOL RESULT ({}): This tool is not enabled right now.",
+                call.name
+            );
+        }
+        self.execute(call.name, call.args)
     }
 
     /// Runs a tool the turn is allowed to run, takes any plan it wrote, then runs the PostToolUse hooks.

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::commands::input_for;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_tools::spawn::CancelToken;
@@ -113,66 +114,6 @@ impl TaskBackend for CoreTaskBackend {
     fn input(&self, id: &str, data: &str) -> Result<(), TaskError> {
         self.manager.input(&self.chat_id, id, data)
     }
-}
-
-/// The keys `task_input` can press, by the names the model uses.
-const KEYS: [(&str, &str); 13] = [
-    ("enter", "\r"),
-    ("tab", "\t"),
-    ("esc", "\u{1b}"),
-    ("escape", "\u{1b}"),
-    ("ctrl+c", "\u{3}"),
-    ("ctrl+d", "\u{4}"),
-    ("ctrl+z", "\u{1a}"),
-    ("up", "\u{1b}[A"),
-    ("down", "\u{1b}[B"),
-    ("right", "\u{1b}[C"),
-    ("left", "\u{1b}[D"),
-    ("space", " "),
-    ("backspace", "\u{7f}"),
-];
-
-fn key(name: &str) -> Option<&'static str> {
-    let name = name.trim().to_lowercase();
-    KEYS.iter()
-        .find(|(known, _)| *known == name)
-        .map(|(_, bytes)| *bytes)
-}
-
-/// `inputFor` in tasks.ts: the text, then Enter unless told otherwise, or one named key. `None` when there is nothing
-/// to type or the key is unknown.
-pub fn input_for(args: &Value) -> Option<String> {
-    let named = args.get("key").and_then(Value::as_str);
-    let pressed = named.and_then(key);
-    let typed = text(args, "text");
-    if named.is_some() && pressed.is_none() {
-        return None;
-    }
-    match pressed {
-        Some(pressed) if typed.is_empty() => Some(pressed.to_owned()),
-        None if typed.is_empty() => None,
-        _ => {
-            let enter = if args.get("enter") == Some(&Value::Bool(false)) {
-                ""
-            } else {
-                "\r"
-            };
-            Some(format!("{typed}{enter}"))
-        }
-    }
-}
-
-/// `isHarmlessInput` in tasks.ts: y, n, yes or no sent with Enter, or a known key. Anything else typed into a task is
-/// a command in all but name.
-pub fn is_harmless_input(args: &Value) -> bool {
-    let typed = text(args, "text").trim().to_lowercase();
-    if !typed.is_empty() {
-        return matches!(typed.as_str(), "y" | "n" | "yes" | "no")
-            && args.get("enter") != Some(&Value::Bool(false));
-    }
-    args.get("key")
-        .and_then(Value::as_str)
-        .is_some_and(|name| key(name).is_some())
 }
 
 /// A number the model may send as a number or a numeric string.
@@ -434,34 +375,6 @@ impl ConcurrentGroup for TasksGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn input_is_the_text_with_enter_or_one_key() {
-        assert_eq!(input_for(&json!({"text": "y"})).as_deref(), Some("y\r"));
-        assert_eq!(
-            input_for(&json!({"text": "ls", "enter": false})).as_deref(),
-            Some("ls")
-        );
-        assert_eq!(
-            input_for(&json!({"key": " Ctrl+C "})).as_deref(),
-            Some("\u{3}")
-        );
-        assert_eq!(
-            input_for(&json!({"text": "q", "key": "enter"})).as_deref(),
-            Some("q\r")
-        );
-        assert_eq!(input_for(&json!({"key": "f13"})), None);
-        assert_eq!(input_for(&json!({})), None);
-    }
-
-    #[test]
-    fn only_yes_no_and_keys_are_harmless() {
-        assert!(is_harmless_input(&json!({"text": " Yes "})));
-        assert!(is_harmless_input(&json!({"key": "esc"})));
-        assert!(!is_harmless_input(&json!({"text": "y", "enter": false})));
-        assert!(!is_harmless_input(&json!({"text": "rm -rf ."})));
-        assert!(!is_harmless_input(&json!({"key": "f13"})));
-    }
 
     #[test]
     fn max_chars_keeps_the_latest() {

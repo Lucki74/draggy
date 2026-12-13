@@ -212,6 +212,52 @@ describe("the app's agent loop behind agentRuntime", () => {
     emit({ type: "done", result: RESULT });
   });
 
+  it("reads where commands run for the Rust turn, after a setup it waits on or starts, and passes the card's setup on", async () => {
+    const { manager, host } = createHost("core");
+    // The first read is the turn's own, before it starts.
+    const places: string[] = ["notSetUp", "notSetUp", "settingUp", "vm"];
+    const done: string[] = [];
+    host.commandPlace = async () => places.shift() as never;
+    host.sandboxSettled = async () => void done.push("settled");
+    host.setUpSandbox = async () => void done.push("setUp");
+    manager.send("chat-1", "hi");
+    const { emit } = await coreRun();
+    const answered = () => fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload);
+
+    emit({ type: "sandbox", id: "x1", ask: "place" });
+    await vi.waitFor(() => expect(answered()).toEqual([{ requestId: "x1", place: "notSetUp" }]));
+    emit({ type: "approval", id: "a1", tool: "request_outside_sandbox", target: "npm test", reason: "No sandbox." });
+    manager.answerApproval("a1", "sandbox");
+    await vi.waitFor(() => expect(fake.agentCalls.find((call) => call.channel === "approve")?.payload).toEqual({ approvalId: "a1", kind: "tool", answer: "sandbox" }));
+    emit({ type: "sandbox", id: "x2", ask: "setUp" });
+    await vi.waitFor(() => expect(answered()).toHaveLength(2));
+    emit({ type: "sandbox", id: "x3", ask: "settled" });
+    await vi.waitFor(() => expect(answered()).toHaveLength(3));
+    expect(done).toEqual(["setUp", "settled"]);
+    expect(answered().slice(1)).toEqual([
+      { requestId: "x2", place: "settingUp" },
+      { requestId: "x3", place: "vm" },
+    ]);
+    emit({ type: "done", result: RESULT });
+  });
+
+  it("answers a sandbox read that failed as no answer, so the Rust turn does not wait out its limit", async () => {
+    const { manager, host } = createHost("core");
+    host.sandboxSettled = async () => {
+      throw new Error("setup state unreadable");
+    };
+    manager.send("chat-1", "hi");
+    const { emit } = await coreRun();
+
+    emit({ type: "sandbox", id: "x1", ask: "settled" });
+    await vi.waitFor(() =>
+      expect(fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload)).toEqual([
+        { requestId: "x1", place: null, failed: true },
+      ]),
+    );
+    emit({ type: "done", result: RESULT });
+  });
+
   it("stops the Rust turn when the user stops the chat", async () => {
     const { manager, sessions } = createHost("core");
     manager.send("chat-1", "hi");

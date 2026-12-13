@@ -120,6 +120,11 @@ pub trait ToolGroup {
     /// The group name the app's `allowedGroups` filter uses.
     fn group(&self) -> &'static str;
     fn specs(&self) -> &[ToolSpec];
+    /// Tools this group runs although the model is not offered them, such as a call the loop made in the model's
+    /// stead.
+    fn hidden(&self) -> &[ToolSpec] {
+        &[]
+    }
     /// Runs one of this group's tools. Required arguments are already checked.
     fn run(
         &mut self,
@@ -274,7 +279,11 @@ impl ToolRegistry {
     /// The group that holds `name` and its spec, filtered or not.
     fn find(&self, name: &str) -> Option<(usize, &ToolSpec)> {
         self.groups.iter().enumerate().find_map(|(at, group)| {
-            let spec = group.specs().iter().find(|spec| spec.name() == name)?;
+            let spec = group
+                .specs()
+                .iter()
+                .chain(group.hidden())
+                .find(|spec| spec.name() == name)?;
             Some((at, spec))
         })
     }

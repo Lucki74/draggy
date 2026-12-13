@@ -8,16 +8,17 @@ use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentPatch, AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock,
-    DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics,
-    IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports,
-    RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta, ToolContext,
-    ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
+    CommandPlaces, DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext,
+    GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission,
+    PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta,
+    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
+    Unanswered, WireMessage, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
 use draggy_agent::prompts::{
-    PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
+    CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
 };
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
@@ -647,6 +648,14 @@ impl FakeTools {
 struct HostState {
     can_ask: bool,
     answers: VecDeque<ApprovalAnswer>,
+    /// Where commands run, one answer per read, then the turn's own place. `None` when the case sets no host for it.
+    places: Option<VecDeque<CommandSandbox>>,
+    turn_place: Option<CommandSandbox>,
+    /// The window never answers where commands run. Rust-only: the web loop reads the place itself.
+    unanswered: bool,
+    /// The user stops the turn while the window reads where commands run, at this read (1-based).
+    stop_at_place: Option<(u64, CancelSignal)>,
+    place_reads: u64,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
 }
@@ -716,6 +725,45 @@ impl TurnHost for FakeHost {
     }
 
     fn on_plan(&mut self, _items: &[PlanItem]) {}
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        if self.state.borrow().places.is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
+impl CommandPlaces for FakeHost {
+    fn place(&mut self) -> Result<Option<CommandSandbox>, Unanswered> {
+        let mut state = self.state.borrow_mut();
+        state.place_reads += 1;
+        if let Some((read, stop)) = &state.stop_at_place
+            && *read == state.place_reads
+        {
+            stop.abort();
+        }
+        if state.unanswered {
+            return Err(Unanswered);
+        }
+        let turn = state.turn_place;
+        Ok(state.places.as_mut().and_then(VecDeque::pop_front).or(turn))
+    }
+
+    fn settled(&mut self) {
+        self.log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "sandboxSettled"}));
+    }
+
+    fn set_up(&mut self) {
+        self.log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "sandboxSetUp"}));
+    }
 }
 
 struct FakeObserver {
@@ -811,6 +859,10 @@ impl TurnHost for ChildHost {
 
     fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
         self.parent.pass_budget(model, spent)
+    }
+
+    fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
+        self.parent.command_places()
     }
 }
 
@@ -990,6 +1042,18 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
+        for field in ["sandbox", "rerouted"] {
+            if !approval[field].is_null() {
+                shape["approval"][field] = approval[field].clone();
+            }
+        }
+        // What "Always" would remember, so a card that offers it where it must not differs.
+        if approval["allows"]
+            .as_array()
+            .is_some_and(|allows| !allows.is_empty())
+        {
+            shape["approval"]["allows"] = approval["allows"].clone();
+        }
     }
     if let Some(state) = step.subagent() {
         let mut card = json!({
@@ -1022,6 +1086,10 @@ fn annotations_of(value: &Value) -> ToolAnnotations {
         outside_sandbox: flag(value, "outsideSandbox"),
         server_hints: flag(value, "serverHints"),
     }
+}
+
+fn place(value: &Value) -> Option<CommandSandbox> {
+    serde_json::from_value(value.clone()).ok()
 }
 
 fn web_mode(name: &str) -> WebMode {
@@ -1121,10 +1189,21 @@ fn turn_request(input: &Value) -> TurnRequest {
             code_execution: flag(environment, "codeExecution"),
             library_ready: flag(environment, "libraryReady"),
             has_skills: flag(environment, "hasSkills"),
+            command_sandbox: place(&environment["commandSandbox"]),
+            no_sandbox: flag(input, "mac"),
             ..PromptEnvironment::default()
         },
+        // A `hidden` tool runs but is not offered. `hiddenWithoutSandbox` is offered as the app offers a request to
+        // leave the sandbox: only while the sandbox is ready or its state is not read yet, and on a Mac only once read.
         tools: tools
             .iter()
+            .filter(|tool| !flag(tool, "hidden"))
+            .filter(|tool| {
+                let place = environment["commandSandbox"].as_str();
+                !flag(tool, "hiddenWithoutSandbox")
+                    || place == Some("vm")
+                    || (place.is_none() && !flag(input, "mac"))
+            })
             .map(|tool| ToolDefinition {
                 kind: "function".to_string(),
                 function: FunctionDefinition {
@@ -1256,6 +1335,18 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                 .collect(),
             check_budget: budget("checkBudget"),
             pass_budget: budget("passBudget"),
+            places: input["commandPlaces"].as_array().map(|places| {
+                places
+                    .iter()
+                    .map(|value| place(value).expect("a place"))
+                    .collect()
+            }),
+            turn_place: place(&input["environment"]["commandSandbox"]),
+            unanswered: flag(input, "placesUnanswered"),
+            stop_at_place: input["stopAtPlace"]
+                .as_u64()
+                .map(|read| (read, cancel.clone())),
+            place_reads: 0,
         })),
         log: log.clone(),
     };
@@ -1373,4 +1464,269 @@ fn whole_turns_match_the_typescript_loop() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// A shared command case's input, for the Rust-only cases below.
+fn command_case(name: &str) -> Value {
+    draggy_testkit::cases(AREA, "commands.json")
+        .into_iter()
+        .find(|case| case["name"] == name)
+        .unwrap_or_else(|| panic!("no command case {name:?}"))["input"]
+        .clone()
+}
+
+/// The text each tool call was answered with, from the turn's last request.
+fn tool_answers(actual: &Value) -> Vec<String> {
+    let requests = actual["requests"].as_array().expect("requests");
+    requests[requests.len() - 1]["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| text(message, "content"))
+        .collect()
+}
+
+#[test]
+fn a_command_never_runs_on_this_computer_on_a_guess_when_the_window_does_not_answer() {
+    let unanswered = |mut input: Value| {
+        input["placesUnanswered"] = json!(true);
+        input["commandPlaces"] = json!([]);
+        drive(&input).0
+    };
+
+    // A turn that began with the sandbox keeps it.
+    let sandboxed = unanswered(command_case(
+        "a ready sandbox runs a command in Turbo without asking",
+    ));
+    assert_eq!(sandboxed["result"]["approvals"], json!([]));
+    assert_eq!(
+        sandboxed["result"]["toolRuns"],
+        json!([{"name": "run_command", "args": {"command": "npm test"}}])
+    );
+
+    // A turn on this computer asks about the command first.
+    let mut yolo = command_case("YOLO runs a command on this computer without asking");
+    yolo["approvals"] = json!(["once"]);
+    let asked = unanswered(yolo.clone());
+    assert_eq!(
+        asked["result"]["approvals"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(asked["result"]["grants"], json!([]));
+    assert_eq!(
+        asked["result"]["toolRuns"],
+        json!([{"name": "run_command", "args": {"command": "npm test"}}])
+    );
+
+    // With nobody to ask, a turn on this computer or in a place not known yet refuses it.
+    let mut unknown = command_case("a ready sandbox runs a command in Turbo without asking");
+    unknown["environment"]["commandSandbox"] = Value::Null;
+    yolo["permission"]["canAsk"] = json!(false);
+    unknown["permission"]["canAsk"] = json!(false);
+    for input in [yolo, unknown] {
+        let refused = unanswered(input);
+        assert_eq!(refused["result"]["toolRuns"], json!([]));
+        assert_eq!(
+            tool_answers(&refused),
+            vec![
+                "TOOL RESULT (run_command): The app did not say where commands run, so the command was not run."
+            ]
+        );
+    }
+}
+
+#[test]
+fn typing_into_a_task_keeps_the_earlier_behaviour() {
+    let typed = |sandbox: &str, mode: &str| {
+        let mut input =
+            command_case("a project whose sandbox failed asks before every command even in Turbo");
+        input["environment"]["commandSandbox"] = json!(sandbox);
+        input["permission"]["mode"] = json!(mode);
+        input["tools"] = json!([{
+            "name": "task_input",
+            "description": "Type into a background task.",
+            "parameters": {"task_id": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["task_id"],
+            "annotations": {"executes": true, "destructive": true, "openWorld": true},
+            "outputs": ["TOOL RESULT (task_input): Sent.", "TOOL RESULT (task_input): Sent."]
+        }]);
+        input["passes"][0]["toolCalls"] = json!([
+            {"id": "call_0", "name": "task_input", "arguments": {"task_id": "t1", "text": "y"}},
+            {"id": "call_1", "name": "task_input", "arguments": {"task_id": "t1", "text": "rm -rf build"}}
+        ]);
+        input["approvals"] = json!(["once", "once"]);
+        let result = drive(&input).0["result"].clone();
+        let targets: Vec<Value> = result["approvals"]
+            .as_array()
+            .expect("approvals")
+            .iter()
+            .map(|approval| approval["target"].clone())
+            .collect();
+        assert_eq!(result["toolRuns"].as_array().map(Vec::len), Some(2));
+        assert_eq!(result["grants"], json!([]));
+        targets
+    };
+    let both = vec![json!("y"), json!("rm -rf build")];
+    // Without a sandbox each text is asked about, even in Turbo, and shown on the card.
+    assert_eq!(typed("failed", "turbo"), both);
+    assert_eq!(typed("mac", "acceptEdits"), both);
+    // Outside Turbo a y is asked about like any other text.
+    assert_eq!(typed("vm", "ask"), both);
+    assert_eq!(typed("vm", "turbo"), Vec::<Value>::new());
+    assert_eq!(typed("notSetUp", "auto"), Vec::<Value>::new());
+}
+
+#[test]
+fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
+    for (sandbox, name) in [
+        ("host", "request_outside_sandbox"),
+        ("mac", "request_outside_sandbox"),
+        ("host", "run_as_admin"),
+    ] {
+        let mut input = command_case("YOLO runs a command on this computer without asking");
+        input["environment"]["commandSandbox"] = json!(sandbox);
+        let mut tool = input["tools"][1].clone();
+        tool["name"] = json!(name);
+        tool["hidden"] = json!(true);
+        tool["outputs"] = json!(["TOOL RESULT: ran here."]);
+        input["tools"][1] = tool;
+        input["passes"][0]["toolCalls"][0]["name"] = json!(name);
+        input["passes"][0]["toolCalls"][0]["arguments"]["reason"] = json!("why");
+        let actual = drive(&input).0;
+        assert_eq!(actual["result"]["toolRuns"], json!([]), "{sandbox} {name}");
+        assert_eq!(
+            tool_answers(&actual),
+            vec![format!(
+                "TOOL RESULT ({name}): This tool is not enabled right now."
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_stop_while_the_place_is_read_starts_no_command() {
+    let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
+    input["commandPlaces"] = json!([]);
+    input["stopAtPlace"] = json!(1);
+    let actual = drive(&input).0;
+    assert_eq!(actual["result"]["toolRuns"], json!([]));
+    assert_eq!(actual["result"]["aborted"], json!(true));
+
+    // The same after a yes, while the place is read again.
+    let mut input = command_case(
+        "a chat without a project and no sandbox set up asks to run once on this computer",
+    );
+    input["commandPlaces"] = json!([]);
+    input["stopAtPlace"] = json!(2);
+    let actual = drive(&input).0;
+    assert_eq!(
+        actual["result"]["approvals"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(actual["result"]["toolRuns"], json!([]));
+    assert_eq!(actual["result"]["aborted"], json!(true));
+}
+
+/// A turn that cannot run commands gets no command tools from the app, so a request to leave the sandbox the model
+/// names anyway is a call to a tool the turn does not have: whatever is asked and answered, nothing runs.
+#[test]
+fn a_turn_that_cannot_run_commands_never_runs_a_request_to_leave_the_sandbox() {
+    let summary = |place: Value, mode: &str| {
+        let mut input = command_case(
+            "a request to leave the sandbox that became ready mid turn asks and runs on this computer",
+        );
+        input["environment"] = json!({"hasFolder": false, "canRunCommands": false, "chatFolder": false, "commandSandbox": place});
+        input["commandPlaces"] = json!([]);
+        input["permission"]["mode"] = json!(mode);
+        input["tools"] = json!([]);
+        let actual = drive(&input).0;
+        let result = &actual["result"];
+        assert_eq!(result["toolRuns"], json!([]), "{place} {mode}");
+        assert_eq!(
+            tool_answers(&actual),
+            ["TOOL ERROR: There is no tool called \"request_outside_sandbox\". Available tools: ."],
+            "{place} {mode}"
+        );
+        (
+            result["approvals"].as_array().map_or(0, Vec::len),
+            result["grants"].clone(),
+        )
+    };
+    let none = json!([]);
+    let web_grant = json!([{"tool": "request_outside_sandbox", "target": "npm install"}]);
+    // With the sandbox ready, Ask first asks and keeps what the web loop keeps; the other modes let the call reach
+    // the tools, which do not have it.
+    assert_eq!(summary(json!("vm"), "ask"), (1, web_grant));
+    assert_eq!(summary(json!("vm"), "acceptEdits"), (0, none.clone()));
+    assert_eq!(summary(json!("vm"), "turbo"), (0, none.clone()));
+    // Without a ready sandbox the one command is asked about and remembers nothing.
+    for place in [Value::Null, json!("notSetUp")] {
+        for mode in ["ask", "acceptEdits", "turbo"] {
+            assert_eq!(summary(place.clone(), mode), (1, none.clone()));
+        }
+    }
+}
+
+/// A child's command without a sandbox is asked about on the card the child shows, runs on this computer after a yes,
+/// and leaves no grant, whatever the answer, as the web loop's child does.
+#[test]
+fn a_childs_command_without_a_sandbox_runs_here_after_a_yes_and_leaves_no_grant() {
+    let mut input = draggy_testkit::cases(AREA, "subagent.json")
+        .into_iter()
+        .find(|case| {
+            case["name"] == "a grant given inside a child stays there and the parent asks again"
+        })
+        .expect("the child grant case")["input"]
+        .clone();
+    let commands = command_case(
+        "a chat without a project and no sandbox set up asks to run once on this computer",
+    );
+    let mut tools: Vec<Value> = commands["tools"].as_array().cloned().unwrap_or_default();
+    for tool in &mut tools {
+        tool["group"] = json!("shell");
+    }
+    tools.push(
+        input["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|tool| tool["name"] == "run_subagent"))
+            .cloned()
+            .expect("run_subagent"),
+    );
+    input["tools"] = json!(tools);
+    input["environment"] = json!({"hasFolder": true, "canRunCommands": true, "chatFolder": false, "commandSandbox": "notSetUp"});
+    input["commandPlaces"] = json!([]);
+    input["passes"] = json!([
+        {"toolCalls": [{"id": "call_0", "name": "run_subagent", "arguments": {"task": "Run the check", "tools": "shell", "allow_edits": true}}]},
+        {"toolCalls": [{"id": "c_0", "name": "run_command", "arguments": {"command": "echo approved-ok"}}]},
+        {"content": ["Ran it."]},
+        {"content": ["Done."]}
+    ]);
+    input["subagent"] = json!({"openGroups": ["files", "shell"]});
+    input["approvals"] = json!(["once", "workspace"]);
+    let actual = drive(&input).0;
+    let result = &actual["result"];
+    // The command ran in the child: the parent shows the child's card and no command of its own.
+    let kinds: Vec<&str> = result["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .filter_map(|step| step["type"].as_str())
+        .collect();
+    assert_eq!(kinds, ["approval", "subagent"]);
+    let asked: Vec<Value> = result["approvals"]
+        .as_array()
+        .expect("approvals")
+        .iter()
+        .map(|approval| approval["tool"].clone())
+        .collect();
+    assert_eq!(
+        asked,
+        [json!("run_subagent"), json!("request_outside_sandbox")]
+    );
+    assert_eq!(
+        result["toolRuns"],
+        json!([{"name": "request_outside_sandbox", "args": {"command": "echo approved-ok", "reason": "The sandbox VM is not available on this computer."}}])
+    );
+    assert_eq!(result["grants"], json!([]));
 }
