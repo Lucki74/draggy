@@ -884,6 +884,8 @@ pub trait ToolRuntime {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
+    /// The turn begins: a research run it carries on shows its step first, before anything the model writes.
+    fn start_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
     /// The turn ended with a reply, or was stopped. A research run settles here and may update its steps, which the
     /// turn's result and last patch then carry.
     fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
@@ -2005,6 +2007,11 @@ impl<'a> Turn<'a> {
     }
 
     fn body(&mut self) -> Result<AgentResult, TurnError> {
+        let before = self.steps.len();
+        self.ports.tools.start_turn(&mut self.steps);
+        if self.steps.len() != before {
+            self.sync_steps();
+        }
         // A slash command's skill shows where it loaded, as one the model asked for does.
         if let Some(invoked) = self.prepared.invoked_skill.clone() {
             let id = self.next_id();

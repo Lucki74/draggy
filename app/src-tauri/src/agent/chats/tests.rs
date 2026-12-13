@@ -2742,3 +2742,68 @@ fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
 }
 
 mod budget;
+
+#[test]
+fn a_resumed_turn_shows_the_research_card_first_and_its_stop_acts_on_the_run() {
+    let go = Arc::new(AtomicBool::new(false));
+    let held = Mutex::new(None);
+    let sessions = Sessions::default();
+    let harness = Harness::with_research(
+        vec![Answer::After(
+            Arc::clone(&go),
+            Box::new(text_reply("Carrying on.")),
+        )],
+        |storage| {
+            let slot = gathering_run(storage, "run-c");
+            // As `resumed` lists it, so the card's channel finds the turn's own session.
+            sessions.adopt("run-c", &slot);
+            *held.lock().unwrap() = Some(slot.clone());
+            Some(TurnResearch {
+                storage: Arc::clone(storage),
+                slot,
+                resumed: true,
+                hold: None,
+            })
+        },
+    );
+    harness.send("Resume the research on: Q?");
+    harness.until("the turn wrote its steps", |harness| {
+        harness.kept.agent.lock().unwrap().iter().any(|event| {
+            matches!(&event.body, EventBody::Steps { steps } | EventBody::Patch { steps, .. } if !steps.is_empty())
+        })
+    });
+    let first = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::Steps { steps } | EventBody::Patch { steps, .. } if !steps.is_empty() => {
+                Some(steps.clone())
+            }
+            _ => None,
+        })
+        .expect("steps");
+    assert_eq!(first[0].kind, "research_run", "{first:?}");
+    assert_eq!(first[0].id.as_deref(), Some("run-c"));
+
+    // The card's Stop, while the model is still answering, reaches the run the turn holds.
+    let slot = sessions
+        .get_or_resume(&harness.storage, "run-c")
+        .expect("live");
+    assert!(
+        slot.lock()
+            .unwrap()
+            .as_mut()
+            .expect("run")
+            .stop_gathering()
+            .expect("stopped")
+    );
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    let saved = steps_of(&harness.reply());
+    assert_eq!(saved[0].kind, "research_run", "{saved:?}");
+    let shown = saved[0].extra["researchRun"]["gathering"].clone();
+    assert_eq!(shown, json!(false), "the card shows the Stop took");
+}
