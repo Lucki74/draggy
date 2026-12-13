@@ -1,0 +1,205 @@
+{
+  "area": "agentEvents",
+  "description": "The agent:event payloads of one subagent's life, as the Rust host sends them. Written by `a_subagent_s_write_reads_as_the_window_expects` with DRAGGY_WRITE_FIXTURES=1.",
+  "cases": [
+    {
+      "name": "a child writes a file in the chat's folder, its row carrying the checkpoint",
+      "expected": [
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "steps",
+          "steps": [
+            {
+              "id": "run-1-3",
+              "type": "subagent",
+              "content": "Write the notes",
+              "isComplete": false,
+              "subagent": {
+                "task": "Write the notes",
+                "label": "Write the notes",
+                "status": "queued",
+                "readOnly": false,
+                "toolCount": 0,
+                "steps": []
+              }
+            }
+          ]
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "subagentState",
+          "stepId": "run-1-3",
+          "active": true,
+          "pending": []
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "childRun",
+          "model": "@scripted/model",
+          "active": true
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "steps",
+          "steps": [
+            {
+              "id": "run-1-3",
+              "type": "subagent",
+              "content": "Write the notes",
+              "isComplete": false,
+              "subagent": {
+                "task": "Write the notes",
+                "label": "Write the notes",
+                "status": "running",
+                "readOnly": false,
+                "toolCount": 0,
+                "steps": []
+              }
+            }
+          ]
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "steps",
+          "steps": [
+            {
+              "id": "run-1-3",
+              "type": "subagent",
+              "content": "Write the notes",
+              "isComplete": false,
+              "subagent": {
+                "task": "Write the notes",
+                "label": "Write the notes",
+                "status": "running",
+                "readOnly": false,
+                "toolCount": 0,
+                "steps": [
+                  {
+                    "id": "run-1-sub-run-1-3-4",
+                    "type": "edit_file",
+                    "content": "Created **notes.md**",
+                    "isComplete": true,
+                    "filepath": "{root}/notes.md",
+                    "filename": "notes.md",
+                    "fileContent": "notes\n",
+                    "checkpointId": 1,
+                    "change": "created",
+                    "tool": "write_file"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "childRun",
+          "model": "@scripted/model",
+          "active": false
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "subagentState",
+          "stepId": "run-1-3",
+          "active": false,
+          "pending": []
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "steps",
+          "steps": [
+            {
+              "id": "run-1-3",
+              "type": "subagent",
+              "content": "Write the notes",
+              "isComplete": true,
+              "subagent": {
+                "task": "Write the notes",
+                "label": "Write the notes",
+                "status": "done",
+                "readOnly": false,
+                "toolCount": 1,
+                "steps": [
+                  {
+                    "id": "run-1-sub-run-1-3-4",
+                    "type": "edit_file",
+                    "content": "Created **notes.md**",
+                    "isComplete": true,
+                    "filepath": "{root}/notes.md",
+                    "filename": "notes.md",
+                    "fileContent": "notes\n",
+                    "checkpointId": 1,
+                    "change": "created",
+                    "tool": "write_file"
+                  }
+                ],
+                "summary": "Child: wrote it."
+              }
+            }
+          ]
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "done",
+          "result": {
+            "content": "\nParent done.",
+            "textContent": "Parent done.",
+            "steps": [
+              {
+                "id": "run-1-3",
+                "type": "subagent",
+                "content": "Write the notes",
+                "isComplete": true,
+                "subagent": {
+                  "task": "Write the notes",
+                  "label": "Write the notes",
+                  "status": "done",
+                  "readOnly": false,
+                  "toolCount": 1,
+                  "steps": [
+                    {
+                      "id": "run-1-sub-run-1-3-4",
+                      "type": "edit_file",
+                      "content": "Created **notes.md**",
+                      "isComplete": true,
+                      "filepath": "{root}/notes.md",
+                      "filename": "notes.md",
+                      "fileContent": "notes\n",
+                      "checkpointId": 1,
+                      "change": "created",
+                      "tool": "write_file"
+                    }
+                  ],
+                  "summary": "Child: wrote it."
+                }
+              }
+            ],
+            "metrics": null,
+            "outOfContext": false,
+            "loops": 2,
+            "exhausted": false,
+            "aborted": false,
+            "toolCalls": {
+              "run_subagent": 1,
+              "write_file": 1
+            },
+            "providerState": null,
+            "toolResults": [
+              "TOOL RESULT (run_subagent): Subagent done after 1 tool call.\nChild: wrote it."
+            ],
+            "outOfContextInfo": null
+          }
+        }
+      ]
+    }
+  ]
+}

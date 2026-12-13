@@ -34,7 +34,7 @@ use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
-use crate::ipc::files::{ChatFiles, FileNews, chat_dir, rooted};
+use crate::ipc::files::{ChatFiles, FileNews, Quiet, chat_dir, rooted};
 
 pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
@@ -337,8 +337,16 @@ fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChil
 
 /// A child's real parts over the same gateway: plan, `ask_user` and the subagent tool too, which the host must hide.
 fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
-    let serve = gateway.serve();
     let root = root.to_path_buf();
+    child_parts_over(gateway, move |run| registry(Some(run), &root))
+}
+
+/// A child's real parts over the same gateway, with the tools `tools` gives it.
+fn child_parts_over(
+    gateway: &Gateway,
+    tools: impl Fn(&RunContext) -> ToolRegistry + Send + Sync + 'static,
+) -> BuildChild {
+    let serve = gateway.serve();
     Arc::new(move |run: &RunContext| ChildParts {
         model: Box::new(GatewayModelClient {
             serve: Arc::clone(&serve),
@@ -355,7 +363,7 @@ fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
             cancel: run.cancel.clone(),
         }),
         skills: Box::new(NoSkills),
-        tools: registry(Some(run), &root),
+        tools: tools(run),
         refs: Box::new(AppMessageRefs),
     })
 }
@@ -1301,6 +1309,84 @@ fn a_subagent_life_reads_as_the_window_expects() {
     let folder = std::fs::canonicalize(harness.folder.path()).expect("the folder");
     let recording = rooted(&recording, &[folder.clone(), strip_verbatim(folder)]);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDING);
+    if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
+        std::fs::write(&path, text).expect("fixture written");
+    }
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
+    assert_eq!(saved, recording);
+}
+
+/// The recorded life of a subagent that writes a file, which `subagentUndo.test.tsx` plays through the window's bridge.
+const WRITE_RECORDING: &str = "../../shared/fixtures/agentevents/subagent-write.json";
+
+#[test]
+fn a_subagent_s_write_reads_as_the_window_expects() {
+    let harness = Harness::new();
+    let data = harness.folder.path().join("data");
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Write the notes", true),
+                text_reply("Parent done."),
+            ],
+        )
+        .with_route(
+            "Write the notes",
+            vec![
+                call_reply(
+                    "w1",
+                    "write_file",
+                    &json!({"path": "notes.md", "content": "notes\n"}),
+                ),
+                text_reply("Child: wrote it."),
+            ],
+        );
+    let files_data = data.clone();
+    let children = child_parts_over(&gateway, move |run| {
+        // A chat without a project, as the window sends it, writing through the app's file channels.
+        let setup = ToolSetup {
+            workspace_id: "ws".to_owned(),
+            chat_folder: true,
+            ..ToolSetup::default()
+        };
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let chats = files_data.join("chats");
+        let files = files_group(
+            &setup,
+            &run.chat_id,
+            &runtime,
+            |chat| chat_dir(&chats, chat),
+            |workspace, chat| ChatFiles::at(&files_data, workspace, chat, Box::new(Quiet)),
+        )
+        .expect("the chat folder's file tools");
+        ToolRegistry::new().with_group(files)
+    });
+    harness.start_parent(1, &gateway, PermissionMode::Auto, children);
+    let result = harness.ended_run("run-1").expect("done");
+    harness.assert_settled();
+    let card = final_card(&result);
+    assert!(
+        card.steps
+            .iter()
+            .any(|step| step.kind == "edit_file" && step.extra["checkpointId"].is_i64()),
+        "{card:?}"
+    );
+
+    let recording = json!({
+        "area": "agentEvents",
+        "description": "The agent:event payloads of one subagent's life, as the Rust host sends them. Written by `a_subagent_s_write_reads_as_the_window_expects` with DRAGGY_WRITE_FIXTURES=1.",
+        "cases": [{
+            "name": "a child writes a file in the chat's folder, its row carrying the checkpoint",
+            "expected": subagent_recording(&harness.sink.taken()),
+        }],
+    });
+    // A file's path starts at the chat's folder, which is {root} in the recording.
+    let folder = std::fs::canonicalize(data.join("chats").join("chat-1")).expect("the folder");
+    let recording = rooted(&recording, &[folder.clone(), strip_verbatim(folder)]);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(WRITE_RECORDING);
     if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
         let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
         std::fs::write(&path, text).expect("fixture written");
