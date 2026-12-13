@@ -936,3 +936,115 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
     harness.ended(1);
     assert_eq!(harness.reply().text_content.as_deref(), Some("Done."));
 }
+
+#[test]
+fn a_child_on_a_local_model_holds_the_engine_until_it_gives_its_slot_back() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![
+        Answer::After(Arc::clone(&go), Box::new(text_reply("Parent done."))),
+        text_reply("Waited."),
+    ]);
+    let view = HostView {
+        model: Some(MODEL.to_owned()),
+        workspace_id: "ws".to_owned(),
+        cloud_models: [MODEL.to_owned()].into(),
+        one_turn_at_a_time: true,
+        strings: strings(),
+        ..HostView::default()
+    };
+    harness.run(TaskCommand::Configure { view });
+    harness.send("Spawn a child");
+    harness.running();
+    let run_id = harness
+        .turns
+        .lock()
+        .live
+        .keys()
+        .next()
+        .cloned()
+        .expect("a live run");
+    let child = |active: bool| AgentEvent {
+        run_id: run_id.clone(),
+        chat_id: CHAT.to_owned(),
+        body: EventBody::ChildRun {
+            model: "@local/child".to_owned(),
+            active,
+        },
+        revision: None,
+        message_id: None,
+    };
+    harness.turns.run_event(&child(true));
+    // The parent runs on a cloud model, so only its child keeps a local send waiting.
+    harness.run(TaskCommand::ChatContext {
+        chat_id: "chat-2".to_owned(),
+        context: Some(ChatContext {
+            model: Some("@local/other".to_owned()),
+            ..ChatContext::default()
+        }),
+        ends_with_turn: false,
+    });
+    harness.run(TaskCommand::Send {
+        chat_id: "chat-2".to_owned(),
+        content: "Local".to_owned(),
+        attachments: None,
+        typed_text: None,
+        agent: None,
+        title: String::new(),
+    });
+    let started = |harness: &Harness| {
+        harness
+            .turns
+            .snapshot()
+            .running
+            .contains(&"chat-2".to_owned())
+    };
+    assert!(!started(&harness), "the child holds the engine");
+    harness.turns.run_event(&child(false));
+    assert!(
+        started(&harness),
+        "the waiting chat starts once the child gives its slot back"
+    );
+    go.store(true, Ordering::SeqCst);
+    harness.ended(2);
+}
+
+#[test]
+fn a_price_and_a_dismissed_notice_land_on_the_chat() {
+    let harness = Harness::new(Vec::new());
+    let mut notice = Message {
+        id: "n1".to_owned(),
+        role: "user".to_owned(),
+        ..Message::default()
+    };
+    notice
+        .extra
+        .insert("notice".to_owned(), json!("skill_draft"));
+    let reply = Message {
+        id: "r1".to_owned(),
+        role: "assistant".to_owned(),
+        metrics: Some(json!({ "model": MODEL })),
+        ..Message::default()
+    };
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            messages: vec![reply, notice],
+            ..ChatSession::default()
+        }),
+    });
+    harness.run(TaskCommand::ReplyCost {
+        chat_id: CHAT.to_owned(),
+        message_id: "r1".to_owned(),
+        cost: json!({ "costMicros": 12 }),
+    });
+    harness.run(TaskCommand::DismissNotice {
+        chat_id: CHAT.to_owned(),
+        message_id: "n1".to_owned(),
+    });
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.messages.len(), 1);
+    assert_eq!(
+        stored.messages[0].metrics,
+        Some(json!({ "model": MODEL, "cost": { "costMicros": 12 } }))
+    );
+}

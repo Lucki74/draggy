@@ -292,6 +292,11 @@ pub enum TaskCommand {
         chat_id: String,
         tokens: i64,
     },
+    /// A notice card the person is done with, such as an offer to keep a skill.
+    DismissNotice {
+        chat_id: String,
+        message_id: String,
+    },
     /// What the window priced a finished reply at, with its children on other models.
     ReplyCost {
         chat_id: String,

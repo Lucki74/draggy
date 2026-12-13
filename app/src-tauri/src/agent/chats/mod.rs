@@ -381,6 +381,17 @@ impl ChatTurns {
                 self.fold_started(&mut state, &chat_id, tokens, now);
                 Value::Null
             }
+            TaskCommand::DismissNotice {
+                chat_id,
+                message_id,
+            } => {
+                if let Some(session) = manager.session_mut(&chat_id) {
+                    session.messages.retain(|message| {
+                        message.id != message_id || !message.extra.contains_key("notice")
+                    });
+                }
+                Value::Null
+            }
             TaskCommand::ReplyCost {
                 chat_id,
                 message_id,
