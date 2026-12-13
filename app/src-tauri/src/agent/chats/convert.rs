@@ -55,8 +55,7 @@ pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
         | TaskCommand::Compact { chat_id }
         | TaskCommand::Append { chat_id, .. }
         | TaskCommand::FoldStarted { chat_id, .. }
-        | TaskCommand::DismissNotice { chat_id, .. }
-        | TaskCommand::ReplyCost { chat_id, .. } => Some(chat_id),
+        | TaskCommand::DismissNotice { chat_id, .. } => Some(chat_id),
     }
 }
 

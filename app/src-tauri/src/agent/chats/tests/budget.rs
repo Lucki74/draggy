@@ -1,0 +1,369 @@
+//! The budget under the "core" runtime, end to end: Rust checks before a send and before each later pass, prices
+//! each turn and its children, saves their rows and puts the cost on the reply, as `taskManager.ts` does on "web".
+
+use draggy_agent::budget::{BudgetLimits, BudgetSettings, ProviderInstance};
+use draggy_providers::cost::PriceTable;
+use draggy_storage::{Metric, MetricInput};
+
+use super::super::super::spend::Prices;
+use super::super::super::tests::frame;
+use super::*;
+
+/// One request of the scripted model costs 15000 micro-dollars: 12 prompt and 3 output tokens at $1000 per million.
+const PASS: i64 = 15_000;
+
+/// Prices and providers for the scripted model, and the model a "weak" child runs.
+pub(super) struct TestMoney {
+    pub table: Option<Arc<PriceTable>>,
+    pub weak: Option<String>,
+}
+
+impl Default for TestMoney {
+    fn default() -> Self {
+        let table = json!({
+            "generatedAt": "2026-12-01",
+            "providers": {"openai": {
+                "model": {"inputPerM": 1000.0, "outputPerM": 1000.0},
+                "cheap": {"inputPerM": 100.0, "outputPerM": 100.0},
+            }},
+        });
+        Self {
+            table: serde_json::from_value(table).ok().map(Arc::new),
+            weak: None,
+        }
+    }
+}
+
+impl Prices for TestMoney {
+    fn table(&self) -> Option<Arc<PriceTable>> {
+        self.table.clone()
+    }
+
+    fn instances(&self) -> Vec<ProviderInstance> {
+        vec![ProviderInstance {
+            id: "scripted".to_owned(),
+            r#type: Some("openai".to_owned()),
+            kind: Some("cloud".to_owned()),
+            label: Some("Scripted".to_owned()),
+        }]
+    }
+}
+
+fn harness_with(answers: Vec<Answer>, money: TestMoney) -> (Harness, Arc<AtomicUsize>) {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let harness = Harness::assemble_with(answers, None, Some(Arc::clone(&ran)), Arc::new(money));
+    (harness, ran)
+}
+
+impl Harness {
+    /// The window's view with a daily cap over every provider.
+    fn cap(&self, daily_micros: f64) {
+        let view = HostView {
+            model: Some(MODEL.to_owned()),
+            workspace_id: "ws".to_owned(),
+            cloud_models: [MODEL.to_owned()].into(),
+            strings: strings(),
+            budgets: Some(BudgetSettings {
+                enabled: true,
+                global: Some(BudgetLimits {
+                    daily_micros: Some(daily_micros),
+                    monthly_micros: None,
+                }),
+                providers: None,
+            }),
+            ..HostView::default()
+        };
+        self.run(TaskCommand::Configure { view });
+    }
+
+    /// A billed turn saved earlier today.
+    fn spent_before(&self, micros: i64) {
+        let row = MetricInput {
+            recorded_at: now_ms(),
+            model: MODEL.to_owned(),
+            provider_id: Some("scripted".to_owned()),
+            kind: Some("billed".to_owned()),
+            cost_micros: Some(micros),
+            ..MetricInput::default()
+        };
+        self.storage.record_metric(&row).expect("saved");
+    }
+
+    fn rows(&self) -> Vec<Metric> {
+        let mut rows = self.storage.list_metrics(0.0).expect("rows");
+        rows.reverse();
+        rows
+    }
+
+    fn reply_cost(&self) -> Option<Value> {
+        self.reply()
+            .metrics
+            .and_then(|metrics| metrics.get("cost").cloned())
+    }
+}
+
+/// A call to one tool that reports what the request used, as a cloud model does.
+fn paid_call(id: &str, name: &str, args: &Value) -> Answer {
+    Answer::Stream(vec![
+        frame(&json!({"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}]})),
+        frame(
+            &json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 3}}),
+        ),
+        "data: [DONE]\n\n".to_owned(),
+    ])
+}
+
+fn command_call() -> Answer {
+    paid_call("c1", "run_command", &json!({"command": "make"}))
+}
+
+fn child_call(task: &str) -> Answer {
+    paid_call(
+        "c1",
+        "run_subagent",
+        &json!({"task": task, "label": task, "allow_edits": false, "tier": "weak"}),
+    )
+}
+
+fn failed_with(harness: &Harness, text: &str) {
+    let reply = harness.reply();
+    assert_eq!(reply.failed, Some(true));
+    assert_eq!(reply.error.as_deref(), Some(text));
+    assert_eq!(reply.error_kind.as_deref(), Some("budget"));
+}
+
+#[test]
+fn a_send_over_the_limit_fails_before_the_window_or_the_model_is_asked() {
+    let (harness, _) = harness_with(vec![text_reply("Never.")], TestMoney::default());
+    harness.cap(20_000.0);
+    harness.spent_before(20_000);
+    harness.send("Hello");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Budget reached: $0.02 of $0.02 daily limit spent.",
+    );
+    assert!(harness.window.asked.lock().unwrap().is_empty());
+    assert!(harness.gateway.bodies().is_empty());
+    assert_eq!(harness.rows().len(), 1);
+}
+
+#[test]
+fn a_pass_that_spends_the_rest_stops_the_turn_before_the_next_and_saves_its_row() {
+    let answers = vec![command_call(), text_reply("Never.")];
+    let (harness, ran) = harness_with(answers, TestMoney::default());
+    harness.cap(20_000.0);
+    harness.spent_before(10_000);
+    harness.send("Build it");
+    harness.ended(1);
+    harness.settled();
+    // 10000 saved and 15000 this turn: the second request is never sent.
+    failed_with(
+        &harness,
+        "Budget reached: $0.03 of $0.02 daily limit spent.",
+    );
+    assert_eq!(
+        (harness.gateway.bodies().len(), ran.load(Ordering::SeqCst)),
+        (1, 1)
+    );
+    assert!(
+        !steps_of(&harness.reply()).is_empty(),
+        "the reply keeps its steps"
+    );
+    let rows = harness.rows();
+    let row = rows.last().expect("the turn's row");
+    assert_eq!(
+        (
+            row.model.as_str(),
+            row.kind.as_deref(),
+            row.cost_micros,
+            row.aborted
+        ),
+        (MODEL, Some("billed"), Some(PASS), false)
+    );
+    assert_eq!(harness.reply_cost().expect("cost")["costMicros"], PASS);
+}
+
+#[test]
+fn continue_anyway_runs_every_pass_and_still_refuses_a_child() {
+    let answers = vec![command_call(), text_reply("Never.")];
+    let (harness, _) = harness_with(answers, TestMoney::default());
+    harness.cap(20_000.0);
+    harness.spent_before(10_000);
+    harness.send("Build it");
+    harness.ended(1);
+    harness.settled();
+    harness.gateway.extend(vec![
+        command_call(),
+        child_call("Look around"),
+        text_reply("Done anyway."),
+    ]);
+    harness.run(TaskCommand::Regenerate {
+        chat_id: CHAT.to_owned(),
+        index: None,
+    });
+    harness.ended(2);
+    harness.settled();
+    let reply = harness.reply();
+    assert_eq!(reply.failed, None, "{:?}", reply.error);
+    assert_eq!(reply.content, "Done anyway.");
+    assert_eq!(harness.gateway.bodies().len(), 4);
+    let last = harness.gateway.bodies().last().cloned().expect("a body");
+    assert!(
+        last.to_string().contains(
+            "Budget reached: $0.03 of $0.02 daily limit spent. The subagent was not started."
+        ),
+        "{last}"
+    );
+}
+
+#[test]
+fn a_finished_turn_saves_its_priced_row_and_shows_its_cost() {
+    let (harness, _) = harness_with(vec![text_reply("Hi.")], TestMoney::default());
+    harness.send("Hello");
+    harness.ended(1);
+    let rows = harness.rows();
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(
+        (
+            row.provider_id.as_deref(),
+            row.cost_micros,
+            row.cost_source.as_deref(),
+            row.price_updated_at.as_deref(),
+            row.loops,
+        ),
+        (
+            Some("scripted"),
+            Some(PASS),
+            Some("table"),
+            Some("2026-12-01"),
+            1.0
+        )
+    );
+    let cost = harness.reply_cost().expect("cost");
+    assert_eq!(
+        (cost["kind"].clone(), cost["costMicros"].clone()),
+        (json!("billed"), json!(PASS))
+    );
+}
+
+#[test]
+fn a_child_on_another_model_gets_its_own_row_and_joins_the_reply_s_cost() {
+    let money = TestMoney {
+        weak: Some("@scripted/cheap".to_owned()),
+        ..TestMoney::default()
+    };
+    let answers = vec![child_call("Child task"), text_reply("All done.")];
+    let (harness, _) = harness_with(answers, money);
+    let _ = harness
+        .gateway
+        .clone()
+        .with_route("Child task", vec![text_reply("Child answer.")]);
+    harness.send("Hello");
+    harness.ended(1);
+    let rows = harness.rows();
+    let child = rows
+        .iter()
+        .find(|row| row.model == "@scripted/cheap")
+        .expect("child row");
+    // 12 and 3 tokens at $100 per million.
+    assert_eq!(
+        (child.cost_micros, child.task_ms, child.loops),
+        (Some(1_500), 0.0, 0.0)
+    );
+    let parent = rows
+        .iter()
+        .find(|row| row.model == MODEL)
+        .expect("parent row");
+    assert_eq!(parent.cost_micros, Some(2 * PASS));
+    assert_eq!(
+        harness.reply_cost().expect("cost")["costMicros"],
+        2 * PASS + 1_500
+    );
+}
+
+#[test]
+fn a_child_s_saved_row_counts_at_the_parent_s_next_pass() {
+    let money = TestMoney {
+        weak: Some("@scripted/cheap".to_owned()),
+        ..TestMoney::default()
+    };
+    let answers = vec![child_call("Child task"), text_reply("Never.")];
+    let (harness, _) = harness_with(answers, money);
+    let _ = harness
+        .gateway
+        .clone()
+        .with_route("Child task", vec![text_reply("Child answer.")]);
+    // The parent's 15000 alone stays under the cap; with the child's 1500 it does not.
+    harness.cap(16_000.0);
+    harness.send("Hello");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Budget reached: $0.02 of $0.02 daily limit spent.",
+    );
+    assert_eq!(
+        harness.gateway.bodies().len(),
+        2,
+        "the parent's second request is never sent"
+    );
+}
+
+#[test]
+fn a_turn_with_no_known_price_is_saved_unpriced_and_never_stopped() {
+    let money = TestMoney {
+        table: None,
+        ..TestMoney::default()
+    };
+    let (harness, ran) = harness_with(vec![command_call(), text_reply("Done.")], money);
+    harness.cap(1.0);
+    harness.send("Build it");
+    harness.ended(1);
+    assert_eq!(harness.reply().content, "Done.");
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    let rows = harness.rows();
+    assert_eq!(
+        (
+            rows[0].kind.as_deref(),
+            rows[0].cost_micros,
+            rows[0].cost_source.as_deref()
+        ),
+        (Some("billed"), None, Some("unknown"))
+    );
+}
+
+#[test]
+fn a_stopped_turn_saves_its_row_and_shows_no_cost() {
+    let (harness, _) = harness_with(
+        vec![Answer::Hang(vec![text_delta("Half")])],
+        TestMoney::default(),
+    );
+    harness.send("Hello");
+    harness.streaming();
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.ended(1);
+    harness.settled();
+    let rows = harness.rows();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].aborted);
+    assert_eq!(harness.reply_cost(), None);
+}
+
+#[test]
+fn a_failed_turn_saves_no_row() {
+    let refused = Answer::Refuse(
+        400,
+        json!({"error": {"message": "Bad request"}}).to_string(),
+    );
+    let (harness, _) = harness_with(vec![command_call(), refused], TestMoney::default());
+    harness.send("Build it");
+    harness.ended(1);
+    harness.settled();
+    assert_eq!(harness.reply().failed, Some(true));
+    assert!(harness.rows().is_empty());
+}

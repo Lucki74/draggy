@@ -621,6 +621,16 @@ fn last_ids() -> &'static Mutex<HashMap<String, String>> {
     LAST_IDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The configured providers as the budget and pricing read them, as `providers:list` serves them to the window.
+pub(crate) fn provider_instances(app: &AppHandle) -> Vec<draggy_agent::budget::ProviderInstance> {
+    store(app)
+        .list()
+        .into_iter()
+        .filter_map(|view| serde_json::to_value(view).ok())
+        .filter_map(|view| serde_json::from_value(view).ok())
+        .collect()
+}
+
 fn store(app: &AppHandle) -> Store {
     Providers::new(kv(app), AppKeys { app: app.clone() }, active_catalog())
 }

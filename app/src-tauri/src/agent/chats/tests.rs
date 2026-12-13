@@ -131,6 +131,7 @@ struct TestLaunch {
     root: PathBuf,
     /// Gives the turn a `run_command` that only counts its runs.
     commands: Option<Arc<AtomicUsize>>,
+    money: Arc<budget::TestMoney>,
 }
 
 /// A `run_command` that never runs anything, so a test sees whether a command started.
@@ -161,11 +162,13 @@ impl Launch for TestLaunch {
         start: TurnStart,
     ) -> Result<(TurnRequest, BuildParts), String> {
         let mut request = turn_request(&self.root, PermissionMode::Auto);
+        request.subagent.settings.tier_models.weak = self.money.weak.clone();
         request.messages = start.messages;
         request.is_continuation = start.is_continuation;
         request.seed = start.seed;
         let inner = build(&self.gateway, &self.root, false);
         let steering = start.steering;
+        let spend = start.spend;
         let commands = self.commands.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
@@ -188,10 +191,18 @@ impl Launch for TestLaunch {
                 plan: None,
                 steering: Some(steering),
                 places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+                spend: Some(Arc::clone(&spend)),
             });
+            if let Some(children) = parts.children.as_mut() {
+                children.spend = Some(Arc::clone(&spend));
+            }
             parts
         });
         Ok((request, parts))
+    }
+
+    fn prices(&self) -> Arc<dyn super::super::spend::Prices> {
+        Arc::clone(&self.money) as _
     }
 }
 
@@ -241,6 +252,15 @@ impl Harness {
         ask: Option<Duration>,
         commands: Option<Arc<AtomicUsize>>,
     ) -> Self {
+        Self::assemble_with(answers, ask, commands, Arc::default())
+    }
+
+    fn assemble_with(
+        answers: Vec<Answer>,
+        ask: Option<Duration>,
+        commands: Option<Arc<AtomicUsize>>,
+        money: Arc<budget::TestMoney>,
+    ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
         let kept = Arc::new(Kept::default());
@@ -259,6 +279,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: folder.path().to_path_buf(),
             commands,
+            money,
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
@@ -288,6 +309,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: root.to_path_buf(),
             commands: None,
+            money: Arc::default(),
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
     }
@@ -817,7 +839,6 @@ fn the_window_answer_reaches_the_waiting_setup_and_a_new_window_ends_the_wait() 
         is_retry: false,
         is_continuation: false,
         resume_research_run_id: None,
-        over_budget: false,
         has_context: false,
         grow_from: None,
         measured_key: String::new(),
@@ -2097,41 +2118,6 @@ fn a_chat_with_its_own_context_says_so_in_its_setup_request() {
 }
 
 #[test]
-fn a_finished_turn_s_figures_name_the_run_its_children_name() {
-    let harness = Harness::new(vec![text_reply("Hi there.")]);
-    harness.send("Hello");
-    // The run's own last word comes after the owner hears the end, so the test waits for both.
-    harness.until("the run said it is done", |harness| {
-        harness
-            .kept
-            .agent
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|event| matches!(event.body, EventBody::Done { .. }))
-    });
-    let ran = harness
-        .kept
-        .agent
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|event| matches!(event.body, EventBody::Done { .. }))
-        .map(|event| event.run_id.clone());
-    harness.until("the figures went out", |harness| {
-        harness
-            .tasks()
-            .iter()
-            .any(|event| matches!(event, TasksEvent::Metrics { .. }))
-    });
-    let named = harness.tasks().iter().find_map(|event| match event {
-        TasksEvent::Metrics { run_id, .. } => Some(run_id.clone()),
-        _ => None,
-    });
-    assert_eq!(named.flatten(), ran);
-}
-
-#[test]
 fn a_steering_read_after_the_quit_takes_and_writes_nothing() {
     let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Half")])]);
     harness.send("Hello");
@@ -2189,3 +2175,5 @@ fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
             .any(|event| matches!(event.body, EventBody::Done { .. }))
     );
 }
+
+mod budget;

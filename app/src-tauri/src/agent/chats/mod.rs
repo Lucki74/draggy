@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use super::events::{AgentEvent, EventBody, EventSink};
 use super::host::Steering;
+use super::spend::{SpendStart, TurnSpend};
 use super::{RunHooks, Runs};
 use convert::{
     apply_meta, chat_of, command_chat, event_for, outgoing, session_of, stored_item, stored_queues,
@@ -48,6 +49,7 @@ struct Live {
     children: Vec<(String, draggy_agent::task_manager::ChildRunId)>,
     /// The run was told to stop once its turn was.
     stopping: bool,
+    spend: Arc<TurnSpend>,
 }
 
 /// A fold under way: the reply its marker sits under and whether the window has started the summary.
@@ -57,11 +59,11 @@ struct FoldMark {
     signal: CancelSignal,
 }
 
-/// The run a finished turn ran as and the reply it wrote, which its figures belong to.
-#[derive(Debug, Clone, Default)]
+/// The reply a finished turn wrote and the money it spent, which its figures belong to.
+#[derive(Clone, Default)]
 struct Finished {
-    run_id: Option<String>,
     message_id: Option<String>,
+    spend: Option<Arc<TurnSpend>>,
 }
 
 /// Chats with a save waiting, by when it is due: a turn's writes, or a save that failed.
@@ -422,14 +424,6 @@ impl ChatTurns {
                 }
                 Value::Null
             }
-            TaskCommand::ReplyCost {
-                chat_id,
-                message_id,
-                cost,
-            } => {
-                manager.set_reply_cost(&chat_id, &message_id, cost);
-                Value::Null
-            }
             TaskCommand::Compact { chat_id } => json!(self.start_fold(&mut state, &chat_id, true)),
         };
         self.commit(&mut state);
@@ -597,6 +591,23 @@ impl ChatTurns {
     /// Carries out what the last commands left: stops, saves, the window's news, folds and new turns.
     fn commit(&self, state: &mut State) {
         let effects = state.manager.take_effects();
+        // Each row is priced and saved, and its cost put on the reply, before the reply is stored and sent.
+        for row in &effects.metrics {
+            let finished = state
+                .finished
+                .get(&row.chat_id)
+                .cloned()
+                .unwrap_or_default();
+            let Some(spend) = finished.spend else {
+                continue;
+            };
+            let shown = spend.finished(row);
+            if let (Some(shown), Some(message_id)) = (shown, &finished.message_id)
+                && let Ok(cost) = serde_json::to_value(shown)
+            {
+                state.manager.set_reply_cost(&row.chat_id, message_id, cost);
+            }
+        }
         for (run_id, live) in &mut state.live {
             if live.turn.signal.is_aborted() && !live.stopping {
                 live.stopping = true;
@@ -639,20 +650,6 @@ impl ChatTurns {
                 aborted: ended.aborted,
                 failed: ended.failed,
                 idle,
-            });
-        }
-        for row in effects.metrics {
-            let finished = state
-                .finished
-                .get(&row.chat_id)
-                .cloned()
-                .unwrap_or_default();
-            self.outbox.tasks(&TasksEvent::Metrics {
-                chat_id: row.chat_id.clone(),
-                run_id: finished.run_id,
-                message_id: finished.message_id,
-                aborted: row.aborted,
-                row,
             });
         }
         for fold in effects.folds {
@@ -890,14 +887,39 @@ impl ChatTurns {
             let refused = self.text("agentNeedsWebRuntime");
             return self.end(&turn, TurnOutcome::Failed(refused));
         }
-        let has_context = self.lock().manager.chat_context(&turn.chat_id).is_some();
+        let (has_context, spend) = {
+            let state = self.lock();
+            let view = state.manager.view();
+            let workspace_id = state
+                .manager
+                .session(&turn.chat_id)
+                .and_then(|session| session.workspace_id.clone())
+                .unwrap_or_else(|| view.workspace_id.clone());
+            let start = SpendStart {
+                chat_id: turn.chat_id.clone(),
+                workspace_id,
+                model: turn.model.clone(),
+                budgets: view.budgets.clone(),
+                overridden: turn.options.over_budget,
+            };
+            let spend = TurnSpend::new(start, self.storage.clone(), self.launch.prices());
+            (
+                state.manager.chat_context(&turn.chat_id).is_some(),
+                Arc::new(spend),
+            )
+        };
+        // Retry on a reply the budget stopped is the person's "continue anyway", and holds for that one send.
+        if turn.options.over_budget {
+            tracing::info!(target: "agent.chats", chat_id = %turn.chat_id, model = %turn.model, "budget overridden");
+        } else if let Some(stop) = spend.check(&turn.model, &[]) {
+            return self.end(&turn, TurnOutcome::Failed(stop));
+        }
         let request = SetupRequest {
             chat_id: turn.chat_id.clone(),
             model: turn.model.clone(),
             is_retry: turn.options.is_retry,
             is_continuation: turn.options.is_continuation,
             resume_research_run_id: turn.options.resume_research_run_id.clone(),
-            over_budget: turn.options.over_budget,
             has_context,
             grow_from: turn.options.grow_from,
             measured_key: measured_for(&turn.model, &turn.context),
@@ -916,10 +938,6 @@ impl ChatTurns {
         if turn.signal.is_aborted() {
             return self.end(&turn, TurnOutcome::Aborted);
         }
-        // The window's budget check stops a send before the model is called, as the reply's failure.
-        if let Some(refused) = setup.get("refused").and_then(Value::as_str) {
-            return self.end(&turn, TurnOutcome::Failed(refused.to_owned()));
-        }
         let run_id = format!("run-{}", crate::ipc::api_server::new_id());
         let start = {
             let state = self.lock();
@@ -935,6 +953,7 @@ impl ChatTurns {
                     .and_then(|session| session.plan.clone())
                     .and_then(|plan| serde_json::from_value(plan).ok()),
                 steering: self.steering(&turn),
+                spend: Arc::clone(&spend),
             }
         };
         let (request, build) = match self.launch.prepare(setup, start) {
@@ -964,6 +983,7 @@ impl ChatTurns {
             turn: turn.clone(),
             children: Vec::new(),
             stopping: false,
+            spend,
         };
         state.live.insert(run_id.clone(), live);
         let started = self
@@ -981,14 +1001,20 @@ impl ChatTurns {
         self.finish(turn, None, outcome, None);
     }
 
-    fn finish(&self, turn: &Turn, run_id: Option<&str>, outcome: TurnOutcome, grown: Option<i64>) {
+    fn finish(
+        &self,
+        turn: &Turn,
+        spend: Option<Arc<TurnSpend>>,
+        outcome: TurnOutcome,
+        grown: Option<i64>,
+    ) {
         let mut state = self.lock();
         if state.closing {
             return;
         }
         let finished = Finished {
-            run_id: run_id.map(str::to_owned),
             message_id: turn.message_id.clone(),
+            spend,
         };
         state.finished.insert(turn.chat_id.clone(), finished);
         let mut ids = crate::ipc::api_server::new_id;
@@ -1027,16 +1053,20 @@ impl ChatTurns {
                 );
             }
             let current = state.manager.is_latest(&live.turn);
-            (live.turn, info.filter(|info| info.can_grow && current))
+            (
+                live.turn,
+                live.spend,
+                info.filter(|info| info.can_grow && current),
+            )
         };
-        let (turn, cut) = cut;
+        let (turn, spend, cut) = cut;
         let grown = cut.and_then(|cut| self.window.next_window(&turn.model, &cut));
         let outcome = match ended {
             Ok(result) => TurnOutcome::Finished(Box::new(turn_result(result))),
             Err(_) if turn.signal.is_aborted() => TurnOutcome::Aborted,
             Err(message) => TurnOutcome::Failed(message),
         };
-        self.finish(&turn, Some(run_id), outcome, grown);
+        self.finish(&turn, Some(spend), outcome, grown);
     }
 
     /// The notes the running turn reads at its next pass.
