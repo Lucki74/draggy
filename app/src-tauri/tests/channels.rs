@@ -91,6 +91,7 @@ fn the_agent_channels_are_served_and_called() {
         "agent:abort",
         "agent:approve",
         "agent:answer",
+        "agent:sandbox",
         "agent:subagent-stop",
         "agent:subagent-message",
     ] {

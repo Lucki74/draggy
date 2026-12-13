@@ -56,6 +56,12 @@ pub enum ShellError {
     SandboxUnavailable,
     #[error("The sandbox VM could not run the command: {0}")]
     Vm(String),
+    /// The app's own words for a command it would not run.
+    #[error("{0}")]
+    Refused(String),
+    /// The sandbox stopped answering; the words are the app's.
+    #[error("{0}")]
+    SandboxNotAnswering(String),
     #[error(transparent)]
     Spawn(#[from] SpawnError),
 }

@@ -22,6 +22,7 @@ export type CoreEventBody =
   | { type: "approval"; id: string; tool: string; target: string | null; reason: string }
   | { type: "question"; id: string; question: UserQuestion }
   | { type: "researchPlan"; id: string; plan: ResearchPlan }
+  | { type: "sandbox"; id: string; ask: "place" | "settled" | "setUp" }
   | { type: "subagentState"; stepId: string; active: boolean; pending: string[] }
   | { type: "childMetrics"; metrics: GenerationMetrics }
   | { type: "childRun"; model: string; active: boolean }

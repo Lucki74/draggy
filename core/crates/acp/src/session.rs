@@ -808,6 +808,7 @@ fn turn_request(
             library_ready: false,
             has_skills: !skills.is_empty(),
             command_sandbox: Some(command_place(in_vm, cfg!(target_os = "macos"))),
+            no_sandbox: cfg!(target_os = "macos"),
             sandbox_network: in_vm && options.network,
             sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
             browser_absence: None,

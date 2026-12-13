@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
-    TurnRequest,
+    TurnRequest, Unanswered,
 };
+use draggy_agent::commands::runs_on_host;
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
@@ -27,7 +28,7 @@ use tauri::{AppHandle, Manager};
 
 use super::{IpcError, Registry};
 use crate::AppState;
-use crate::agent::commands::CommandPlace;
+use crate::agent::commands::{CommandPlace, Commands};
 use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
@@ -38,6 +39,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:abort" => abort);
     register!(registry, "agent:approve" => approve);
     register!(registry, "agent:answer" => answer);
+    register!(registry, "agent:sandbox" => sandbox);
     register!(registry, "agent:subagent-stop" => subagent_stop);
     register!(registry, "agent:subagent-message" => subagent_message);
 }
@@ -143,8 +145,10 @@ struct EnvironmentPayload {
     code_execution: bool,
     library_ready: bool,
     has_skills: bool,
-    command_sandbox: Option<Sandbox>,
+    command_sandbox: Option<CommandSandbox>,
     sandbox_network: bool,
+    /// YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself.
+    can_elevate: bool,
     sandbox_tools: Vec<String>,
     chat_folder: bool,
     image_ready: bool,
@@ -152,18 +156,6 @@ struct EnvironmentPayload {
     research_max_depth: Option<String>,
     /// The only tool groups the turn may use, as the local API limits a turn.
     allowed_groups: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum Sandbox {
-    Vm,
-    SettingUp,
-    NotSetUp,
-    Failed,
-    Unavailable,
-    Host,
-    Mac,
 }
 
 #[derive(Debug, Deserialize)]
@@ -276,10 +268,12 @@ impl TurnSetup {
             || environment.chat_folder)
             && !environment.read_only_tools
             && !(cfg!(target_os = "macos") && sandbox.is_none());
-        let commands = if environment.chat_folder && project_root.is_none() {
-            CommandPlace::Vm
-        } else {
-            command_place(sandbox, environment.sandbox_network)
+        // A chat without a project always gets a VM without the network, whatever the setting says.
+        let network = environment.sandbox_network && project_root.is_some();
+        let commands = Commands {
+            place: command_place(sandbox, mode.map(permission_mode), network),
+            offer_outside: matches!(sandbox, Some(CommandSandbox::Vm) | None),
+            elevate: environment.has_folder && environment.can_elevate,
         };
         let research_max_depth = environment
             .research_max_depth
@@ -343,7 +337,8 @@ impl TurnSetup {
                 code_execution: environment.code_execution,
                 library_ready: environment.library_ready,
                 has_skills: environment.has_skills,
-                command_sandbox: sandbox.map(command_sandbox),
+                command_sandbox: sandbox,
+                no_sandbox: cfg!(target_os = "macos"),
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
                 browser_absence: browser_absence.filter(|_| web),
@@ -372,7 +367,8 @@ impl TurnSetup {
                     })
                     .collect(),
                 rules: permission.rules,
-                host_commands: asks_each_command(sandbox, mode),
+                // The loop asks about each command on this computer itself, from `command_sandbox`.
+                host_commands: false,
             }),
             context_base: self.context_base.map(|base| ContextBase {
                 tokens: base.tokens,
@@ -435,33 +431,19 @@ impl ProfilePayload {
     }
 }
 
-/// Where commands run. A sandbox that is not ready leaves them on this computer, one approval at a time.
-fn command_place(sandbox: Option<Sandbox>, network: bool) -> CommandPlace {
-    match sandbox {
-        Some(Sandbox::Vm | Sandbox::SettingUp) | None if network => CommandPlace::VmOnline,
-        Some(Sandbox::Vm | Sandbox::SettingUp) | None => CommandPlace::Vm,
-        Some(_) => CommandPlace::Host,
-    }
-}
-
-/// `hostPlace` of the web loop: outside YOLO, a command on this computer without a sandbox waits for a yes.
-fn asks_each_command(sandbox: Option<Sandbox>, mode: Option<Mode>) -> bool {
-    mode != Some(Mode::Auto)
-        && matches!(
-            sandbox,
-            Some(Sandbox::NotSetUp | Sandbox::Failed | Sandbox::Unavailable | Sandbox::Mac)
-        )
-}
-
-fn command_sandbox(sandbox: Sandbox) -> CommandSandbox {
-    match sandbox {
-        Sandbox::Vm => CommandSandbox::Vm,
-        Sandbox::SettingUp => CommandSandbox::SettingUp,
-        Sandbox::NotSetUp => CommandSandbox::NotSetUp,
-        Sandbox::Failed => CommandSandbox::Failed,
-        Sandbox::Unavailable => CommandSandbox::Unavailable,
-        Sandbox::Host => CommandSandbox::Host,
-        Sandbox::Mac => CommandSandbox::Mac,
+/// Where `run_command` runs, as `sandboxOptions` in commands.ts decides it. Without a ready sandbox it still goes to
+/// the VM: the loop asks to run each command on this computer instead, and runs it there only after a yes.
+fn command_place(
+    sandbox: Option<CommandSandbox>,
+    mode: Option<PermissionMode>,
+    network: bool,
+) -> CommandPlace {
+    if runs_on_host(mode.unwrap_or(PermissionMode::Auto), sandbox, false) {
+        CommandPlace::Host
+    } else if network {
+        CommandPlace::VmOnline
+    } else {
+        CommandPlace::Vm
     }
 }
 
@@ -651,6 +633,49 @@ impl AnswerPayload {
     }
 }
 
+/// Where commands run, as the window read it for a waiting turn.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SandboxPayload {
+    request_id: String,
+    place: Option<CommandSandbox>,
+    /// The window could not read the place.
+    #[serde(default)]
+    failed: bool,
+}
+
+async fn sandbox(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(resolve_sandbox(
+        app.state::<AppState>().agent.prompts(),
+        args,
+    ))
+}
+
+/// Hands the window's answer to the waiting turn. An answer that cannot be read still ends the wait, as no answer.
+fn resolve_sandbox(prompts: &PromptBroker, args: Vec<Value>) -> Value {
+    let id = args
+        .first()
+        .and_then(|answer| answer["requestId"].as_str())
+        .map(str::to_owned);
+    match payload::<SandboxPayload>(args) {
+        Ok(answer) => {
+            let place = if answer.failed {
+                Err(Unanswered)
+            } else {
+                Ok(answer.place)
+            };
+            let resolved = prompts.resolve_sandbox(&answer.request_id, place);
+            json!({ "success": true, "resolved": resolved })
+        }
+        Err(error) => {
+            if let Some(id) = id {
+                prompts.resolve_sandbox(&id, Err(Unanswered));
+            }
+            refused(error)
+        }
+    }
+}
+
 async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let resolved = match payload::<AnswerPayload>(args) {
         Ok(answer) => answer.resolve(app.state::<AppState>().agent.prompts()),
@@ -661,9 +686,13 @@ async fn answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use draggy_agent::task_manager::CancelSignal;
 
     use super::*;
+    use crate::agent::host::AppClock;
+    use crate::agent::prompts::Deadline;
     use crate::browser::chrome_install::Setup;
     use crate::browser::chrome_sandbox::Blocked;
 
@@ -821,15 +850,23 @@ mod tests {
             permission.grants[0].target.as_deref(),
             Some("/work/app/a.txt")
         );
-        // No sandbox is set up, so each command on this computer waits for a yes.
-        assert!(permission.host_commands);
+        // The loop asks about each command on this computer itself, from the place it is handed.
+        assert!(!permission.host_commands);
 
         let setup = &turn.options.tools;
         assert_eq!(setup.workspace_id, "ws");
         assert_eq!(setup.project_root, Some(PathBuf::from("/work/app")));
         assert!(setup.web);
         assert!(setup.browser_actions);
-        assert_eq!(setup.commands, CommandPlace::Host);
+        // No sandbox is set up: run_command still goes to the VM, and the loop asks to run each one here instead.
+        assert_eq!(
+            setup.commands,
+            Commands {
+                place: CommandPlace::Vm,
+                offer_outside: false,
+                elevate: false
+            }
+        );
         assert_eq!(turn.options.plan.as_ref().map(Vec::len), Some(1));
         assert_eq!(
             draggy_agent_tools::TextLookup::text(&turn.options.text, "approvalNeeded"),
@@ -840,23 +877,32 @@ mod tests {
     }
 
     #[test]
-    fn yolo_and_the_sandbox_run_commands_without_asking_each_one() {
+    fn yolo_runs_commands_here_and_a_ready_sandbox_takes_them_with_a_way_out() {
         let mut value = turn_json();
         value["permission"]["mode"] = json!("auto");
-        assert!(
-            !read_turn(value)
-                .expect("turn")
-                .request
-                .permission
-                .expect("permission")
-                .host_commands
+        value["environment"]["commandSandbox"] = json!("host");
+        value["environment"]["canElevate"] = json!(true);
+        let yolo = read_turn(value).expect("turn");
+        assert_eq!(
+            yolo.options.tools.commands,
+            Commands {
+                place: CommandPlace::Host,
+                offer_outside: false,
+                elevate: true
+            }
         );
         let mut value = turn_json();
         value["environment"]["commandSandbox"] = json!("vm");
         value["environment"]["sandboxNetwork"] = json!(true);
         let turn = read_turn(value).expect("turn");
-        assert!(!turn.request.permission.expect("permission").host_commands);
-        assert_eq!(turn.options.tools.commands, CommandPlace::VmOnline);
+        assert_eq!(
+            turn.options.tools.commands,
+            Commands {
+                place: CommandPlace::VmOnline,
+                offer_outside: true,
+                elevate: false
+            }
+        );
     }
 
     #[test]
@@ -995,6 +1041,88 @@ mod tests {
         (resolved, worker.join().expect("worker"))
     }
 
+    /// A command approved without a sandbox reaches this computer in a chat, a project and on an Intel Mac, and
+    /// never the VM that is not there.
+    #[test]
+    fn an_approved_command_without_a_sandbox_runs_on_this_computer() {
+        let reached = |chat: bool, sandbox: &str, name: &str| {
+            let mut value = turn_json();
+            value["permission"]["mode"] = json!("turbo");
+            value["environment"]["commandSandbox"] = json!(sandbox);
+            if chat {
+                value["environment"]["hasFolder"] = json!(false);
+                value["environment"]["projectRoot"] = Value::Null;
+                value["environment"]["chatFolder"] = json!(true);
+            }
+            let commands = read_turn(value).expect("turn").options.tools.commands;
+            crate::agent::commands::tests::ran(commands, name).0
+        };
+        for (chat, sandbox) in [(true, "notSetUp"), (false, "notSetUp"), (false, "mac")] {
+            let case = format!("chat {chat} in {sandbox}");
+            assert_eq!(
+                reached(chat, sandbox, "request_outside_sandbox"),
+                "here",
+                "{case}"
+            );
+        }
+        // The loop asks to run a command here instead; one that reaches the tools unasked stays in the VM.
+        assert_eq!(reached(true, "notSetUp", "run_command"), "vm");
+        assert_eq!(reached(false, "mac", "run_command"), "here");
+    }
+
+    #[test]
+    fn where_commands_run_and_the_cards_setup_reach_the_waiting_turn() {
+        let place = |id: &'static str| {
+            move |broker: &PromptBroker, cancel: &CancelSignal, show: &dyn Fn()| {
+                let deadline = Deadline {
+                    clock: &AppClock(Instant::now()),
+                    limit: Duration::from_secs(5),
+                };
+                broker.sandbox("run", id, cancel, deadline, show)
+            }
+        };
+        let (resolved, got) = waited(place("x1"), |broker| {
+            resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x1", "place": "notSetUp"})],
+            ) == json!({"success": true, "resolved": true})
+        });
+        assert!(resolved);
+        assert_eq!(got, Ok(Some(CommandSandbox::NotSetUp)));
+        let unread = payload::<SandboxPayload>(vec![json!({"requestId": "x2", "place": null})]);
+        assert_eq!(unread.expect("no place yet").place, None);
+        // An answer the app cannot read ends the wait at once, as no answer.
+        let (ended, got) = waited(place("x3"), |broker| {
+            let refused = resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x3", "place": "elsewhere"})],
+            );
+            refused["success"] == false && broker.is_empty()
+        });
+        assert!(ended);
+        assert_eq!(got, Err(Unanswered));
+        // A read the window could not make is no answer too.
+        let (resolved, got) = waited(place("x4"), |broker| {
+            resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x4", "place": null, "failed": true})],
+            ) == json!({"success": true, "resolved": true})
+        });
+        assert!(resolved);
+        assert_eq!(got, Err(Unanswered));
+
+        let (resolved, got) = waited(
+            |broker, cancel, show| broker.approval("run", "a1", cancel, show),
+            |broker| {
+                approval(vec![json!({"approvalId": "a1", "answer": "sandbox"})])
+                    .expect("the setup button")
+                    .resolve(broker)
+            },
+        );
+        assert!(resolved);
+        assert_eq!(got, Some(ApprovalAnswer::Sandbox));
+    }
+
     #[test]
     fn an_approval_reaches_the_waiting_turn() {
         let (resolved, got) = waited(
@@ -1084,6 +1212,16 @@ mod tests {
     fn tool_setup_carries_command_gating_chat_folder_and_research_limits() {
         let chat_in_folder = read_turn(turn_json()).expect("chat in folder");
         assert_eq!(chat_in_folder.options.tools.can_run_commands, Some(false));
+        // `canRunCommands` in commands.ts: a turn without a folder for commands, or held to read-only tools, gets no
+        // command tools at all, so a request to leave the sandbox it names anyway has nothing to run on.
+        for (key, value) in [("hasFolder", json!(false)), ("readOnlyTools", json!(true))] {
+            let mut held = turn_json();
+            held["environment"]["canRunCommands"] = json!(true);
+            held["environment"]["commandSandbox"] = json!("vm");
+            held["environment"][key] = value;
+            let held = read_turn(held).expect("turn");
+            assert_eq!(held.options.tools.can_run_commands, Some(false), "{key}");
+        }
 
         let mut code_turn = turn_json();
         code_turn["environment"]["canRunCommands"] = json!(true);
@@ -1103,7 +1241,21 @@ mod tests {
         let scratch_turn = read_turn(scratch).expect("chat folder turn");
         assert_eq!(scratch_turn.options.tools.can_run_commands, Some(true));
         assert!(scratch_turn.options.tools.chat_folder);
-        assert_eq!(scratch_turn.options.tools.commands, CommandPlace::Vm);
+        assert_eq!(scratch_turn.options.tools.commands.place, CommandPlace::Vm);
+
+        // Without a sandbox a chat's command is asked about and run here like a project's, not sent to a missing VM.
+        let mut unready = turn_json();
+        unready["environment"]["hasFolder"] = json!(false);
+        unready["environment"]["projectRoot"] = Value::Null;
+        unready["environment"]["chatFolder"] = json!(true);
+        unready["permission"]["mode"] = json!("turbo");
+        let unready = read_turn(unready).expect("chat folder turn");
+        assert_eq!(
+            unready.request.environment.command_sandbox,
+            Some(CommandSandbox::NotSetUp)
+        );
+        assert_eq!(unready.options.tools.commands.place, CommandPlace::Vm);
+        assert!(!unready.options.tools.commands.offer_outside);
     }
 
     #[test]

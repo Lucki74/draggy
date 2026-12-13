@@ -33,7 +33,10 @@ use tauri::AppHandle;
 
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
-use host::{AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering};
+use host::{
+    AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering,
+    WindowPlaces,
+};
 use model::{ErrorText, GatewayModelClient};
 use prompts::PromptBroker;
 use subagent::{AppSubagentHost, ChildParts, Children, SlotPool, SubagentRegistry};
@@ -134,6 +137,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 cancel: run.cancel.clone(),
                 plan: options.plan,
                 steering: options.steering,
+                places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
             }),
             refs: Box::new(AppMessageRefs),
             children: Some(children),

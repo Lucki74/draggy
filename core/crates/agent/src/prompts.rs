@@ -266,6 +266,9 @@ pub struct PromptEnvironment {
     pub has_skills: bool,
     /// Where commands run, as the app's `commandSandbox` says. `None` while unknown, when the app offers no commands.
     pub command_sandbox: Option<CommandSandbox>,
+    /// `NO_SANDBOX` of the app: this computer has no sandbox VM at all, as on a Mac, so a command with no place yet
+    /// cannot run. The app sets it, so a test can take either side on any computer.
+    pub no_sandbox: bool,
     /// Whether the VM gets the network through the proxy.
     pub sandbox_network: bool,
     /// The Debian packages the VM's image comes with, its tier's, once the VM is ready.
@@ -284,7 +287,8 @@ pub enum BrowserAbsence {
 
 /// `CommandSandbox`: the sandbox VM; a setup the commands wait for; this computer after a yes for each command because
 /// the sandbox is not set up, failed or cannot start; this computer without asking; or a Mac, which has no sandbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum CommandSandbox {
     Vm,
     SettingUp,

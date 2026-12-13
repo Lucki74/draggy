@@ -1911,10 +1911,17 @@ declare global {
         abort: (target: { runId?: string; chatId?: string }) => Promise<{ success: boolean; aborted?: boolean; error?: string }>;
         approve: (
           payload:
-            | { approvalId: string; kind?: "tool"; answer: Exclude<ApprovalAnswer, "sandbox"> }
+            | { approvalId: string; kind?: "tool"; answer: ApprovalAnswer }
             | { approvalId: string; kind: "research"; plan: import("./research/run").ResearchPlan | null },
         ) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         answer: (payload: { questionId: string; reply: UserReply | null }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
+        /** Where commands run, for a turn that asked before a command. */
+        sandbox: (payload: {
+          requestId: string;
+          place: import("./tools/registry").CommandSandbox | null;
+          /** The window could not read it; the turn treats this as no answer. */
+          failed?: boolean;
+        }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         stopSubagent: (payload: { stepId: string }) => Promise<{ success: boolean; stopped?: boolean; error?: string }>;
         messageSubagent: (payload: { stepId: string; text: string }) => Promise<{ success: boolean; queued?: boolean; error?: string }>;
         onEvent: (callback: (event: import("./agent/coreBridge").CoreAgentEvent) => void) => (() => void) & { ready?: Promise<void> };

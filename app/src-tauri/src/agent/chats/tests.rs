@@ -12,7 +12,7 @@ use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
 
-use super::super::host::{AppText, AppTurnHost};
+use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
     Answer, Gateway, MODEL, build, call_reply, text_delta, text_reply, turn_request,
 };
@@ -152,6 +152,7 @@ impl Launch for TestLaunch {
                 cancel: run.cancel.clone(),
                 plan: None,
                 steering: Some(steering),
+                places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
             });
             parts
         });
