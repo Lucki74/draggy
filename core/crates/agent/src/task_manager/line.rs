@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use super::{
-    AgentTurn, Attachment, ChatSession, Message, QueuedMessage, SearchStep, TaskManager, Turn,
-    TurnOptions,
+    AgentTurn, Attachment, ChatSession, Ended, Message, QueuedMessage, SearchStep, TaskManager,
+    Turn, TurnOptions,
 };
 use crate::permissions::PermissionMode;
 
@@ -72,6 +72,10 @@ pub struct ChatContext {
     /// Nobody is there to answer: a call that needs approval is refused and a question is dismissed.
     #[serde(default)]
     pub unattended: bool,
+    /// The context goes when the chat's turn ends, stopped or not, before its next turn is chosen. Routines and
+    /// compare columns clear theirs in `onEnded`, which runs at that point in the reference.
+    #[serde(default)]
+    pub ends_with_turn: bool,
 }
 
 /// A chat's message waiting behind another chat's turn, with the reply that shows its place.
@@ -165,6 +169,24 @@ impl TaskManager {
 
     pub fn chat_context(&self, chat_id: &str) -> Option<&ChatContext> {
         self.line.contexts.get(chat_id)
+    }
+
+    /// Tells the owner the chat's turn is over and drops a context that lasts one turn, so what runs next in the
+    /// chat runs on the window's own model, project and mode.
+    pub(super) fn end_turn(&mut self, chat_id: &str, aborted: bool, failed: bool) {
+        self.effects.ended.push(Ended {
+            chat_id: chat_id.to_string(),
+            aborted,
+            failed,
+        });
+        if self
+            .line
+            .contexts
+            .get(chat_id)
+            .is_some_and(|context| context.ends_with_turn)
+        {
+            self.line.contexts.remove(chat_id);
+        }
     }
 
     /// The model a turn of this chat runs: its agent's, else the plan model in plan mode, else the chat's or the

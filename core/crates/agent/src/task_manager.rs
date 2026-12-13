@@ -372,7 +372,8 @@ pub struct FoldRequest {
     pub manual: bool,
 }
 
-/// What the manager's commands left for its owner to carry out, in the order they happened.
+/// What the manager's commands left for its owner to carry out. Each list keeps the order its entries happened in;
+/// the order between lists is not kept, so the owner must not read one list's entries as before another's.
 #[derive(Debug, Default)]
 pub struct Effects {
     /// Turns to run. A stop can let the engine line move, so one command can start several.
@@ -748,11 +749,7 @@ impl TaskManager {
             .position(|run| run.chat_id == chat_id)
             .map(|position| self.runs.remove(position));
         if run.is_some() || was_parked {
-            self.effects.ended.push(Ended {
-                chat_id: chat_id.to_string(),
-                aborted: true,
-                failed: false,
-            });
+            self.end_turn(chat_id, true, false);
         }
         if let Some(run) = run {
             run.signal.abort();
