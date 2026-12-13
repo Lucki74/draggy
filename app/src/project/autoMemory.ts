@@ -331,8 +331,8 @@ export function serialized<T>(key: string, job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Changes one scope through the app's serializer, after the read that carries build 19's notes over. A list the
- * app cannot read is never written over: the change is not saved. */
+/** Changes one scope through the app's serializer, after the read that carries build 19's notes over. When the
+ * database read fails the change is not saved; a row that is not a JSON list still reads as empty and is written over. */
 export function changeMemories(
   scope: MemoryScope,
   workspaceId: string | undefined,

@@ -102,7 +102,8 @@ pub enum MemoryWritten {
     /// Nothing was written: a seed for a scope that already has its row.
     Unchanged(Vec<Memory>),
     Refused(MemoryRefusal, Vec<Memory>),
-    /// The list could not be read or written. An unreadable list is never taken as empty, which would overwrite it.
+    /// The database could not be read or written. A failed read is never taken as an empty list; a row that is not a
+    /// JSON list still reads as empty, as before, and a change then writes over it.
     Failed,
 }
 
