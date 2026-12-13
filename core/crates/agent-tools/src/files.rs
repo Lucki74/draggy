@@ -133,6 +133,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.read_text(&target) {
             Ok((path, contents)) => {
                 patch_step(ctx.steps, &id, |step| {
@@ -193,6 +194,7 @@ impl FilesGroup {
             file_content: Some(contents.clone()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.write_text(&target, &contents) {
             Ok(saved) => {
                 let said = if saved.created {
@@ -273,6 +275,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.edit_text(&target, args) {
             Ok(changed) => {
                 patch_step(ctx.steps, &id, |step| {

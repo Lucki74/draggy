@@ -42,6 +42,7 @@ impl Turn {
             cancel: &self.cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         registry.run("save_memory", &args, &mut ctx)
     }

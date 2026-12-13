@@ -27,6 +27,8 @@ interface FixtureTool {
   hiddenWithoutSandbox?: boolean;
   /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
   step?: string;
+  /** How long the tool works under its row, which it shows first and completes after. */
+  runMs?: number;
 }
 
 interface FixtureCall {
@@ -303,7 +305,13 @@ export async function driveTurn(input: Json): Promise<Json> {
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
-        if (tool.step) context.pushStep({ id: `${tool.name}-step`, type: tool.step as SearchStep["type"], content: tool.name, isComplete: true });
+        const stepId = `${tool.name}-step`;
+        if (tool.step) context.pushStep({ id: stepId, type: tool.step as SearchStep["type"], content: tool.name, isComplete: tool.runMs === undefined });
+        if (tool.step && tool.runMs !== undefined) {
+          clock += tool.runMs;
+          events.push({ type: "toolDone", name: tool.name });
+          context.patchStep(stepId, { isComplete: true });
+        }
         if (tool.abortOnCall) controller.abort();
         const output = outputs.shift();
         if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);

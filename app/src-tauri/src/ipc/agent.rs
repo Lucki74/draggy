@@ -1315,6 +1315,7 @@ mod tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
+                show: None,
             };
             let text = AppText(Arc::new(HashMap::from([(
                 "researchPlanTitle".to_owned(),

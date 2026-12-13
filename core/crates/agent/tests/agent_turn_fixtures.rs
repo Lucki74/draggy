@@ -574,12 +574,16 @@ struct FixtureTool {
     abort_on_call: bool,
     /// The type of the step the tool shows as it runs, as a real tool's own row.
     step: Option<String>,
+    /// How long the tool works under its row, which it shows first and completes after.
+    run_ms: Option<f64>,
 }
 
 struct FakeTools {
     tools: BTreeMap<String, FixtureTool>,
     names: Vec<String>,
     log: Log,
+    /// The time that stands still between chunks, which a tool with `runMs` moves on.
+    time: Rc<Cell<f64>>,
 }
 
 /// The fixture's tools as one turn sees them: all of them for the parent, a child's groups for a child.
@@ -637,21 +641,38 @@ impl FakeTools {
                 listed.join(", ")
             );
         };
-        let mut log = self.log.borrow_mut();
-        log.tool_runs.push(json!({"name": name, "args": args}));
-        log.events
-            .push(json!({"type": "tool", "name": name, "args": args}));
+        {
+            let mut log = self.log.borrow_mut();
+            log.tool_runs.push(json!({"name": name, "args": args}));
+            log.events
+                .push(json!({"type": "tool", "name": name, "args": args}));
+        }
         if tool.abort_on_call {
             ctx.cancel.abort();
         }
         if let Some(kind) = &tool.step {
+            let id = format!("{name}-step");
             ctx.steps.push(SearchStep {
-                id: Some(format!("{name}-step")),
+                id: Some(id.clone()),
                 kind: kind.clone(),
                 content: Some(name.to_string()),
-                is_complete: Some(true),
+                is_complete: Some(tool.run_ms.is_none()),
                 ..SearchStep::default()
             });
+            // As `pushStep` in the TypeScript driver's tools, which syncs the list.
+            ctx.show_steps();
+            if let Some(ms) = tool.run_ms {
+                self.time.set(self.time.get() + ms);
+                self.log
+                    .borrow_mut()
+                    .events
+                    .push(json!({"type": "toolDone", "name": name}));
+                for step in ctx.steps.iter_mut() {
+                    if step.id.as_deref() == Some(id.as_str()) {
+                        step.is_complete = Some(true);
+                    }
+                }
+            }
         }
         tool.outputs
             .pop_front()
@@ -1351,11 +1372,13 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         outputs: strings(&tool["outputs"]).into(),
                         abort_on_call: flag(tool, "abortOnCall"),
                         step: tool["step"].as_str().map(str::to_string),
+                        run_ms: tool["runMs"].as_f64(),
                     },
                 )
             })
             .collect(),
         log: log.clone(),
+        time: chunk_time.clone(),
     }));
     let budget = |key: &str| -> VecDeque<Option<String>> {
         input[key]

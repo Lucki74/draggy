@@ -2,7 +2,7 @@
 //! Each group owns its specs and handlers; the registry checks names, filters and required arguments first.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -433,6 +433,7 @@ impl Job<'_> {
             cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let outcome = group.run_concurrent(name, args, &mut ctx, text);
         let images = ctx.images;
@@ -498,10 +499,17 @@ impl ToolRuntime for ToolRegistry {
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
-        let before = ctx.steps.len();
+        // By id: a row the tool shows mid-call takes the place of a live row above it, so positions move.
+        let before: HashSet<String> = ctx
+            .steps
+            .iter()
+            .filter_map(|step| step.id.clone())
+            .collect();
         let outcome = self.dispatch(name, args, ctx);
-        if let Some(pushed) = ctx.steps.get_mut(before..) {
-            stamp(pushed, name);
+        for step in ctx.steps.iter_mut() {
+            if step.id.as_ref().is_some_and(|id| !before.contains(id)) {
+                stamp(std::slice::from_mut(step), name);
+            }
         }
         self.sync_steps(ctx.steps);
         self.settle(name, outcome)
@@ -710,6 +718,7 @@ mod tests {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let args = json!({});
         registry.run("read_it", &args, &mut ctx);
@@ -759,6 +768,7 @@ mod tests {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         registry.run(name, &json!({}), &mut ctx)
     }

@@ -125,6 +125,7 @@ fn file_steps_read_as_the_shared_fixture_says() {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let tool = input["tool"].as_str().expect("a tool");
         let text = group

@@ -843,12 +843,24 @@ pub struct ToolContext<'a> {
     pub plan: Option<Vec<PlanItem>>,
     /// Base64 JPEGs a tool wants the model to see; they follow the tool results as one user message.
     pub images: Vec<String>,
+    /// Puts the steps on screen now. The loop sets it; where nobody watches the steps it is unset.
+    pub show: Option<&'a mut ShowSteps<'a>>,
 }
+
+/// What puts a tool's steps on screen while it runs.
+pub type ShowSteps<'a> = dyn FnMut(&mut Vec<SearchStep>) + 'a;
 
 impl ToolContext<'_> {
     /// A fresh id for a step the tool is about to push.
     pub fn new_id(&mut self) -> String {
         self.ids.next_id()
+    }
+
+    /// `syncSteps` in the web loop's tools: a row pushed before slow work is on screen while the work runs.
+    pub fn show_steps(&mut self) {
+        if let Some(show) = self.show.as_mut() {
+            show(self.steps);
+        }
     }
 
     /// Queues a picture for the model. False once the turn holds `MAX_TURN_IMAGES`, so the tool can say so.
@@ -3244,25 +3256,8 @@ impl<'a> Turn<'a> {
             .iter()
             .map(|(call, _)| (call.name.as_str(), &call.arguments))
             .collect();
-        let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
-        let mut ctx = ToolContext {
-            steps: &mut self.steps,
-            ids: &mut *self.ports.ids,
-            cancel: self.ports.cancel,
-            plan: None,
-            images: Vec::with_capacity(room),
-        };
-        let before = ctx.steps.len();
-        let results = self
-            .ports
-            .tools
-            .run_parallel(&pairs, MAX_PARALLEL_TOOLS, &mut ctx);
-        let images = std::mem::take(&mut ctx.images);
-        let plan = ctx.plan.take();
-        self.take_plan(plan);
-        self.replace_live_rows(before);
-        self.sync_steps();
-        self.tool_images.extend(images.into_iter().take(room));
+        let results =
+            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx));
         for ((call, _), result) in batch.iter().zip(&results) {
             if result.is_some() {
                 self.count_call(&call.name);
@@ -3675,20 +3670,39 @@ impl<'a> Turn<'a> {
             self.ports.subagents = host;
             return result;
         }
+        self.with_tools(|tools, ctx| tools.run(name, args, ctx))
+    }
+
+    /// Runs `work` over the turn's tools. The rows they push reach the screen when a tool shows them; their pictures and
+    /// any plan they wrote are taken afterwards.
+    fn with_tools<R>(
+        &mut self,
+        work: impl FnOnce(&mut dyn ToolRuntime, &mut ToolContext<'_>) -> R,
+    ) -> R {
         let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
+        let clock = self.ports.clock;
+        let mut timing = ToolSteps::new(&self.steps);
+        let mut shown = Shown {
+            timing: &mut timing,
+            live_ids: &mut self.live_ids,
+            events: &mut self.events,
+            observer: &mut *self.ports.observer,
+            clock,
+        };
+        let mut show = |steps: &mut Vec<SearchStep>| shown.show(steps);
         let mut ctx = ToolContext {
             steps: &mut self.steps,
             ids: &mut *self.ports.ids,
             cancel: self.ports.cancel,
             plan: None,
             images: Vec::with_capacity(room),
+            show: Some(&mut show),
         };
-        let before = ctx.steps.len();
-        let output = self.ports.tools.run(name, args, &mut ctx);
+        let output = work(&mut *self.ports.tools, &mut ctx);
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
         self.take_plan(plan);
-        self.replace_live_rows(before);
+        timing.settle(&mut self.steps, &mut self.live_ids);
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
@@ -4068,46 +4082,14 @@ impl<'a> Turn<'a> {
     }
 
     fn push_step(&mut self, step: SearchStep) {
-        // A real step replaces the oldest live row, so a call never shows two rows. Prose and reasoning clear all.
-        if CLEARS_ALL_LIVE.contains(&step.kind.as_str()) {
-            self.drop_live();
-        } else if !self.live_ids.is_empty() {
-            let id = self.live_ids.remove(0);
-            self.drop_step(&id);
-        }
+        replace_live(&mut self.steps, &mut self.live_ids, &step.kind);
         self.steps.push(step);
         self.sync_steps();
     }
 
-    /// A tool pushes its steps straight into the list, so each one from `from` on replaces a live row as `push_step` does.
-    fn replace_live_rows(&mut self, from: usize) {
-        let kinds: Vec<String> = self.steps[from.min(self.steps.len())..]
-            .iter()
-            .map(|step| step.kind.clone())
-            .collect();
-        for kind in kinds {
-            if CLEARS_ALL_LIVE.contains(&kind.as_str()) {
-                self.drop_live();
-            } else if !self.live_ids.is_empty() {
-                let id = self.live_ids.remove(0);
-                self.drop_step(&id);
-            }
-        }
-    }
-
     /// Removes every live call row. True when there was one.
     fn drop_live(&mut self) -> bool {
-        if self.live_ids.is_empty() {
-            return false;
-        }
-        let ids = std::mem::take(&mut self.live_ids);
-        self.steps.retain(|entry| {
-            !entry
-                .id
-                .as_deref()
-                .is_some_and(|id| ids.iter().any(|live| live == id))
-        });
-        true
+        drop_live(&mut self.steps, &mut self.live_ids)
     }
 
     /// Shows the calls the model is still writing as rows with their arguments so far. Display only.
@@ -4218,6 +4200,75 @@ impl<'a> Turn<'a> {
             tool_results: keep_tool_results(&self.tool_results),
             out_of_context_info: self.out_of_context_info,
             budget_stop: self.budget_stop.clone(),
+        }
+    }
+}
+
+/// Removes every live call row. True when there was one.
+fn drop_live(steps: &mut Vec<SearchStep>, live_ids: &mut Vec<String>) -> bool {
+    if live_ids.is_empty() {
+        return false;
+    }
+    let ids = std::mem::take(live_ids);
+    steps.retain(|entry| {
+        !entry
+            .id
+            .as_deref()
+            .is_some_and(|id| ids.iter().any(|live| live == id))
+    });
+    true
+}
+
+/// A real step of `kind` replaces the oldest live row, so a call never shows two rows. Prose and reasoning clear all.
+fn replace_live(steps: &mut Vec<SearchStep>, live_ids: &mut Vec<String>, kind: &str) {
+    if CLEARS_ALL_LIVE.contains(&kind) {
+        drop_live(steps, live_ids);
+    } else if !live_ids.is_empty() {
+        let id = live_ids.remove(0);
+        steps.retain(|entry| entry.id.as_deref() != Some(id.as_str()));
+    }
+}
+
+/// Where the steps a tool pushed straight into the list, not yet put in place of live rows, begin.
+struct ToolSteps {
+    from: usize,
+}
+
+impl ToolSteps {
+    fn new(steps: &[SearchStep]) -> Self {
+        Self { from: steps.len() }
+    }
+
+    /// Each new step replaces a live row, as it would have when pushed.
+    fn settle(&mut self, steps: &mut Vec<SearchStep>, live_ids: &mut Vec<String>) {
+        let kinds: Vec<String> = steps[self.from.min(steps.len())..]
+            .iter()
+            .map(|step| step.kind.clone())
+            .collect();
+        for kind in kinds {
+            replace_live(steps, live_ids, &kind);
+        }
+        self.from = steps.len();
+    }
+}
+
+/// What a tool's `show_steps` reaches: the turn's live rows and the observer, past the batch interval.
+struct Shown<'s> {
+    timing: &'s mut ToolSteps,
+    live_ids: &'s mut Vec<String>,
+    events: &'s mut Batcher,
+    observer: &'s mut dyn TurnObserver,
+    clock: &'s dyn Clock,
+}
+
+impl Shown<'_> {
+    /// As a card the turn waits on: settled, synced and handed over at once.
+    fn show(&mut self, steps: &mut Vec<SearchStep>) {
+        let now = self.clock.now_ms();
+        self.timing.settle(steps, self.live_ids);
+        let due = self.events.push(TurnEvent::Steps(steps.clone()), now);
+        if let Some(batch) = due.or_else(|| self.events.flush(now)) {
+            self.observer.on_events(&batch);
         }
     }
 }

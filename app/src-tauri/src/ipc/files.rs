@@ -2009,6 +2009,7 @@ mod tool_files_tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
+                show: None,
             };
             let said = group.run_outcome(tool, args, &mut ctx, &Keys).text;
             let disk = (tool != "read_file")

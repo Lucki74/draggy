@@ -1375,6 +1375,7 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         group.run_outcome(tool, &args, &mut ctx, &AppText::default());
     }

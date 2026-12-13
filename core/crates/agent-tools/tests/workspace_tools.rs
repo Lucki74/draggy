@@ -58,6 +58,7 @@ impl Turn {
             cancel: &self.cancel,
             plan: None,
             images: std::mem::take(&mut self.images),
+            show: None,
         }
     }
 

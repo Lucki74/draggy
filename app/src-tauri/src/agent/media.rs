@@ -954,6 +954,7 @@ impl ToolGroup for LibraryGroup {
             is_complete: Some(false),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         let mut options = Map::new();
         set(&mut options, "source", source.clone().map(Value::from));
         set(
