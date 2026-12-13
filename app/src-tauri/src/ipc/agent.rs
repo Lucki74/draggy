@@ -671,6 +671,9 @@ impl AnswerPayload {
 struct SandboxPayload {
     request_id: String,
     place: Option<CommandSandbox>,
+    /// The window could not read the place.
+    #[serde(default)]
+    failed: bool,
 }
 
 async fn sandbox(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -688,7 +691,12 @@ fn resolve_sandbox(prompts: &PromptBroker, args: Vec<Value>) -> Value {
         .map(str::to_owned);
     match payload::<SandboxPayload>(args) {
         Ok(answer) => {
-            let resolved = prompts.resolve_sandbox(&answer.request_id, Ok(answer.place));
+            let place = if answer.failed {
+                Err(Unanswered)
+            } else {
+                Ok(answer.place)
+            };
+            let resolved = prompts.resolve_sandbox(&answer.request_id, place);
             json!({ "success": true, "resolved": resolved })
         }
         Err(error) => {
@@ -1115,6 +1123,15 @@ mod tests {
             refused["success"] == false && broker.is_empty()
         });
         assert!(ended);
+        assert_eq!(got, Err(Unanswered));
+        // A read the window could not make is no answer too.
+        let (resolved, got) = waited(place("x4"), |broker| {
+            resolve_sandbox(
+                broker,
+                vec![json!({"requestId": "x4", "place": null, "failed": true})],
+            ) == json!({"success": true, "resolved": true})
+        });
+        assert!(resolved);
         assert_eq!(got, Err(Unanswered));
 
         let (resolved, got) = waited(

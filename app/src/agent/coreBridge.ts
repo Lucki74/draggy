@@ -204,9 +204,17 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, open
     case "sandbox": {
       // The web loop's own reads: wait for a setup or start one, then say where commands run now.
       const done = event.ask === "settled" ? host.sandboxSettled?.() : event.ask === "setUp" ? host.setUpSandbox?.() : undefined;
+      const failed = swallowed("agent", "a sandbox read that failed is answered as no answer");
       void Promise.resolve(done)
         .then(() => (host.commandPlace ? host.commandPlace() : turnPlace))
-        .then((place) => api.sandbox({ requestId: event.id, place: place ?? null }).catch(sent));
+        .then(
+          (place) => api.sandbox({ requestId: event.id, place: place ?? null }),
+          (error: unknown) => {
+            failed(error);
+            return api.sandbox({ requestId: event.id, place: null, failed: true });
+          },
+        )
+        .catch(sent);
       return;
     }
     case "question":

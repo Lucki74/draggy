@@ -240,6 +240,23 @@ describe("the app's agent loop behind agentRuntime", () => {
     emit({ type: "done", result: RESULT });
   });
 
+  it("answers a sandbox read that failed as no answer, so the Rust turn does not wait out its limit", async () => {
+    const { manager, host } = createHost("core");
+    host.sandboxSettled = async () => {
+      throw new Error("setup state unreadable");
+    };
+    manager.send("chat-1", "hi");
+    const { emit } = await coreRun();
+
+    emit({ type: "sandbox", id: "x1", ask: "settled" });
+    await vi.waitFor(() =>
+      expect(fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload)).toEqual([
+        { requestId: "x1", place: null, failed: true },
+      ]),
+    );
+    emit({ type: "done", result: RESULT });
+  });
+
   it("stops the Rust turn when the user stops the chat", async () => {
     const { manager, sessions } = createHost("core");
     manager.send("chat-1", "hi");
