@@ -428,7 +428,7 @@ impl Runs {
             prefix: context.run_id.clone(),
             next: 0,
         };
-        let clock = AppClock::start();
+        let clock = AppClock(Instant::now());
         // A child cannot start another, so only a top-level turn gets the host.
         let mut children = parts
             .children

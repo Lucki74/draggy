@@ -45,6 +45,10 @@ impl Clock for ChunkClock {
     fn now_ms(&self) -> f64 {
         self.0.get()
     }
+
+    fn wall_ms(&self) -> f64 {
+        self.0.get()
+    }
 }
 
 impl Clock for StepClock {
@@ -52,6 +56,11 @@ impl Clock for StepClock {
         let now = self.0.get() + 60.0;
         self.0.set(now);
         now
+    }
+
+    /// The TypeScript driver's `Date.now()` is not its stepping clock, so reading it moves nothing.
+    fn wall_ms(&self) -> f64 {
+        self.0.get()
     }
 }
 

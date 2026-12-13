@@ -722,9 +722,13 @@ pub enum TurnError {
     GrammarRefused(String),
 }
 
-/// Millisecond time as the turn needs it: for durations, the throttles and the countdown of a retry.
+/// Millisecond time as the turn needs it, read as the web loop reads it.
 pub trait Clock {
+    /// A steady clock, as `performance.now()`: the throttles and every duration the turn measures.
     fn now_ms(&self) -> f64;
+    /// Milliseconds since 1970, as `Date.now()`, read again each time: when a step started, how long it took and when a
+    /// retry is due, which the window compares with its own `Date.now()`.
+    fn wall_ms(&self) -> f64;
 }
 
 /// Source of step ids. Injected so a test sees the same ids every run.
@@ -2292,7 +2296,7 @@ impl<'a> Turn<'a> {
                     .insert("model".into(), json!(self.model.clone()));
                 loading
                     .extra
-                    .insert("startedAt".into(), json!(self.ports.clock.now_ms()));
+                    .insert("startedAt".into(), json!(self.ports.clock.wall_ms()));
                 self.push_step(loading);
                 pass.load_step_id = Some(load_id);
                 pass.loading = true;
@@ -3682,7 +3686,7 @@ impl<'a> Turn<'a> {
     ) -> R {
         let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
         let clock = self.ports.clock;
-        let mut timing = ToolSteps::new(&self.steps, clock.now_ms());
+        let mut timing = ToolSteps::new(&self.steps, clock.wall_ms());
         let mut shown = Shown {
             timing: &mut timing,
             live_ids: &mut self.live_ids,
@@ -3703,7 +3707,7 @@ impl<'a> Turn<'a> {
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
         self.take_plan(plan);
-        timing.settle(&mut self.steps, &mut self.live_ids, None, clock.now_ms());
+        timing.settle(&mut self.steps, &mut self.live_ids, None, clock.wall_ms());
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
@@ -3921,7 +3925,7 @@ impl<'a> Turn<'a> {
     }
 
     fn show_retry(&mut self, pass: &mut Pass, retry: Retry) {
-        let until = self.ports.clock.now_ms() + retry.retry_after_ms;
+        let until = self.ports.clock.wall_ms() + retry.retry_after_ms;
         let info = json!({"attempt": retry.attempt, "of": retry.of, "until": until});
         match pass.retry_step_id.clone() {
             Some(id) => {
@@ -4086,7 +4090,7 @@ impl<'a> Turn<'a> {
         replace_live(&mut self.steps, &mut self.live_ids, &step.kind);
         if !step.extra.contains_key(STARTED_AT) {
             step.extra
-                .insert(STARTED_AT.into(), json!(self.ports.clock.now_ms()));
+                .insert(STARTED_AT.into(), json!(self.ports.clock.wall_ms()));
         }
         self.steps.push(step);
         self.sync_steps();
@@ -4165,7 +4169,7 @@ impl<'a> Turn<'a> {
                 patch(entry);
                 // The verbose view shows how long each step took.
                 if running && entry.is_complete == Some(true) {
-                    stamp_took(entry, clock.now_ms());
+                    stamp_took(entry, clock.wall_ms());
                 }
             }
             None if !self.patch_miss_logged => {
@@ -4322,8 +4326,9 @@ struct Shown<'s> {
 impl Shown<'_> {
     /// As a card the turn waits on: settled, synced and handed over at once.
     fn show(&mut self, steps: &mut Vec<SearchStep>) {
+        let wall = self.clock.wall_ms();
+        self.timing.settle(steps, self.live_ids, Some(wall), wall);
         let now = self.clock.now_ms();
-        self.timing.settle(steps, self.live_ids, Some(now), now);
         let due = self.events.push(TurnEvent::Steps(steps.clone()), now);
         if let Some(batch) = due.or_else(|| self.events.flush(now)) {
             self.observer.on_events(&batch);
