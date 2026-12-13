@@ -17,6 +17,7 @@ use draggy_agent_tools::{
 use draggy_tools::files::FileOps;
 use draggy_tools::fs_guard::Guard;
 
+use super::super::hooks::TurnHooks;
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
     Answer, Gateway, MODEL, build, call_reply, registry, text_delta, text_reply, turn_request,
@@ -24,15 +25,17 @@ use super::super::tests::{
 use super::super::tools::{ToolSetup, files_group};
 use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
 use super::*;
+use crate::ipc::files::{ChatFiles, Quiet, chat_dir};
 use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
+use crate::storage::checkpoints::{RecycleBin, Store};
+use draggy_agent::hook_runner::{HookRunner, HookSet};
+use draggy_agent::hooks::{HookEntry, HookEvent};
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_research::normalize::read_plan;
 use draggy_research::ports::SystemClock;
 use draggy_research::session::ResearchSession;
 use draggy_research::store::SqliteResearchStore;
 use draggy_research::types::RunStatus;
-use crate::ipc::files::{ChatFiles, Quiet, chat_dir};
-use crate::storage::checkpoints::{RecycleBin, Store};
 
 const WAIT: Duration = Duration::from_secs(10);
 const CHAT: &str = "chat-1";
@@ -148,6 +151,8 @@ struct TestLaunch {
     /// Gives the turn the app's file tools over this data folder, in the chat's own folder.
     files: Option<PathBuf>,
     research: Option<TurnResearch>,
+    /// The user's hooks, run in the chat's own folder.
+    hooks: Option<Vec<HookEntry>>,
 }
 
 /// A research run the turn holds, as the app's registry gives it one.
@@ -208,6 +213,7 @@ impl Launch for TestLaunch {
             .filter(|research| research.resumed)
             .map(|research| ResumedRun::new(Arc::clone(&research.slot)));
         let files = self.files.clone();
+        let hooks = self.hooks.clone();
         let root = self.root.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
@@ -242,9 +248,28 @@ impl Launch for TestLaunch {
                 parts.tools =
                     Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
             }
+            let hooks = hooks.map(|user| {
+                let folder = files.as_ref().map_or_else(
+                    || root.clone(),
+                    |data| data.join("chats").join(&run.chat_id),
+                );
+                TurnHooks {
+                    runner: HookRunner::new(HookSet {
+                        user,
+                        ..HookSet::default()
+                    }),
+                    root: Box::new(move || Ok(folder.clone())),
+                    chat_id: run.chat_id.clone(),
+                    cwd: String::new(),
+                    permission_mode: "auto".to_owned(),
+                    cancel: run.cancel.clone(),
+                    text: AppText::default(),
+                    events: run.events.clone(),
+                }
+            });
             parts.host = Box::new(AppTurnHost {
                 inbox: None,
-                hooks: None,
+                hooks,
                 text: AppText::default(),
                 unattended: false,
                 prompts: Arc::clone(&run.prompts),
@@ -292,14 +317,14 @@ impl Harness {
 
     /// `ask` replaces the scripted window with the one that asks through the outbox.
     fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
-        Self::assemble(answers, ask, None, false, |_| None)
+        Self::assemble(answers, ask, None, false, |_| None, None)
     }
 
     /// A harness whose turns have a `run_command` that counts its runs, and that count.
     fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
         let ran = Arc::new(AtomicUsize::new(0));
         (
-            Self::assemble(answers, None, Some(Arc::clone(&ran)), false, |_| None),
+            Self::assemble(answers, None, Some(Arc::clone(&ran)), false, |_| None, None),
             ran,
         )
     }
@@ -309,12 +334,17 @@ impl Harness {
         answers: Vec<Answer>,
         research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
     ) -> Self {
-        Self::assemble(answers, None, None, false, research)
+        Self::assemble(answers, None, None, false, research, None)
     }
 
     /// A harness whose turns have the app's own file tools, in the chat's folder under the data folder.
     fn with_files(answers: Vec<Answer>) -> Self {
-        Self::assemble(answers, None, None, true, |_| None)
+        Self::assemble(answers, None, None, true, |_| None, None)
+    }
+
+    /// `with_files`, with the user's hooks run in the chat's folder.
+    fn with_files_and_hooks(answers: Vec<Answer>, hooks: Vec<HookEntry>) -> Self {
+        Self::assemble(answers, None, None, true, |_| None, Some(hooks))
     }
 
     fn assemble(
@@ -323,6 +353,7 @@ impl Harness {
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
         research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+        hooks: Option<Vec<HookEntry>>,
     ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
@@ -345,6 +376,7 @@ impl Harness {
             commands,
             files: files.then(|| folder.path().join("data")),
             research,
+            hooks,
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
@@ -376,6 +408,7 @@ impl Harness {
             commands: None,
             files: None,
             research: None,
+            hooks: None,
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
     }
@@ -2595,4 +2628,131 @@ fn a_resumed_run_whose_turn_fails_to_start_is_let_go() {
         RunStatus::Gathering
     );
     harness.runs.abort("other");
+}
+
+fn write_hook(event: HookEvent, command: &str) -> HookEntry {
+    HookEntry {
+        event,
+        matcher: "write_file".to_owned(),
+        command: command.to_owned(),
+        timeout: 10,
+        enabled: true,
+    }
+}
+
+#[test]
+fn a_post_hook_that_answers_leaves_the_write_and_its_undo_as_they_are() {
+    let harness = Harness::with_files_and_hooks(
+        vec![
+            call_reply(
+                "c1",
+                "write_file",
+                &json!({"path": "notes.txt", "content": "new text"}),
+            ),
+            text_reply("Written."),
+        ],
+        vec![write_hook(HookEvent::PostToolUse, "echo formatted; exit 2")],
+    );
+    harness.send("Write notes.txt");
+    harness.ended(1);
+    let file = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("notes.txt");
+    assert_eq!(std::fs::read_to_string(&file).expect("written"), "new text");
+    let saved = steps_of(&harness.reply());
+    let writes: Vec<&SearchStep> = saved
+        .iter()
+        .filter(|step| step.kind == "edit_file")
+        .collect();
+    assert_eq!(writes.len(), 1, "{saved:?}");
+    let id = writes[0].extra["checkpointId"]
+        .as_i64()
+        .expect("the step names its checkpoint");
+    let workspace = format!("chat:{CHAT}");
+    let kept = harness
+        .storage
+        .list_checkpoints(&workspace, 0)
+        .expect("read");
+    assert_eq!(
+        kept.iter()
+            .map(|checkpoint| checkpoint.id)
+            .collect::<Vec<_>>(),
+        [id]
+    );
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[1]);
+    assert!(sent[0].ends_with("\n\nformatted"), "{sent:?}");
+}
+
+#[test]
+fn a_write_a_pre_hook_blocks_leaves_no_step_no_checkpoint_and_no_file() {
+    let harness = Harness::with_files_and_hooks(
+        vec![
+            call_reply(
+                "c1",
+                "write_file",
+                &json!({"path": "notes.txt", "content": "new text"}),
+            ),
+            text_reply("Not written."),
+        ],
+        vec![write_hook(HookEvent::PreToolUse, "exit 2")],
+    );
+    harness.send("Write notes.txt");
+    harness.ended(1);
+    let file = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("notes.txt");
+    assert!(!file.exists());
+    let saved = steps_of(&harness.reply());
+    assert!(
+        saved
+            .iter()
+            .all(|step| step.kind != "edit_file" && !step.extra.contains_key("checkpointId")),
+        "{saved:?}"
+    );
+    let workspace = format!("chat:{CHAT}");
+    assert!(
+        harness
+            .storage
+            .list_checkpoints(&workspace, 0)
+            .expect("read")
+            .is_empty()
+    );
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[1]);
+    assert_eq!(sent, ["Blocked by hook."]);
+}
+
+#[test]
+fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
+    let harness = Harness::with_files(vec![
+        call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
+        call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
+        text_reply("Read them."),
+    ]);
+    let sub = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("sub");
+    std::fs::create_dir_all(&sub).expect("folder");
+    std::fs::write(sub.join("AGENTS.md"), "Use tabs in this folder.").expect("rules");
+    std::fs::write(sub.join("x.rs"), "fn main() {}").expect("file");
+    std::fs::write(sub.join("y.rs"), "fn other() {}").expect("file");
+    harness.send("Read the two files");
+    harness.ended(1);
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[2]);
+    let told: Vec<bool> = sent
+        .iter()
+        .map(|result| result.contains("Use tabs in this folder."))
+        .collect();
+    assert_eq!(told, [true, false], "{sent:?}");
 }
