@@ -234,9 +234,9 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const applyStored = useCallback(
     (event: ChatStateEvent) => {
       if (!event.session || !fresh(event.chatId, event.revision)) return;
-      const shown = sessionsRef.current.find((s) => s.id === event.chatId);
+      const shown = sessionsRef.current.find((chat) => chat.id === event.chatId);
       const next = withWindowFields(event.session, shown);
-      sessionsRef.current = shown ? sessionsRef.current.map((s) => (s.id === event.chatId ? next : s)) : [next, ...sessionsRef.current];
+      sessionsRef.current = shown ? sessionsRef.current.map((chat) => (chat.id === event.chatId ? next : chat)) : [next, ...sessionsRef.current];
       setSessions(sessionsRef.current);
     },
     [fresh],
@@ -245,11 +245,11 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const applyTurnPatch = useCallback(
     (event: CoreAgentEvent) => {
       if (!fresh(event.chatId, event.revision)) return;
-      const shown = sessionsRef.current.find((s) => s.id === event.chatId);
+      const shown = sessionsRef.current.find((chat) => chat.id === event.chatId);
       if (!shown) return;
       const next = patched(shown, event);
       if (next === shown) return;
-      sessionsRef.current = sessionsRef.current.map((s) => (s.id === event.chatId ? next : s));
+      sessionsRef.current = sessionsRef.current.map((chat) => (chat.id === event.chatId ? next : chat));
       setSessions(sessionsRef.current);
     },
     [fresh],
