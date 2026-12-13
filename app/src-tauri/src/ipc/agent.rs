@@ -874,6 +874,8 @@ mod tests {
         );
         // Read with a default, so a setup without it would only show as a link to nowhere.
         assert_eq!(turn.options.error_page, "https://docs.draggy.org/fr/error");
+        // Every turn the chat owner starts is read here, so a Mac's turns hear that commands have no sandbox.
+        assert_eq!(request.environment.no_sandbox, cfg!(target_os = "macos"));
     }
 
     #[test]
