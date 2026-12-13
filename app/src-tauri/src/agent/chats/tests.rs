@@ -180,6 +180,7 @@ impl Launch for TestLaunch {
                     Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
             }
             parts.host = Box::new(AppTurnHost {
+                inbox: None,
                 hooks: None,
                 text: AppText::default(),
                 unattended: false,

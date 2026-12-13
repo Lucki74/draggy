@@ -60,6 +60,7 @@ fn hooked(gateway: &Gateway, root: &Path, user: Vec<HookEntry>) -> BuildParts {
             events: run.events.clone(),
         };
         parts.host = Box::new(AppTurnHost {
+            inbox: None,
             hooks: Some(hooks),
             text: AppText::default(),
             unattended: false,

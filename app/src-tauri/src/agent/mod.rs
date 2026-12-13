@@ -135,6 +135,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 options.text.clone(),
             )),
             host: Box::new(AppTurnHost {
+                inbox: Some(task_inbox(&app, &run.chat_id)),
                 hooks: options
                     .hooks
                     .map(|setup| turn_hooks(&app, setup, run, options.text.clone())),
@@ -151,6 +152,13 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             children: Some(children),
         }
     })
+}
+
+/// What the chat's background tasks reported since the turn last looked.
+fn task_inbox(app: &AppHandle, chat_id: &str) -> host::TaskInbox {
+    let app = app.clone();
+    let chat_id = chat_id.to_owned();
+    Box::new(move || crate::ipc::terminals::tasks_manager(&app).take_inbox(&chat_id))
 }
 
 /// The hooks of run `run`, each run in the project's folder or the chat's own.

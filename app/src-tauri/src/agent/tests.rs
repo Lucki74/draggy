@@ -380,6 +380,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
         skills: Box::new(NoSkills),
         tools: Box::new(registry(Some(run), root)),
         host: Box::new(AppTurnHost {
+            inbox: None,
             hooks: None,
             text: AppText::default(),
             unattended: false,
@@ -1353,4 +1354,75 @@ fn a_parent_that_panics_stops_its_running_child() {
         .expect("the child started");
     assert!(cancel.is_aborted(), "the orphaned child keeps running");
     harness.assert_settled();
+}
+
+#[test]
+fn a_task_that_ended_mid_turn_is_told_to_the_model_once_and_not_shown() {
+    let harness = Harness::new();
+    let gateway = Gateway::new(vec![
+        call_reply(
+            "c1",
+            "write_file",
+            &json!({"path": "out.txt", "content": "hi"}),
+        ),
+        text_reply("Finished."),
+    ]);
+    let mut request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    request.messages[0].content = "Build it.".to_owned();
+    let inner = build(&gateway, harness.folder.path(), false);
+    let parts: BuildParts = Box::new(move |run| {
+        let mut parts = inner(run);
+        let mut ended = vec![
+            json!({"uid": "u1", "id": "t1", "command": "npm run dev", "status": "failed",
+            "exitCode": 1, "durationMs": 12_000.0, "tail": "Port 3000 is taken"}),
+        ];
+        parts.host = Box::new(AppTurnHost {
+            inbox: Some(Box::new(move || std::mem::take(&mut ended))),
+            hooks: None,
+            text: AppText::default(),
+            unattended: false,
+            prompts: Arc::clone(&run.prompts),
+            events: run.events.clone(),
+            cancel: run.cancel.clone(),
+            plan: None,
+            steering: None,
+            places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+        });
+        parts
+    });
+    harness
+        .runs
+        .start("run-1", "chat-1", request, parts)
+        .expect("started");
+    let result = harness.ended().expect("done");
+    let told = |body: &Value| {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|message| {
+                message["role"] == "user"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("[Background tasks ended]"))
+            })
+            .count()
+    };
+    let bodies = gateway.bodies();
+    assert_eq!(
+        bodies.iter().map(told).collect::<Vec<_>>(),
+        [1, 1],
+        "told once, then kept in the turn's wire"
+    );
+    let last = serde_json::to_string(&bodies[1]).expect("json");
+    assert!(
+        last.contains("Port 3000 is taken") && last.contains("npm run dev"),
+        "{last}"
+    );
+    assert!(
+        !result.content.contains("Background tasks")
+            && !serde_json::to_string(&result.steps)
+                .expect("json")
+                .contains("Background tasks")
+    );
 }
