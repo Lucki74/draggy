@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESEARCH_TOOLS } from "../tools/research";
 import { liveRun, recordRead, spendCall } from "../research/session";
@@ -55,6 +57,15 @@ describe("start_research", () => {
   it("writes no run when the user does not approve, so another plan may follow", async () => {
     const ctx = context({ askUser: vi.fn(async () => ({ choices: ["Cancel"], text: "" })) });
     expect(await tool("start_research").run(PLAN, ctx)).toMatch(/did not approve/);
+    expect(research.runs.size).toBe(0);
+    expect(liveRun(ctx)).toBeNull();
+  });
+
+  it("says what the Rust runtime says when the card's Cancel turns the plan down", async () => {
+    // The card's Cancel answers null; the Rust research group reads the same sentence from this file.
+    const refused = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../../shared/fixtures/research/planRefused.json"), "utf8"));
+    const ctx = context({ askUser: vi.fn(async () => null) });
+    expect(await tool("start_research").run(PLAN, ctx)).toBe(refused.cases[0].expected);
     expect(research.runs.size).toBe(0);
     expect(liveRun(ctx)).toBeNull();
   });
