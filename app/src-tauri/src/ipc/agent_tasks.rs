@@ -142,6 +142,7 @@ impl Launch for AppLaunch {
             &turn.options,
             &turn.run_id,
             &turn.chat_id,
+            turn.memories.as_ref(),
         );
         Ok((turn.request, app_parts(&self.0, turn.options)))
     }

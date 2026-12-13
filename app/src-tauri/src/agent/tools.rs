@@ -11,7 +11,7 @@ use draggy_agent::task_manager::CancelSignal;
 use draggy_agent::tool_channel::ToolDefinition;
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
-use draggy_agent_tools::memory::{MemoryGroup, StorageChatSearch};
+use draggy_agent_tools::memory::{MemoryGroup, SaveMemory, StorageChatSearch, StorageMemoryStore};
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
@@ -67,6 +67,10 @@ pub struct ToolSetup {
     pub subagents_enabled: bool,
     /// The only tool groups the turn may use, when the window limits them.
     pub allowed_groups: Option<Vec<String>>,
+    /// Memory is on, so the model may save memories.
+    pub save_memory: bool,
+    /// Plan mode, where `save_memory` saves nothing.
+    pub plan_mode: bool,
 }
 
 /// Pages read by the app's turns, kept across them.
@@ -125,10 +129,20 @@ fn registry_for(
     }
     if let Some(storage) = state.storage.handle() {
         if parent {
-            registry = registry.with_group(MemoryGroup::new(
+            let memory = MemoryGroup::new(
                 Box::new(StorageChatSearch(Arc::clone(&storage))),
                 Some(run.chat_id.clone()),
-            ));
+            );
+            registry = registry.with_group(if setup.save_memory {
+                memory.with_save_memory(SaveMemory {
+                    store: Box::new(StorageMemoryStore(Arc::clone(&storage))),
+                    workspace_id: Some(setup.workspace_id.clone()),
+                    project_root: setup.project_root.clone(),
+                    plan_mode: setup.plan_mode,
+                })
+            } else {
+                memory
+            });
         }
         if setup.web {
             let mut research =

@@ -43,11 +43,12 @@ async function setupFor(settings: Partial<AppSettings>, workspaceId = "default")
   const tasks = () => fake.agentCalls.filter((call) => call.channel === "task").map((call) => call.payload as unknown as CoreTaskCommand);
   await vi.waitFor(() => expect(tasks().some((command) => command.type === "attach")).toBe(true));
 
-  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" });
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
-  await vi.waitFor(() => expect(replies()).toHaveLength(1));
+  const before = replies().length;
+  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" });
+  await vi.waitFor(() => expect(replies()).toHaveLength(before + 1));
   stop?.();
-  return replies()[0].value as Record<string, unknown>;
+  return replies()[before].value as Record<string, unknown>;
 }
 
 it("sends a Rust turn the person's strings and the error page in their language", async () => {
@@ -63,4 +64,12 @@ it("sends a Rust turn the user's hooks, and an untrusted project's as skipped", 
     workspaceId === "ws-1" && path === ".draggy/hooks.json" ? { success: true, text: JSON.stringify(projectFile) } : { success: false };
   const setup = await setupFor({ hooks: [user, { ...user, command: " " }] as never, hookTrust: {} }, "ws-1");
   expect(setup.hooks).toEqual({ user: [user], project: [], untrusted: true, unreadable: null, loadError: null });
+});
+
+it("sends a Rust turn both scopes' saved memories, or none with memory off", async () => {
+  const user = [{ id: "m1", title: "Lives in Lyon", body: "Since 2020.", updated: 1 }];
+  (window.draggy!.db as unknown as Record<string, unknown>).get = async (key: string) =>
+    key === "memory.user" ? { success: true, value: JSON.stringify(user) } : { success: true, value: null };
+  expect((await setupFor({ memoryEnabled: true, memoryProactive: false })).autoMemory).toEqual({ user, project: [], proactive: false });
+  expect((await setupFor({ memoryEnabled: false })).autoMemory).toBeNull();
 });
