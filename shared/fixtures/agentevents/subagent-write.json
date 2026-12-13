@@ -88,6 +88,39 @@
                     "filename": "notes.md",
                     "fileContent": "notes\n",
                     "checkpointId": 1,
+                    "change": "created"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "runId": "run-1",
+          "chatId": "chat-1",
+          "type": "steps",
+          "steps": [
+            {
+              "id": "run-1-3",
+              "type": "subagent",
+              "content": "Write the notes",
+              "isComplete": false,
+              "subagent": {
+                "task": "Write the notes",
+                "label": "Write the notes",
+                "status": "running",
+                "readOnly": false,
+                "toolCount": 0,
+                "steps": [
+                  {
+                    "id": "run-1-sub-run-1-3-4",
+                    "type": "edit_file",
+                    "content": "Created **notes.md**",
+                    "isComplete": true,
+                    "filepath": "{root}/notes.md",
+                    "filename": "notes.md",
+                    "fileContent": "notes\n",
+                    "checkpointId": 1,
                     "change": "created",
                     "tool": "write_file"
                   }

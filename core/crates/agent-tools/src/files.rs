@@ -155,6 +155,7 @@ impl FilesGroup {
                     step.extra
                         .insert("lines".to_owned(), json!(contents.split('\n').count()));
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (read_file) {}:\n{contents}{}",
                     path.display(),
@@ -163,6 +164,7 @@ impl FilesGroup {
             }
             Err(error) => {
                 failed_step(ctx.steps, &id, &error, None);
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (read_file): {error}"))
             }
         }
@@ -226,6 +228,7 @@ impl FilesGroup {
                         step.extra.insert("change".to_owned(), json!("created"));
                     }
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (write_file): {} {}.{}",
                     if saved.created { "Created" } else { "Replaced" },
@@ -235,6 +238,7 @@ impl FilesGroup {
             }
             Err(error) => {
                 failed_step(ctx.steps, &id, &error, None);
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (write_file): {error}"))
             }
         }
@@ -302,6 +306,7 @@ impl FilesGroup {
                         .insert("before".to_owned(), json!(changed.before));
                     step.extra.insert("after".to_owned(), json!(changed.after));
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
                     changed.replaced,
@@ -312,6 +317,7 @@ impl FilesGroup {
             Err(error) => {
                 let content = format!("{} **{name}**", lookup.text("savingFile"));
                 failed_step(ctx.steps, &id, &error, Some(content));
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (edit_file): {error}"))
             }
         }
