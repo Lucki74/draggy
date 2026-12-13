@@ -862,16 +862,16 @@ fn native_tool_calling_runs_the_tool_and_asks_the_model_again() {
 
 #[test]
 fn a_note_taken_mid_turn_shows_after_the_rows_before_it_and_at_once() {
-    let mut h = Harness::new(FakeModel::with_passes(vec![
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
         native_call("search_web", json!({"query": "capital of France"})),
         reply(&["Paris."]),
     ]));
     // A clock that never moves holds every event after the first until something flushes them.
-    h.clock = StepClock::new(0.0);
-    h.host.steering = VecDeque::from([Vec::new(), vec!["Also check Lyon.".to_string()]]);
+    harness.clock = StepClock::new(0.0);
+    harness.host.steering = VecDeque::from([Vec::new(), vec!["Also check Lyon.".to_string()]]);
     run_ok(&mut h, &native_request(vec![user("capital of France?")]));
 
-    let lists = h.observer.step_lists();
+    let lists = harness.observer.step_lists();
     let steered = |steps: &Vec<SearchStep>| steps.iter().any(|step| step.kind == "steer");
     let first_steered = lists.iter().position(steered).expect("the note was shown");
     assert!(
