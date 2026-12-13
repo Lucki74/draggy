@@ -461,6 +461,7 @@ fn storage_call(storage: &Storage, call: &str, args: &[Value]) -> Result<Value, 
                 compaction: chat.compaction,
                 plan,
                 messages: chat.messages.unwrap_or_default(),
+                queue: None,
             };
             storage
                 .save_turn_state(&update)

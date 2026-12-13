@@ -66,11 +66,8 @@ impl Storage {
     /// Replaces a chat's queue. An empty queue removes it.
     pub fn save_queue(&self, chat_id: &str, items: &[StoredQueueItem]) -> Result<(), StorageError> {
         self.write("saveQueue", |conn| {
-            if items.is_empty() {
-                return delete_rows(conn, chat_id);
-            }
             let tx = conn.transaction()?;
-            replace_rows(&tx, chat_id, items)?;
+            write_rows(&tx, chat_id, items)?;
             tx.commit()?;
             Ok(())
         })
@@ -140,6 +137,18 @@ fn has_queue(conn: &Connection, chat_id: &str) -> Result<bool, StorageError> {
 }
 
 /// Removes a chat's queue. A database that never queued is left untouched.
+/// Replaces a chat's queue; an empty one deletes its rows.
+pub(crate) fn write_rows(
+    conn: &Connection,
+    chat_id: &str,
+    items: &[StoredQueueItem],
+) -> Result<(), StorageError> {
+    if items.is_empty() {
+        return delete_rows(conn, chat_id);
+    }
+    replace_rows(conn, chat_id, items)
+}
+
 pub(crate) fn delete_rows(conn: &Connection, chat_id: &str) -> Result<(), StorageError> {
     if table_exists(conn, "chat_queues")? {
         conn.execute("DELETE FROM chat_queues WHERE chat_id = ?1", [chat_id])?;
