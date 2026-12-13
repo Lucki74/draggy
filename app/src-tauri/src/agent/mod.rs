@@ -373,8 +373,11 @@ impl Runs {
             Ok(Err(error)) => Err(error.to_string()),
             Err(_) => Err("The turn stopped on an internal error.".to_owned()),
         };
-        if let Some(on_end) = on_end {
-            on_end(ended.clone());
+        // The owner's bookkeeping must not take the thread down before the window hears the end.
+        if let Some(on_end) = on_end
+            && std::panic::catch_unwind(AssertUnwindSafe(|| on_end(ended.clone()))).is_err()
+        {
+            tracing::error!(target: "agent", run_id = %context.run_id, "the end of a turn was not recorded");
         }
         context.events.emit(match ended {
             Ok(result) => EventBody::Done {

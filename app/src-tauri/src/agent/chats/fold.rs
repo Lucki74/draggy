@@ -1,11 +1,14 @@
 //! Folds under the "core" runtime: Rust gates them and keeps the notes and the marker; the window writes the summary.
 
 use draggy_agent::task_manager::{
-    CompactGate, FoldMarker, FoldStatus, Turn, TurnPatch, last_reply_id,
+    CancelSignal, CompactGate, FoldMarker, FoldStatus, Turn, TurnPatch, last_reply_id,
 };
 
 use super::convert::loading_step;
-use super::{ChatTurns, CompactOutcome, FoldAsk, FoldMark, PoisonError, SLICE, State, now_ms};
+use super::{
+    ChatTurns, CompactOutcome, FoldAsk, FoldDone, FoldMark, FoldStart, PoisonError, SLICE, State,
+    TasksEvent, WindowError, now_ms, spawn,
+};
 
 impl ChatTurns {
     /// Waits for the chat's fold before an appending turn goes on, showing that it is folding once the summary runs.
@@ -43,29 +46,13 @@ impl ChatTurns {
         !turn.signal.is_aborted()
     }
 
-    /// Folds a chat now, or in the idle gap after a turn. The window writes the summary; Rust gates and keeps it.
-    pub fn compact(&self, chat_id: &str, manual: bool) -> CompactOutcome {
-        let mut state = self.lock();
-        if state.closing {
-            return CompactOutcome::Failed;
-        }
-        self.ensure_loaded(&mut state, chat_id);
+    /// Starts folding a chat, now or in the idle gap after a turn. The window writes the summary on a thread of its
+    /// own, so the chat's later commands, a stop among them, are never held behind it; `folded` tells how it went.
+    pub(super) fn start_fold(&self, state: &mut State, chat_id: &str, manual: bool) -> FoldStart {
         match state.manager.compact_gate(chat_id) {
-            CompactGate::InFlight => {
-                while state.folds.contains_key(chat_id) {
-                    state = self
-                        .changed
-                        .wait(state)
-                        .unwrap_or_else(PoisonError::into_inner);
-                }
-                return state
-                    .fold_outcomes
-                    .get(chat_id)
-                    .copied()
-                    .unwrap_or(CompactOutcome::Failed);
-            }
-            CompactGate::Nothing => return CompactOutcome::Nothing,
-            CompactGate::Busy => return CompactOutcome::Busy,
+            CompactGate::InFlight => return FoldStart::Folding,
+            CompactGate::Nothing => return FoldStart::Nothing,
+            CompactGate::Busy => return FoldStart::Busy,
             CompactGate::Proceed => {}
         }
         let signal = state.manager.begin_fold(chat_id);
@@ -81,15 +68,44 @@ impl ChatTurns {
                 started: false,
             },
         );
-        drop(state);
-
+        let me = self.me.clone();
         let ask = FoldAsk {
             chat_id: chat_id.to_owned(),
             manual,
         };
-        let answer = self.window.fold(&ask, &signal);
+        let folding = signal.clone();
+        let started = spawn("chat-fold", move || {
+            if let Some(turns) = me.upgrade() {
+                let answer = turns.window.fold(&ask, &folding);
+                turns.fold_ended(&ask.chat_id, &folding, answer);
+            }
+        });
+        if !started {
+            self.end_fold(state, chat_id, &signal, Err(WindowError::Silent));
+        }
+        FoldStart::Folding
+    }
 
+    /// Keeps what the window wrote, or clears the marker, and tells the window how the fold went.
+    fn fold_ended(
+        &self,
+        chat_id: &str,
+        signal: &CancelSignal,
+        answer: Result<Option<FoldDone>, WindowError>,
+    ) {
         let mut state = self.lock();
+        self.end_fold(&mut state, chat_id, signal, answer);
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    fn end_fold(
+        &self,
+        state: &mut State,
+        chat_id: &str,
+        signal: &CancelSignal,
+        answer: Result<Option<FoldDone>, WindowError>,
+    ) {
         let mark = state.folds.remove(chat_id);
         let reply_id = mark.as_ref().and_then(|mark| mark.reply_id.clone());
         let started = mark.is_some_and(|mark| mark.started);
@@ -115,14 +131,15 @@ impl ChatTurns {
         {
             state.manager.mark_fold(chat_id, reply_id, None);
         }
-        state.manager.end_fold(chat_id, &signal);
-        state.fold_outcomes.insert(chat_id.to_owned(), outcome);
-        if !state.closing {
-            self.commit(&mut state);
+        state.manager.end_fold(chat_id, signal);
+        if state.closing {
+            return;
         }
-        drop(state);
-        self.changed.notify_all();
-        outcome
+        self.commit(state);
+        self.outbox.tasks(&TasksEvent::Folded {
+            chat_id: chat_id.to_owned(),
+            outcome,
+        });
     }
 
     /// The window began the summary: the marker under the reply shows it running.

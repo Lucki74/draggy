@@ -2,17 +2,17 @@
 //! messages waiting behind a turn. None of them rewrites a whole chat, so they cannot undo a turn's save.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::task_manager::ChatSession;
 use draggy_agent::turn_history::fork_at;
-use draggy_storage::{Chat, ChatMetaPatch, Message, StoredQueueItem};
+use draggy_storage::{Chat, ChatMetaPatch, Message, Storage, StorageError, StoredQueueItem};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-use super::storage::{closed, js_string, refused, with_storage};
+use super::agent_tasks::{chat_owner, core_chats, unless_held};
+use super::storage::{blocking, closed, js_string, refused, with_storage};
 use super::{IpcError, Registry};
 
 pub fn register_all(registry: &mut Registry) {
@@ -44,11 +44,7 @@ async fn chats_patch_meta(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         Err(answer) => return Ok(answer),
     };
     // Under the "core" runtime Rust holds the chat, so its copy changes with the stored one.
-    let core = app
-        .state::<crate::AppState>()
-        .chats
-        .get()
-        .map(|core| Arc::clone(&core.turns));
+    let core = chat_owner(&app);
     with_storage(&app, "chats", closed(), move |storage| {
         let updated = match core {
             Some(turns) => turns.patch_meta(&id, &patch)?,
@@ -64,9 +60,13 @@ async fn chats_create(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         Ok(chat) => chat,
         Err(answer) => return Ok(answer),
     };
+    let owner = chat_owner(&app);
     with_storage(&app, "chats", closed(), move |storage| {
-        let created = storage.create_chat_if_missing(&chat)?;
-        Ok(json!({ "success": true, "created": created }))
+        let id = chat.id.clone().unwrap_or_default();
+        unless_held(owner.as_deref(), &id, || {
+            let created = storage.create_chat_if_missing(&chat)?;
+            Ok(json!({ "success": true, "created": created }))
+        })
     })
     .await
 }
@@ -88,23 +88,30 @@ async fn chats_fork(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
         Ok(request) => request,
         Err(answer) => return Ok(answer),
     };
+    let owner = chat_owner(&app);
     with_storage(&app, "chats", closed(), move |storage| {
-        let Some(source) = storage.load_chat(&request.chat_id)? else {
-            return Ok(refused("That chat is not stored."));
-        };
-        let mut next_id = super::api_server::new_id;
-        let forked = match fork_chat(&source, &request, now_millis(), &mut next_id) {
-            Ok(Some(forked)) => forked,
-            Ok(None) => return Ok(refused("Nothing would be left to fork at that message.")),
-            Err(error) => return Ok(refused(&error.to_string())),
-        };
-        let (chat, draft) = forked;
-        if !storage.create_chat_if_missing(&chat)? {
-            return Ok(refused("A chat with that id already exists."));
-        }
-        Ok(json!({ "success": true, "chat": chat, "draft": draft }))
+        let new_id = request.new_id.clone();
+        unless_held(owner.as_deref(), &new_id, || fork_stored(storage, &request))
     })
     .await
+}
+
+/// Forks the stored chat into a new one, refused when there is nothing to fork or the new id is taken.
+fn fork_stored(storage: &Storage, request: &ForkRequest) -> Result<Value, StorageError> {
+    let Some(source) = storage.load_chat(&request.chat_id)? else {
+        return Ok(refused("That chat is not stored."));
+    };
+    let mut next_id = super::api_server::new_id;
+    let forked = match fork_chat(&source, request, now_millis(), &mut next_id) {
+        Ok(Some(forked)) => forked,
+        Ok(None) => return Ok(refused("Nothing would be left to fork at that message.")),
+        Err(error) => return Ok(refused(&error.to_string())),
+    };
+    let (chat, draft) = forked;
+    if !storage.create_chat_if_missing(&chat)? {
+        return Ok(refused("A chat with that id already exists."));
+    }
+    Ok(json!({ "success": true, "chat": chat, "draft": draft }))
 }
 
 /// The stored chat forked the way the window's `forkAt` forks it, read back as a chat to store.
@@ -158,31 +165,42 @@ async fn chats_append_message(app: AppHandle, args: Vec<Value>) -> Result<Value,
         Ok(request) => request,
         Err(answer) => return Ok(answer),
     };
+    let owner = chat_owner(&app);
     with_storage(&app, "chats", closed(), move |storage| {
-        let now = now_millis();
-        if let Some(workspace_id) = request.workspace_id {
-            let chat = Chat {
-                id: Some(request.chat_id.clone()),
-                title: request.title.unwrap_or_default(),
-                updated_at: now,
-                workspace_id,
-                messages: Some(Vec::new()),
-                ..Chat::default()
-            };
-            storage.create_chat_if_missing(&chat)?;
-        }
-        let appended = storage.append_message(&request.chat_id, &request.message, now)?;
-        Ok(json!({ "success": true, "appended": appended }))
+        let chat_id = request.chat_id.clone();
+        unless_held(owner.as_deref(), &chat_id, || {
+            append_stored(storage, request)
+        })
     })
     .await
+}
+
+fn append_stored(storage: &Storage, request: AppendRequest) -> Result<Value, StorageError> {
+    let now = now_millis();
+    if let Some(workspace_id) = request.workspace_id {
+        let chat = Chat {
+            id: Some(request.chat_id.clone()),
+            title: request.title.unwrap_or_default(),
+            updated_at: now,
+            workspace_id,
+            messages: Some(Vec::new()),
+            ..Chat::default()
+        };
+        storage.create_chat_if_missing(&chat)?;
+    }
+    let appended = storage.append_message(&request.chat_id, &request.message, now)?;
+    Ok(json!({ "success": true, "appended": appended }))
 }
 
 async fn chats_dismiss_notice(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let chat_id = js_string(args.first());
     let message_id = js_string(args.get(1));
+    let owner = chat_owner(&app);
     with_storage(&app, "chats", closed(), move |storage| {
-        let removed = storage.delete_notice_message(&chat_id, &message_id)?;
-        Ok(json!({ "success": true, "removed": removed }))
+        unless_held(owner.as_deref(), &chat_id, || {
+            let removed = storage.delete_notice_message(&chat_id, &message_id)?;
+            Ok(json!({ "success": true, "removed": removed }))
+        })
     })
     .await
 }
@@ -200,11 +218,14 @@ async fn chats_queues_import(app: AppHandle, args: Vec<Value>) -> Result<Value, 
         Ok(queues) => queues,
         Err(answer) => return Ok(answer),
     };
-    with_storage(&app, "chats", closed(), move |storage| {
-        let imported = storage.import_queues(&queues)?;
-        Ok(json!({ "success": true, "imported": imported }))
+    // Only the core runtime imports queues, so starting the owner here keeps "web" without it. The import goes
+    // through the owner, which then holds what it took whenever it lands.
+    let imported = blocking(move || core_chats(&app).turns.import_queues(&queues)).await?;
+    Ok(match imported {
+        Ok(imported) => json!({ "success": true, "imported": imported }),
+        Err(StorageError::Closed) => closed(),
+        Err(error) => refused(&error.to_string()),
     })
-    .await
 }
 
 #[cfg(test)]

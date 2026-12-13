@@ -68,6 +68,9 @@ pub struct SetupRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_research_run_id: Option<String>,
     pub over_budget: bool,
+    /// The chat has its own context in Rust (a compare column, a routine, a Telegram chat), so a window that holds none
+    /// for it must refuse the setup rather than run it with what is on screen.
+    pub has_context: bool,
     /// The cut a continuation grows from, so the window loads the next size before it builds the setup.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grow_from: Option<OutOfContextInfo>,
@@ -124,6 +127,8 @@ pub enum TasksEvent {
     /// A finished turn's figures, for the window to price, record and show on the reply.
     Metrics {
         chat_id: String,
+        /// The run the turn ran as, which its children's figures name too.
+        run_id: Option<String>,
         message_id: Option<String>,
         aborted: bool,
         row: MetricRow,
@@ -131,6 +136,11 @@ pub enum TasksEvent {
     SaveFailed {
         chat_id: String,
         reason: String,
+    },
+    /// A fold is over, whether the person asked for it or it ran after a turn.
+    Folded {
+        chat_id: String,
+        outcome: CompactOutcome,
     },
     SetupRequest {
         request_id: String,
@@ -153,7 +163,17 @@ pub enum TasksEvent {
     },
 }
 
-/// How a fold the person asked for went.
+/// What a fold the person asked for does at once: nothing to fold, not while the chat runs, or folding until
+/// `folded` says how it went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FoldStart {
+    Nothing,
+    Busy,
+    Folding,
+}
+
+/// How a fold went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CompactOutcome {
@@ -211,9 +231,10 @@ pub enum TaskCommand {
         #[serde(default)]
         title: String,
     },
+    /// Takes back a note by its words, which stay the same while the notes before it are read.
     Unsteer {
         chat_id: String,
-        index: usize,
+        note: String,
     },
     EditQueued {
         chat_id: String,

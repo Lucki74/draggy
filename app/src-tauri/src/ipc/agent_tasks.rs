@@ -11,11 +11,13 @@ use super::agent::{TurnBasis, TurnSetup, offer_tools, payload, refused, turn_bro
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::agent::chats::{
-    AskWindow, ChatStateEvent, ChatTurns, Launch, Outbox, REPLY_WAIT, TaskCommand, TasksEvent,
-    Timing, TurnStart,
+    AskWindow, ChatStateEvent, ChatTurns, Launch, Outbox, REPLY_WAIT, Refused, TaskCommand,
+    TasksEvent, Timing, TurnStart,
 };
 use crate::agent::events::{AgentEvent, EVENT_CHANNEL};
 use crate::agent::{BuildParts, app_parts};
+use draggy_agent::task_manager::ChatSession;
+use draggy_storage::StorageError;
 
 pub const CHAT_STATE_CHANNEL: &str = "chats:state";
 pub const TASKS_CHANNEL: &str = "agent:tasks";
@@ -49,6 +51,41 @@ pub(crate) fn core_chats(app: &AppHandle) -> &CoreChats {
     })
 }
 
+/// The owner of core-runtime chats, when a window has started it. The "web" runtime never does.
+pub(crate) fn chat_owner(app: &AppHandle) -> Option<Arc<ChatTurns>> {
+    let state = app.state::<AppState>();
+    state.chats.get().map(|core| Arc::clone(&core.turns))
+}
+
+/// What a whole-chat write answers for a chat the owner holds.
+const HELD: &str = "The agent runtime holds this chat, so only it writes the chat's messages.";
+
+/// Runs a write of a whole chat or of its messages, refused for a chat the owner holds: only the owner writes those.
+pub(crate) fn unless_held(
+    owner: Option<&ChatTurns>,
+    chat_id: &str,
+    write: impl FnOnce() -> Result<Value, StorageError>,
+) -> Result<Value, StorageError> {
+    match owner {
+        Some(owner) => owner
+            .unless_held(chat_id, write)
+            .unwrap_or_else(|| Ok(super::storage::refused(HELD))),
+        None => write(),
+    }
+}
+
+/// Deletes chats, first letting the owner go of the ones that match so no save of theirs lands after the delete.
+pub(crate) fn deleting<T>(
+    owner: Option<&ChatTurns>,
+    matches: impl Fn(&ChatSession) -> bool,
+    delete: impl FnOnce() -> T,
+) -> T {
+    match owner {
+        Some(owner) => owner.delete(matches, delete),
+        None => delete(),
+    }
+}
+
 /// Sends each event to the main window only, never to the browser pane's webviews.
 struct MainWindow(AppHandle);
 
@@ -74,7 +111,7 @@ impl Outbox for MainWindow {
     }
 }
 
-/// Builds a turn the way `agent:run` does, from the window's setup and the chat as Rust holds it.
+/// Builds a turn from the window's setup and the chat as Rust holds it.
 struct AppLaunch(AppHandle);
 
 impl Launch for AppLaunch {
@@ -121,7 +158,10 @@ async fn task(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(match answered {
         Ok(value) => json!({ "success": true, "value": value }),
-        Err(error) => refused(error),
+        Err(Refused::Quitting) => refused("The app is quitting.".to_owned()),
+        Err(Refused::NotRead(reason)) => {
+            json!({ "success": false, "error": reason, "notRead": true })
+        }
     })
 }
 

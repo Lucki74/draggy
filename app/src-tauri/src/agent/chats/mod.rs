@@ -27,8 +27,8 @@ use convert::{
 };
 
 pub use protocol::{
-    ChatStateEvent, CompactOutcome, FoldAsk, FoldDone, Launch, Outbox, SetupRequest, TaskCommand,
-    TaskSnapshot, TasksEvent, TurnStart, TurnWindow,
+    ChatStateEvent, CompactOutcome, FoldAsk, FoldDone, FoldStart, Launch, Outbox, SetupRequest,
+    TaskCommand, TaskSnapshot, TasksEvent, TurnStart, TurnWindow,
 };
 pub use window::{AskWindow, REPLY_WAIT, WindowError};
 
@@ -51,6 +51,13 @@ struct Live {
 struct FoldMark {
     reply_id: Option<String>,
     started: bool,
+}
+
+/// The run a finished turn ran as and the reply it wrote, which its figures belong to.
+#[derive(Debug, Clone, Default)]
+struct Finished {
+    run_id: Option<String>,
+    message_id: Option<String>,
 }
 
 /// Chats a turn wrote since their last save, by the time of the first unsaved change.
@@ -96,14 +103,16 @@ struct State {
     sent_steers: BTreeMap<String, Vec<String>>,
     sent_running: Vec<String>,
     revisions: BTreeMap<String, u64>,
-    /// Chats looked up in storage already, found or not.
-    looked_up: BTreeSet<String>,
+    /// Chats looked up in storage and not found there.
+    missing: BTreeSet<String>,
+    /// Chats whose last save failed, with what was stored before it, so the next commit or the quit tries again.
+    unsaved: BTreeMap<String, Option<ChatSession>>,
+    unsaved_queues: BTreeSet<String>,
     due: SaveDue,
     live: HashMap<String, Live>,
     folds: BTreeMap<String, FoldMark>,
-    fold_outcomes: BTreeMap<String, CompactOutcome>,
-    /// The reply each chat's last finished turn wrote, for its figures.
-    finished_reply: BTreeMap<String, Option<String>>,
+    /// The run and the reply of each chat's last finished turn, for its figures.
+    finished: BTreeMap<String, Finished>,
     /// Set by the quit flush: nothing is written or started after it.
     closing: bool,
 }
@@ -116,11 +125,25 @@ impl State {
     }
 }
 
-/// How long the waits last; tests shorten them.
-#[derive(Debug, Clone, Copy)]
+/// Where the save timer reads the time; tests move it by hand.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
+
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+/// How long the waits last and the clock the save timer reads.
+#[derive(Clone)]
 pub struct Timing {
     pub unwind: Duration,
     pub save: Duration,
+    pub clock: Arc<dyn Clock>,
 }
 
 impl Default for Timing {
@@ -128,8 +151,17 @@ impl Default for Timing {
         Self {
             unwind: UNWIND_WAIT,
             save: SAVE_DELAY,
+            clock: Arc::new(SystemClock),
         }
     }
+}
+
+/// Why the owner did nothing with a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    Quitting,
+    /// The chat could not be read from storage, so going on would start it empty.
+    NotRead(String),
 }
 
 /// Every chat the window drives under "core": one task manager behind one lock, its saves and its events.
@@ -167,12 +199,13 @@ impl ChatTurns {
                 sent_steers: BTreeMap::new(),
                 sent_running: Vec::new(),
                 revisions: BTreeMap::new(),
-                looked_up: BTreeSet::new(),
+                missing: BTreeSet::new(),
+                unsaved: BTreeMap::new(),
+                unsaved_queues: BTreeSet::new(),
                 due: SaveDue::default(),
                 live: HashMap::new(),
                 folds: BTreeMap::new(),
-                fold_outcomes: BTreeMap::new(),
-                finished_reply: BTreeMap::new(),
+                finished: BTreeMap::new(),
                 closing: false,
             }),
             changed: Condvar::new(),
@@ -199,19 +232,14 @@ impl ChatTurns {
     }
 
     /// Runs one command of the window's task manager. The value is the method's own answer, where it has one.
-    pub fn command(&self, command: TaskCommand) -> Result<Value, String> {
-        if let TaskCommand::Compact { chat_id } = &command {
-            return Ok(json!(self.compact(chat_id, true)));
-        }
+    pub fn command(&self, command: TaskCommand) -> Result<Value, Refused> {
         let mut state = self.lock();
         if state.closing {
-            return Err("The app is quitting.".to_owned());
+            return Err(Refused::Quitting);
         }
         if let Some(chat_id) = command_chat(&command) {
-            self.ensure_loaded(&mut state, chat_id);
-        }
-        if let TaskCommand::Create { session } = &command {
-            self.ensure_loaded(&mut state, &session.id);
+            self.ensure_loaded(&mut state, chat_id)
+                .map_err(Refused::NotRead)?;
         }
         let now = now_ms();
         let mut ids = crate::ipc::api_server::new_id;
@@ -274,7 +302,13 @@ impl ChatTurns {
                 manager.steer(&chat_id, &content, &title, now, &mut ids);
                 Value::Null
             }
-            TaskCommand::Unsteer { chat_id, index } => json!(manager.unsteer(&chat_id, index)),
+            TaskCommand::Unsteer { chat_id, note } => {
+                let at = manager
+                    .pending_steers()
+                    .get(&chat_id)
+                    .and_then(|notes| notes.iter().position(|pending| *pending == note));
+                json!(at.is_some_and(|at| manager.unsteer(&chat_id, at)))
+            }
             TaskCommand::EditQueued {
                 chat_id,
                 id,
@@ -304,11 +338,7 @@ impl ChatTurns {
                 Value::Null
             }
             TaskCommand::Forget { chat_id } => {
-                manager.forget(&chat_id, now, &mut ids);
-                manager.drop_session(&chat_id);
-                // A chat the window could not delete comes back, so it is read from storage again.
-                state.looked_up.remove(&chat_id);
-                state.due.clear(&chat_id);
+                Self::let_go(&mut state, &[chat_id]);
                 Value::Null
             }
             TaskCommand::StopAll => {
@@ -387,7 +417,7 @@ impl ChatTurns {
                 manager.set_reply_cost(&chat_id, &message_id, cost);
                 Value::Null
             }
-            TaskCommand::Compact { .. } => unreachable!("answered above"),
+            TaskCommand::Compact { chat_id } => json!(self.start_fold(&mut state, &chat_id, true)),
         };
         self.commit(&mut state);
         Ok(value)
@@ -409,23 +439,98 @@ impl ChatTurns {
         chat_id: &str,
         patch: &ChatMetaPatch,
     ) -> Result<bool, draggy_storage::StorageError> {
+        // The lock is held through the write, so the chat cannot be read in between and miss the change.
         let mut state = self.lock();
-        self.ensure_loaded(&mut state, chat_id);
-        let stored = state.saved.contains_key(chat_id);
         if let Some(session) = state.manager.session_mut(chat_id) {
             apply_meta(session, patch);
-        }
-        if let Some(saved) = state.saved.get_mut(chat_id) {
-            apply_meta(saved, patch);
-        }
-        // A chat Rust holds but has not stored yet gets these fields with its first save.
-        if !stored && state.manager.session(chat_id).is_some() {
-            return Ok(true);
+            if let Some(saved) = state.saved.get_mut(chat_id) {
+                apply_meta(saved, patch);
+            }
+            // A chat Rust holds but has not stored yet gets these fields with its first save.
+            if !Self::stored(&state, chat_id) {
+                return Ok(true);
+            }
         }
         match &self.storage {
             Some(storage) => storage.patch_chat_meta(chat_id, patch),
             None => Ok(false),
         }
+    }
+
+    /// Runs a write of a whole chat or of its messages only when the owner does not hold that chat: the owner is the
+    /// one writer of the chats it holds. The lock is held through the write, so the chat cannot be read in between.
+    pub fn unless_held<T>(&self, chat_id: &str, write: impl FnOnce() -> T) -> Option<T> {
+        self.with_unheld(|held| (!held(chat_id)).then(write))
+    }
+
+    /// `write` with a test for the chats the owner holds, under the owner's lock.
+    pub fn with_unheld<T>(&self, write: impl FnOnce(&dyn Fn(&str) -> bool) -> T) -> T {
+        let mut state = self.lock();
+        let written = write(&|chat_id| state.manager.session(chat_id).is_some());
+        // A chat written here that the owner found missing before is read again when a command names it.
+        state.missing.clear();
+        written
+    }
+
+    /// Lets go of the chats that match and runs `delete` under the same lock, so no save of theirs lands after it.
+    pub fn delete<T>(
+        &self,
+        matches: impl Fn(&ChatSession) -> bool,
+        delete: impl FnOnce() -> T,
+    ) -> T {
+        let mut state = self.lock();
+        let doomed: Vec<String> = state
+            .manager
+            .sessions()
+            .values()
+            .filter(|session| matches(session))
+            .map(|session| session.id.clone())
+            .collect();
+        Self::let_go(&mut state, &doomed);
+        let deleted = delete();
+        state.missing.clear();
+        if !state.closing {
+            self.commit(&mut state);
+        }
+        deleted
+    }
+
+    /// Takes in queues the window kept, so they are in the owner's memory whenever the import lands.
+    pub fn import_queues(
+        &self,
+        queues: &BTreeMap<String, Vec<StoredQueueItem>>,
+    ) -> Result<usize, draggy_storage::StorageError> {
+        let mut state = self.lock();
+        let Some(storage) = &self.storage else {
+            return Ok(0);
+        };
+        let imported = storage.import_queues(queues)?;
+        let held = state.manager.queues().clone();
+        let taken = stored_queues(Some(storage))
+            .into_iter()
+            .filter(|(chat_id, _)| queues.contains_key(chat_id) && !held.contains_key(chat_id))
+            .collect();
+        state.manager.restore_queues(taken);
+        if !state.closing {
+            self.commit(&mut state);
+        }
+        Ok(imported)
+    }
+
+    /// Stops and forgets chats that are being deleted.
+    fn let_go(state: &mut State, chat_ids: &[String]) {
+        let mut ids = crate::ipc::api_server::new_id;
+        for chat_id in chat_ids {
+            state.manager.forget(chat_id, now_ms(), &mut ids);
+            state.manager.drop_session(chat_id);
+            state.due.clear(chat_id);
+            state.unsaved.remove(chat_id);
+        }
+    }
+
+    /// Whether storage holds the chat as the owner last wrote it, so a field write can go straight to its row.
+    fn stored(state: &State, chat_id: &str) -> bool {
+        state.saved.contains_key(chat_id) && !matches!(state.unsaved.get(chat_id), Some(None))
     }
 
     /// The quit's last step before storage closes: saves every chat as it stands and stops the turns without the
@@ -445,31 +550,33 @@ impl ChatTurns {
         }
     }
 
-    /// Reads a chat from storage the first time a command names it, settled as the window settles a loaded chat.
-    fn ensure_loaded(&self, state: &mut State, chat_id: &str) {
-        if state.manager.session(chat_id).is_some() || !state.looked_up.insert(chat_id.to_owned()) {
-            return;
+    /// Reads a chat from storage the first time a command names it, settled as the window settles a loaded chat. A
+    /// chat that cannot be read refuses the command: going on would start it empty and replace what is stored.
+    fn ensure_loaded(&self, state: &mut State, chat_id: &str) -> Result<(), String> {
+        if state.manager.session(chat_id).is_some() || state.missing.contains(chat_id) {
+            return Ok(());
         }
         let Some(storage) = &self.storage else {
-            return;
+            return Ok(());
         };
         let loaded = storage
             .load_chat(chat_id)
-            .map_err(|error| error.to_string());
-        let session = loaded.and_then(|chat| {
-            chat.map(|chat| session_of(&chat).map(settle_session))
-                .transpose()
-        });
-        match session {
-            Ok(Some(session)) => {
+            .map_err(|error| error.to_string())
+            .and_then(|chat| chat.map(|chat| session_of(&chat)).transpose())
+            .inspect_err(|error| {
+                tracing::error!(target: "agent.chats", chat_id, %error, "chat not read");
+            })?;
+        match loaded {
+            Some(session) => {
+                let session = settle_session(session);
                 state.saved.insert(chat_id.to_owned(), session.clone());
                 state.manager.add_session(session);
             }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(target: "agent.chats", chat_id, %error, "chat not read for its turn");
+            None => {
+                state.missing.insert(chat_id.to_owned());
             }
         }
+        Ok(())
     }
 
     /// Carries out what the last commands left: stops, saves, the window's news, folds and new turns.
@@ -520,21 +627,21 @@ impl ChatTurns {
             });
         }
         for row in effects.metrics {
-            let message_id = state.finished_reply.get(&row.chat_id).cloned().flatten();
+            let finished = state
+                .finished
+                .get(&row.chat_id)
+                .cloned()
+                .unwrap_or_default();
             self.outbox.tasks(&TasksEvent::Metrics {
                 chat_id: row.chat_id.clone(),
-                message_id,
+                run_id: finished.run_id,
+                message_id: finished.message_id,
                 aborted: row.aborted,
                 row,
             });
         }
         for fold in effects.folds {
-            let me = self.me.clone();
-            spawn("chat-fold", move || {
-                if let Some(turns) = me.upgrade() {
-                    turns.compact(&fold.chat_id, fold.manual);
-                }
-            });
+            self.start_fold(state, &fold.chat_id, fold.manual);
         }
         for turn in effects.turns {
             let me = self.me.clone();
@@ -546,74 +653,139 @@ impl ChatTurns {
         }
     }
 
-    /// Stores every chat and queue that changed since it was last stored. Returns what the window must hear.
+    /// Stores every chat and queue that changed since it was last stored, and retries those whose save failed. A
+    /// chat's queue goes in the same write as its transcript. Returns what the window must hear.
     fn write_changes(&self, state: &mut State) -> BTreeMap<String, ChatStateEvent> {
         let mut events = BTreeMap::new();
+        let queues = state.manager.queues().clone();
+        let mut queue_writes: BTreeMap<String, Vec<QueuedMessage>> = BTreeMap::new();
+        let queue_chats: BTreeSet<String> = queues
+            .keys()
+            .chain(state.saved_queues.keys())
+            .chain(&state.unsaved_queues)
+            .cloned()
+            .collect();
+        for chat_id in queue_chats {
+            let queue = queues.get(&chat_id).cloned().unwrap_or_default();
+            let changed = state
+                .saved_queues
+                .get(&chat_id)
+                .map_or(&[][..], Vec::as_slice)
+                != queue;
+            if changed {
+                event_for(&mut events, &chat_id).queue = Some(queue.clone());
+                if queue.is_empty() {
+                    state.saved_queues.remove(&chat_id);
+                } else {
+                    state.saved_queues.insert(chat_id.clone(), queue.clone());
+                }
+            }
+            if changed || state.unsaved_queues.contains(&chat_id) {
+                queue_writes.insert(chat_id, queue);
+            }
+        }
+
         let changed: Vec<ChatSession> = state
             .manager
             .sessions()
             .values()
-            .filter(|session| state.saved.get(&session.id) != Some(*session))
+            .filter(|session| {
+                state.saved.get(&session.id) != Some(*session)
+                    || state.unsaved.contains_key(&session.id)
+            })
             .cloned()
             .collect();
         for session in changed {
-            let prior = state.saved.get(&session.id);
-            if let Err(reason) = self.store(&session, prior) {
-                self.save_failed(&session.id, &reason);
+            let queue = queue_writes.remove(&session.id);
+            let shown = state.saved.get(&session.id) != Some(&session);
+            let queue_left = self.save_chat(state, &session, queue);
+            if let Some(queue) = queue_left {
+                queue_writes.insert(session.id.clone(), queue);
             }
             state.due.clear(&session.id);
-            event_for(&mut events, &session.id).session = Some(session.clone());
+            if shown {
+                event_for(&mut events, &session.id).session = Some(session.clone());
+            }
             state.saved.insert(session.id.clone(), session);
         }
         let sessions = state.manager.sessions();
         state
             .saved
             .retain(|chat_id, _| sessions.contains_key(chat_id));
+        state
+            .unsaved
+            .retain(|chat_id, _| sessions.contains_key(chat_id));
 
-        let queues = state.manager.queues().clone();
-        let chats: BTreeSet<String> = queues
-            .keys()
-            .chain(state.saved_queues.keys())
-            .cloned()
-            .collect();
-        for chat_id in chats {
-            let queue = queues.get(&chat_id).cloned().unwrap_or_default();
-            if state
-                .saved_queues
-                .get(&chat_id)
-                .cloned()
-                .unwrap_or_default()
-                == queue
-            {
+        for (chat_id, queue) in queue_writes {
+            let Some(storage) = &self.storage else {
                 continue;
-            }
-            if let Some(storage) = &self.storage {
-                let stored: Vec<StoredQueueItem> = queue.iter().map(stored_item).collect();
-                if let Err(error) = storage.save_queue(&chat_id, &stored) {
+            };
+            let stored: Vec<StoredQueueItem> = queue.iter().map(stored_item).collect();
+            match storage.save_queue(&chat_id, &stored) {
+                Ok(()) => {
+                    state.unsaved_queues.remove(&chat_id);
+                }
+                Err(error) => {
+                    state.unsaved_queues.insert(chat_id.clone());
                     self.save_failed(&chat_id, &error.to_string());
                 }
-            }
-            event_for(&mut events, &chat_id).queue = Some(queue.clone());
-            if queue.is_empty() {
-                state.saved_queues.remove(&chat_id);
-            } else {
-                state.saved_queues.insert(chat_id, queue);
             }
         }
         events
     }
 
-    /// Writes one chat: a new one whole, a known one as its transcript and loop state.
-    fn store(&self, session: &ChatSession, prior: Option<&ChatSession>) -> Result<(), String> {
+    /// Saves one chat against what storage last held of it. A failed save keeps the chat due for the next try. Gives
+    /// back the queue when this write could not carry it, for a write of its own.
+    fn save_chat(
+        &self,
+        state: &mut State,
+        session: &ChatSession,
+        queue: Option<Vec<QueuedMessage>>,
+    ) -> Option<Vec<QueuedMessage>> {
+        let prior = match state.unsaved.get(&session.id) {
+            Some(prior) => prior.as_ref(),
+            None => state.saved.get(&session.id),
+        };
+        let carried = prior.is_some().then_some(queue.as_deref()).flatten();
+        match self.store(session, prior, carried) {
+            Ok(()) => {
+                state.unsaved.remove(&session.id);
+                if carried.is_some() {
+                    state.unsaved_queues.remove(&session.id);
+                    return None;
+                }
+            }
+            Err(reason) => {
+                self.save_failed(&session.id, &reason);
+                let before = prior.cloned();
+                state.unsaved.entry(session.id.clone()).or_insert(before);
+                if carried.is_some() {
+                    state.unsaved_queues.insert(session.id.clone());
+                    return None;
+                }
+            }
+        }
+        queue
+    }
+
+    /// Writes one chat: a new one whole, a known one as its transcript and loop state, with its queue when given.
+    fn store(
+        &self,
+        session: &ChatSession,
+        prior: Option<&ChatSession>,
+        queue: Option<&[QueuedMessage]>,
+    ) -> Result<(), String> {
         let Some(storage) = &self.storage else {
             return Ok(());
         };
         let chat = chat_of(session)?;
         let Some(prior) = prior else {
-            storage
-                .create_chat_if_missing(&chat)
-                .map_err(|error| error.to_string())?;
-            return Ok(());
+            // A row the owner did not read is never written over: a send must not replace a stored history.
+            return match storage.create_chat_if_missing(&chat) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err("A stored chat with this id was not read first.".to_owned()),
+                Err(error) => Err(error.to_string()),
+            };
         };
         let plan = (session.plan != prior.plan).then(|| session.plan.clone());
         let compaction = session
@@ -630,6 +802,7 @@ impl ChatTurns {
                 compaction,
                 plan,
                 messages: chat.messages.unwrap_or_default(),
+                queue: queue.map(|queue| queue.iter().map(stored_item).collect()),
             })
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -650,17 +823,16 @@ impl ChatTurns {
         if state.closing {
             return false;
         }
-        let now = Instant::now();
+        let now = self.timing.clock.now();
         for chat_id in state.due.take_due(now, self.timing.save) {
             let Some(session) = state.manager.session(&chat_id).cloned() else {
                 continue;
             };
-            if state.saved.get(&chat_id) == Some(&session) {
+            if state.saved.get(&chat_id) == Some(&session) && !state.unsaved.contains_key(&chat_id)
+            {
                 continue;
             }
-            if let Err(reason) = self.store(&session, state.saved.get(&chat_id)) {
-                self.save_failed(&chat_id, &reason);
-            }
+            self.save_chat(&mut state, &session, None);
             state.saved.insert(chat_id, session);
         }
         let wait = state.due.next_in(now, self.timing.save);
@@ -684,6 +856,7 @@ impl ChatTurns {
             let refused = self.text("agentNeedsWebRuntime");
             return self.end(&turn, TurnOutcome::Failed(refused));
         }
+        let has_context = self.lock().manager.chat_context(&turn.chat_id).is_some();
         let request = SetupRequest {
             chat_id: turn.chat_id.clone(),
             model: turn.model.clone(),
@@ -691,6 +864,7 @@ impl ChatTurns {
             is_continuation: turn.options.is_continuation,
             resume_research_run_id: turn.options.resume_research_run_id.clone(),
             over_budget: turn.options.over_budget,
+            has_context,
             grow_from: turn.options.grow_from,
             measured_key: measured_for(&turn.model, &turn.context),
         };
@@ -733,21 +907,6 @@ impl ChatTurns {
             Ok(prepared) => prepared,
             Err(message) => return self.end(&turn, TurnOutcome::Failed(message)),
         };
-        {
-            let mut state = self.lock();
-            if state.closing || turn.signal.is_aborted() {
-                drop(state);
-                return self.end(&turn, TurnOutcome::Aborted);
-            }
-            state.live.insert(
-                run_id.clone(),
-                Live {
-                    turn: turn.clone(),
-                    children: Vec::new(),
-                    stopping: false,
-                },
-            );
-        }
         let me = self.me.clone();
         let ended_run = run_id.clone();
         let hooks = RunHooks {
@@ -761,28 +920,43 @@ impl ChatTurns {
                 }
             }),
         };
-        if let Err(message) =
-            self.runs
-                .start_with(&run_id, &turn.chat_id, request, build, Some(hooks))
-        {
-            self.lock().live.remove(&run_id);
+        // Started under the lock, so the quit's flush either stops this run or comes first and it never starts.
+        let mut state = self.lock();
+        if state.closing || turn.signal.is_aborted() {
+            drop(state);
+            return self.end(&turn, TurnOutcome::Aborted);
+        }
+        let live = Live {
+            turn: turn.clone(),
+            children: Vec::new(),
+            stopping: false,
+        };
+        state.live.insert(run_id.clone(), live);
+        let started = self
+            .runs
+            .start_with(&run_id, &turn.chat_id, request, build, Some(hooks));
+        if let Err(message) = started {
+            state.live.remove(&run_id);
+            drop(state);
             self.end(&turn, TurnOutcome::Failed(message));
         }
     }
 
     /// Writes how a turn ended and starts what comes next.
     fn end(&self, turn: &Turn, outcome: TurnOutcome) {
-        self.finish(turn, outcome, None);
+        self.finish(turn, None, outcome, None);
     }
 
-    fn finish(&self, turn: &Turn, outcome: TurnOutcome, grown: Option<i64>) {
+    fn finish(&self, turn: &Turn, run_id: Option<&str>, outcome: TurnOutcome, grown: Option<i64>) {
         let mut state = self.lock();
         if state.closing {
             return;
         }
-        state
-            .finished_reply
-            .insert(turn.chat_id.clone(), turn.message_id.clone());
+        let finished = Finished {
+            run_id: run_id.map(str::to_owned),
+            message_id: turn.message_id.clone(),
+        };
+        state.finished.insert(turn.chat_id.clone(), finished);
         let mut ids = crate::ipc::api_server::new_id;
         state
             .manager
@@ -828,7 +1002,7 @@ impl ChatTurns {
             Err(_) if turn.signal.is_aborted() => TurnOutcome::Aborted,
             Err(message) => TurnOutcome::Failed(message),
         };
-        self.finish(&turn, outcome, grown);
+        self.finish(&turn, Some(run_id), outcome, grown);
     }
 
     /// The notes the running turn reads at its next pass.
@@ -840,6 +1014,9 @@ impl ChatTurns {
                 return Vec::new();
             };
             let mut state = turns.lock();
+            if state.closing {
+                return Vec::new();
+            }
             let notes = state.manager.take_steering(&turn);
             turns.commit(&mut state);
             notes
@@ -903,7 +1080,7 @@ impl ChatTurns {
         let mut sent = event.clone();
         if let Some(patch) = patch {
             state.manager.patch_turn(&turn, patch, now_ms());
-            state.due.mark(&turn.chat_id, Instant::now());
+            state.due.mark(&turn.chat_id, self.timing.clock.now());
             sent.revision = Some(state.bump(&turn.chat_id));
             sent.message_id = turn.message_id.clone();
             self.changed.notify_all();
@@ -953,13 +1130,15 @@ fn save_loop(turns: &Weak<ChatTurns>) {
     }
 }
 
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
-    if let Err(error) = std::thread::Builder::new()
+/// Runs `work` on a named thread. False when the thread could not start.
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
+    let spawned = std::thread::Builder::new()
         .name(name.to_owned())
-        .spawn(work)
-    {
+        .spawn(work);
+    if let Err(error) = &spawned {
         tracing::error!(target: "agent.chats", %error, name, "chat work did not start");
     }
+    spawned.is_ok()
 }
 
 fn now_ms() -> f64 {

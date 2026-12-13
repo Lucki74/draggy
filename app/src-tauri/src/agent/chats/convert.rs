@@ -26,13 +26,14 @@ pub(super) fn event_for<'a>(
         })
 }
 
-/// The chat a command acts on, which must be read from storage before it runs.
+/// The chat a command acts on, which must be read from storage before it runs. A chat being deleted is not read.
 pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
     match command {
         TaskCommand::Attach
         | TaskCommand::Configure { .. }
         | TaskCommand::StopAll
-        | TaskCommand::Create { .. } => None,
+        | TaskCommand::Forget { .. } => None,
+        TaskCommand::Create { session } => Some(&session.id),
         TaskCommand::ChatContext { chat_id, .. }
         | TaskCommand::Send { chat_id, .. }
         | TaskCommand::SendNow { chat_id, .. }
@@ -44,7 +45,6 @@ pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
         | TaskCommand::MoveQueued { chat_id, .. }
         | TaskCommand::SendQueuedNow { chat_id, .. }
         | TaskCommand::Stop { chat_id }
-        | TaskCommand::Forget { chat_id }
         | TaskCommand::Regenerate { chat_id, .. }
         | TaskCommand::EditMessage { chat_id, .. }
         | TaskCommand::SwitchVersion { chat_id, .. }
