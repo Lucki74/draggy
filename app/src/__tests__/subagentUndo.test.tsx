@@ -188,23 +188,20 @@ function coreManager(host: TaskHost, sessions: Map<string, ChatSession>, changed
   return chat;
 }
 
-/** The recorded run played as Rust sends it: each list of steps written into the reply, then the chat as it ends. */
-async function playRecordedRun(sessions: Map<string, ChatSession>) {
+/** The recorded run played as Rust sends it: the chat it saved, then each event, a write into the reply carrying the
+ * chat's revision and the reply's id as the owner sends it. Returns the checkpoint on the child's row as Rust wrote it. */
+async function playRecordedRun() {
   await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
   const reply = { id: "r1", role: "assistant" as const, content: "" };
   const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
-  const stored = (generating: boolean, message: typeof reply & { steps?: SearchStep[] }) => ({ id: "chat-1", title: "chat-1", messages: [user, message], updatedAt: 0, isGenerating: generating });
-  act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: stored(true, reply) }));
+  act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: { id: "chat-1", title: "chat-1", messages: [user, reply], updatedAt: 0, isGenerating: true } }));
   let revision = 1;
   for (const event of recorded) {
-    if (event.type === "steps") act(() => fake.agentEvents.emit({ ...event, revision: ++revision, messageId: reply.id } as CoreAgentEvent));
+    const write = event.type === "steps" ? { revision: ++revision, messageId: reply.id } : {};
+    act(() => fake.agentEvents.emit({ ...event, ...write } as CoreAgentEvent));
   }
-  const done = recorded.find((event) => event.type === "done") as Extract<CoreAgentEvent, { type: "done" }>;
-  const ended = { ...reply, content: done.result.content, steps: done.result.steps };
-  act(() => fake.chatState.emit({ chatId: "chat-1", revision: ++revision, session: stored(false, ended) }));
-  await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false));
-  const child = done.result.steps.find((step) => step.type === "subagent")?.subagent?.steps ?? [];
-  return child.find((step) => step.type === "edit_file")?.checkpointId;
+  const steps = (recorded.filter((event) => event.type === "steps").at(-1) as { steps: SearchStep[] }).steps;
+  return steps.find((step) => step.type === "subagent")?.subagent?.steps.find((step) => step.type === "edit_file")?.checkpointId;
 }
 
 /** Opens the finished reply's folded work in `scope`. */
@@ -230,10 +227,10 @@ describe("undo on a file write", () => {
   });
 
   it("puts back a subagent's write from the child's own view under the core runtime", async () => {
-    const { sessions } = startChat("core");
-    const checkpoint = await playRecordedRun(sessions);
+    startChat("core");
+    const checkpoint = await playRecordedRun();
     expect(checkpoint).toEqual(expect.any(Number));
-    unfold(document.body);
+    // The reply is still Rust's to finish, so its work shows unfolded, as in the approval card's test.
     fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
     await undoIn(screen.getByRole("dialog", { name: TASK }));
     expect(revert.mock.calls).toEqual([[checkpoint]]);
