@@ -8,6 +8,7 @@ import { loadProjectMemory } from "../project/load";
 import type { ProjectMemory } from "../project/memory";
 import { loadSkills } from "../skills/skills";
 import { translations } from "../translations";
+import { errorPage } from "../ai/engineErrors";
 import { editedPlan, planText } from "../research/session";
 import type { ToolEnvironment } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
@@ -106,6 +107,8 @@ export interface CoreRunRequest {
   unattended: boolean;
   /** Every string of the user's language, by key; the Rust tools fall back to English for the rest. */
   strings: Record<string, string>;
+  /** The docs' error page in the user's language, which a failure's message links to. */
+  errorPage: string;
   date: string;
   now: string;
   /** The probe of each subagent tier model other than `model`, by name. */
@@ -311,6 +314,7 @@ async function turnPayload(request: AgentRequest, host: AgentHost, runId: string
     skills,
     unattended: false,
     strings: Object.fromEntries(Object.keys(translations.en).map((key) => [key, host.t(key)])),
+    errorPage: errorPage(settings.language),
     date: clock.toLocaleDateString(),
     now: clock.toLocaleTimeString(),
     subagentProfiles,

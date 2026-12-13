@@ -7,18 +7,20 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
-    AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
-    Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics, IdSource,
-    MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports, RepairRequest,
-    StreamingCall, TailNotes, ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent,
-    TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
+    AgentPatch, AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock,
+    DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext, GenerationMetrics,
+    IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission, PlanItem, Ports,
+    RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta, ToolContext,
+    ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest, WireMessage, run_turn,
 };
 use draggy_agent::effort::Effort;
+use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
 use draggy_agent::prompts::{
     PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
 };
 use draggy_agent::resume::SearchStep;
+use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
 use draggy_agent::subagent::{
     ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentHost, SubagentInbox,
@@ -29,9 +31,20 @@ use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use serde_json::{Map, Value, json};
 
 const AREA: &str = "agentturn";
+const ERROR_PAGE: &str = "https://docs.draggy.org/error";
 
 /// Moves 60 ms on every read: past both the 16 ms batch and the 50 ms stream throttle, so every event is delivered.
 struct StepClock(Cell<f64>);
+
+/// With `streamMs` time stands still except as the model serves a chunk, so a case can place a cut inside or past
+/// the 50 ms stream throttle.
+struct ChunkClock(Rc<Cell<f64>>);
+
+impl Clock for ChunkClock {
+    fn now_ms(&self) -> f64 {
+        self.0.get()
+    }
+}
 
 impl Clock for StepClock {
     fn now_ms(&self) -> f64 {
@@ -60,6 +73,8 @@ struct EventLog {
     grants: Vec<Value>,
     /// The status each subagent card last showed, so only a change is logged.
     subagent_status: BTreeMap<String, String>,
+    /// What the reply showed last, as the task manager's message holds it.
+    shown: AgentPatch,
 }
 
 type Log = Rc<RefCell<EventLog>>;
@@ -85,11 +100,13 @@ fn strings(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Serves a pass chunk by chunk. A stop lands after `abortAfterChunks` chunks and ends the stream.
+/// Serves a pass chunk by chunk. A stop lands after `abortAfterChunks` chunks and ends the stream. Each chunk served
+/// moves the chunk clock, when the case has one, by its step.
 struct PassStream {
     chunks: std::vec::IntoIter<Result<ModelChunk, TurnError>>,
     served: usize,
     stop: Option<(usize, CancelSignal)>,
+    clock: Option<(Rc<Cell<f64>>, f64)>,
 }
 
 impl Iterator for PassStream {
@@ -103,7 +120,19 @@ impl Iterator for PassStream {
             return None;
         }
         self.served += 1;
-        self.chunks.next()
+        let chunk = self.chunks.next();
+        if let (Some(_), Some((now, step))) = (&chunk, &self.clock) {
+            now.set(now.get() + step);
+        }
+        chunk
+    }
+}
+
+fn streaming_call(call: &ToolCall) -> StreamingCall {
+    StreamingCall {
+        id: call.id.clone(),
+        name: call.name.clone(),
+        args_string: call.arguments.to_string(),
     }
 }
 
@@ -122,13 +151,6 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             ..ModelChunk::default()
         }));
     }
-    if let Some(error) = pass["error"].as_str() {
-        chunks.push(Ok(ModelChunk {
-            error: Some(error.to_string()),
-            ..ModelChunk::default()
-        }));
-        return chunks;
-    }
     let calls: Vec<ToolCall> = pass["toolCalls"]
         .as_array()
         .map(|calls| {
@@ -142,6 +164,34 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
                 .collect()
         })
         .unwrap_or_default();
+    if !pass["error"].is_null() {
+        // A failing pass's calls are still arriving when the error comes.
+        if !calls.is_empty() {
+            chunks.push(Ok(ModelChunk {
+                tool_call_deltas: calls
+                    .iter()
+                    .map(|call| ToolCallDelta {
+                        id: call.id.clone(),
+                        name: Some(call.name.clone()),
+                        arguments: Some(call.arguments.to_string()),
+                    })
+                    .collect(),
+                streaming_calls: Some(calls.iter().map(streaming_call).collect()),
+                ..ModelChunk::default()
+            }));
+        }
+        // llama-server's words pass as they are; the gateway's `{ kind, message }` is told as the app's client tells it.
+        let error = match pass["error"].as_str() {
+            Some(words) => words.to_string(),
+            None => gateway_failure(&pass["error"], &|key| key.to_string(), ERROR_PAGE)
+                .expect("a gateway error"),
+        };
+        chunks.push(Ok(ModelChunk {
+            error: Some(error),
+            ..ModelChunk::default()
+        }));
+        return chunks;
+    }
     let counts = &pass["counts"];
     let number = |key: &str, default: f64| counts[key].as_f64().unwrap_or(default);
     let prompt_ms = number("promptMs", 60.0);
@@ -158,14 +208,7 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
     let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
         (calls, None)
     } else {
-        let streaming = calls
-            .into_iter()
-            .map(|call| StreamingCall {
-                id: call.id,
-                name: call.name,
-                args_string: call.arguments.to_string(),
-            })
-            .collect();
+        let streaming = calls.iter().map(streaming_call).collect();
         (Vec::new(), Some(streaming))
     };
     chunks.push(Ok(ModelChunk {
@@ -259,6 +302,7 @@ struct FakeModel {
     cancel: CancelSignal,
     window_details: bool,
     mail: SharedMail,
+    chunk_clock: Option<(Rc<Cell<f64>>, f64)>,
 }
 
 /// One script of passes for the parent and every child, served in the order the requests come.
@@ -305,6 +349,7 @@ impl ModelClient for FakeModel {
             chunks: pass_chunks(&pass).into_iter(),
             served: 0,
             stop,
+            clock: self.chunk_clock.clone(),
         }))
     }
 
@@ -511,6 +556,8 @@ struct FixtureTool {
     annotations: ToolAnnotations,
     outputs: VecDeque<String>,
     abort_on_call: bool,
+    /// The type of the step the tool shows as it runs, as a real tool's own row.
+    step: Option<String>,
 }
 
 struct FakeTools {
@@ -580,6 +627,15 @@ impl FakeTools {
             .push(json!({"type": "tool", "name": name, "args": args}));
         if tool.abort_on_call {
             ctx.cancel.abort();
+        }
+        if let Some(kind) = &tool.step {
+            ctx.steps.push(SearchStep {
+                id: Some(format!("{name}-step")),
+                kind: kind.clone(),
+                content: Some(name.to_string()),
+                is_complete: Some(true),
+                ..SearchStep::default()
+            });
         }
         tool.outputs
             .pop_front()
@@ -672,6 +728,7 @@ impl TurnObserver for FakeObserver {
         for event in events {
             match event {
                 TurnEvent::Patch(patch) => {
+                    log.shown = patch.clone();
                     // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
                     let streaming = patch.steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
@@ -699,6 +756,7 @@ impl TurnObserver for FakeObserver {
                     "responseTokens": count(metrics.response_tokens),
                 })),
                 TurnEvent::Steps(steps) => {
+                    log.shown.steps = steps.clone();
                     for (id, state) in steps
                         .iter()
                         .filter_map(|step| Some((step.id.clone()?, step.subagent()?)))
@@ -1148,7 +1206,13 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         cancel: cancel.clone(),
         window_details: flag(input, "windowDetails"),
         mail: mail.clone(),
+        chunk_clock: None,
     }));
+    let chunk_time = Rc::new(Cell::new(1_000.0));
+    let stream_ms = input["streamMs"].as_f64();
+    if let Some(step) = stream_ms {
+        model.borrow_mut().chunk_clock = Some((chunk_time.clone(), step));
+    }
     let mut engine = FakeEngine::of(input, request.profile.fixed_context);
     let fixture_tools = input["tools"].as_array().cloned().unwrap_or_default();
     let tools = Rc::new(RefCell::new(FakeTools {
@@ -1165,6 +1229,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         annotations: annotations_of(&tool["annotations"]),
                         outputs: strings(&tool["outputs"]).into(),
                         abort_on_call: flag(tool, "abortOnCall"),
+                        step: tool["step"].as_str().map(str::to_string),
                     },
                 )
             })
@@ -1207,30 +1272,46 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     if flag(input, "abortBeforeStart") {
         cancel.abort();
     }
-    let clock = StepClock(Cell::new(1_000.0));
-    let outcome = run_turn(
-        &request,
-        &mut TailNotes::default(),
-        Ports {
-            model: &mut SharedModel(model.clone()),
-            engine: &mut engine,
-            skills: &mut NoSkills,
-            tools: &mut SharedTools {
-                inner: tools,
-                visible: None,
-            },
-            host: &mut host,
-            observer: &mut observer,
-            refs: &mut Refs,
-            ids: &mut Ids::default(),
-            clock: &clock,
-            cancel: &cancel,
-            subagents: hosted.then_some(&mut subagents as &mut dyn SubagentHost),
+    let step_clock = StepClock(Cell::new(1_000.0));
+    let chunk_clock = ChunkClock(chunk_time);
+    let clock: &dyn Clock = if stream_ms.is_some() {
+        &chunk_clock
+    } else {
+        &step_clock
+    };
+    let quiet_retry = flag(input, "quietRetry");
+    let wait_log = log.clone();
+    // The waits are logged, not slept, as the TypeScript driver logs them.
+    let mut wait = |ms: u64| {
+        wait_log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "wait", "ms": ms}));
+    };
+    let ports = Ports {
+        model: &mut SharedModel(model.clone()),
+        engine: &mut engine,
+        skills: &mut NoSkills,
+        tools: &mut SharedTools {
+            inner: tools,
+            visible: None,
         },
-    );
+        host: &mut host,
+        observer: &mut observer,
+        refs: &mut Refs,
+        ids: &mut Ids::default(),
+        clock,
+        cancel: &cancel,
+        subagents: hosted.then_some(&mut subagents as &mut dyn SubagentHost),
+    };
+    let outcome = if quiet_retry {
+        run_turn_with_quiet_retry(&request, &mut TailNotes::default(), ports, &mut wait)
+    } else {
+        run_turn(&request, &mut TailNotes::default(), ports)
+    };
     let log = log.borrow();
     let requests = std::mem::take(&mut model.borrow_mut().requests);
-    match outcome {
+    let (mut shape, error) = match outcome {
         Ok(result) => (
             json!({
                 "outcome": "ok",
@@ -1244,7 +1325,15 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             json!({"outcome": "error", "requests": requests, "events": log.events}),
             Some(error.to_string()),
         ),
+    };
+    // Under the quiet retry a case also pins what the reply showed last, which is what a failed turn leaves on screen.
+    if quiet_retry {
+        shape["shown"] = json!({
+            "textContent": log.shown.text_content,
+            "steps": log.shown.steps.iter().map(step_shape).collect::<Vec<_>>(),
+        });
     }
+    (shape, error)
 }
 
 #[test]

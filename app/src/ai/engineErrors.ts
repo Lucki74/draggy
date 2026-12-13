@@ -1,57 +1,14 @@
 import { translate } from "../i18n";
 import { translations } from "../translations";
+import table from "../../../shared/errors/engine.json";
 
 const DOCS = "https://docs.draggy.org";
 
-/** The phrases llama.cpp prints. Only the image, tool-call and missing-file ones have been seen in Draggy's logs. */
-const BY_TEXT: ReadonlyArray<{ pattern: RegExp; slug: string; key: string }> = [
-  { pattern: /image input is not supported/i, slug: "image-not-supported", key: "engineImageNotSupported" },
-  { pattern: /exceeds? the available context size|context size has been exceeded/i, slug: "context-too-long", key: "engineContextTooLong" },
-  { pattern: /failed to parse (messages|tool call)/i, slug: "tool-call-unreadable", key: "engineToolCallUnreadable" },
-  // The whole message: "error loading model" in a failed load must not match.
-  { pattern: /^\s*loading model\.?\s*$/i, slug: "model-still-loading", key: "engineModelStillLoading" },
-  { pattern: /out of memory|failed to allocate|cudaMalloc|OutOfDeviceMemory|OutOfHostMemory/i, slug: "out-of-memory", key: "engineOutOfMemory" },
-  { pattern: /unknown model architecture|unknown pre-tokenizer type/i, slug: "unsupported-architecture", key: "engineUnsupportedArchitecture" },
-  { pattern: /invalid magic characters|not within the file bounds|model is corrupted or incomplete/i, slug: "damaged-model-file", key: "engineDamagedModelFile" },
-  { pattern: /failed to load GGUF split|failed to open GGUF file/i, slug: "missing-model-file", key: "engineMissingModelFile" },
-  { pattern: /couldn't bind HTTP server socket|address already in use/i, slug: "port-in-use", key: "enginePortInUse" },
-];
-
-/** What the main process and the gateway name their failures, so nothing has to parse their English.
- * A kind missing here is shown in its own words, with the unknown-error article. */
-const BY_KIND: Record<string, { slug: string; key: string }> = {
-  "load-timeout": { slug: "load-timeout", key: "engineLoadTimeout" },
-  "stopped-loading": { slug: "engine-stopped-loading", key: "engineStoppedLoading" },
-  "parts-missing": { slug: "model-parts-missing", key: "engineModelPartsMissing" },
-  "another-model": { slug: "another-model-started", key: "engineAnotherModelStarted" },
-  "engine-missing": { slug: "engine-would-not-start", key: "missingGgufEngine" },
-  "port-in-use": { slug: "port-in-use", key: "enginePortInUse" },
-  "colibri-nomem": { slug: "colibri-out-of-memory", key: "engineColibriNoMemory" },
-  "colibri-io": { slug: "colibri-disk-read", key: "engineColibriDiskRead" },
-  "colibri-format": { slug: "colibri-model-format", key: "engineColibriFormat" },
-  "colibri-unsupported": { slug: "colibri-unsupported-model", key: "engineColibriUnsupported" },
-  "colibri-blocked": { slug: "colibri-blocked-by-windows", key: "engineColibriBlocked" },
-  "provider-unreachable": { slug: "provider-unreachable", key: "providerUnreachable" },
-  "provider-invalid-key": { slug: "provider-invalid-key", key: "providerInvalidKey" },
-  "provider-no-credit": { slug: "provider-no-credit", key: "providerNoCredit" },
-  "provider-rate-limited": { slug: "provider-rate-limited", key: "providerRateLimited" },
-  "provider-model-not-found": { slug: "provider-model-not-found", key: "providerModelNotFound" },
-  "provider-tools-unsupported": { slug: "provider-tools-unsupported", key: "providerToolsUnsupported" },
-  "provider-context-too-long": { slug: "provider-context-too-long", key: "providerContextTooLong" },
-  "provider-refused": { slug: "provider-refused", key: "providerRefused" },
-  "provider-region-unavailable": { slug: "provider-region-unavailable", key: "providerRegionUnavailable" },
-  "provider-unknown-error": { slug: "provider-unknown-error", key: "providerUnknownError" },
-  "account-signed-out": { slug: "account-signed-out", key: "accountSignedOut" },
-  "account-limit-reached": { slug: "account-limit-reached", key: "accountLimitReached" },
-  "account-runtime-unavailable": { slug: "account-runtime-unavailable", key: "accountRuntimeUnavailable" },
-};
-
-/** Why a model start could not install the missing engine, as the main process names it. */
-const ENGINE_INSTALL_CAUSES: Record<string, string> = {
-  unreachable: "engineDownloadUnreachable",
-  checksum: "engineDownloadChecksum",
-  "no-release": "engineDownloadNoRelease",
-};
+/** The phrases llama.cpp prints, and how the main process and the gateway name their failures, so nothing has to
+ * parse their English. A kind missing from `byKind` is shown in its own words, with the unknown-error article. */
+const BY_TEXT = table.byText.map(({ pattern, slug, key }) => ({ pattern: new RegExp(pattern, "i"), slug, key }));
+const BY_KIND: Record<string, { slug: string; key: string }> = table.byKind;
+const ENGINE_INSTALL_CAUSES: Record<string, string> = table.engineInstallCauses;
 
 /** A plan's reset in the reader's own clock; a day name only when it is not today. */
 function resetTime(language: string, resetsAt: string | undefined): string | null {
@@ -81,14 +38,14 @@ function say(language: string, key: string, params: Record<string, string> = {})
   return translate(language, key).replace(/\{(\w+)\}/g, (_, name) => params[name] ?? "");
 }
 
-/** The entry for a failure on the docs' error page, in the reader's language when the docs have one, English otherwise. */
-export function articleUrl(slug: string, language: string): string {
+/** The docs' error page, in the reader's language when the docs have one, English otherwise. */
+export function errorPage(language: string): string {
   const folder = language !== "en" && translations[language] ? `${language}/` : "";
-  return `${DOCS}/${folder}error#${slug}`;
+  return `${DOCS}/${folder}error`;
 }
 
 function withArticle(message: string, slug: string, language: string, options: Options): string {
-  const url = articleUrl(slug, language);
+  const url = `${errorPage(language)}#${slug}`;
   return options.markdown
     ? `${message} [${say(language, "engineErrorLink")}](${url})`
     : `${message} ${url}`;

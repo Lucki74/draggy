@@ -2578,7 +2578,12 @@ impl<'a> Turn<'a> {
         pass: &mut Pass,
         stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
     ) -> Result<(), TurnError> {
-        for item in stream {
+        for (read, item) in stream.enumerate() {
+            // The text throttle starts once the first chunk is in, as `agentLoop.ts` starts it. Words cut inside it
+            // were never shown, so the turn can still be retried quietly.
+            if read == 0 {
+                pass.last_update = self.ports.clock.now_ms();
+            }
             if self.ports.cancel.is_aborted() {
                 break;
             }

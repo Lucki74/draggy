@@ -5,6 +5,7 @@ import { languages, translations } from "../translations";
 
 const REFERENCE = "en";
 const SOURCE_DIR = path.resolve(__dirname, "..");
+const ERROR_TABLE = path.resolve(SOURCE_DIR, "../../shared/errors/engine.json");
 
 const codes = languages.map((entry) => entry.code);
 const referenceKeys = Object.keys(translations[REFERENCE]);
@@ -44,7 +45,8 @@ function referencedWords(): Set<string> {
   const words = new Set<string>();
   const pattern = /["'`]([A-Za-z_][A-Za-z0-9_.]*)["'`]/g;
 
-  for (const file of sourceFiles(SOURCE_DIR)) {
+  // engineErrors.ts reads its keys from the error table the Rust core shares.
+  for (const file of [...sourceFiles(SOURCE_DIR), ERROR_TABLE]) {
     const source = fs.readFileSync(file, "utf8");
     let match;
     while ((match = pattern.exec(source)) !== null) words.add(match[1]);

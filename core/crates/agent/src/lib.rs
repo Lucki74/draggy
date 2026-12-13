@@ -11,6 +11,7 @@ pub mod compaction;
 pub mod context_breakdown;
 pub mod context_fit;
 pub mod effort;
+pub mod engine_errors;
 pub mod hooks;
 pub mod image_reference;
 mod js;

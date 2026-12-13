@@ -15,6 +15,7 @@ import { compactBudgetChars } from "./contextBreakdown";
 import { charsPerTokenOf } from "./tokenCount";
 import { measureTurn, runAgentTurn } from "./agentLoop";
 import { runCoreAgentTurn } from "./coreBridge";
+import { runWithQuietRetry } from "./retry";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
@@ -45,7 +46,7 @@ import type {
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
-import { classifyTurnError, editAt, isTransient, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
+import { classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
@@ -214,9 +215,6 @@ const UNWIND_WAIT_MS = 3000;
 const PLACE_WAIT_MS = 5000;
 /** How many times in a row a finished background task may start a turn without the user saying anything. */
 const MAX_CONSECUTIVE_WAKES = 3;
-/** Quiet retries of an engine or network failure, before anything was written. */
-const QUIET_RETRIES = 2;
-const RETRY_BACKOFF_MS = 1500;
 
 const measuredFor = (model: string, messages: Message[]) => {
   const last = messages[messages.length - 1];
@@ -841,31 +839,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       // The app's loop runs a turn only when asked to, and not yet a file-defined agent's, which narrows the tools.
       // It retries quietly itself, so it is not retried here too.
       const useCore = request.settings.agentRuntime === "core" && Boolean(window.draggy?.agent) && !request.agent;
-      let result: Awaited<ReturnType<typeof runAgentTurn>>;
-      for (let attempt = 1; ; attempt++) {
-        try {
-          result = useCore ? await runCoreAgentTurn(request, callbacks) : await runAgentTurn(request, callbacks);
-          break;
-        } catch (err: unknown) {
-          const kind = err instanceof Error && err.name !== "AbortError" ? classifyTurnError(err.message) : null;
-          // Once a tool has run, trying again would run it twice.
-          if (useCore || !kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
-
-          logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId);
-          patch({
-            steps: [
-              {
-                id: generateId(),
-                type: "loading",
-                content: host.t("turnRetrying").replace("{n}", String(attempt)).replace("{max}", String(QUIET_RETRIES)),
-                isComplete: false,
-              },
-            ],
+      const result = useCore
+        ? await runCoreAgentTurn(request, callbacks)
+        : await runWithQuietRetry(() => runAgentTurn(request, callbacks), {
+            signal: controller.signal,
+            wroteAnything,
+            showSteps: (steps) => patch({ steps }),
+            text: (key) => host.t(key),
+            wait: (ms) => abortableDelay(ms, controller.signal),
+            onRetry: (kind, attempt) => logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId),
           });
-          await abortableDelay(RETRY_BACKOFF_MS * attempt, controller.signal);
-          patch({ steps: [] });
-        }
-      }
 
       logRendererEvent(
         "chat",
