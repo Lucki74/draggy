@@ -2,7 +2,7 @@
 //! registry, with the gateway's answers written out as llama-server's SSE frames.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ use draggy_agent::subagent::{SubagentConfig, SubagentStatus, SubagentStepState};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::workspace::strip_verbatim;
 use draggy_agent_tools::{ToolRegistry, WorkspaceContext};
 use draggy_providers::http::TransportError;
 use serde_json::{Value, json};
@@ -1188,16 +1189,35 @@ fn subagent_cards(steps: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Every string with a path under one of `roots` written from {root}, with `/` between its parts.
+fn rooted(value: &Value, roots: &[PathBuf]) -> Value {
+    match value {
+        Value::String(text) => {
+            let found = roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .find(|root| text.starts_with(root.as_str()));
+            Value::String(found.map_or_else(
+                || text.clone(),
+                |root| format!("{{root}}{}", &text[root.len()..]).replace('\\', "/"),
+            ))
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|item| rooted(item, roots)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), rooted(item, roots)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 /// The subagent cards in `steps`, each with only its settled steps among `lasting`.
 fn settled_cards(steps: &Value, lasting: &[Value]) -> Vec<Value> {
     let mut cards = subagent_cards(steps);
     for card in &mut cards {
         if let Some(nested) = card["subagent"]["steps"].as_array_mut() {
             nested.retain(|step| step["isComplete"] == true && lasting.contains(&step["id"]));
-            // A read's path is the test's temp folder, different on every run.
-            for step in nested.iter_mut().filter_map(Value::as_object_mut) {
-                step.remove("filepath");
-            }
         }
     }
     cards
@@ -1283,6 +1303,9 @@ fn a_subagent_life_reads_as_the_window_expects() {
             "expected": subagent_recording(&harness.sink.taken()),
         }],
     });
+    // A file's path starts at the test's temp folder, which is {root} in the recording.
+    let folder = std::fs::canonicalize(harness.folder.path()).expect("the folder");
+    let recording = rooted(&recording, &[folder.clone(), strip_verbatim(folder)]);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDING);
     if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
         let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
