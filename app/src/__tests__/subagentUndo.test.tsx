@@ -27,6 +27,9 @@ const translate = (key: string) => key;
 /** Written by `a_subagent_s_write_reads_as_the_window_expects` in `src-tauri/src/agent/tests.rs`. */
 const RECORDING = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/subagent-write.json");
 const recorded = (JSON.parse(fs.readFileSync(RECORDING, "utf8")) as { cases: { expected: CoreAgentEvent[] }[] }).cases[0].expected;
+/** Written by `a_subagent_s_write_is_saved_with_its_checkpoint` in `src-tauri/src/agent/chats/tests.rs`. */
+const SAVED = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/subagent-write-saved.json");
+const saved = (JSON.parse(fs.readFileSync(SAVED, "utf8")) as { cases: { expected: MessageVersion & { id: string; role: "assistant" } }[] }).cases[0].expected;
 
 let fake: FakeApi;
 let manager: TaskManager | null = null;
@@ -226,7 +229,21 @@ describe("undo on a file write", () => {
     expect(revert.mock.calls).toEqual([[CHECKPOINT]]);
   });
 
-  it("puts back a subagent's write from the child's own view under the core runtime", async () => {
+  it("puts back a subagent's write from the child's own view after the turn under the core runtime", async () => {
+    startChat("core");
+    await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+    // The chat as the Rust owner saved it once the turn ended.
+    const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: { id: "chat-1", title: "chat-1", messages: [user, saved], updatedAt: 0, isGenerating: false } }));
+    const checkpoint = saved.steps?.find((step) => step.type === "subagent")?.subagent?.steps.find((step) => step.type === "edit_file")?.checkpointId;
+    expect(checkpoint).toEqual(expect.any(Number));
+    unfold(document.body);
+    fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
+    await undoIn(screen.getByRole("dialog", { name: TASK }));
+    expect(revert.mock.calls).toEqual([[checkpoint]]);
+  });
+
+  it("puts back a subagent's write from the child's own view while the turn runs under the core runtime", async () => {
     startChat("core");
     const checkpoint = await playRecordedRun();
     expect(checkpoint).toEqual(expect.any(Number));

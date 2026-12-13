@@ -350,7 +350,7 @@ fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
 }
 
 /// A child's real parts over the same gateway, with the tools `tools` gives it.
-fn child_parts_over(
+pub(super) fn child_parts_over(
     gateway: &Gateway,
     tools: impl Fn(&RunContext) -> ToolRegistry + Send + Sync + 'static,
 ) -> BuildChild {
