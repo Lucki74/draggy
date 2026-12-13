@@ -57,6 +57,7 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
       {reason && !active && <p className="m-0 break-words text-[0.75rem] text-danger">{reason}</p>}
       {details && (
         <div className={`step-more grid transition-[grid-template-rows] duration-[350ms] ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+          {/* No min-h-0: WebKit bug 326939 keeps a stale row height after a rewrap. Drop this note once that fix ships. */}
           <div className="overflow-hidden" inert={!open}>
             <div className="pt-1.5 pb-1">{details}</div>
           </div>

@@ -100,6 +100,7 @@ export function ProcessFold({ steps, entries, live, durationMs, turnId, view, la
       <div
         className={`grid transition-[grid-template-rows,opacity] duration-[450ms] ease-[cubic-bezier(.23,1,.32,1)] ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
       >
+        {/* No min-h-0: WebKit bug 326939 keeps a stale row height after a rewrap. Drop this note once that fix ships. */}
         <div className="overflow-hidden">
           {open ? <Rail entries={entries} focus={live && view === "normal"} running={live} t={t} /> : null}
         </div>
