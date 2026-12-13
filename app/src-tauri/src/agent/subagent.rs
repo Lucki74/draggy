@@ -25,6 +25,7 @@ use super::RunContext;
 use super::events::{EventBody, EventEmitter};
 use super::host::{AppClock, AppIdSource, AppText, WindowPlaces};
 use super::prompts::PromptBroker;
+use super::spend::TurnSpend;
 use super::tools::listed;
 
 /// How long a queued child waits before it looks for a stop again; a release or a stop wakes it sooner.
@@ -278,6 +279,8 @@ pub struct Children {
     pub unattended: bool,
     /// The window's probe of each tier model other than the parent's, by name.
     pub profiles: HashMap<String, ModelProfile>,
+    /// The parent turn's budget and prices, which its children spend from.
+    pub spend: Option<Arc<TurnSpend>>,
 }
 
 /// Runs a parent turn's children, each on its own thread, for `Ports::subagents`.
@@ -424,6 +427,7 @@ impl ChildThread {
             refs: parts.refs,
             request,
             notes: TailNotes::default(),
+            spend: self.children.spend.clone(),
             host: ChildTurnHost {
                 text: self.children.text.clone(),
                 unattended: self.children.unattended,
@@ -434,6 +438,9 @@ impl ChildThread {
                 subagents: Arc::clone(&self.subagents),
                 step_id: spec.step_id.clone(),
                 places: WindowPlaces::new(&self.run, &self.id_prefix, spec.cancel.clone()),
+                spend: self.children.spend.clone(),
+                model: spec.model.clone(),
+                parent_spent: None,
             },
             ids: AppIdSource {
                 prefix: self.id_prefix.clone(),
@@ -492,6 +499,7 @@ struct AppChildTurns {
     refs: Box<dyn MessageRefs>,
     request: TurnRequest,
     notes: TailNotes,
+    spend: Option<Arc<TurnSpend>>,
     host: ChildTurnHost,
     ids: AppIdSource,
 }
@@ -504,6 +512,7 @@ impl ChildTurns for AppChildTurns {
     ) -> Result<AgentResult, TurnError> {
         let mut request = self.request.clone();
         request.messages = turn.conversation.to_vec();
+        self.host.parent_spent = turn.parent_spent.cloned();
         let mut observer = ChildObserver { on_steps };
         let clock = AppClock(Instant::now());
         let ports = Ports {
@@ -519,19 +528,30 @@ impl ChildTurns for AppChildTurns {
             cancel: &turn.spec.cancel,
             subagents: None,
         };
-        run_turn(&request, &mut self.notes, ports)
+        let ended = run_turn(&request, &mut self.notes, ports);
+        // A child on another model gets its own row as each of its turns ends, so the next check counts it.
+        if let (Ok(result), Some(spend)) = (&ended, &self.spend)
+            && let Some(metrics) = result.metrics.as_ref()
+            && turn.spec.model != turn.spec.parent_model
+        {
+            spend.child_ended(&GenerationMetrics {
+                model: turn.spec.model.clone(),
+                ..metrics.clone()
+            });
+        }
+        ended
     }
 
     fn take_messages(&mut self) -> Vec<String> {
         self.host.subagents.take_messages(&self.host.step_id)
     }
 
-    fn check_budget(&mut self, _model: &str) -> Option<String> {
-        None
+    fn check_budget(&mut self, model: &str) -> Option<String> {
+        self.spend.as_ref()?.check(model, &[])
     }
 
-    fn pass_budget(&mut self, _model: &str, _spent: &[GenerationMetrics]) -> Option<String> {
-        None
+    fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        self.spend.as_ref()?.pass(model, spent)
     }
 
     fn next_id(&mut self) -> String {
@@ -553,6 +573,11 @@ struct ChildTurnHost {
     step_id: String,
     /// The parent's window, so a child's commands go where the parent's do.
     places: WindowPlaces,
+    spend: Option<Arc<TurnSpend>>,
+    /// The child's model, which its own passes are priced on.
+    model: String,
+    /// What the parent had spent when this child turn began, its earlier same-model turns included.
+    parent_spent: Option<GenerationMetrics>,
 }
 
 impl TurnHost for ChildTurnHost {
@@ -586,6 +611,17 @@ impl TurnHost for ChildTurnHost {
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         Some(&mut self.places)
+    }
+
+    // The child's passes count with the parent's so far, as `loop.ts` builds the child's `passBudget`.
+    fn pass_budget(&mut self, sending: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        let spend = self.spend.as_ref()?;
+        let own = spent.iter().map(|metrics| GenerationMetrics {
+            model: self.model.clone(),
+            ..metrics.clone()
+        });
+        let all: Vec<GenerationMetrics> = self.parent_spent.iter().cloned().chain(own).collect();
+        spend.pass(sending, &all)
     }
 }
 

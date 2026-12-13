@@ -58,6 +58,11 @@ fn pricing(app: &AppHandle) -> Result<&'static Pricing, String> {
     Ok(PRICING.get_or_init(|| Pricing { table, refresher }))
 }
 
+/// The table turns are priced from: the loader's, read again after each refresh.
+pub(crate) fn price_table(app: &AppHandle) -> Option<Arc<draggy_providers::cost::PriceTable>> {
+    pricing(app).ok()?.table.priced()
+}
+
 pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

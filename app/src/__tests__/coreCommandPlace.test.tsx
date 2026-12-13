@@ -69,7 +69,7 @@ let stopRuns: (() => void) | undefined;
 async function askPlace(chatId: string, hasContext = false): Promise<unknown> {
   const answered = () => fake.agentCalls.filter((call) => call.channel === "hostReply").length;
   const before = answered();
-  act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: `setup-${chatId}`, chatId, model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext, measuredKey: "" }));
+  act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: `setup-${chatId}`, chatId, model: "qwen3:8b", isRetry: false, isContinuation: false, hasContext, measuredKey: "" }));
   await vi.waitFor(() => expect(answered()).toBe(before + 1));
   const id = `run-${chatId}-sandbox-1`;
   act(() => fake.agentEvents.emit({ runId: `run-${chatId}`, chatId, type: "sandbox", id, ask: "place" }));

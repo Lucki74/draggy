@@ -1286,7 +1286,12 @@ fn turn_request(input: &Value) -> TurnRequest {
     }
 }
 
-fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> Value {
+fn result_shape(
+    result: &AgentResult,
+    log: &EventLog,
+    window_details: bool,
+    spent_details: bool,
+) -> Value {
     let mut shape = json!({
         "content": result.content,
         "textContent": result.text_content,
@@ -1306,6 +1311,12 @@ fn result_shape(result: &AgentResult, log: &EventLog, window_details: bool) -> V
     }
     if let Some(stop) = &result.budget_stop {
         shape["budgetStop"] = json!(stop);
+    }
+    // What the turn spent, which its statistics row and the budget count.
+    if spent_details {
+        shape["spent"] = result.metrics.as_ref().map_or(Value::Null, |metrics| {
+            json!({ "promptTokens": count(metrics.prompt_tokens), "responseTokens": count(metrics.response_tokens) })
+        });
     }
     shape
 }
@@ -1453,7 +1464,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             json!({
                 "outcome": "ok",
                 "requests": requests,
-                "result": result_shape(&result, &log, flag(input, "windowDetails")),
+                "result": result_shape(&result, &log, flag(input, "windowDetails"), flag(input, "spentDetails")),
                 "events": log.events,
             }),
             None,

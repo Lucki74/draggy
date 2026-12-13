@@ -6,6 +6,7 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::announcement::announces_action;
 use draggy_agent::auto_continue::{OutOfContextInfo, auto_continue_window};
+use draggy_agent::budget::ProviderInstance;
 use draggy_agent::command_rules::{
     command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
 };
@@ -33,6 +34,7 @@ use draggy_agent::permissions::{
     command_read_only, decide, denied_by_user, grant_covers, grants_for, mode_change_note,
     refusal_for, target_from_args,
 };
+use draggy_agent::pricing::{TurnCost, cost_fields, price_provider_of, with_child_costs};
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice,
     ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
@@ -47,7 +49,9 @@ use draggy_agent::tool_grammar::tool_grammar;
 use draggy_agent::video_handle::{
     Segments, TrackedVideo, VideoMeta, track_videos, video_handle_line,
 };
-use draggy_testkit::{cases, files};
+use draggy_providers::cost::PriceTable;
+use draggy_providers::types::TokenUsage;
+use draggy_testkit::{cases, files, load};
 use serde_json::{Map, Value, json};
 
 #[test]
@@ -63,6 +67,56 @@ fn fixtures_match_the_typescript_reference() {
                 "{file}: {name}"
             );
         }
+    }
+}
+
+/// `shared/fixtures/cost/turnCost.json`, which `src/__tests__/fixtures/cost.test.ts` runs against `pricing.ts`.
+#[test]
+fn turn_cost_fixtures_match_the_typescript_reference() {
+    let table: PriceTable = serde_json::from_value(load("cost", "turnCost.json")["table"].clone())
+        .expect("the file's price table");
+    for case in cases("cost", "turnCost.json") {
+        let name = case["name"].as_str().unwrap_or_default();
+        assert_eq!(
+            canonical(&turn_cost(&case["input"], &table)),
+            canonical(&case["expected"]),
+            "turnCost.json: {name}"
+        );
+    }
+}
+
+/// A case without a table of its own is priced on the file's table; a `null` one has none.
+fn turn_cost(input: &Value, file_table: &PriceTable) -> Value {
+    let instance: Option<ProviderInstance> =
+        serde_json::from_value(input["instance"].clone()).expect("an instance or null");
+    match op(input) {
+        "costFields" => {
+            let table: Option<PriceTable> = match input.get("table") {
+                None => Some(file_table.clone()),
+                Some(table) => serde_json::from_value(table.clone()).expect("a table or null"),
+            };
+            let passes: Vec<TokenUsage> = match input.get("passUsage") {
+                None => Vec::new(),
+                Some(passes) => serde_json::from_value(passes.clone()).expect("pass usage"),
+            };
+            json!(cost_fields(
+                field(input, "model"),
+                input["promptTokens"].as_f64().expect("prompt tokens"),
+                input["responseTokens"].as_f64().expect("response tokens"),
+                &passes,
+                instance.as_ref(),
+                table.as_ref(),
+            ))
+        }
+        "priceProviderOf" => json!(price_provider_of(instance.as_ref())),
+        "withChildCosts" => {
+            let own: Option<TurnCost> =
+                serde_json::from_value(input["own"].clone()).expect("a turn cost or null");
+            let children: Vec<TurnCost> =
+                serde_json::from_value(input["children"].clone()).expect("child costs");
+            json!(with_child_costs(own.as_ref(), &children))
+        }
+        other => panic!("unknown turnCost op {other}"),
     }
 }
 

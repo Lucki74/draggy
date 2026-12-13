@@ -26,7 +26,6 @@ export type CoreEventBody =
   | { type: "researchPlan"; id: string; plan: ResearchPlan }
   | { type: "sandbox"; id: string; ask: "place" | "settled" | "setUp" }
   | { type: "subagentState"; stepId: string; active: boolean; pending: string[] }
-  | { type: "childMetrics"; metrics: GenerationMetrics }
   | { type: "childRun"; model: string; active: boolean }
   | { type: "done"; result: CoreTurnResult }
   | { type: "failed"; message: string };

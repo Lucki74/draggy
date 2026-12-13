@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use super::RunContext;
 use super::events::{EventBody, EventEmitter, SandboxAsk};
 use super::prompts::{Deadline, PromptBroker};
+use super::spend::TurnSpend;
 
 /// The user's language: the words the window sent, English for the rest.
 #[derive(Debug, Clone, Default)]
@@ -56,6 +57,8 @@ pub struct AppTurnHost {
     pub plan: Option<Vec<PlanItem>>,
     pub steering: Option<Steering>,
     pub places: WindowPlaces,
+    /// The turn's budget and prices; without it nothing is checked or priced here.
+    pub spend: Option<Arc<TurnSpend>>,
 }
 
 /// How long the window has to say where commands run: it reads that from what it already holds.
@@ -165,10 +168,12 @@ impl TurnHost for AppTurnHost {
             .map_or_else(Vec::new, |steering| (steering.0)())
     }
 
-    fn on_child_metrics(&mut self, metrics: &GenerationMetrics) {
-        self.events.emit(EventBody::ChildMetrics {
-            metrics: metrics.clone(),
-        });
+    fn check_budget(&mut self, model: &str) -> Option<String> {
+        self.spend.as_ref()?.check(model, &[])
+    }
+
+    fn pass_budget(&mut self, model: &str, spent: &[GenerationMetrics]) -> Option<String> {
+        self.spend.as_ref()?.pass(model, spent)
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {

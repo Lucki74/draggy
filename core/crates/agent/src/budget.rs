@@ -97,11 +97,14 @@ pub struct RunningSpend {
     pub cost_micros: f64,
 }
 
-/// A configured provider, as the guard needs it: `kind` "cloud" is billed, "account" and "local" never are.
+/// A configured provider, as the guard and the pricer need it: `kind` "cloud" is billed, "account" and "local" never are.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInstance {
     pub id: String,
+    /// The provider it is, such as "openai", "custom" or a login like "chatgpt"; prices are looked up under it.
+    #[serde(default, rename = "type")]
+    pub r#type: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -128,12 +131,42 @@ impl PeriodStarts {
         }
     }
 
+    /// The starts in the system's zone, as `new Date(y, m, d)` gives them there. `offset_at` is local time minus UTC,
+    /// in milliseconds, at an instant; None when it cannot be read.
+    pub fn local(now: f64, offset_at: &mut dyn FnMut(f64) -> Option<f64>) -> Option<Self> {
+        let day = ((now + offset_at(now)?) / DAY_MS).floor();
+        let (year, month, _) = civil_from_days(day as i64);
+        let month_day = days_from_civil(year, month, 1) as f64;
+        Some(Self {
+            daily: local_instant(day * DAY_MS, offset_at)?,
+            monthly: local_instant(month_day * DAY_MS, offset_at)?,
+        })
+    }
+
     fn of(&self, period: BudgetPeriod) -> f64 {
         match period {
             BudgetPeriod::Daily => self.daily,
             BudgetPeriod::Monthly => self.monthly,
         }
     }
+}
+
+/// The instant a local wall-clock reading names, by JavaScript's rule: of two (clocks set back) the earlier, and one
+/// skipped (clocks set forward) reads with the offset before the jump, so it lands the gap later.
+fn local_instant(wall: f64, offset_at: &mut dyn FnMut(f64) -> Option<f64>) -> Option<f64> {
+    // A clock change near the reading lies within this of it, on either side.
+    const SPAN: f64 = 3.0 * 60.0 * MINUTE_MS;
+    let guess = offset_at(wall)?;
+    let before = offset_at(wall - guess - SPAN)?;
+    let after = offset_at(wall - guess + SPAN)?;
+    let mut first: Option<f64> = None;
+    for offset in [before, after] {
+        let at = wall - offset;
+        if offset_at(at)? == offset {
+            first = Some(first.map_or(at, |earlier| earlier.min(at)));
+        }
+    }
+    Some(first.unwrap_or(wall - before))
 }
 
 /// Year, month and day of a count of days since 1970-01-01, in the proleptic Gregorian calendar.
@@ -266,20 +299,68 @@ pub fn budget_message(
     )
 }
 
-/// The provider instance of a `@instance/model` name; None for the built-in engine. Only the first slash splits.
-fn instance_of(model: &str) -> Option<&str> {
+/// Micro-dollars as en-US dollars in every locale: "$1,234.50". The shortest decimal rounds half up to cents, as
+/// `Intl.NumberFormat("en-US")` does in `budget.ts`; the two part only past about $72 trillion.
+pub fn dollars(micros: f64) -> String {
+    let amount = micros / 1e6;
+    if !(amount > 0.0 && amount.is_finite()) {
+        return "$0.00".to_string();
+    }
+    // Display writes the shortest decimal that reads back as the same double, never in exponent form.
+    let shortest = amount.to_string();
+    let (whole, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let fraction = format!("{fraction:0<3}");
+    let mut cents: Vec<u8> = format!("{whole}{}", &fraction[..2]).into_bytes();
+    if fraction.as_bytes()[2] >= b'5' {
+        let carried = cents.iter().rposition(|digit| *digit != b'9');
+        for digit in &mut cents[carried.map_or(0, |at| at + 1)..] {
+            *digit = b'0';
+        }
+        match carried {
+            Some(at) => cents[at] += 1,
+            None => cents.insert(0, b'1'),
+        }
+    }
+    let (whole, cents) = cents.split_at(cents.len() - 2);
+    let mut text = String::from("$");
+    for (index, digit) in whole.iter().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(char::from(*digit));
+    }
+    text.push('.');
+    text.extend(cents.iter().map(|digit| char::from(*digit)));
+    text
+}
+
+/// The instance and model ids of a `@instance/model` name, as `parseRef` splits it; None for the built-in engine.
+/// Only the first slash splits, since a model id may hold one.
+pub(crate) fn remote_ref(model: &str) -> Option<(&str, &str)> {
     let rest = model.strip_prefix('@')?;
-    Some(rest.split_once('/').map_or(rest, |(instance, _)| instance))
+    Some(rest.split_once('/').unwrap_or((rest, "")))
 }
 
 /// What the host read for one budget check: the rows saved since the month began, the configured providers, the
-/// clock and where its day and month start, and how money is written.
+/// clock and where its day and month start.
 pub struct BudgetSources<'a> {
     pub rows: &'a [SpendRow],
     pub instances: &'a [ProviderInstance],
     pub now: f64,
     pub starts: PeriodStarts,
-    pub money: &'a dyn Fn(f64) -> String,
+}
+
+/// The provider a send through `model` bills, or None for the built-in engine, a local provider and an account login,
+/// which no budget ever stops.
+pub fn billed_instance<'a>(
+    model: &str,
+    instances: &'a [ProviderInstance],
+) -> Option<&'a ProviderInstance> {
+    let (instance_id, _) = remote_ref(model)?;
+    instances
+        .iter()
+        .find(|item| item.id == instance_id)
+        .filter(|item| item.kind.as_deref() == Some("cloud"))
 }
 
 /// The words to show when a send through `model` must stop, or None when it may go ahead. Local models and account
@@ -293,15 +374,12 @@ pub fn budget_stop(
     if !budgets.is_some_and(|budgets| budgets.enabled) {
         return None;
     }
-    let instance_id = instance_of(model)?;
-    let instance = sources.instances.iter().find(|item| item.id == instance_id);
-    if instance.and_then(|item| item.kind.as_deref()) != Some("cloud") {
-        return None;
-    }
+    let instance = billed_instance(model, sources.instances)?;
+    let instance_id = instance.id.as_str();
 
     // The turn under way as the rows it will be saved as, so every limit counts it the way it counts saved turns.
     let unsaved = running.iter().filter_map(|spend| {
-        let provider = instance_of(&spend.model)?;
+        let (provider, _) = remote_ref(&spend.model)?;
         (spend.cost_micros > 0.0).then(|| SpendRow {
             recorded_at: sources.now,
             provider_id: Some(provider.to_string()),
@@ -314,8 +392,8 @@ pub fn budget_stop(
     if status.state != BudgetState::Blocked {
         return None;
     }
-    let label = instance.and_then(|item| item.label.as_deref());
-    Some(budget_message(&status, sources.money, label))
+    let label = instance.label.as_deref();
+    Some(budget_message(&status, &dollars, label))
 }
 
 #[cfg(test)]

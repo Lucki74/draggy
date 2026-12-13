@@ -26,7 +26,7 @@ export interface CoreModelProfile {
 }
 
 /** What a Rust turn still takes from the window: `TurnSetup` of `src-tauri/src/ipc/agent.rs`. Rust holds the chat,
- * its messages, its notes and its plan. `refused` stops the turn before the model is called, with these words. */
+ * its messages, its notes and its plan. */
 export interface CoreTurnSetup {
   workspaceId: string;
   correlationId?: string;
@@ -60,7 +60,6 @@ export interface CoreTurnSetup {
   now: string;
   /** The probe of each subagent tier model other than `model`, by name. */
   subagentProfiles: Record<string, CoreModelProfile>;
-  refused?: string;
 }
 
 export interface SetupInput {

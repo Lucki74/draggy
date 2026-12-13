@@ -106,10 +106,6 @@ pub enum EventBody {
         active: bool,
         pending: Vec<String>,
     },
-    /// What a child on another model than the turn's spent, so it is priced and capped as that model.
-    ChildMetrics {
-        metrics: GenerationMetrics,
-    },
     /// A child run on `model` got its slot, or ended.
     ChildRun {
         model: String,
