@@ -26,8 +26,15 @@ pub trait EditorFiles: Send + Sync {
     fn can_read(&self) -> bool;
     fn can_write(&self) -> bool;
     fn read(&self, path: &Path) -> Result<String, String>;
-    /// Returns the checkpoint that undoes the write, when the editor keeps one.
-    fn write(&self, path: &Path, text: &str) -> Result<Option<i64>, String>;
+    fn write(&self, path: &Path, text: &str) -> Result<(), String>;
+}
+
+/// The app's own file channels, which take the path as the model wrote it and answer as `fs:read`, `fs:write` and
+/// `fs:edit` answer the window: `{success, path, ...}` or `{success: false, error}`.
+pub trait FileChannels: Send + Sync {
+    fn read(&self, target: &str) -> Value;
+    fn write(&self, target: &str, contents: &str) -> Value;
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: i64) -> Value;
 }
 
 /// The folders a workspace id may reach: always the one project folder.
@@ -39,6 +46,8 @@ pub struct FilesGroup {
     files: FileOps<NoCheckpoints, NoRecycler, Roots>,
     /// The editor's files, when it offers them; the tools then read and write through it.
     editor: Option<Box<dyn EditorFiles>>,
+    /// The app's file channels, which the tools then go through as the web loop does.
+    channels: Option<Box<dyn FileChannels>>,
     /// Folders whose rules were given, lowercased. A registry is built per turn, so this is once per turn.
     ruled: Mutex<HashSet<String>>,
 }
@@ -56,12 +65,18 @@ impl FilesGroup {
             ),
             workspace,
             editor: None,
+            channels: None,
             ruled: Mutex::default(),
         }
     }
 
     pub fn with_editor(mut self, editor: Option<Box<dyn EditorFiles>>) -> Self {
         self.editor = editor;
+        self
+    }
+
+    pub fn with_channels(mut self, channels: Box<dyn FileChannels>) -> Self {
+        self.channels = Some(channels);
         self
     }
 
@@ -140,6 +155,10 @@ impl FilesGroup {
     }
 
     fn read_text(&self, target: &str) -> Result<(PathBuf, String), String> {
+        if let Some(channels) = &self.channels {
+            let read = answered(channels.read(target))?;
+            return Ok((path_of(&read), string_of(&read, "text")));
+        }
         if let Some(editor) = self.editor(|editor| editor.can_read()) {
             let path = self.workspace.resolve(target, true, "read")?;
             return Ok((path.clone(), editor_text(editor, &path)?));
@@ -207,14 +226,22 @@ impl FilesGroup {
     }
 
     fn write_text(&self, target: &str, contents: &str) -> Result<Saved, String> {
+        if let Some(channels) = &self.channels {
+            let written = answered(channels.write(target, contents))?;
+            return Ok(Saved {
+                path: path_of(&written),
+                created: written["created"] == true,
+                checkpoint: written["checkpointId"].as_i64(),
+            });
+        }
         if let Some(editor) = self.editor(|editor| editor.can_write()) {
             let path = self.workspace.resolve(target, false, "write")?;
             let created = !path.exists();
-            let checkpoint = editor.write(&path, contents)?;
+            editor.write(&path, contents)?;
             return Ok(Saved {
                 path,
                 created,
-                checkpoint,
+                checkpoint: None,
             });
         }
         let written = self
@@ -286,15 +313,25 @@ impl FilesGroup {
             })
             .filter(|count| *count != 0)
             .unwrap_or(1);
+        if let Some(channels) = &self.channels {
+            let edited = answered(channels.edit(target, find, replace, expected))?;
+            return Ok(Changed {
+                path: path_of(&edited),
+                checkpoint: edited["checkpointId"].as_i64(),
+                replaced: edited["replaced"].as_u64().unwrap_or_default() as usize,
+                before: string_of(&edited, "before"),
+                after: string_of(&edited, "after"),
+            });
+        }
         if let Some(editor) = self.editor(|editor| editor.can_read() && editor.can_write()) {
             let path = self.workspace.resolve(target, true, "edit")?;
             let before = editor_text(editor, &path)?;
             let applied =
                 apply_edit(&before, find, replace, expected).map_err(|error| error.to_string())?;
-            let checkpoint = editor.write(&path, &applied.next)?;
+            editor.write(&path, &applied.next)?;
             return Ok(Changed {
                 path,
-                checkpoint,
+                checkpoint: None,
                 replaced: applied.replaced,
                 before,
                 after: applied.next,
@@ -314,7 +351,7 @@ impl FilesGroup {
     }
 }
 
-/// Where a write landed, and the checkpoint that undoes it when the editor keeps one.
+/// Where a write landed, and the checkpoint that undoes it when the app keeps one.
 struct Saved {
     path: PathBuf,
     created: bool,
@@ -328,6 +365,26 @@ struct Changed {
     replaced: usize,
     before: String,
     after: String,
+}
+
+/// A channel's answer, or its error as `files.ts` reads it.
+fn answered(answer: Value) -> Result<Value, String> {
+    if answer["success"] == true {
+        return Ok(answer);
+    }
+    Err(answer["error"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+        .unwrap_or("The file tools are not available in this build.")
+        .to_owned())
+}
+
+fn path_of(answer: &Value) -> PathBuf {
+    PathBuf::from(string_of(answer, "path"))
+}
+
+fn string_of(answer: &Value, key: &str) -> String {
+    answer[key].as_str().unwrap_or_default().to_owned()
 }
 
 /// What the chat shows for a file: its name, not the whole path, as `nameOf` in `files.ts`.

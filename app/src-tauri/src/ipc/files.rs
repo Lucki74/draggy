@@ -655,24 +655,120 @@ pub(crate) async fn fs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, 
     let chat = opt_text(args.get(3));
     let for_event = workspace.clone();
     let outcome = run(&app, "write", move |s| {
-        answer(
-            s.ops
-                .write(&workspace, &target, &contents, chat.as_deref())
-                .map(|w| {
-                    json!({
-                        "success": true,
-                        "path": path_text(&w.path),
-                        "checkpointId": w.checkpoint_id,
-                        "created": w.created,
-                        "bytes": w.bytes,
-                    })
-                })
-                .map_err(|e| e.to_string()),
-        )
+        answer(write_now(
+            s,
+            &workspace,
+            &target,
+            &contents,
+            chat.as_deref(),
+        ))
     })
     .await?;
     announce(&app, &for_event, &outcome);
     Ok(outcome)
+}
+
+fn write_now(
+    s: &Services,
+    workspace: &str,
+    target: &str,
+    contents: &str,
+    chat: Option<&str>,
+) -> Result<Value, String> {
+    let written = s
+        .ops
+        .write(workspace, target, contents, chat)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "success": true,
+        "path": path_text(&written.path),
+        "checkpointId": written.checkpoint_id,
+        "created": written.created,
+        "bytes": written.bytes,
+    }))
+}
+
+/// One conversation's files as the agent's file tools reach them under the core runtime: the answers, log lines and
+/// change events of `fs:read`, `fs:write` and `fs:edit`, without the trip through the window.
+pub(crate) struct ChatFiles {
+    services: Result<Arc<Services>, String>,
+    app: Option<AppHandle>,
+    workspace: String,
+    chat: String,
+}
+
+impl ChatFiles {
+    pub(crate) fn new(app: &AppHandle, workspace: &str, chat: &str) -> Self {
+        Self {
+            services: services(),
+            app: Some(app.clone()),
+            workspace: workspace.to_owned(),
+            chat: chat.to_owned(),
+        }
+    }
+
+    /// Over a data folder of its own, with no window to tell.
+    #[cfg(test)]
+    pub(crate) fn at(data: &Path, workspace: &str, chat: &str) -> Self {
+        Self {
+            services: build(data.to_path_buf()).map(Arc::new),
+            app: None,
+            workspace: workspace.to_owned(),
+            chat: chat.to_owned(),
+        }
+    }
+
+    fn answer(
+        &self,
+        op: &'static str,
+        work: impl FnOnce(&Services) -> Result<Value, String>,
+    ) -> Value {
+        let outcome = match &self.services {
+            Ok(services) => answer(work(services)),
+            Err(error) => fail(error.clone()),
+        };
+        if let Some(app) = &self.app {
+            log_outcome(app, op, &outcome);
+            if op != "read" {
+                announce(app, &self.workspace, &outcome);
+            }
+        }
+        outcome
+    }
+}
+
+impl draggy_agent_tools::FileChannels for ChatFiles {
+    fn read(&self, target: &str) -> Value {
+        self.answer("read", |services| {
+            read_now(services, &self.workspace, target)
+        })
+    }
+
+    fn write(&self, target: &str, contents: &str) -> Value {
+        self.answer("write", |services| {
+            write_now(
+                services,
+                &self.workspace,
+                target,
+                contents,
+                Some(&self.chat),
+            )
+        })
+    }
+
+    fn edit(&self, target: &str, find: &str, replace: &str, expected: i64) -> Value {
+        self.answer("edit", |services| {
+            edit_now(
+                services,
+                &self.workspace,
+                target,
+                find,
+                replace,
+                expected,
+                Some(&self.chat),
+            )
+        })
+    }
 }
 
 async fn fs_edit(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1721,5 +1817,174 @@ mod open_tests {
         );
         // Short folder names do not name the project as written, so the whole short path is refused.
         assert_eq!(disk.open(&short), Err(Refused::Outside));
+    }
+}
+
+#[cfg(test)]
+mod tool_files_tests {
+    use draggy_agent::agent_loop::{IdSource, ToolContext};
+    use draggy_agent::task_manager::CancelSignal;
+    use draggy_agent_tools::files::FilesGroup;
+    use draggy_agent_tools::workspace::strip_verbatim;
+    use draggy_agent_tools::{FileChannels, TextLookup, ToolGroup, WorkspaceContext};
+
+    use super::*;
+
+    struct Ids(usize);
+
+    impl IdSource for Ids {
+        fn next_id(&mut self) -> String {
+            self.0 += 1;
+            format!("id-{}", self.0)
+        }
+    }
+
+    struct Keys;
+
+    impl TextLookup for Keys {
+        fn text(&self, key: &str) -> String {
+            key.to_owned()
+        }
+    }
+
+    const KEPT: [&str; 12] = [
+        "type",
+        "content",
+        "isComplete",
+        "filename",
+        "filepath",
+        "lines",
+        "fileContent",
+        "change",
+        "checkpointId",
+        "before",
+        "after",
+        "reason",
+    ];
+
+    /// What `file` in a case puts at `path` before the call.
+    fn place(path: &Path, file: &Value) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if let Some(text) = file.as_str() {
+            fs::write(path, text).unwrap();
+        } else if let Some(encoded) = file["base64"].as_str() {
+            fs::write(path, STANDARD.decode(encoded).unwrap()).unwrap();
+        } else if file["folder"] == true {
+            fs::create_dir_all(path).unwrap();
+        } else if let Some(piece) = file["repeat"].as_str() {
+            let times = file["times"].as_u64().unwrap() as usize;
+            fs::write(path, piece.repeat(times)).unwrap();
+        }
+    }
+
+    /// Every string with the chat's folder written as {root} and `/` between parts, as the fixture keeps paths.
+    fn rooted(value: &Value, root: &str) -> Value {
+        match value {
+            Value::String(text) if text.contains(root) => {
+                Value::String(text.replace(root, "{root}").replace('\\', "/"))
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| rooted(item, root)).collect())
+            }
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, item)| (key.clone(), rooted(item, root)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// A data folder with chat c1's folder in it, and `file` at `path` there. Returns the data folder and the chat's.
+    fn chat_folder(path: &str, file: &Value) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = chat_dir(&dir.path().join("chats"), "c1").unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let root = strip_verbatim(fs::canonicalize(&root).unwrap());
+        if !path.is_empty() {
+            place(&root.join(path), file);
+        }
+        (dir, root)
+    }
+
+    /// `shared/fixtures/tools/file-steps.json` end to end: the file on disk, the main process's answer to the tool,
+    /// the file after it, and the step and text the tool makes of that answer.
+    #[test]
+    fn the_file_tools_answer_and_show_as_under_the_web_loop() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/file-steps.json"
+        ))
+        .unwrap();
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let mut wanted = Vec::new();
+        let mut got = Vec::new();
+        for case in fixture["cases"].as_array().unwrap() {
+            let input = &case["input"];
+            let args = &input["args"];
+            let path = args["path"].as_str().unwrap();
+            let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+            let tool = input["tool"].as_str().unwrap();
+            let (asked, asked_root) = chat_folder(path, &input["file"]);
+            let files = ChatFiles::at(asked.path(), "chat:c1", "c1");
+            let reply = match tool {
+                "read_file" => files.read(path),
+                "write_file" => files.write(path, &text("content")),
+                _ => files.edit(
+                    path,
+                    &text("find"),
+                    &text("replace"),
+                    count_arg(args.get("expected")),
+                ),
+            };
+            let reply = rooted(&reply, &asked_root.display().to_string());
+            // The same call through the tool, on a fresh copy of the folder.
+            let (dir, root) = chat_folder(path, &input["file"]);
+            let mut group = FilesGroup::new(WorkspaceContext::new(root.clone(), runtime.clone()))
+                .with_channels(Box::new(ChatFiles::at(dir.path(), "chat:c1", "c1")));
+            let mut steps = Vec::new();
+            let mut ids = Ids(0);
+            let cancel = CancelSignal::new();
+            let mut ctx = ToolContext {
+                steps: &mut steps,
+                ids: &mut ids,
+                cancel: &cancel,
+                plan: None,
+                images: Vec::new(),
+            };
+            let said = group.run_outcome(tool, args, &mut ctx, &Keys).text;
+            let disk = (tool != "read_file")
+                .then(|| fs::read(root.join(path)).ok())
+                .flatten()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+            let shown: Vec<Value> = steps
+                .iter()
+                .map(|step| {
+                    let all = serde_json::to_value(step).unwrap();
+                    Value::Object(
+                        KEPT.iter()
+                            .filter_map(|key| Some(((*key).to_owned(), all.get(*key)?.clone())))
+                            .collect(),
+                    )
+                })
+                .collect();
+            let root = root.display().to_string();
+            got.push(json!({
+                "reply": reply,
+                "disk": disk,
+                "steps": rooted(&json!(shown), &root),
+                "text": rooted(&json!(said), &root),
+            }));
+            wanted.push(json!({
+                "reply": input["reply"],
+                "disk": input["disk"],
+                "steps": case["expected"]["steps"],
+                "text": case["expected"]["text"],
+            }));
+        }
+        assert!(
+            got == wanted,
+            "the fixture's cases came out as {}",
+            serde_json::to_string(&got).unwrap()
+        );
     }
 }

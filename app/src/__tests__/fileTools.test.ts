@@ -323,43 +323,36 @@ describe("writing, moving and deleting", () => {
 
 const ROOT = "/project";
 
-/** A file tool's step as `shared/fixtures/tools/file-steps.json` pins it; core/crates/agent-tools/tests/file_steps.rs
- * runs the same cases through the Rust file tools. Each call answers as the main process does for that file. */
-export async function driveFileStep(input: { tool: string; args: { path: string; content?: string; find?: string; replace?: string }; file: string | null }) {
-  const path = `${ROOT}/${input.args.path}`;
-  const has = input.file !== null && (input.tool !== "edit_file" || input.file.includes(input.args.find ?? ""));
-  const refused = { success: false, error: "refused" };
-  stubFiles({
-    read: has ? { success: true, path, text: input.file } : refused,
-    write: input.args.path.startsWith("..") ? refused : { success: true, path, checkpointId: 7, created: input.file === null },
-    edit: has
-      ? { success: true, path, checkpointId: 7, replaced: 1, before: input.file, after: input.file!.replace(input.args.find ?? "", input.args.replace ?? "") }
-      : refused,
-  });
+/** A file tool's step and result for the main process's answer, as `shared/fixtures/tools/file-steps.json` pins them;
+ * core/crates/agent-tools/tests/file_steps.rs runs the same cases through the Rust file tools. */
+export async function driveFileStep(input: { tool: string; args: Record<string, string>; reply: unknown }) {
+  const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
+  stubFiles({ read: reply, write: reply, edit: reply });
   const { context, steps } = harness();
-  await runTool(input.tool, input.args, context, WITH_FOLDER);
-  return steps.map((step) =>
+  const text = await runTool(input.tool, input.args, context, WITH_FOLDER);
+  const shown = steps.map((step) =>
     Object.fromEntries(
       Object.entries({
         type: step.type,
         content: step.content,
         isComplete: step.isComplete,
         filename: step.filename,
-        filepath: step.filepath?.replace(ROOT, "{root}"),
+        filepath: step.filepath,
         lines: step.lines,
         fileContent: step.fileContent,
         change: step.change,
         checkpointId: step.checkpointId,
         before: step.before,
         after: step.after,
-        reason: step.reason ? true : undefined,
+        reason: step.reason,
       }).filter(([, value]) => value !== undefined),
     ),
   );
+  return JSON.parse(JSON.stringify({ steps: shown, text }).replaceAll(ROOT, "{root}"));
 }
 
 describe("file steps shared with the Rust tools", () => {
   it.each(fileSteps.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
-    expect({ steps: await driveFileStep(entry.input) }).toEqual(entry.expected);
+    expect(await driveFileStep(entry.input as never)).toEqual(entry.expected);
   });
 });

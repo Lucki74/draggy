@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "The step each file tool shows in the chat, as files.ts writes it. Input: tool, args, and file, the text at args.path before the call (null when there is none); a write or edit records checkpoint 7. Steps keep type, content, isComplete, filename, filepath under {root}, lines, fileContent, change, checkpointId, before and after; reason is true when the step says why it failed.",
+  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
   "cases": [
     {
       "name": "a read names the file and counts its lines",
@@ -9,7 +9,14 @@
         "args": {
           "path": "src/notes.txt"
         },
-        "file": "one\ntwo\n"
+        "file": "one\ntwo\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/src/notes.txt",
+          "text": "one\ntwo\n",
+          "bytes": 8
+        },
+        "disk": null
       },
       "expected": {
         "steps": [
@@ -21,17 +28,180 @@
             "filepath": "{root}/src/notes.txt",
             "lines": 3
           }
-        ]
+        ],
+        "text": "TOOL RESULT (read_file) {root}/src/notes.txt:\none\ntwo\n"
       }
     },
     {
-      "name": "a read that fails is an error with its reason",
+      "name": "a read of a CRLF file keeps its line ends",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "crlf.txt"
+        },
+        "file": "one\r\ntwo\r\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/crlf.txt",
+          "text": "one\r\ntwo\r\n",
+          "bytes": 10
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **crlf.txt**",
+            "isComplete": true,
+            "filename": "crlf.txt",
+            "filepath": "{root}/crlf.txt",
+            "lines": 3
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/crlf.txt:\none\r\ntwo\r\n"
+      }
+    },
+    {
+      "name": "a read of a file with a byte order mark",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "bom.txt"
+        },
+        "file": "﻿hello\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/bom.txt",
+          "text": "﻿hello\n",
+          "bytes": 9
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **bom.txt**",
+            "isComplete": true,
+            "filename": "bom.txt",
+            "filepath": "{root}/bom.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/bom.txt:\n﻿hello\n"
+      }
+    },
+    {
+      "name": "a read of a Latin-1 file",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "latin1.txt"
+        },
+        "file": {
+          "base64": "Y2Fm6Qo="
+        },
+        "reply": {
+          "success": true,
+          "path": "{root}/latin1.txt",
+          "text": "caf�\n",
+          "bytes": 5
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **latin1.txt**",
+            "isComplete": true,
+            "filename": "latin1.txt",
+            "filepath": "{root}/latin1.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/latin1.txt:\ncaf�\n"
+      }
+    },
+    {
+      "name": "a read of a picture",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "image.png"
+        },
+        "file": {
+          "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAFUok9dAAAAAElFTkSuQmCC"
+        },
+        "reply": {
+          "success": true,
+          "path": "{root}/image.png",
+          "isImage": true,
+          "isMedia": false,
+          "mime": "image/png",
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAFUok9dAAAAAElFTkSuQmCC",
+          "text": "",
+          "bytes": 66
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **image.png**",
+            "isComplete": true,
+            "filename": "image.png",
+            "filepath": "{root}/image.png",
+            "lines": 1
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/image.png:\n"
+      }
+    },
+    {
+      "name": "a read of a folder says it is a folder",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "src"
+        },
+        "file": {
+          "folder": true
+        },
+        "reply": {
+          "success": false,
+          "error": "That is a folder, not a file."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **src**",
+            "isComplete": true,
+            "filename": "src",
+            "reason": "That is a folder, not a file."
+          }
+        ],
+        "text": "TOOL RESULT (read_file): That is a folder, not a file."
+      }
+    },
+    {
+      "name": "a read of a missing file says so",
       "input": {
         "tool": "read_file",
         "args": {
           "path": "src/missing.txt"
         },
-        "file": null
+        "file": null,
+        "reply": {
+          "success": false,
+          "error": "There is no missing.txt."
+        },
+        "disk": null
       },
       "expected": {
         "steps": [
@@ -40,9 +210,94 @@
             "content": "readingFile **missing.txt**",
             "isComplete": true,
             "filename": "missing.txt",
-            "reason": true
+            "reason": "There is no missing.txt."
           }
-        ]
+        ],
+        "text": "TOOL RESULT (read_file): There is no missing.txt."
+      }
+    },
+    {
+      "name": "a read outside the folder is refused",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "../outside.txt"
+        },
+        "file": "outside\n",
+        "reply": {
+          "success": false,
+          "error": "That path is outside the folder this conversation can reach."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **outside.txt**",
+            "isComplete": true,
+            "filename": "outside.txt",
+            "reason": "That path is outside the folder this conversation can reach."
+          }
+        ],
+        "text": "TOOL RESULT (read_file): That path is outside the folder this conversation can reach."
+      }
+    },
+    {
+      "name": "a read of a credentials file is refused",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": ".env"
+        },
+        "file": "KEY=1\n",
+        "reply": {
+          "success": false,
+          "error": "That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **.env**",
+            "isComplete": true,
+            "filename": ".env",
+            "reason": "That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+          }
+        ],
+        "text": "TOOL RESULT (read_file): That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+      }
+    },
+    {
+      "name": "a read of a file over the size limit is refused",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "big.txt"
+        },
+        "file": {
+          "repeat": "a",
+          "times": 2100000
+        },
+        "reply": {
+          "success": false,
+          "error": "That file is 2051 KB, over the 2048 KB a single read allows. Ask for part of it instead."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **big.txt**",
+            "isComplete": true,
+            "filename": "big.txt",
+            "reason": "That file is 2051 KB, over the 2048 KB a single read allows. Ask for part of it instead."
+          }
+        ],
+        "text": "TOOL RESULT (read_file): That file is 2051 KB, over the 2048 KB a single read allows. Ask for part of it instead."
       }
     },
     {
@@ -53,7 +308,15 @@
           "path": "new.txt",
           "content": "hello"
         },
-        "file": null
+        "file": null,
+        "reply": {
+          "success": true,
+          "path": "{root}/new.txt",
+          "checkpointId": 1,
+          "created": true,
+          "bytes": 5
+        },
+        "disk": "hello"
       },
       "expected": {
         "steps": [
@@ -65,9 +328,10 @@
             "filepath": "{root}/new.txt",
             "fileContent": "hello",
             "change": "created",
-            "checkpointId": 7
+            "checkpointId": 1
           }
-        ]
+        ],
+        "text": "TOOL RESULT (write_file): Created {root}/new.txt."
       }
     },
     {
@@ -78,7 +342,15 @@
           "path": "notes.txt",
           "content": "hello"
         },
-        "file": "old"
+        "file": "old",
+        "reply": {
+          "success": true,
+          "path": "{root}/notes.txt",
+          "checkpointId": 1,
+          "created": false,
+          "bytes": 5
+        },
+        "disk": "hello"
       },
       "expected": {
         "steps": [
@@ -89,20 +361,26 @@
             "filename": "notes.txt",
             "filepath": "{root}/notes.txt",
             "fileContent": "hello",
-            "checkpointId": 7
+            "checkpointId": 1
           }
-        ]
+        ],
+        "text": "TOOL RESULT (write_file): Replaced {root}/notes.txt."
       }
     },
     {
-      "name": "a write outside the folder is an error with its reason",
+      "name": "a write outside the folder is refused",
       "input": {
         "tool": "write_file",
         "args": {
           "path": "../outside.txt",
           "content": "hello"
         },
-        "file": null
+        "file": null,
+        "reply": {
+          "success": false,
+          "error": "That path is outside the folder this conversation can reach."
+        },
+        "disk": null
       },
       "expected": {
         "steps": [
@@ -112,9 +390,68 @@
             "isComplete": true,
             "filename": "outside.txt",
             "fileContent": "hello",
-            "reason": true
+            "reason": "That path is outside the folder this conversation can reach."
           }
-        ]
+        ],
+        "text": "TOOL RESULT (write_file): That path is outside the folder this conversation can reach."
+      }
+    },
+    {
+      "name": "a write to a credentials file is refused",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": ".env",
+          "content": "KEY=2\n"
+        },
+        "file": null,
+        "reply": {
+          "success": false,
+          "error": "That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **.env**...",
+            "isComplete": true,
+            "filename": ".env",
+            "fileContent": "KEY=2\n",
+            "reason": "That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+          }
+        ],
+        "text": "TOOL RESULT (write_file): That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it."
+      }
+    },
+    {
+      "name": "a write inside .git is refused",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": ".git/config",
+          "content": "[core]\n"
+        },
+        "file": null,
+        "reply": {
+          "success": false,
+          "error": "That is inside .git, where a change can make git run a program. Tell the user what you need and let them do it."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **config**...",
+            "isComplete": true,
+            "filename": "config",
+            "fileContent": "[core]\n",
+            "reason": "That is inside .git, where a change can make git run a program. Tell the user what you need and let them do it."
+          }
+        ],
+        "text": "TOOL RESULT (write_file): That is inside .git, where a change can make git run a program. Tell the user what you need and let them do it."
       }
     },
     {
@@ -126,7 +463,17 @@
           "find": "two",
           "replace": "three"
         },
-        "file": "one two"
+        "file": "one two",
+        "reply": {
+          "success": true,
+          "path": "{root}/notes.txt",
+          "checkpointId": 1,
+          "replaced": 1,
+          "before": "one two",
+          "after": "one three",
+          "bytes": 9
+        },
+        "disk": "one three"
       },
       "expected": {
         "steps": [
@@ -136,15 +483,53 @@
             "isComplete": true,
             "filename": "notes.txt",
             "filepath": "{root}/notes.txt",
-            "checkpointId": 7,
+            "checkpointId": 1,
             "before": "one two",
             "after": "one three"
           }
-        ]
+        ],
+        "text": "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/notes.txt."
       }
     },
     {
-      "name": "an edit that finds nothing is an error with its reason",
+      "name": "an edit of a CRLF file keeps its line ends",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "crlf.txt",
+          "find": "two",
+          "replace": "three"
+        },
+        "file": "one\r\ntwo\r\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/crlf.txt",
+          "checkpointId": 1,
+          "replaced": 1,
+          "before": "one\r\ntwo\r\n",
+          "after": "one\r\nthree\r\n",
+          "bytes": 12
+        },
+        "disk": "one\r\nthree\r\n"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **crlf.txt**",
+            "isComplete": true,
+            "filename": "crlf.txt",
+            "filepath": "{root}/crlf.txt",
+            "checkpointId": 1,
+            "before": "one\r\ntwo\r\n",
+            "after": "one\r\nthree\r\n"
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/crlf.txt."
+      }
+    },
+    {
+      "name": "an edit that finds nothing says so",
       "input": {
         "tool": "edit_file",
         "args": {
@@ -152,7 +537,12 @@
           "find": "zzz",
           "replace": "three"
         },
-        "file": "one two"
+        "file": "one two",
+        "reply": {
+          "success": false,
+          "error": "That text is not in the file. Read it again and copy the lines exactly, whitespace included."
+        },
+        "disk": "one two"
       },
       "expected": {
         "steps": [
@@ -161,9 +551,136 @@
             "content": "savingFile **notes.txt**",
             "isComplete": true,
             "filename": "notes.txt",
-            "reason": true
+            "reason": "That text is not in the file. Read it again and copy the lines exactly, whitespace included."
           }
-        ]
+        ],
+        "text": "TOOL RESULT (edit_file): That text is not in the file. Read it again and copy the lines exactly, whitespace included."
+      }
+    },
+    {
+      "name": "an edit that finds the text twice asks for the count",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "notes.txt",
+          "find": "o",
+          "replace": "0"
+        },
+        "file": "one two",
+        "reply": {
+          "success": false,
+          "error": "That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+        },
+        "disk": "one two"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "reason": "That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): That text appears 2 times, not 1. Include more of the surrounding lines so it matches once, or say how many to replace."
+      }
+    },
+    {
+      "name": "an edit of a Latin-1 file is refused and leaves it alone",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "latin1.txt",
+          "find": "caf",
+          "replace": "cafe"
+        },
+        "file": {
+          "base64": "Y2Fm6Qo="
+        },
+        "reply": {
+          "success": false,
+          "error": "This file is not UTF-8 text, so Draggy will not edit it in place."
+        },
+        "disk": "caf�\n"
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **latin1.txt**",
+            "isComplete": true,
+            "filename": "latin1.txt",
+            "reason": "This file is not UTF-8 text, so Draggy will not edit it in place."
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): This file is not UTF-8 text, so Draggy will not edit it in place."
+      }
+    },
+    {
+      "name": "an edit of a file that holds a data URL keeps it text",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "url.txt",
+          "find": "aGVsbG8=",
+          "replace": "d29ybGQ="
+        },
+        "file": "data:text/plain;base64,aGVsbG8=",
+        "reply": {
+          "success": true,
+          "path": "{root}/url.txt",
+          "checkpointId": 1,
+          "replaced": 1,
+          "before": "data:text/plain;base64,aGVsbG8=",
+          "after": "data:text/plain;base64,d29ybGQ=",
+          "bytes": 31
+        },
+        "disk": "data:text/plain;base64,d29ybGQ="
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **url.txt**",
+            "isComplete": true,
+            "filename": "url.txt",
+            "filepath": "{root}/url.txt",
+            "checkpointId": 1,
+            "before": "data:text/plain;base64,aGVsbG8=",
+            "after": "data:text/plain;base64,d29ybGQ="
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/url.txt."
+      }
+    },
+    {
+      "name": "an edit of a missing file says so",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "missing.txt",
+          "find": "a",
+          "replace": "b"
+        },
+        "file": null,
+        "reply": {
+          "success": false,
+          "error": "There is no missing.txt."
+        },
+        "disk": null
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **missing.txt**",
+            "isComplete": true,
+            "filename": "missing.txt",
+            "reason": "There is no missing.txt."
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): There is no missing.txt."
       }
     }
   ]

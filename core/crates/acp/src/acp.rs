@@ -1073,12 +1073,12 @@ impl EditorFiles for Editor {
             .ok_or_else(|| "The editor sent no content.".to_owned())
     }
 
-    fn write(&self, path: &Path, text: &str) -> Result<Option<i64>, String> {
+    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
         self.call(
             "fs/write_text_file",
             json!({"sessionId": self.session, "path": path.to_string_lossy(), "content": text}),
         )
-        .map(|_| None)
+        .map(|_| ())
     }
 }
 

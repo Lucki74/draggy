@@ -169,12 +169,12 @@ impl EditorFiles for FakeEditor {
             .ok_or_else(|| "The editor has no such file.".to_owned())
     }
 
-    fn write(&self, path: &Path, text: &str) -> Result<Option<i64>, String> {
+    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
         self.0
             .lock()
             .expect("files")
             .insert(path.to_path_buf(), text.to_owned());
-        Ok(None)
+        Ok(())
     }
 }
 
