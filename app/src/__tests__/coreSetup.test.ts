@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { TaskHost } from "../agent/taskManager";
 import { defaultSettings } from "../app/settings";
@@ -103,7 +103,13 @@ describe("the hooks and memories a Rust turn is sent", () => {
         settings: Partial<AppSettings>;
         projectFile: string;
         userMemories: unknown[];
+        /** Hashing the project file fails, the one way its read throws. */
+        digestFails?: string;
       };
+      if (input.digestFails) {
+        vi.spyOn(crypto.subtle, "digest").mockRejectedValue(new Error(input.digestFails));
+        onTestFinished(() => void vi.restoreAllMocks());
+      }
       const draggy = window.draggy as unknown as { files: Record<string, unknown>; db: Record<string, unknown> };
       draggy.files.read = async (workspaceId: string, file: string) =>
         workspaceId === input.workspaceId && file === ".draggy/hooks.json" ? { success: true, text: input.projectFile } : { success: false };

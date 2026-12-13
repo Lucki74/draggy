@@ -146,6 +146,95 @@
         },
         "autoMemory": null
       }
+    },
+    {
+      "name": "a chat with no project sends only the user's hooks",
+      "input": {
+        "workspaceId": "",
+        "settings": {
+          "hooks": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "hookTrust": {},
+          "memoryEnabled": true,
+          "memoryProactive": true
+        },
+        "projectFile": "{\"hooks\": {\"Stop\": [{\"command\": \"./project.sh\"}]}}",
+        "userMemories": []
+      },
+      "expected": {
+        "hooks": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "autoMemory": {
+          "user": [],
+          "project": [],
+          "proactive": true
+        }
+      }
+    },
+    {
+      "name": "a project file the window could not hash sends why, with the user's hooks",
+      "input": {
+        "workspaceId": "ws-1",
+        "settings": {
+          "hooks": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "hookTrust": {},
+          "memoryEnabled": true,
+          "memoryProactive": true
+        },
+        "projectFile": "{\"hooks\": {\"Stop\": [{\"command\": \"./project.sh\"}]}}",
+        "userMemories": [],
+        "digestFails": "The digest could not be computed."
+      },
+      "expected": {
+        "hooks": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": "The digest could not be computed."
+        },
+        "autoMemory": {
+          "user": [],
+          "project": [],
+          "proactive": true
+        }
+      }
     }
   ]
 }
