@@ -1112,8 +1112,9 @@ kbd {
   grid-template-columns: minmax(0, 1fr);
   transition: grid-template-rows 0.45s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.35s;
 }
+/* No min-height: 0 here: WebKitGTK then keeps a row's old height when the chat narrows and its text rewraps.
+ * A hidden step's overflow: hidden already lets its row fold to nothing. */
 .rail-item > .rail-body {
-  min-height: 0;
   min-width: 0;
 }
 .rail-pad {

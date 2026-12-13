@@ -6,7 +6,7 @@ interface StepLineProps {
   mono?: boolean;
   /** One quiet note on how it went, shown once the step is done. */
   meta?: string;
-  /** Why the step failed, shown in red in place of the note. */
+  /** Why the step failed, in red on a line of its own under the step. */
   reason?: string;
   failed?: boolean;
   active: boolean;
@@ -44,8 +44,6 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
             </span>
           )}
           {meta && !active && <span className={`flex-none text-[0.75rem] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
-          {/* The target truncates first. A reason never shrinks below its own width or half the row, and wraps past that, a long path included. */}
-          {reason && !active && <span className="max-w-[50%] flex-none wrap-anywhere text-[0.75rem] text-danger">{reason}</span>}
           {onToggle && (
             // One line tall and centred in it, so the caret sits on the text whether the row is open or wrapped.
             <span className="step-caret box-content flex h-[1lh] flex-none items-center text-text-tertiary">
@@ -56,9 +54,10 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
         </button>
         {actions && <span className="flex flex-none items-center gap-3 ps-1">{actions}</span>}
       </div>
+      {reason && !active && <p className="m-0 break-words text-[0.75rem] text-danger">{reason}</p>}
       {details && (
         <div className={`step-more grid transition-[grid-template-rows] duration-[350ms] ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
-          <div className="min-h-0 overflow-hidden" inert={!open}>
+          <div className="overflow-hidden" inert={!open}>
             <div className="pt-1.5 pb-1">{details}</div>
           </div>
         </div>

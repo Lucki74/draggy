@@ -86,7 +86,7 @@ export function ProcessFold({ steps, entries, live, durationMs, turnId, view, la
         )}
         {!live && failedText && (
           <>
-            {dot}
+            {(head || summary) && dot}
             <span className="whitespace-nowrap text-danger">{failedText}</span>
           </>
         )}
@@ -100,7 +100,7 @@ export function ProcessFold({ steps, entries, live, durationMs, turnId, view, la
       <div
         className={`grid transition-[grid-template-rows,opacity] duration-[450ms] ease-[cubic-bezier(.23,1,.32,1)] ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
       >
-        <div className="min-h-0 overflow-hidden">
+        <div className="overflow-hidden">
           {open ? <Rail entries={entries} focus={live && view === "normal"} running={live} t={t} /> : null}
         </div>
       </div>
