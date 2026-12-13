@@ -3469,7 +3469,7 @@ impl<'a> Turn<'a> {
 
     /// Runs, refuses or asks about a checked call.
     fn settle(&mut self, call: &PlacedCall<'_>, checked: Checked) -> String {
-        let (name, args) = (call.name, call.args);
+        let name = call.name;
         let Checked {
             verdict,
             target,
@@ -3477,7 +3477,7 @@ impl<'a> Turn<'a> {
             remembered,
         } = checked;
         match verdict.decision {
-            Decision::Allow => self.execute(name, args),
+            Decision::Allow => self.run_placed(call),
             Decision::Deny => {
                 let id = self.next_id();
                 let mut refused = step(&id, "approval", &self.ports.host.text("toolRefused"), true);
@@ -3505,7 +3505,7 @@ impl<'a> Turn<'a> {
         kind: Option<&'static str>,
         remembered: &[Grant],
     ) -> String {
-        let (name, args) = (call.name, call.args);
+        let name = call.name;
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
         if !self.ports.host.can_ask() || self.ports.cancel.is_aborted() {
             tracing::warn!(target: "agent.loop", tool = name, "no one to ask, call refused");
@@ -3604,7 +3604,28 @@ impl<'a> Turn<'a> {
                 return self.execute(RUN_COMMAND, call.asked_args);
             }
         }
-        self.execute(name, args)
+        self.run_placed(call)
+    }
+
+    /// `available` in commands.ts: a request to leave the sandbox or to run as administrator that this turn did not
+    /// offer runs only as the one command the user was asked about.
+    fn run_placed(&mut self, call: &PlacedCall<'_>) -> String {
+        let offered = || {
+            self.prepared
+                .definitions
+                .iter()
+                .any(|definition| definition.function.name == call.name)
+        };
+        if matches!(call.name, REQUEST_OUTSIDE_SANDBOX | RUN_AS_ADMIN)
+            && !call.host_fallback
+            && !offered()
+        {
+            return format!(
+                "TOOL RESULT ({}): This tool is not enabled right now.",
+                call.name
+            );
+        }
+        self.execute(call.name, call.args)
     }
 
     /// Runs a tool the turn is allowed to run, takes any plan it wrote, then runs the PostToolUse hooks.

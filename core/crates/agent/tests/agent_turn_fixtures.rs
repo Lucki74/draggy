@@ -1119,8 +1119,10 @@ fn turn_request(input: &Value) -> TurnRequest {
             command_sandbox: place(&environment["commandSandbox"]),
             ..PromptEnvironment::default()
         },
+        // A `hidden` tool runs but is not offered, as the app's command tools keep a request to leave the sandbox.
         tools: tools
             .iter()
+            .filter(|tool| !flag(tool, "hidden"))
             .map(|tool| ToolDefinition {
                 kind: "function".to_string(),
                 function: FunctionDefinition {
@@ -1356,6 +1358,18 @@ fn command_case(name: &str) -> Value {
         .clone()
 }
 
+/// The text each tool call was answered with, from the turn's last request.
+fn tool_answers(actual: &Value) -> Vec<String> {
+    let requests = actual["requests"].as_array().expect("requests");
+    requests[requests.len() - 1]["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| text(message, "content"))
+        .collect()
+}
+
 #[test]
 fn typing_into_a_task_keeps_the_earlier_behaviour() {
     let typed = |sandbox: &str, mode: &str| {
@@ -1395,4 +1409,31 @@ fn typing_into_a_task_keeps_the_earlier_behaviour() {
     assert_eq!(typed("vm", "ask"), both);
     assert_eq!(typed("vm", "turbo"), Vec::<Value>::new());
     assert_eq!(typed("notSetUp", "auto"), Vec::<Value>::new());
+}
+
+#[test]
+fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
+    for (sandbox, name) in [
+        ("host", "request_outside_sandbox"),
+        ("mac", "request_outside_sandbox"),
+        ("host", "run_as_admin"),
+    ] {
+        let mut input = command_case("YOLO runs a command on this computer without asking");
+        input["environment"]["commandSandbox"] = json!(sandbox);
+        let mut tool = input["tools"][1].clone();
+        tool["name"] = json!(name);
+        tool["hidden"] = json!(true);
+        tool["outputs"] = json!(["TOOL RESULT: ran here."]);
+        input["tools"][1] = tool;
+        input["passes"][0]["toolCalls"][0]["name"] = json!(name);
+        input["passes"][0]["toolCalls"][0]["arguments"]["reason"] = json!("why");
+        let actual = drive(&input).0;
+        assert_eq!(actual["result"]["toolRuns"], json!([]), "{sandbox} {name}");
+        assert_eq!(
+            tool_answers(&actual),
+            vec![format!(
+                "TOOL RESULT ({name}): This tool is not enabled right now."
+            )]
+        );
+    }
 }
