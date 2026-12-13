@@ -197,6 +197,12 @@ const REASONING_INTERNAL: &str = "Reasoning is internal. Always output your actu
 static VOICE_SEARCH_MARKER: OnceLock<Option<JsRegex>> = OnceLock::new();
 const VOICE_SEARCH_MARKER_SOURCE: &str = r"^\s*SEARCH\s*:\s*(.*)";
 
+/// The sentence of `CHAT_CAPABILITIES` that promises a browser session.
+const BROWSER_CAPABILITY: &str =
+    "It can search the web, read pages, and control a browser session.";
+/// In place of `BROWSER_CAPABILITY` when the browser tools are not offered, so the prompt never promises them.
+const NO_BROWSER_CAPABILITY: &str = "It can search the web and read pages.";
+
 /// `BASE_PROMPT`: the chat prompt, with the chat's capabilities between the head and the tail.
 pub fn base_prompt() -> String {
     [PROMPT_HEAD, CHAT_CAPABILITIES, PROMPT_TAIL].concat()
@@ -434,11 +440,18 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     let environment = input.environment;
     let tools = input.tools;
 
+    let base = if environment.active_root().is_some() {
+        code_base_prompt()
+    } else {
+        base_prompt()
+    };
+    let browser_absent =
+        !matches!(settings.web_mode, WebMode::Off) && environment.browser_absence.is_some();
     let mut parts: Vec<String> = vec![
-        if environment.active_root().is_some() {
-            code_base_prompt()
+        if browser_absent {
+            base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY)
         } else {
-            base_prompt()
+            base
         },
         format!("Today's date: {}", input.date),
     ];

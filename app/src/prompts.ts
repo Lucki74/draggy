@@ -29,9 +29,13 @@ For recent, version-specific, or numerical data, search the web or state that kn
 
 `;
 
+const BROWSER_CAPABILITY = "It can search the web, read pages, and control a browser session.";
+/** In place of BROWSER_CAPABILITY when the browser tools are not offered, so the prompt never promises them. */
+const NO_BROWSER_CAPABILITY = "It can search the web and read pages.";
+
 // What each side can do. Chat makes files and browses; Code works inside the user's project.
 const CHAT_CAPABILITIES = `<capabilities>
-Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. It can search the web, read pages, and control a browser session. Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
+Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. ${BROWSER_CAPABILITY} Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
 
 Never claim missing capabilities or pretend an action succeeded. On tool failures, state what failed and available alternatives. Format math with LaTeX: $...$ inline and $$...$$ for display.
 </capabilities>
@@ -344,8 +348,10 @@ export function buildSystemPrompt(
   cloud?: boolean,
 ) {
   const inProject = Boolean(environment.hasFolder && environment.projectRoot);
+  const base = inProject ? CODE_BASE_PROMPT : BASE_PROMPT;
+  const browserAbsent = settings.webMode !== "off" && environment.browserAbsence !== undefined;
   const parts = [
-    inProject ? CODE_BASE_PROMPT : BASE_PROMPT,
+    browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base,
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
   const identity = modelIdentityNote(model, cloud);
