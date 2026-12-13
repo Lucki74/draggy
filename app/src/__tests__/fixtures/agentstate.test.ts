@@ -61,9 +61,10 @@ import {
   skillInvocation,
 } from "../../skills/skills";
 import type { InstalledSkill, LoadedSkill } from "../../types";
-import type { AppSettings, ChatSession, Message, MessageVersion, MetricRow } from "../../types";
+import type { AppSettings, ChatSession, Message, MessageVersion, MetricRow, PermissionMode } from "../../types";
 import type { Grant } from "../../agent/permissions";
 import { driveMachine } from "./machineDrivers";
+import { settleSession } from "../../storage";
 
 const FIXTURE_DIR = path.resolve(import.meta.dirname, "../../../../shared/fixtures/agentstate");
 
@@ -87,6 +88,43 @@ vi.mock("../../agent/agentLoop", async (importOriginal) => ({
       pending.push({ request, host, settled: false, resolve, reject });
     }),
 }));
+
+/** The window an automatic continuation would load, set per `finish` op. Undefined leaves the real ladder in charge. */
+const ladder = vi.hoisted(() => ({ next: undefined as number | null | undefined }));
+
+/** Windows grown before a turn, by the index the next started turn takes. */
+const grown = vi.hoisted(() => [] as { at: number; modelMax: number | null; loaded: number }[]);
+
+vi.mock("../../llama", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../llama")>();
+  return {
+    ...original,
+    nextContextSize: (...args: Parameters<typeof original.nextContextSize>) =>
+      ladder.next === undefined ? original.nextContextSize(...args) : ladder.next,
+    growContext: (...args: Parameters<typeof original.growContext>) => {
+      grown.push({ at: pending.length, modelMax: args[1] ?? null, loaded: args[2] ?? 0 });
+      return ladder.next === undefined ? original.growContext(...args) : ladder.next;
+    },
+  };
+});
+
+/** Folds the task manager asked for, by the messages they were planned over. */
+const planned = vi.hoisted(() => [] as { messages: unknown; manual: boolean }[]);
+
+vi.mock("../../agent/compaction", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../agent/compaction")>();
+  return {
+    ...original,
+    planCompaction: (...args: Parameters<typeof original.planCompaction>) => {
+      planned.push({ messages: args[0], manual: false });
+      return original.planCompaction(...args);
+    },
+    planManualCompaction: (...args: Parameters<typeof original.planManualCompaction>) => {
+      planned.push({ messages: args[0], manual: true });
+      return original.planManualCompaction(...args);
+    },
+  };
+});
 
 type Json = Record<string, unknown>;
 
@@ -400,48 +438,85 @@ const settings = { customInstructions: [] } as unknown as AppSettings;
 
 type TaskOp = Json & { op: string };
 
-function createHost(model: string | null, workspaceId: string, sessions: ChatSession[]) {
+/** What the window's getters return. A `configure` op changes it and re-points the manager, as each render does. */
+interface View {
+  model: string | null;
+  planModel: string | null;
+  summaryModel: string | null;
+  workspaceId: string;
+  permissionMode: PermissionMode;
+  cloud: string[];
+  oneTurnAtATime: boolean;
+  /** The settings pin the window size, so a context failure cannot be met by growing it. */
+  fixedContext: boolean;
+  /** Why a send must stop for the budget, or null to go ahead. */
+  budget: string | null;
+}
+
+function createHost(view: View, sessions: ChatSession[]) {
   const store = new Map<string, ChatSession>();
-  for (const session of sessions) store.set(session.id, structuredClone(session));
+  // A fold is planned over a session's messages, which tell which chat it was for.
+  const owners = new WeakMap<Message[], string>();
+  const put = (session: ChatSession) => {
+    store.set(session.id, session);
+    owners.set(session.messages, session.id);
+  };
+  for (const session of sessions) put(structuredClone(session));
   const granted: Grant[] = [];
   const recorded: MetricRow[] = [];
+  const finished: string[] = [];
 
   const host: TaskHost = {
-    getModel: () => model,
-    getSettings: () => settings,
+    getModel: () => view.model,
+    getRoleModel: (role) => (role === "plan" ? view.planModel : view.summaryModel),
+    getSettings: () => (view.fixedContext ? { ...settings, fixedContextSize: 8192 } : settings),
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
-    getWorkspaceId: () => workspaceId,
-    getPermission: () => ({ mode: "auto", grants: [] }),
+    getWorkspaceId: () => view.workspaceId,
+    getPermission: () => ({ mode: view.permissionMode, grants: [] }),
     onGrant: (grant) => granted.push(grant),
+    onFinished: (chatId) => finished.push(chatId),
     getSession: (chatId) => store.get(chatId),
-    addSession: (session) => store.set(session.id, session),
+    addSession: (session) => put(session),
     updateSession: (chatId, updater) => {
       const session = store.get(chatId);
-      if (session) store.set(chatId, updater(session));
+      if (session) put(updater(session));
     },
-    patchActiveMessage: (chatId, patch: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
+    // As `useSessions` does: a turn writes its own reply by id, and a patch without one writes the last message.
+    patchActiveMessage: (chatId, patch: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>, messageId?: string) => {
       const session = store.get(chatId);
       if (!session) return;
       const messages = session.messages.slice();
-      if (messages.length > 0) {
-        const last = messages[messages.length - 1];
-        messages[messages.length - 1] = { ...last, ...patch } as Message;
-      }
-      store.set(chatId, { ...session, ...sessionPatch, messages });
+      const index = messageId === undefined ? messages.length - 1 : messages.findIndex((message) => message.id === messageId);
+      if (index >= 0) messages[index] = { ...messages[index], ...patch } as Message;
+      put({ ...session, ...sessionPatch, messages });
     },
     recordMetrics: (row) => recorded.push(row),
-    t: (key) => key,
+    t: (key) => strings[key] ?? key,
   };
+  const reconfigure = () => {
+    host.oneTurnAtATime = view.oneTurnAtATime;
+    host.isCloud = (model) => view.cloud.includes(model);
+    // Only a budget a case sets is asked, since asking makes the turn start a step later.
+    host.checkBudget = view.budget === null ? undefined : () => Promise.resolve(view.budget);
+  };
+  reconfigure();
 
-  return { store, host, recorded, granted };
+  return { store, host, recorded, granted, finished, owners, reconfigure };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** The window's text for the keys the manager writes into a chat. */
+const strings: Record<string, string> = {
+  messageQueued: "queued {position} of {total}",
+  errorFallback: "An unexpected error occurred.",
+};
+
 const stepTypes = (steps: { type: string }[] | undefined) => (steps ? steps.map((step) => step.type) : null);
 
-/** The part of a session the fixture pins: what a person would see, without ids or clock readings. */
-function projectSession(session: ChatSession) {
+/** The part of a session the fixture pins: what a person would see, without ids or clock readings. A `detail` case
+ * also pins how a reply ended, the tool output it kept, the line a waiting reply shows and the steps still open. */
+function projectSession(session: ChatSession, detail: boolean) {
   return {
     id: session.id,
     workspaceId: session.workspaceId ?? null,
@@ -450,6 +525,7 @@ function projectSession(session: ChatSession) {
     compaction: session.compaction
       ? { throughIndex: session.compaction.throughIndex, summary: session.compaction.summary }
       : null,
+    ...(detail ? { plan: session.plan ?? null } : {}),
     messages: session.messages.map((message) => ({
       role: message.role,
       content: message.content,
@@ -464,17 +540,39 @@ function projectSession(session: ChatSession) {
         steps: stepTypes(version.steps),
         providerState: version.provider_state ?? null,
       })),
+      ...(detail
+        ? {
+            error: message.error ?? null,
+            errorKind: message.errorKind ?? null,
+            stopped: Boolean(message.stopped),
+            cut: Boolean(message.cut),
+            interrupted: Boolean(message.interrupted),
+            toolResults: message.toolResults ?? null,
+            typedText: message.typedText ?? null,
+            notice: message.notice ?? null,
+            open: (message.steps ?? []).filter((step) => !step.isComplete).length,
+            label: message.steps?.find((step) => step.type === "loading")?.content ?? null,
+          }
+        : {}),
     })),
   };
 }
 
 /** A `turnQueue` case is a task manager case that also pins the queues, the steering notes and what ops returned. */
 async function taskCase(input: Json, withQueue = false): Promise<unknown> {
-  const { store, host, recorded, granted } = createHost(
-    (input.model ?? null) as string | null,
-    (input.workspaceId ?? "default") as string,
-    (input.sessions ?? []) as ChatSession[],
-  );
+  const detail = input.detail === true;
+  const view: View = {
+    model: (input.model ?? null) as string | null,
+    planModel: null,
+    summaryModel: null,
+    workspaceId: (input.workspaceId ?? "default") as string,
+    permissionMode: "auto",
+    cloud: [],
+    oneTurnAtATime: false,
+    fixedContext: false,
+    budget: null,
+  };
+  const { store, host, recorded, granted, finished, owners, reconfigure } = createHost(view, (input.sessions ?? []) as ChatSession[]);
   // The manager reads saved queues when it is made, so a queue left by an earlier case would leak into this one.
   localStorage.clear();
   const manager = createTaskManager(host);
@@ -482,6 +580,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   const seen: { chatId: string; contents: string[] }[] = [];
   const returned: unknown[] = [];
   const steered: { chatId: string; notes: string[] }[] = [];
+  const children: { chatId: string; model: string; ended: () => void }[] = [];
   // Queued ids are random, so an op names a queued message by its place in the chat's queue.
   const queuedId = (op: TaskOp) => manager.queues()[op.chatId as string]?.[op.at as number]?.id ?? "missing";
 
@@ -491,14 +590,45 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
     }
     throw new Error(`no turn for ${chatId}`);
   };
+  // `oldest` reads through the chat's first turn, which a later send may have replaced.
+  const turnOf = (op: TaskOp) => {
+    const turn = op.oldest ? pending.find((item) => item.request.chatId === op.chatId) : turnFor(op.chatId as string);
+    if (!turn) throw new Error(`no turn for ${String(op.chatId)}`);
+    return turn;
+  };
 
   for (const op of input.ops as TaskOp[]) {
     switch (op.op) {
+      case "configure": {
+        const { op: _op, ...fields } = op;
+        Object.assign(view, fields);
+        reconfigure();
+        manager.configure(host);
+        await flush();
+        break;
+      }
+      case "context": {
+        const context = op.context as Json | null;
+        manager.setChatContext(
+          op.chatId as string,
+          context && {
+            workspaceId: context.workspaceId as string | undefined,
+            model: context.model as string | undefined,
+            unattended: context.unattended as boolean | undefined,
+            permission: context.permissionMode ? { mode: context.permissionMode as PermissionMode, grants: [] } : undefined,
+            // As a routine or compare column does: the context goes when its turn ends.
+            onEnded: context.endsWithTurn ? () => manager.setChatContext(op.chatId as string, null) : undefined,
+          },
+        );
+        break;
+      }
       case "send":
-        manager.send(op.chatId as string, op.content as string, op.attachments as never);
+        manager.send(op.chatId as string, op.content as string, op.attachments as never, op.typedText as never, op.agent as never);
+        await flush();
         break;
       case "regenerate":
         manager.regenerate(op.chatId as string, op.index as number | undefined);
+        await flush();
         break;
       case "editMessage":
         manager.editMessage(op.chatId as string, op.index as number, op.content as string);
@@ -513,6 +643,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         const turn = pending.find((item) => item.request.chatId === op.chatId && !item.settled);
         if (!turn) throw new Error(`nothing to finish for ${String(op.chatId)}`);
         turn.settled = true;
+        ladder.next = "nextWindow" in op ? (op.nextWindow as number | null) : undefined;
         turn.resolve({
           steps: [],
           textContent: "",
@@ -524,15 +655,56 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           ...(op.result as Json),
         } as unknown as AgentResult);
         await flush();
+        ladder.next = undefined;
         break;
       }
       case "fail": {
         const turn = pending.find((item) => item.request.chatId === op.chatId && !item.settled);
         if (!turn) throw new Error(`nothing to fail for ${String(op.chatId)}`);
         turn.settled = true;
+        ladder.next = "nextWindow" in op ? (op.nextWindow as number | null) : undefined;
         const error = op.abort ? Object.assign(new Error("aborted"), { name: "AbortError" }) : new Error(op.message as string);
         turn.reject(error);
         await flush();
+        ladder.next = undefined;
+        break;
+      }
+      case "patch": {
+        const turn = turnOf(op).host;
+        switch (op.kind) {
+          case "reply":
+            turn.onPatch({ content: op.content as string, textContent: op.textContent as string, steps: op.steps as SearchStep[] });
+            break;
+          case "steps":
+            turn.onSteps(op.steps as SearchStep[]);
+            break;
+          case "outOfContext":
+            turn.onOutOfContext(op.value as boolean, (op.info ?? undefined) as never);
+            break;
+          case "plan":
+            turn.onPlan!(op.items as never);
+            break;
+          default:
+            throw new Error(`no patch kind ${String(op.kind)}`);
+        }
+        break;
+      }
+      case "childRun":
+        children.push({ chatId: op.chatId as string, model: op.model as string, ended: turnFor(op.chatId as string).host.onChildRun!(op.model as string) });
+        break;
+      case "childEnded": {
+        const at = children.findIndex((child) => child.chatId === op.chatId && child.model === op.model);
+        if (at === -1) throw new Error(`no child run of ${String(op.model)} in ${String(op.chatId)}`);
+        children.splice(at, 1)[0].ended();
+        await flush();
+        break;
+      }
+      case "append": {
+        // As Talk mode writes a spoken turn: outside any turn, and the first one starts the chat.
+        const chatId = op.chatId as string;
+        const message = op.message as Message;
+        if (store.has(chatId)) host.updateSession(chatId, (session) => ({ ...session, messages: [...session.messages, message] }));
+        else host.addSession({ id: chatId, workspaceId: view.workspaceId, title: "title", messages: [message], updatedAt: 0, isGenerating: false });
         break;
       }
       case "ask": {
@@ -565,15 +737,18 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
       }
       case "stop":
         manager.stop(op.chatId as string);
+        await flush();
         break;
       case "stopAll":
         manager.stopAll();
         break;
       case "forget":
         manager.forget(op.chatId as string);
+        await flush();
         break;
       case "enqueue":
         manager.enqueue(op.chatId as string, op.content as string, op.attachments as never);
+        await flush();
         break;
       case "editQueued":
         manager.editQueued(op.chatId as string, queuedId(op), op.content as string);
@@ -586,22 +761,22 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         break;
       case "sendQueuedNow":
         manager.sendQueuedNow(op.chatId as string, queuedId(op));
+        await flush();
         break;
       case "sendNow":
         manager.sendNow(op.chatId as string, op.content as string, op.attachments as never);
+        await flush();
         break;
       case "steer":
         manager.steer(op.chatId as string, op.content as string);
+        await flush();
         break;
       case "unsteer":
         returned.push(manager.unsteer(op.chatId as string, op.index as number));
         break;
-      case "takeSteering": {
-        // `oldest` reads through the chat's first turn, which a later send may have replaced.
-        const turn = op.oldest ? pending.find((item) => item.request.chatId === op.chatId) : turnFor(op.chatId as string);
-        steered.push({ chatId: op.chatId as string, notes: turn!.host.takeSteering!() });
+      case "takeSteering":
+        steered.push({ chatId: op.chatId as string, notes: turnOf(op).host.takeSteering!() });
         break;
-      }
       case "rewindTo":
         returned.push(manager.rewindTo(op.chatId as string, op.index as number));
         break;
@@ -613,13 +788,32 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   await flush();
   await flush();
 
-  const sessions = [...store.values()].sort((a, b) => a.id.localeCompare(b.id)).map(projectSession);
+  const sessions = [...store.values()].sort((a, b) => a.id.localeCompare(b.id)).map((session) => projectSession(session, detail));
   const queues = Object.fromEntries(
-    Object.entries(manager.queues()).map(([chatId, queue]) => [chatId, queue.map(({ content, attachments }) => ({ content, attachments }))]),
+    Object.entries(manager.queues()).map(([chatId, queue]) => [
+      chatId,
+      queue.map(({ content, attachments, typedText, agent }) => ({ content, attachments, typedText, agent })),
+    ]),
   );
   const queueState = withQueue ? { queues, steers: manager.pendingSteers(), steered, returned } : {};
+  const ends = detail
+    ? {
+        started: pending.map((turn, index) => {
+          const grow = grown.find((item) => item.at === index);
+          return {
+            chatId: turn.request.chatId,
+            model: turn.request.model,
+            agent: turn.request.agent ?? null,
+            growFrom: grow ? { modelMax: grow.modelMax, loaded: grow.loaded } : null,
+          };
+        }),
+        finished,
+        folds: planned.map((fold) => ({ chatId: owners.get(fold.messages as Message[]) ?? null, manual: fold.manual })),
+      }
+    : {};
   return {
     ...queueState,
+    ...ends,
     sessions,
     running: [...manager.running()],
     granted,
@@ -648,6 +842,9 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
 export async function driveCase(area: string, input: Json): Promise<unknown> {
   // Each case starts from the same empty mocks, whether or not the test runner ran a hook between cases.
   pending.length = 0;
+  planned.length = 0;
+  grown.length = 0;
+  ladder.next = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   switch (area) {
@@ -665,6 +862,8 @@ export async function driveCase(area: string, input: Json): Promise<unknown> {
       return asJson(await taskCase(input));
     case "turnQueue":
       return asJson(await taskCase(input, true));
+    case "settle":
+      return asJson(settleSession(input.session as ChatSession));
     case "agentLoop":
       return asJson(loopCase(input));
     default:

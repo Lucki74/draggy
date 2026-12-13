@@ -27,12 +27,14 @@ use draggy_agent::prompts::{PromptSkill, describe_skills};
 use draggy_agent::resume::{
     RESUME_BUDGET, SearchStep, build_resume_message, describe_completed_work, join_continuation,
 };
+use draggy_agent::settle::settle_session;
 use draggy_agent::skills::{
     LoadedSkill, loaded_skill_ids, render_invoked_skill, render_loaded_skills, render_skill,
     skill_invocation,
 };
 use draggy_agent::task_manager::{
-    Attachment, ChatSession, Message, TaskManager, Turn, TurnOutcome, TurnResult,
+    Attachment, ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn,
+    TurnOutcome, TurnPatch, TurnResult,
 };
 use draggy_agent::tool_channel::{
     ToolDefinition, choose_channel, looks_like_call, read_repair, repair_prompt, repair_schema,
@@ -72,6 +74,7 @@ fn drive(area: &str, input: &Value) -> Value {
         "liveTurn" => live_turn(input),
         "taskManager" => task_manager(input, false),
         "turnQueue" => task_manager(input, true),
+        "settle" => to_value(&settle_session(typed(&input["session"], "session"))),
         "agentLoop" => agent_loop(input),
         other => machines::drive(other, input),
     }
@@ -394,16 +397,6 @@ struct Started {
     finished: bool,
 }
 
-/// Keeps a turn the manager started. A turn that did not start (no model) is not kept.
-fn record_turn(turn: Option<Turn>, started: &mut Vec<Started>) {
-    if let Some(turn) = turn {
-        started.push(Started {
-            turn,
-            finished: false,
-        });
-    }
-}
-
 fn grant_of(value: &Value) -> Grant {
     Grant {
         tool: value["tool"].as_str().unwrap_or_default().to_string(),
@@ -419,13 +412,14 @@ fn outcome_of(op: &Value) -> TurnOutcome {
     }
 }
 
-/// The part of a session the fixture pins: what a person would see, without ids or clock readings.
-fn project_session(session: &ChatSession) -> Value {
+/// The part of a session the fixture pins: what a person would see, without ids or clock readings. A `detail` case
+/// also pins how a reply ended, the tool output it kept, the line a waiting reply shows and the steps still open.
+fn project_session(session: &ChatSession, detail: bool) -> Value {
     let messages: Vec<Value> = session
         .messages
         .iter()
         .map(|message| {
-            json!({
+            let mut projected = json!({
                 "role": message.role,
                 "content": message.content,
                 "failed": message.failed.unwrap_or(false),
@@ -439,11 +433,28 @@ fn project_session(session: &ChatSession) -> Value {
                     "steps": kinds(version.steps.as_deref()),
                     "providerState": version.provider_state.clone().unwrap_or(Value::Null),
                 })).collect::<Vec<_>>(),
-            })
+            });
+            if detail {
+                let steps = message.steps.as_deref().unwrap_or_default();
+                let fields = json!({
+                    "error": message.error,
+                    "errorKind": message.error_kind,
+                    "stopped": message.stopped.unwrap_or(false),
+                    "cut": message.cut.unwrap_or(false),
+                    "interrupted": message.interrupted.unwrap_or(false),
+                    "toolResults": message.tool_results,
+                    "typedText": message.typed_text,
+                    "notice": message.extra.get("notice").cloned().unwrap_or(Value::Null),
+                    "open": steps.iter().filter(|step| step.is_complete != Some(true)).count(),
+                    "label": steps.iter().find(|step| step.kind == "loading").and_then(|step| step.content.clone()),
+                });
+                extend(&mut projected, fields);
+            }
+            projected
         })
         .collect();
 
-    json!({
+    let mut projected = json!({
         "id": session.id,
         "workspaceId": session.workspace_id,
         "isGenerating": session.is_generating,
@@ -453,7 +464,17 @@ fn project_session(session: &ChatSession) -> Value {
             "summary": state.summary,
         })),
         "messages": messages,
-    })
+    });
+    if detail {
+        extend(&mut projected, json!({"plan": session.plan}));
+    }
+    projected
+}
+
+fn extend(target: &mut Value, fields: Value) {
+    if let (Some(target), Value::Object(fields)) = (target.as_object_mut(), fields) {
+        target.extend(fields);
+    }
 }
 
 fn kinds(steps: Option<&[SearchStep]>) -> Value {
@@ -463,14 +484,16 @@ fn kinds(steps: Option<&[SearchStep]>) -> Value {
     }
 }
 
-/// The turn started on `chat` most recently.
-fn latest_turn<'a>(started: &'a [Started], chat: &str) -> &'a Turn {
-    &started
-        .iter()
-        .rev()
-        .find(|item| item.turn.chat_id == chat)
-        .unwrap_or_else(|| panic!("no turn for {chat}"))
-        .turn
+/// The turn the op names: the chat's latest, or with `oldest` its first, which a later send may have replaced.
+fn turn_of<'a>(started: &'a [Started], op: &Value) -> &'a Turn {
+    let chat = op["chatId"].as_str().unwrap_or_default();
+    let mut turns = started.iter().filter(|item| item.turn.chat_id == chat);
+    let found = if op["oldest"].as_bool().unwrap_or(false) {
+        turns.next()
+    } else {
+        turns.next_back()
+    };
+    &found.unwrap_or_else(|| panic!("no turn for {chat}")).turn
 }
 
 /// Queued ids are made up by the run, so an op names a queued message by its place in the chat's queue.
@@ -480,10 +503,187 @@ fn queued_id(manager: &TaskManager, chat: &str, op: &Value) -> String {
         .map_or_else(|| "missing".to_string(), |item| item.id.clone())
 }
 
+fn outgoing(op: &Value) -> Outgoing {
+    Outgoing {
+        content: op["content"].as_str().unwrap_or("").to_string(),
+        attachments: optional(&op["attachments"]),
+        typed_text: op["typedText"].as_str().map(str::to_string),
+        agent: Some(op["agent"].clone()).filter(|agent| !agent.is_null()),
+        title: "title".to_string(),
+    }
+}
+
+/// The window the fixture stands in for, as the TypeScript driver's host reads it.
+struct Window {
+    view: HostView,
+    /// Why a send stops for the budget. The window checks it before a turn reaches the model.
+    budget: Option<String>,
+}
+
+impl Window {
+    /// Applies a `configure` op's fields to the view.
+    fn configure(&mut self, op: &Value) {
+        let view = &mut self.view;
+        if let Some(model) = op.get("model") {
+            view.model = model.as_str().map(str::to_string);
+        }
+        if let Some(model) = op.get("planModel") {
+            view.plan_model = model.as_str().map(str::to_string);
+        }
+        if let Some(workspace) = op["workspaceId"].as_str() {
+            view.workspace_id = workspace.to_string();
+        }
+        if op.get("permissionMode").is_some() {
+            view.permission_mode = typed(&op["permissionMode"], "permissionMode");
+        }
+        if let Some(cloud) = op["cloud"].as_array() {
+            view.cloud_models = cloud
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(flag) = op["oneTurnAtATime"].as_bool() {
+            view.one_turn_at_a_time = flag;
+        }
+        if let Some(flag) = op["fixedContext"].as_bool() {
+            view.fixed_context = flag;
+        }
+        if let Some(budget) = op.get("budget") {
+            self.budget = budget.as_str().map(str::to_string);
+        }
+    }
+}
+
+/// What one manager's ops left behind: the turns started and what the window heard.
+#[derive(Default)]
+struct Outbox {
+    started: Vec<Started>,
+    answers: BTreeMap<String, String>,
+    recorded: Vec<Value>,
+    finished: Vec<String>,
+    folds: Vec<Value>,
+}
+
+impl Outbox {
+    /// Carries out what the last op left, as the window would. A send the budget stops fails before it reaches the
+    /// model, so it is never started.
+    fn drain(
+        &mut self,
+        manager: &mut TaskManager,
+        window: &Window,
+        now: f64,
+        ids: &mut dyn FnMut() -> String,
+    ) {
+        loop {
+            let effects = manager.take_effects();
+            for delivery in effects.refused {
+                self.answers.insert(delivery.approval_id, delivery.answer);
+            }
+            for row in effects.metrics {
+                self.recorded.push(json!({
+                    "chatId": row.chat_id,
+                    "model": row.model,
+                    "promptTokens": row.prompt_tokens,
+                    "responseTokens": row.response_tokens,
+                    "responseMs": row.response_ms,
+                    "firstTokenMs": row.first_token_ms,
+                    "loadMs": row.load_ms,
+                    "loops": row.loops,
+                    "tools": row.tools,
+                    "aborted": row.aborted,
+                }));
+            }
+            self.finished.extend(
+                effects
+                    .ended
+                    .into_iter()
+                    .filter(|ended| !ended.aborted)
+                    .map(|ended| ended.chat_id),
+            );
+            self.folds.extend(
+                effects
+                    .folds
+                    .into_iter()
+                    .map(|fold| json!({"chatId": fold.chat_id, "manual": fold.manual})),
+            );
+            if effects.turns.is_empty() {
+                return;
+            }
+            for turn in effects.turns {
+                match &window.budget {
+                    Some(stop) if !turn.options.over_budget => {
+                        manager.finish_turn(
+                            &turn,
+                            TurnOutcome::Failed(stop.clone()),
+                            &|_, _| None,
+                            now,
+                            ids,
+                        );
+                    }
+                    _ => self.started.push(Started {
+                        turn,
+                        finished: false,
+                    }),
+                }
+            }
+        }
+    }
+
+    /// Takes the chat's oldest turn the ops have not finished yet.
+    fn take_unfinished(&mut self, chat: &str) -> Turn {
+        let item = self
+            .started
+            .iter_mut()
+            .find(|item| !item.finished && item.turn.chat_id == chat)
+            .unwrap_or_else(|| panic!("nothing to finish for {chat}"));
+        item.finished = true;
+        item.turn.clone()
+    }
+}
+
+fn patch_of(op: &Value) -> TurnPatch {
+    match op["kind"].as_str().unwrap_or_default() {
+        "reply" => TurnPatch::Reply {
+            content: op["content"].as_str().unwrap_or("").to_string(),
+            text_content: op["textContent"].as_str().unwrap_or("").to_string(),
+            steps: typed(&op["steps"], "steps"),
+        },
+        "steps" => TurnPatch::Steps(typed(&op["steps"], "steps")),
+        "outOfContext" => TurnPatch::OutOfContext {
+            value: op["value"].as_bool().unwrap_or(false),
+            info: optional(&op["info"]),
+        },
+        "plan" => TurnPatch::Plan(op["items"].clone()),
+        other => panic!("no patch kind {other}"),
+    }
+}
+
 /// A `turnQueue` case is a task manager case that also pins the queues, the steering notes and what ops returned.
 fn task_manager(input: &Value, with_queue: bool) -> Value {
-    let mut manager = TaskManager::new(input["workspaceId"].as_str().unwrap_or("default"));
-    manager.set_model(input["model"].as_str().map(str::to_string));
+    let detail = input["detail"].as_bool().unwrap_or(false);
+    let mut window = Window {
+        view: HostView {
+            model: input["model"].as_str().map(str::to_string),
+            workspace_id: input["workspaceId"]
+                .as_str()
+                .unwrap_or("default")
+                .to_string(),
+            strings: BTreeMap::from([
+                (
+                    "messageQueued".to_string(),
+                    "queued {position} of {total}".to_string(),
+                ),
+                (
+                    "errorFallback".to_string(),
+                    "An unexpected error occurred.".to_string(),
+                ),
+            ]),
+            ..HostView::default()
+        },
+        budget: None,
+    };
+    let mut manager = TaskManager::new(&window.view.workspace_id);
     for session in input["sessions"].as_array().into_iter().flatten() {
         manager.add_session(typed(session, "session"));
     }
@@ -494,137 +694,111 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
         format!("id-{next_id}")
     };
     let now = 1000.0;
+    manager.configure(window.view.clone(), now, &mut ids);
 
-    let mut started: Vec<Started> = Vec::new();
-    let mut answers: BTreeMap<String, String> = BTreeMap::new();
+    let mut out = Outbox::default();
     let mut seen: Vec<Value> = Vec::new();
-    let mut recorded: Vec<Value> = Vec::new();
     let mut returned: Vec<Value> = Vec::new();
     let mut steered: Vec<Value> = Vec::new();
+    let mut children: Vec<(String, String, ChildRunId)> = Vec::new();
     for op in input["ops"].as_array().into_iter().flatten() {
         let chat = op["chatId"].as_str().unwrap_or_default();
         match op["op"].as_str().unwrap_or_default() {
-            "send" => {
-                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
-                let turn = manager.send(
-                    chat,
-                    op["content"].as_str().unwrap_or(""),
-                    attachments,
-                    "title",
-                    now,
-                    &mut ids,
-                );
-                record_turn(turn, &mut started);
+            "configure" => {
+                window.configure(op);
+                manager.configure(window.view.clone(), now, &mut ids);
             }
-            "regenerate" => {
-                let turn = manager.regenerate(chat, usize_field(op, "index"), now, &mut ids);
-                record_turn(turn, &mut started);
-            }
+            "context" => manager.set_chat_context(chat, optional(&op["context"])),
+            "send" => manager.send(chat, outgoing(op), now, &mut ids),
+            "regenerate" => manager.regenerate(chat, usize_field(op, "index"), now, &mut ids),
             "editMessage" => {
                 let index = usize_field(op, "index").unwrap_or(usize::MAX);
-                let turn = manager.edit_message(
+                manager.edit_message(
                     chat,
                     index,
                     op["content"].as_str().unwrap_or(""),
                     now,
                     &mut ids,
                 );
-                record_turn(turn, &mut started);
             }
             "switchVersion" => {
                 let index = usize_field(op, "index").unwrap_or(usize::MAX);
                 manager.switch_version(chat, index, usize_field(op, "version").unwrap_or(0));
             }
-            "continue" => {
-                let turn = manager.continue_generation(chat, now, &mut ids);
-                record_turn(turn, &mut started);
-            }
+            "continue" => manager.continue_generation(chat, now, &mut ids),
             "finish" => {
-                let Some(position) = started
-                    .iter()
-                    .position(|item| !item.finished && item.turn.chat_id == chat)
-                else {
-                    panic!("nothing to finish for {chat}");
-                };
-                started[position].finished = true;
-                let turn = started[position].turn.clone();
+                let turn = out.take_unfinished(chat);
                 let result: TurnResult = typed(&op["result"], "result");
-                let report = manager.finish_turn(
+                // The window a cut reply grows to, as the window's context ladder says.
+                let next = op["nextWindow"].as_i64();
+                manager.finish_turn(
                     &turn,
                     TurnOutcome::Finished(Box::new(result)),
+                    &|_, _| next,
                     now,
                     &mut ids,
                 );
-                if let Some(row) = report.metric {
-                    recorded.push(json!({
-                        "chatId": row.chat_id,
-                        "model": row.model,
-                        "promptTokens": row.prompt_tokens,
-                        "responseTokens": row.response_tokens,
-                        "responseMs": row.response_ms,
-                        "firstTokenMs": row.first_token_ms,
-                        "loadMs": row.load_ms,
-                        "loops": row.loops,
-                        "tools": row.tools,
-                        "aborted": row.aborted,
-                    }));
-                }
-                record_turn(report.next, &mut started);
             }
             "fail" => {
-                let Some(position) = started
+                let turn = out.take_unfinished(chat);
+                let next = op["nextWindow"].as_i64();
+                manager.finish_turn(&turn, outcome_of(op), &|_, _| next, now, &mut ids);
+            }
+            "patch" => {
+                let turn = turn_of(&out.started, op).clone();
+                manager.patch_turn(&turn, patch_of(op), now);
+            }
+            "childRun" => {
+                let turn = turn_of(&out.started, op).clone();
+                let model = op["model"].as_str().unwrap_or_default();
+                children.push((
+                    chat.to_string(),
+                    model.to_string(),
+                    manager.child_run(&turn, model),
+                ));
+            }
+            "childEnded" => {
+                let model = op["model"].as_str().unwrap_or_default();
+                let at = children
                     .iter()
-                    .position(|item| !item.finished && item.turn.chat_id == chat)
-                else {
-                    panic!("nothing to fail for {chat}");
-                };
-                started[position].finished = true;
-                let turn = started[position].turn.clone();
-                let report = manager.finish_turn(&turn, outcome_of(op), now, &mut ids);
-                record_turn(report.next, &mut started);
+                    .position(|(owner, run, _)| owner == chat && run == model)
+                    .unwrap_or_else(|| panic!("no child run of {model} in {chat}"));
+                let (_, _, id) = children.remove(at);
+                manager.child_ended(id, now, &mut ids);
+            }
+            "append" => {
+                manager.append_message(chat, typed(&op["message"], "message"), "title", now)
             }
             "ask" => {
                 let approval = op["approvalId"].as_str().unwrap_or_default();
                 manager.request_approval(chat, approval);
-                answers.insert(approval.to_string(), "pending".to_string());
+                out.answers
+                    .insert(approval.to_string(), "pending".to_string());
             }
             "answer" => {
                 let approval = op["approvalId"].as_str().unwrap_or_default();
                 if let Some(delivery) =
                     manager.answer_approval(approval, op["answer"].as_str().unwrap_or(""))
                 {
-                    answers.insert(delivery.approval_id, delivery.answer);
+                    out.answers.insert(delivery.approval_id, delivery.answer);
                 }
             }
             "grant" => manager.grant(grant_of(&op["grant"])),
             "seen" => {
-                let contents: Vec<String> = latest_turn(&started, chat)
+                let contents: Vec<String> = turn_of(&out.started, op)
                     .context
                     .iter()
                     .map(|message| message.content.clone())
                     .collect();
                 seen.push(json!({"chatId": chat, "contents": contents}));
             }
-            "stop" => {
-                for delivery in manager.stop(chat) {
-                    answers.insert(delivery.approval_id, delivery.answer);
-                }
-            }
-            "stopAll" => {
-                for delivery in manager.stop_all() {
-                    answers.insert(delivery.approval_id, delivery.answer);
-                }
-            }
-            "forget" => {
-                for delivery in manager.forget(chat) {
-                    answers.insert(delivery.approval_id, delivery.answer);
-                }
-            }
+            "stop" => manager.stop(chat, now, &mut ids),
+            "stopAll" => manager.stop_all(),
+            "forget" => manager.forget(chat, now, &mut ids),
             "enqueue" => {
                 let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
                 let content = op["content"].as_str().unwrap_or("");
-                let turn = manager.enqueue(chat, content, attachments, "title", now, &mut ids);
-                record_turn(turn, &mut started);
+                manager.enqueue(chat, content, attachments, "title", now, &mut ids);
             }
             "editQueued" => {
                 let id = queued_id(&manager, chat, op);
@@ -640,42 +814,22 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             }
             "sendQueuedNow" => {
                 let id = queued_id(&manager, chat, op);
-                let (delivered, turn) = manager.send_queued_now(chat, &id, "title", now, &mut ids);
-                for delivery in delivered {
-                    answers.insert(delivery.approval_id, delivery.answer);
-                }
-                record_turn(turn, &mut started);
+                manager.send_queued_now(chat, &id, now, &mut ids);
             }
-            "sendNow" => {
-                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
-                let content = op["content"].as_str().unwrap_or("");
-                let (delivered, turn) =
-                    manager.send_now(chat, content, attachments, "title", now, &mut ids);
-                for delivery in delivered {
-                    answers.insert(delivery.approval_id, delivery.answer);
-                }
-                record_turn(turn, &mut started);
-            }
-            "steer" => {
-                let content = op["content"].as_str().unwrap_or("");
-                let turn = manager.steer(chat, content, "title", now, &mut ids);
-                record_turn(turn, &mut started);
-            }
+            "sendNow" => manager.send_now(chat, outgoing(op), now, &mut ids),
+            "steer" => manager.steer(
+                chat,
+                op["content"].as_str().unwrap_or(""),
+                "title",
+                now,
+                &mut ids,
+            ),
             "unsteer" => {
                 let index = usize_field(op, "index").unwrap_or(usize::MAX);
                 returned.push(json!(manager.unsteer(chat, index)));
             }
             "takeSteering" => {
-                // `oldest` reads through the chat's first turn, which a later send may have replaced.
-                let turn = if op["oldest"].as_bool().unwrap_or(false) {
-                    started
-                        .iter()
-                        .find(|item| item.turn.chat_id == chat)
-                        .map(|item| item.turn.clone())
-                        .unwrap_or_else(|| panic!("no turn for {chat}"))
-                } else {
-                    latest_turn(&started, chat).clone()
-                };
+                let turn = turn_of(&out.started, op).clone();
                 steered.push(json!({"chatId": chat, "notes": manager.take_steering(&turn)}));
             }
             "rewindTo" => {
@@ -684,9 +838,14 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             }
             other => panic!("no task op {other}"),
         }
+        out.drain(&mut manager, &window, now, &mut ids);
     }
 
-    let sessions: Vec<Value> = manager.sessions().values().map(project_session).collect();
+    let sessions: Vec<Value> = manager
+        .sessions()
+        .values()
+        .map(|session| project_session(session, detail))
+        .collect();
     let granted: Vec<Value> = manager
         .granted()
         .iter()
@@ -697,8 +856,8 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
         "sessions": sessions,
         "running": manager.running(),
         "granted": granted,
-        "answers": answers,
-        "recorded": recorded,
+        "answers": out.answers,
+        "recorded": out.recorded,
         "seen": seen,
     });
     if with_queue {
@@ -721,6 +880,28 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
         state["steers"] = to_value(manager.pending_steers());
         state["steered"] = json!(steered);
         state["returned"] = json!(returned);
+    }
+    if detail {
+        let started: Vec<Value> = out
+            .started
+            .iter()
+            .map(|item| {
+                let grow = item
+                    .turn
+                    .options
+                    .grow_from
+                    .map(|cut| json!({"modelMax": cut.model_max, "loaded": cut.loaded}));
+                json!({
+                    "chatId": item.turn.chat_id,
+                    "model": item.turn.model,
+                    "agent": item.turn.options.agent,
+                    "growFrom": grow,
+                })
+            })
+            .collect();
+        state["started"] = json!(started);
+        state["finished"] = json!(out.finished);
+        state["folds"] = json!(out.folds);
     }
     state
 }

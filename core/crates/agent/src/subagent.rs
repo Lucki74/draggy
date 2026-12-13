@@ -656,18 +656,15 @@ pub fn run_child_loop(
         if over_budget.is_some() {
             break Ok(result);
         }
-        let mut answered = Message {
+        conversation.push(Message {
             id: turns.next_id(),
             role: "assistant".to_string(),
             content: result.content.clone(),
             text_content: Some(reply.clone()),
             steps: Some(result.steps.clone()),
+            tool_results: Some(result.tool_results.clone()),
             ..Message::default()
-        };
-        answered
-            .extra
-            .insert("toolResults".to_string(), json!(result.tool_results));
-        conversation.push(answered);
+        });
         conversation.push(Message {
             id: turns.next_id(),
             role: "user".to_string(),

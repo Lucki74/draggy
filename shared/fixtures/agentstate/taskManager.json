@@ -772,14 +772,14 @@
                 "versions": []
               },
               {
-                "content": "",
-                "currentVersionIndex": null,
-                "failed": false,
-                "fold": null,
-                "providerState": null,
                 "role": "assistant",
-                "steps": [],
+                "content": "",
+                "failed": false,
                 "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
                 "versions": []
               }
             ]
@@ -2034,9 +2034,22 @@
             "chatId": "chat-1",
             "message": ""
           }
-        ]
+        ],
+        "detail": true
       },
       "expected": {
+        "started": [
+          {
+            "chatId": "chat-1",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "chat-1"
+        ],
+        "folds": [],
         "sessions": [
           {
             "id": "chat-1",
@@ -2044,6 +2057,7 @@
             "isGenerating": false,
             "isOutOfContext": false,
             "compaction": null,
+            "plan": null,
             "messages": [
               {
                 "role": "user",
@@ -2054,7 +2068,17 @@
                 "providerState": null,
                 "fold": null,
                 "currentVersionIndex": null,
-                "versions": []
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
               },
               {
                 "role": "assistant",
@@ -2065,7 +2089,17 @@
                 "providerState": null,
                 "fold": null,
                 "currentVersionIndex": null,
-                "versions": []
+                "versions": [],
+                "error": "An unexpected error occurred.",
+                "errorKind": "unknown",
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
               }
             ]
           }
