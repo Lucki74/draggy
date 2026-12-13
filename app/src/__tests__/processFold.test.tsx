@@ -44,6 +44,8 @@ const words: Record<string, string> = {
   workedFor: "Worked {time}",
   workRead_one: "Read {n} file",
   workRead_other: "Read {n} files",
+  workFailed_one: "{n} failed",
+  workFailed_other: "{n} failed",
   earlierSteps_one: "{n} earlier step",
   earlierSteps_other: "{n} earlier steps",
 };
@@ -68,6 +70,21 @@ describe("ProcessFold", () => {
     expect(screen.queryByText("inner")).toBeNull();
     fireEvent.click(screen.getByRole("button"));
     expect(screen.getByText("inner")).toBeTruthy();
+  });
+
+  it("reads as plain words for every mix of failed and finished steps, with a dot only between two parts", () => {
+    const failed = (id: string) => step(id, "error");
+    const header = (work: SearchStep[], durationMs?: number) => {
+      render(<ProcessFold turnId={`turn-${work.length}-${durationMs}`} steps={work} entries={entries} live={false} durationMs={durationMs} view="normal" language="en" t={t} />);
+      const text = screen.getByRole("button").textContent;
+      cleanup();
+      return text;
+    };
+    expect(header([failed("a")])).toBe("1 failed");
+    expect(header([failed("a"), failed("b")])).toBe("2 failed");
+    expect(header([failed("a")], 9000)).toBe("Worked 9s·1 failed");
+    expect(header([step("r", "reading"), failed("a")])).toBe("Read 1 file·1 failed");
+    expect(header([step("r", "reading"), failed("a"), failed("b")], 9000)).toBe("Worked 9s·Read 1 file·2 failed");
   });
 
   it("stays open once done in the thinking and verbose views", () => {

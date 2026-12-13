@@ -526,6 +526,8 @@ export function WorkBlock({
   // A file read opens from its step; a folder listing has no file to open. File changes show only their diff.
   const openable = !isActive && step.filepath && step.type === "reading" && step.filename;
   const view = stepView(step, t);
+  // An error step's result says why it failed; a failed command's "(exit 1)" stays a note on its line.
+  const reason = step.type === "error" ? view?.result : undefined;
   const openStep = () =>
     openInCanvas ? openInCanvas(step.filepath!) : openOutside(step.filepath!);
 
@@ -617,8 +619,9 @@ export function WorkBlock({
       verb={verb}
       target={target}
       mono={mono}
-      meta={failed ? undefined : view?.result}
-      reason={failed ? (view?.result ?? t("stepFailed")) : undefined}
+      meta={reason ? undefined : failed ? (view?.result ?? t("stepFailed")) : view?.result}
+      reason={reason}
+      failed={failed}
       active={isActive}
       open={open}
       onToggle={hasDetails ? () => setClicked(!open) : undefined}
