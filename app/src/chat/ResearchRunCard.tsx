@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../ui";
 import SiteBadge from "./SiteBadge";
 import { StepLine, linkClass } from "./StepLine";
@@ -191,17 +191,19 @@ function Coverage({ run }: { run: ResearchRunView }) {
   );
 }
 
-/** The run as the newest push for it says, until the step itself changes. The Rust runtime's turn writes the step only
- * between calls, so a push, such as one after Stop, would otherwise wait for the next call to show. */
+/** The run as the newest push for it says, until the step's own view changes. Each streamed chunk under the Rust
+ * runtime brings the same view as a new object, so the step is compared by value. */
 function usePushedRun(run: ResearchRunView | undefined, open: boolean): ResearchRunView | undefined {
-  const [pushed, setPushed] = useState<{ over: ResearchRunView; run: ResearchRunView }>();
+  const shown = useMemo(() => (run ? JSON.stringify(run) : ""), [run]);
+  const [pushed, setPushed] = useState<{ over: string; run: ResearchRunView }>();
+  const id = run?.id;
   useEffect(() => {
-    if (!open || !run) return;
+    if (!open || !id) return;
     return window.draggy?.research?.onRunUpdated?.((update) => {
-      if (update.runId === run.id) setPushed({ over: run, run: update.run });
+      if (update.runId === id) setPushed({ over: shown, run: update.run });
     });
-  }, [open, run]);
-  return pushed && pushed.over === run ? pushed.run : run;
+  }, [open, id, shown]);
+  return pushed && pushed.over === shown ? pushed.run : run;
 }
 
 /** A research run as one rail row: how far it got on the line, coverage under it, its questions and sources inside. */

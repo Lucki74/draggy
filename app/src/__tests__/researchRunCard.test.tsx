@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import ResearchRunCard from "../chat/ResearchRunCard";
 import ResearchResumeBanner from "../chat/ResearchResumeBanner";
@@ -151,16 +151,34 @@ describe("Stop", () => {
 });
 
 describe("a run the Rust runtime's turn holds", () => {
-  it("redraws from the push for its run before the turn writes the step again", async () => {
-    let push: ((update: { runId: string; status: string; run: ResearchRunView }) => void) | undefined;
-    window.draggy = { research: { onRunUpdated: (callback: typeof push) => ((push = callback), () => (push = undefined)) } } as never;
+  type Push = (update: { runId: string; status: string; run: ResearchRunView }) => void;
+  const listen = () => {
+    const pushes: { send?: Push } = {};
+    window.draggy = { research: { onRunUpdated: (callback: Push) => ((pushes.send = callback), () => (pushes.send = undefined)) } } as never;
     onTestFinished(() => void delete (window as { draggy?: unknown }).draggy);
+    return pushes;
+  };
+  const stop = () => screen.queryByRole("button", { name: "researchRunStop" });
+
+  it("ignores a push for another run", async () => {
+    const pushes = listen();
     render(<ResearchRunCard step={runStep()} t={t} />);
-    expect(screen.getByRole("button", { name: "researchRunStop" })).toBeTruthy();
-    push?.({ runId: "other", status: "writing", run: view({ id: "other", gathering: false }) });
-    expect(screen.getByRole("button", { name: "researchRunStop" })).toBeTruthy();
-    push?.({ runId: "run1", status: "writing", run: view({ gathering: false }) });
-    await waitFor(() => expect(screen.queryByRole("button", { name: "researchRunStop" })).toBeNull());
+    await act(async () => pushes.send?.({ runId: "other", status: "writing", run: view({ id: "other", gathering: false }) }));
+    expect(stop()).toBeTruthy();
+  });
+
+  it("keeps a pushed Stop through streamed copies of the same step, until the step changes", async () => {
+    const pushes = listen();
+    const step = runStep();
+    const { rerender } = render(<ResearchRunCard step={step} t={t} />);
+    await act(async () => pushes.send?.({ runId: "run1", status: "writing", run: view({ gathering: false }) }));
+    expect(stop()).toBeNull();
+    // Each streamed patch brings the step back as a new object with the same view.
+    rerender(<ResearchRunCard step={JSON.parse(JSON.stringify(step)) as SearchStep} t={t} />);
+    expect(stop()).toBeNull();
+    const read = { id: "s4", url: "https://example.com/d", title: "Delta", status: "read" as const };
+    rerender(<ResearchRunCard step={runStep({ researchRun: view({ sources: [...view().sources, read] }) })} t={t} />);
+    expect(stop()).toBeTruthy();
   });
 });
 
