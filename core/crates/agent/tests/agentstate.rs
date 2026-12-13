@@ -3,6 +3,7 @@
 //! Each fixture file names its area; a `taskManager` or `turnQueue` case is an op list over one manager, then its
 //! final state.
 
+use draggy_agent::budget::BudgetStop;
 use std::collections::BTreeMap;
 
 use draggy_agent::agent_loop::{ContextBase, chars_per_token};
@@ -517,7 +518,7 @@ fn outgoing(op: &Value) -> Outgoing {
 struct Window {
     view: HostView,
     /// Why a send stops for the budget. The window checks it before a turn reaches the model.
-    budget: Option<String>,
+    budget: Option<BudgetStop>,
 }
 
 impl Window {
@@ -550,7 +551,10 @@ impl Window {
             view.fixed_context = flag;
         }
         if let Some(budget) = op.get("budget") {
-            self.budget = budget.as_str().map(str::to_string);
+            self.budget = (!budget.is_null()).then(|| BudgetStop {
+                status: serde_json::from_value(budget["status"].clone()).expect("a budget status"),
+                label: budget["providerLabel"].as_str().map(str::to_string),
+            });
         }
     }
 }
@@ -613,9 +617,10 @@ impl Outbox {
             for turn in effects.turns {
                 match &window.budget {
                     Some(stop) if !turn.options.over_budget => {
+                        let shown = stop.shown(&|key| manager.view().text(key));
                         manager.finish_turn(
                             &turn,
-                            TurnOutcome::Failed(stop.clone()),
+                            TurnOutcome::OverBudget(shown),
                             &|_, _| None,
                             now,
                             ids,
@@ -677,6 +682,10 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
                 (
                     "errorFallback".to_string(),
                     "An unexpected error occurred.".to_string(),
+                ),
+                (
+                    "budgetReachedDaily".to_string(),
+                    "Budget reached: {spent} of {limit} daily limit spent.".to_string(),
                 ),
             ]),
             ..HostView::default()

@@ -21,7 +21,7 @@ import { listAllModels } from "../ai/providers";
 import { onProvidersChange } from "../providers/useProviders";
 import { turnPricer } from "../stats/pricing";
 import { commandPlace, setUpSandbox, whenSetUp } from "./sandbox";
-import { budgetStop } from "../stats/budgetGuard";
+import { budgetVerdict } from "../stats/budgetGuard";
 import { recheckSandbox } from "./sandbox";
 
 interface AgentRunsInput {
@@ -138,7 +138,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       void window.draggy?.metrics?.record(row).catch(swallowed("app", "the main process already logged this call"));
     },
     priceTurn: (model, metrics) => turnPricer.price(model, metrics),
-    checkBudget: (model, running) => budgetStop(model, input.settings.budgets, running),
+    checkBudget: (model, running) => budgetVerdict(model, input.settings.budgets, running),
     commandPlace,
     sandboxSettled: whenSetUp,
     setUpSandbox,

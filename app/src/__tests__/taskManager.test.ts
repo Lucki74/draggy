@@ -45,7 +45,8 @@ import type { MetricRow, ProviderInstance } from "../types";
 import type { PriceTable } from "../stats/cost";
 import { createTurnPricer } from "../stats/pricing";
 import { NO_LIMITS, checkBudget } from "../stats/budget";
-import { budgetStop } from "../stats/budgetGuard";
+import { budgetStop, budgetVerdict, type BudgetStop } from "../stats/budgetGuard";
+import { translate } from "../i18n";
 import type { TaskHost } from "../agent/taskManager";
 import type { CommandSandbox } from "../tools/registry";
 
@@ -1076,9 +1077,13 @@ describe("recording a finished turn for the statistics page", () => {
     expect(recorded[0].costMicros).toBeUndefined();
   });
 
+  /** The daily limit of $10.00 spent, as the guard reports it. */
+  const spentStop: BudgetStop = { status: { state: "blocked", scope: "global", period: "daily", spentMicros: 10_000_000, limitMicros: 10_000_000, ratio: 1 } };
+
   it("stops a send the budget refuses before the model is called", async () => {
     const { sessions, host } = createHost();
-    host.checkBudget = async () => "Budget reached: $10.00 of $10.00 daily limit spent.";
+    host.t = (key) => translate("en", key);
+    host.checkBudget = async () => spentStop;
     seed(sessions, "a");
 
     const manager = createTaskManager(host);
@@ -1087,8 +1092,7 @@ describe("recording a finished turn for the statistics page", () => {
 
     const reply = sessions.get("a")?.messages.at(-1);
     expect(pending).toHaveLength(0);
-    expect(reply).toMatchObject({ role: "assistant", failed: true, errorKind: "budget" });
-    expect(reply?.error).toContain("Budget reached");
+    expect(reply).toMatchObject({ role: "assistant", failed: true, errorKind: "budget", error: "Budget reached: $10.00 of $10.00 daily limit spent." });
   });
 
   it("lets Retry carry on over budget once, then asks again", async () => {
@@ -1096,7 +1100,7 @@ describe("recording a finished turn for the statistics page", () => {
     let checks = 0;
     host.checkBudget = async () => {
       checks++;
-      return "Budget reached: $10.00 of $10.00 daily limit spent.";
+      return spentStop;
     };
     seed(sessions, "a");
 
@@ -1176,7 +1180,8 @@ describe("recording a finished turn for the statistics page", () => {
     const budgets = { enabled: true, global: { dailyMicros: 10_000_000, monthlyMicros: null }, providers: {} };
     const earlier = [{ recordedAt: Date.now(), model: "@openai/gpt-4o", providerId: "openai", kind: "billed", costMicros: 9_990_000 }] as MetricRow[];
     const sources = { rows: async () => [...earlier, ...recorded], instances: async () => instances, now: () => Date.now(), locale: "en-US" };
-    host.checkBudget = (model, running) => budgetStop(model, budgets, running, sources);
+    host.checkBudget = (model, running) => budgetVerdict(model, budgets, running, sources);
+    host.t = (key) => translate("en", key);
     seed(sessions, "a");
 
     const manager = createTaskManager(host);
@@ -1203,7 +1208,7 @@ describe("recording a finished turn for the statistics page", () => {
     const { sessions, host } = createHost();
     host.priceTurn = async () => ({ providerId: "openai", kind: "billed", costMicros: 1, costSource: "table" });
     let refuse = true;
-    host.checkBudget = async () => (refuse ? "Budget reached: $10.00 of $10.00 daily limit spent." : null);
+    host.checkBudget = async () => (refuse ? spentStop : null);
     seed(sessions, "a");
 
     const manager = createTaskManager(host);

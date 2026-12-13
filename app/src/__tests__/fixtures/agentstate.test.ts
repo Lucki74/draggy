@@ -1,6 +1,7 @@
 // Golden fixtures for the agent state machines: compaction, context breakdown, resume, tool channel, live
 // turns, the task manager and its queue. Each case is driven through the TypeScript reference below. core/crates/agent/tests/
 // agentstate.rs runs the same JSON through the Rust port, so both must agree.
+import type { BudgetStop } from "../../stats/budgetGuard";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -449,8 +450,8 @@ interface View {
   oneTurnAtATime: boolean;
   /** The settings pin the window size, so a context failure cannot be met by growing it. */
   fixedContext: boolean;
-  /** Why a send must stop for the budget, or null to go ahead. */
-  budget: string | null;
+  /** The limit that stops a send, or null to go ahead. */
+  budget: BudgetStop | null;
 }
 
 function createHost(view: View, sessions: ChatSession[]) {
@@ -510,6 +511,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const strings: Record<string, string> = {
   messageQueued: "queued {position} of {total}",
   errorFallback: "An unexpected error occurred.",
+  budgetReachedDaily: "Budget reached: {spent} of {limit} daily limit spent.",
 };
 
 const stepTypes = (steps: { type: string }[] | undefined) => (steps ? steps.map((step) => step.type) : null);

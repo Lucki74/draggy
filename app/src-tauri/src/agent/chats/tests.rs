@@ -249,6 +249,10 @@ fn strings() -> BTreeMap<String, String> {
             "Agents run in the web runtime for now.",
         ),
         ("errorFallback", "Something went wrong."),
+        (
+            "budgetReachedDaily",
+            "Budget reached: {spent} of {limit} daily limit spent.",
+        ),
     ]
     .into_iter()
     .map(|(key, text)| (key.to_owned(), text.to_owned()))

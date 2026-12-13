@@ -4490,7 +4490,16 @@
         "ops": [
           {
             "op": "configure",
-            "budget": "Budget reached: 1.00 of 1.00 daily limit spent."
+            "budget": {
+              "status": {
+                "state": "blocked",
+                "scope": "global",
+                "period": "daily",
+                "spentMicros": 1000000,
+                "limitMicros": 1000000,
+                "ratio": 1
+              }
+            }
           },
           {
             "op": "send",
@@ -4622,7 +4631,7 @@
                 "fold": null,
                 "currentVersionIndex": null,
                 "versions": [],
-                "error": "Budget reached: 1.00 of 1.00 daily limit spent.",
+                "error": "Budget reached: $1.00 of $1.00 daily limit spent.",
                 "errorKind": "budget",
                 "stopped": false,
                 "cut": false,
@@ -6917,7 +6926,7 @@
                 "currentVersionIndex": null,
                 "versions": [],
                 "error": "Over the daily budget.",
-                "errorKind": "unknown",
+                "errorKind": "budget",
                 "stopped": false,
                 "cut": false,
                 "interrupted": false,
