@@ -1,0 +1,231 @@
+//! One turn's hooks: the user's, then a trusted project file's, run in order with the first deny winning, and the chat
+//! lines each failure gives. Port of `createHookRunner` and `hookNoticeText` in `src/agent/hookRunner.ts`. Pure; the
+//! host runs each hook's process.
+
+use serde::Deserialize;
+
+use crate::hooks::{HookDecision, HookEntry, HookEvent, UnansweredCause, hook_matches_tool};
+use crate::js::trim_js;
+
+/// Where a project's hooks live, named in the chat when the file cannot be read.
+pub const PROJECT_HOOKS_PATH: &str = ".draggy/hooks.json";
+
+/// The hooks a turn may run, as the window read them: the user's, then a trusted project file's.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HookSet {
+    pub user: Vec<HookEntry>,
+    pub project: Vec<HookEntry>,
+    /// The project file has entries but is not the one the user trusted.
+    pub untrusted: bool,
+    /// Why a trusted project file is not a hooks file: every PreToolUse is blocked.
+    pub unreadable: Option<String>,
+    /// Reading the project file failed outright.
+    pub load_error: Option<String>,
+}
+
+/// What the chat is told, so a skipped or failed hook is never silent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HookNotice {
+    Untrusted,
+    Unreadable {
+        message: String,
+    },
+    Unanswered {
+        event: HookEvent,
+        command: String,
+        cause: UnansweredCause,
+        message: String,
+        seconds: u32,
+        project: bool,
+    },
+    Error {
+        event: HookEvent,
+        message: String,
+    },
+}
+
+/// A notice, and the key a chat shows it under only once, when it is shown once per chat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Noticed {
+    pub once_key: Option<String>,
+    pub notice: HookNotice,
+}
+
+/// What one round of hooks decided, and what the chat should be told.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookRound {
+    pub decision: HookDecision,
+    pub notices: Vec<Noticed>,
+}
+
+/// The hooks of one turn. The project file's state is told on the first round that reaches the hooks.
+#[derive(Debug, Clone, Default)]
+pub struct HookRunner {
+    set: HookSet,
+    loaded: bool,
+}
+
+const CONTINUE: HookDecision = HookDecision::Continue { context: None };
+
+impl HookRunner {
+    pub fn new(set: HookSet) -> Self {
+        Self { set, loaded: false }
+    }
+
+    /// Runs the hooks of `event`. `tool` is the call's name for tool events, "" for a call with none, which matches no
+    /// tool. `aborted` says the chat was stopped, read before each hook. `run_one` runs one hook to its decision.
+    pub fn run(
+        &mut self,
+        event: HookEvent,
+        tool: Option<&str>,
+        aborted: &dyn Fn() -> bool,
+        run_one: &mut dyn FnMut(&HookEntry) -> HookDecision,
+    ) -> HookRound {
+        let mut notices = Vec::new();
+        let round = |decision, notices| HookRound { decision, notices };
+        if tool == Some("") {
+            return round(CONTINUE, notices);
+        }
+        // A stopped chat does not start Stop or PostToolUse hooks.
+        if aborted() && matches!(event, HookEvent::Stop | HookEvent::PostToolUse) {
+            return round(CONTINUE, notices);
+        }
+        if !self.loaded {
+            self.loaded = true;
+            if let Some(message) = &self.set.load_error {
+                notices.push(every_time(HookNotice::Error {
+                    event: HookEvent::SessionStart,
+                    message: message.clone(),
+                }));
+            }
+            if self.set.untrusted {
+                notices.push(every_time(HookNotice::Untrusted));
+            }
+        }
+        if let Some(unreadable) = &self.set.unreadable {
+            notices.push(Noticed {
+                once_key: Some(PROJECT_HOOKS_PATH.to_owned()),
+                notice: HookNotice::Unreadable {
+                    message: unreadable.clone(),
+                },
+            });
+            if event == HookEvent::PreToolUse {
+                let message = format!(
+                    "This call was blocked because the project's hooks file {PROJECT_HOOKS_PATH} cannot be read: {unreadable}. Tell the user; it stays blocked until they fix or remove the file."
+                );
+                return round(HookDecision::Deny { message }, notices);
+            }
+        }
+        let user = self.set.user.len();
+        let entries = self.set.user.iter().chain(&self.set.project).enumerate();
+        let mut contexts: Vec<String> = Vec::new();
+        let mut first_error: Option<HookDecision> = None;
+        for (at, entry) in entries {
+            if entry.event == event && hook_matches_tool(entry, tool.unwrap_or("")) {
+                // A stopped chat ends the running hook and skips the hooks that would follow.
+                let decision = if aborted() { CONTINUE } else { run_one(entry) };
+                match decision {
+                    HookDecision::Deny { .. } => return round(decision, notices),
+                    HookDecision::Unanswered { cause, message } => {
+                        let what = match cause {
+                            UnansweredCause::CannotStart => format!("could not start: {message}"),
+                            UnansweredCause::TimedOut => format!("timed out after {} s", entry.timeout),
+                            UnansweredCause::Killed => "was stopped before it finished".to_owned(),
+                        };
+                        let key = [event.name(), &entry.matcher, &entry.command, cause_name(cause)].join("\n");
+                        notices.push(Noticed {
+                            once_key: Some(key),
+                            notice: HookNotice::Unanswered {
+                                event,
+                                command: entry.command.clone(),
+                                cause,
+                                message: message.clone(),
+                                seconds: entry.timeout,
+                                project: at >= user,
+                            },
+                        });
+                        if event == HookEvent::PreToolUse {
+                            let message = format!(
+                                "This call was blocked because the hook \"{}\" {what}. Tell the user; it stays blocked until they fix or turn off the hook.",
+                                entry.command
+                            );
+                            return round(HookDecision::Deny { message }, notices);
+                        }
+                        first_error.get_or_insert(HookDecision::Error {
+                            message: format!("{}: {message}", entry.command),
+                        });
+                    }
+                    HookDecision::Error { message } => {
+                        let message = format!("{}: {message}", entry.command);
+                        first_error.get_or_insert(HookDecision::Error {
+                            message: message.clone(),
+                        });
+                        notices.push(every_time(HookNotice::Error { event, message }));
+                    }
+                    HookDecision::Continue { context } => contexts.extend(context),
+                }
+            }
+        }
+        let decision = if contexts.is_empty() {
+            first_error.unwrap_or(CONTINUE)
+        } else {
+            HookDecision::Continue {
+                context: Some(contexts.join("\n")),
+            }
+        };
+        round(decision, notices)
+    }
+}
+
+fn every_time(notice: HookNotice) -> Noticed {
+    Noticed {
+        once_key: None,
+        notice,
+    }
+}
+
+fn cause_name(cause: UnansweredCause) -> &'static str {
+    match cause {
+        UnansweredCause::CannotStart => "cannotStart",
+        UnansweredCause::TimedOut => "timedOut",
+        UnansweredCause::Killed => "killed",
+    }
+}
+
+/// The chat line for a notice. A hook that never answered is named with its cause and where to fix it.
+pub fn hook_notice_text(notice: &HookNotice, text: &dyn Fn(&str) -> String) -> String {
+    match notice {
+        HookNotice::Untrusted => text("hooksUntrustedNotice"),
+        HookNotice::Error { event, message } => {
+            format!("{} {}: {message}", text("hookFailedNotice"), event.name())
+        }
+        HookNotice::Unreadable { message } => text("hooksFileUnreadable").replacen("{error}", message, 1),
+        HookNotice::Unanswered {
+            command,
+            cause,
+            message,
+            seconds,
+            project,
+            ..
+        } => {
+            let what = match cause {
+                UnansweredCause::CannotStart => "hookCannotStart",
+                UnansweredCause::TimedOut => "hookTimedOut",
+                UnansweredCause::Killed => "hookKilled",
+            };
+            let trimmed = trim_js(message);
+            let error = trimmed.strip_suffix('.').unwrap_or(trimmed);
+            let filled = text(what)
+                .replacen("{command}", command, 1)
+                .replacen("{error}", error, 1)
+                .replacen("{seconds}", &seconds.to_string(), 1);
+            let fix = text(if *project {
+                "hookFixInProject"
+            } else {
+                "hookFixInSettings"
+            });
+            format!("{filled} {fix}")
+        }
+    }
+}
