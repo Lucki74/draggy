@@ -6,7 +6,7 @@ use draggy_agent::tool_channel::ToolDefinition;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The six flags as the shared files spell them.
+/// The flags as the shared files spell them. Only a tool that leaves the sandbox names `outsideSandbox`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpecAnnotations {
@@ -16,6 +16,8 @@ pub struct SpecAnnotations {
     pub open_world: bool,
     pub sandboxed: bool,
     pub executes: bool,
+    #[serde(default)]
+    pub outside_sandbox: bool,
 }
 
 impl From<SpecAnnotations> for ToolAnnotations {
@@ -27,6 +29,7 @@ impl From<SpecAnnotations> for ToolAnnotations {
             open_world: flags.open_world,
             sandboxed: flags.sandboxed,
             executes: flags.executes,
+            outside_sandbox: flags.outside_sandbox,
             ..Self::default()
         }
     }

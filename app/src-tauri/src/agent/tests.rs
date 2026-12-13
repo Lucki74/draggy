@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use super::engine::{AppEngine, LocalEngine, Served};
 use super::events::{AgentEvent, EventBody, KeptEvents};
-use super::host::{AppMessageRefs, AppText, AppTurnHost};
+use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
 use super::subagent::{BuildChild, ChildParts, Children};
@@ -286,6 +286,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             library_ready: false,
             has_skills: false,
             command_sandbox: None,
+            no_sandbox: false,
             sandbox_network: false,
             sandbox_tools: Vec::new(),
             browser_absence: None,
@@ -380,6 +381,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             events: run.events.clone(),
             cancel: run.cancel.clone(),
             plan: None,
+            places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
         }),
         refs: Box::new(AppMessageRefs),
         children: Some(Children {

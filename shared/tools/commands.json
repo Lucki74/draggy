@@ -37,5 +37,87 @@
       "sandboxed": false,
       "executes": true
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "request_outside_sandbox",
+      "description": "Ask the user to let one command run directly on this computer, with access to the whole computer and the network. Use this only when run_command failed for lack of access, or the command needs the network, a folder outside the project or the rest of the computer. The user is asked first.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The command line to run, as it would be typed."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One line telling the user why run_command is not enough."
+          },
+          "shell": {
+            "type": "string",
+            "description": "Optional. One of \"pwsh\", \"powershell\", \"cmd\", \"bash\", \"sh\" or \"zsh\". Leave it out to use this computer's default shell. On Windows, bash passes /F-style flags through as written, so write `taskkill /F`, not `taskkill //F`."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Optional. How long it may run before it moves to the background, up to 600. Defaults to 120."
+          },
+          "background": {
+            "type": "boolean",
+            "description": "Optional. Set true for something that keeps running, like a dev server or a watcher, or that takes long: it starts at once and you read it with task_output."
+          }
+        },
+        "required": [
+          "command",
+          "reason"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": true,
+      "outsideSandbox": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "run_as_admin",
+      "description": "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. Use run_command for everything else.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The command line to run, as it would be typed in cmd."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One line telling the user why administrator rights are needed."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Optional. How long it may run before it moves to the background, up to 600. Defaults to 120."
+          }
+        },
+        "required": [
+          "command",
+          "reason"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": true,
+      "outsideSandbox": true
+    }
   }
 ]

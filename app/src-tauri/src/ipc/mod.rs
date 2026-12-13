@@ -311,6 +311,7 @@ mod tests {
             "agent:abort",
             "agent:approve",
             "agent:answer",
+            "agent:sandbox",
             "agent:subagent-stop",
             "agent:subagent-message",
         ] {

@@ -23,6 +23,8 @@ interface FixtureTool {
   annotations?: ToolAnnotations;
   outputs?: string[];
   abortOnCall?: boolean;
+  /** Offered and run only where the app's own `request_outside_sandbox` is. */
+  hiddenWithoutSandbox?: boolean;
   /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
   step?: string;
 }
@@ -152,7 +154,19 @@ function stepShape(step: SearchStep): Json {
     content: step.content,
     isComplete: step.isComplete,
     ...(step.answer ? { answer: step.answer } : {}),
-    ...(step.approval ? { approval: { tool: step.approval.tool, target: step.approval.target, reason: step.approval.reason } } : {}),
+    ...(step.approval
+      ? {
+          approval: {
+            tool: step.approval.tool,
+            target: step.approval.target,
+            reason: step.approval.reason,
+            ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
+            ...(step.approval.rerouted ? { rerouted: true } : {}),
+            // What "Always" would remember, so a card that offers it where it must not differs.
+            ...(step.approval.allows?.length ? { allows: step.approval.allows } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -173,9 +187,11 @@ function capabilitiesOf(profile: Json): string[] | null {
 /** Runs one case through the TypeScript loop on a fresh module graph, so no cache carries over from the last case. */
 export async function driveTurn(input: Json): Promise<Json> {
   vi.resetModules();
+  // `NO_SANDBOX` is read from the browser when the app loads, so a case on a Mac says so before anything is imported.
+  if (input.mac) vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh)" });
   const { runAgentTurn } = await import("../../agent/agentLoop");
   const { runWithQuietRetry } = await import("../../agent/retry");
-  const { registerTool } = await import("../../tools/registry");
+  const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
 
   const profile = (input.profile ?? {}) as Json;
@@ -191,6 +207,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const passes = (input.passes ?? []) as FixturePass[];
   const repairs = [...((input.repairs ?? []) as string[])];
   const answers = [...((input.approvals ?? []) as string[])];
+  // Where commands run, read before each command: one answer each, then the turn's own place.
+  const places = input.commandPlaces ? [...(input.commandPlaces as string[])] : undefined;
   const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
   const controller = new AbortController();
 
@@ -261,6 +279,13 @@ export async function driveTurn(input: Json): Promise<Json> {
     return new Response(passBody(pass, () => controller.abort(), served), { status: 200 });
   });
 
+  // The app's own rule for when a request to leave the sandbox is there, read from its spec; its tools leave again.
+  const before = new Set(allTools().map((spec) => spec.name));
+  const { registerCommandTools } = await import("../../tools/commands");
+  registerCommandTools();
+  const outsideAvailable = allTools().find((spec) => spec.name === "request_outside_sandbox")?.available;
+  for (const spec of allTools()) if (!before.has(spec.name)) unregisterTool(spec.name);
+
   for (const tool of (input.tools ?? []) as FixtureTool[]) {
     const outputs = [...(tool.outputs ?? [])];
     const spec: ToolSpec = {
@@ -271,6 +296,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       required: tool.required ?? [],
       usage: tool.usage,
       annotations: tool.annotations ?? {},
+      ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
@@ -311,6 +337,13 @@ export async function driveTurn(input: Json): Promise<Json> {
       grants.push(shape);
       events.push({ type: "grant", ...shape });
     },
+    ...(places
+      ? {
+          commandPlace: async () => (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never,
+          sandboxSettled: async () => void events.push({ type: "sandboxSettled" }),
+          setUpSandbox: async () => void events.push({ type: "sandboxSetUp" }),
+        }
+      : {}),
     ...(permission?.canAsk === false
       ? {}
       : {

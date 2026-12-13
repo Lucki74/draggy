@@ -1,5 +1,5 @@
-//! `run_command` from `app/src/tools/commands.ts` for a headless host. The sandbox VM always wins: a command goes to
-//! a background task, the editor's terminal or this computer only when there is no VM.
+//! `run_command`, `request_outside_sandbox` and `run_as_admin` from `app/src/tools/commands.ts`. `run_command` runs in the
+//! sandbox VM once one is set; it goes to a background task, the editor's terminal or this computer only without one.
 
 use std::future::Future;
 use std::path::Path;
@@ -8,14 +8,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
+use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_tools::shell::{
     CommandOutput, CommandRequest, HostLookup, MAX_COMMAND_CHARS, ShellError, ShellInvocation,
     run_command, shell_invocation, timeout_for,
 };
 use draggy_tools::spawn::CancelToken;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::patch_step;
 use crate::registry::{TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::tasks::TaskBackend;
@@ -42,30 +44,70 @@ pub trait EditorTerminal: Send + Sync {
     ) -> Result<CommandOutput, String>;
 }
 
-const VM_BACKGROUND: &str = "TOOL RESULT (run_command): Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.";
+const VM_BACKGROUND: &str = "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.";
 const NO_BACKGROUND: &str = "TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.";
+const REQUEST_OUTSIDE_SANDBOX: &str = "request_outside_sandbox";
+const RUN_AS_ADMIN: &str = "run_as_admin";
 
 pub struct CommandsGroup {
+    /// The tools the model is offered.
     specs: Vec<ToolSpec>,
+    /// Tools that run although the model is not offered them: a command the user allowed on this computer because
+    /// the sandbox was not ready.
+    hidden: Vec<ToolSpec>,
     workspace: WorkspaceContext,
     vm: Option<Box<dyn CommandRunner>>,
+    outside: Option<Box<dyn CommandRunner>>,
+    elevated: Option<Box<dyn CommandRunner>>,
     terminal: Option<Box<dyn EditorTerminal>>,
     tasks: Option<Arc<dyn TaskBackend>>,
+}
+
+fn spec(name: &str) -> ToolSpec {
+    parse_specs(include_str!("../../../../shared/tools/commands.json"))
+        .into_iter()
+        .find(|spec| spec.name() == name)
+        .expect("shared/tools/commands.json has every command tool")
 }
 
 impl CommandsGroup {
     pub fn new(workspace: WorkspaceContext) -> Self {
         Self {
-            specs: parse_specs(include_str!("../../../../shared/tools/commands.json")),
+            specs: vec![spec("run_command")],
+            hidden: Vec::new(),
             workspace,
             vm: None,
+            outside: None,
+            elevated: None,
             terminal: None,
             tasks: None,
         }
     }
 
+    /// The sandbox VM, where `run_command` runs once it is set.
     pub fn with_vm(mut self, vm: Option<Box<dyn CommandRunner>>) -> Self {
         self.vm = vm;
+        self
+    }
+
+    /// This computer, for a command the user allowed to leave the sandbox, and for `run_command` without a VM.
+    /// `offered` lists `request_outside_sandbox`; otherwise it runs only for a command the loop asked about because
+    /// the sandbox was not ready.
+    pub fn with_outside(mut self, outside: Box<dyn CommandRunner>, offered: bool) -> Self {
+        self.outside = Some(outside);
+        let list = if offered {
+            &mut self.specs
+        } else {
+            &mut self.hidden
+        };
+        list.push(spec(REQUEST_OUTSIDE_SANDBOX));
+        self
+    }
+
+    /// Administrator rights for `run_as_admin`, which is offered once this is set.
+    pub fn with_elevated(mut self, elevated: Box<dyn CommandRunner>) -> Self {
+        self.elevated = Some(elevated);
+        self.specs.push(spec(RUN_AS_ADMIN));
         self
     }
 
@@ -74,53 +116,132 @@ impl CommandsGroup {
         self
     }
 
-    /// Where `background: true` commands start. Never used while a VM is set.
+    /// Where `background: true` commands start. Never used for a command that runs in the VM.
     pub fn with_tasks(mut self, tasks: Option<Arc<dyn TaskBackend>>) -> Self {
         self.tasks = tasks;
         self
     }
 
-    fn command(&self, args: &Value, cancel: &CancelSignal) -> Result<String, String> {
-        let command = text(args, "command");
+    /// `runInBox` in commands.ts: runs the call where it belongs and keeps a step that says what happened.
+    fn command(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &mut ToolContext<'_>,
+        lookup: &dyn TextLookup,
+    ) -> Result<String, String> {
+        let command = text(args, "command").trim();
         let shell = Some(text(args, "shell")).filter(|shell| !shell.is_empty());
         let asked = args
             .get("timeout_seconds")
             .and_then(Value::as_f64)
             .map(|seconds| seconds * 1000.0);
-        let result = if let Some(vm) = &self.vm {
-            if flag(args, "background") {
-                return Err(VM_BACKGROUND.to_owned());
-            }
-            self.in_process(Some(vm.as_ref()), command, shell, asked, cancel)
-                .map_err(|error| error.to_string())
-        } else if flag(args, "background") {
-            return self.in_background(command, shell);
-        } else if let Some(terminal) = &self.terminal {
-            self.in_terminal(terminal.as_ref(), command, shell, asked, cancel)
-        } else {
-            self.in_process(None, command, shell, asked, cancel)
-                .map_err(|error| error.to_string())
+        let background = name != RUN_AS_ADMIN && flag(args, "background");
+        let (runner, sandboxed) = match name {
+            RUN_AS_ADMIN => (self.elevated.as_deref(), false),
+            REQUEST_OUTSIDE_SANDBOX => (self.outside.as_deref(), false),
+            _ => match &self.vm {
+                Some(vm) => (Some(vm.as_ref()), true),
+                None => (self.outside.as_deref(), false),
+            },
         };
-        let output = result.map_err(|error| {
-            format!("TOOL RESULT (run_command): Could not run the command. {error}")
-        })?;
-        describe(&output, asked)
-    }
 
-    fn in_background(&self, command: &str, shell: Option<&str>) -> Result<String, String> {
-        let tasks = self
-            .tasks
-            .as_ref()
-            .ok_or_else(|| NO_BACKGROUND.to_owned())?;
-        let info = tasks.start(command, shell).map_err(|error| {
+        let id = ctx.new_id();
+        ctx.steps.push(SearchStep {
+            id: Some(id.clone()),
+            kind: "command".to_owned(),
+            content: Some(format!("{} `{command}`", lookup.text("runningCommand"))),
+            is_complete: Some(false),
+            file_content: Some(command.to_owned()),
+            language: shell.map(str::to_owned),
+            ..SearchStep::default()
+        });
+        let refused = |ctx: &mut ToolContext<'_>, why: &str, error: &str| {
+            patch_step(ctx.steps, &id, |step| {
+                step.kind = "error".to_owned();
+                step.is_complete = Some(true);
+                step.content = Some(format!(
+                    "{} `{command}`: {why}",
+                    lookup.text("commandFailed")
+                ));
+            });
             format!("TOOL RESULT (run_command): Could not run the command. {error}")
-        })?;
-        Ok(format!(
-            "TOOL RESULT (run_command): Started in the background as task {}. Read it with task_output, wait for it with task_wait, end it with task_stop.",
-            info.id
-        ))
-    }
+        };
 
+        if background {
+            if sandboxed {
+                return Err(refused(ctx, VM_BACKGROUND, VM_BACKGROUND));
+            }
+            let Some(tasks) = &self.tasks else {
+                patch_step(ctx.steps, &id, |step| {
+                    step.kind = "error".to_owned();
+                    step.is_complete = Some(true);
+                });
+                return Err(NO_BACKGROUND.to_owned());
+            };
+            let info = match tasks.start(command, shell) {
+                Ok(info) => info,
+                Err(error) => {
+                    let error = error.to_string();
+                    return Err(refused(ctx, &error, &error));
+                }
+            };
+            patch_step(ctx.steps, &id, |step| {
+                step.is_complete = Some(true);
+                step.content = Some(format!("{} `{command}`", lookup.text("commandBackground")));
+                step.stdout = Some(String::new());
+                step.extra.insert("taskId".into(), json!(info.id));
+            });
+            return Ok(format!(
+                "TOOL RESULT (run_command): Started in the background as task {}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.",
+                info.id
+            ));
+        }
+
+        let result = if let Some(runner) = runner {
+            self.in_process(Some(runner), command, shell, asked, ctx.cancel)
+                .map_err(|error| refusal_words(&error, lookup))
+        } else if let Some(terminal) = &self.terminal {
+            self.in_terminal(terminal.as_ref(), command, shell, asked, ctx.cancel)
+                .map_err(|error| (error.clone(), error))
+        } else {
+            self.in_process(None, command, shell, asked, ctx.cancel)
+                .map_err(|error| refusal_words(&error, lookup))
+        };
+        let output = match result {
+            Ok(output) => output,
+            Err((why, error)) => return Err(refused(ctx, &why, &error)),
+        };
+        let verb = if output.cancelled {
+            "commandStopped"
+        } else if output.timed_out {
+            "commandTimedOut"
+        } else if output.success {
+            "ranCommand"
+        } else {
+            "commandFailed"
+        };
+        let settled = output.success || output.cancelled;
+        let exit = output
+            .exit_code
+            .map_or_else(|| "?".to_owned(), |code| code.to_string());
+        patch_step(ctx.steps, &id, |step| {
+            step.is_complete = Some(true);
+            step.content = Some(if settled {
+                format!("{} `{command}`", lookup.text(verb))
+            } else {
+                format!("{} `{command}` (exit {exit})", lookup.text(verb))
+            });
+            if !settled {
+                step.extra.insert("failed".into(), json!(true));
+            }
+            step.stdout = Some(output.output.clone());
+            if !output.shell.is_empty() {
+                step.language = Some(output.shell.clone());
+            }
+        });
+        describe(&output, asked, sandboxed)
+    }
     /// Runs a command here, in `vm` when there is one, else on this computer.
     fn in_process(
         &self,
@@ -177,13 +298,18 @@ impl CommandsGroup {
 }
 
 /// What the model reads of a finished command. Anything but exit code 0 fails.
-fn describe(output: &CommandOutput, asked: Option<f64>) -> Result<String, String> {
+fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Result<String, String> {
     if output.cancelled {
         return Err("TOOL RESULT (run_command): The user stopped the command.".to_owned());
     }
     let status = if output.timed_out {
+        let hint = if sandboxed {
+            " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants."
+        } else {
+            ""
+        };
         format!(
-            "The command was still running after {} seconds and was stopped.",
+            "The command was still running after {} seconds and was stopped.{hint}",
             timeout_for(asked).as_secs()
         )
     } else {
@@ -220,6 +346,10 @@ impl ToolGroup for CommandsGroup {
         &self.specs
     }
 
+    fn hidden(&self) -> &[ToolSpec] {
+        &self.hidden
+    }
+
     fn run(
         &mut self,
         name: &str,
@@ -232,11 +362,21 @@ impl ToolGroup for CommandsGroup {
 
     fn run_outcome(
         &mut self,
-        _name: &str,
+        name: &str,
         args: &Value,
         ctx: &mut ToolContext<'_>,
-        _text: &dyn TextLookup,
+        text: &dyn TextLookup,
     ) -> ToolOutcome {
-        self.command(args, ctx.cancel).into()
+        self.command(name, args, ctx, text).into()
+    }
+}
+
+/// Why a command did not run: the step's words and the model's. A sandbox that stopped answering is named in the
+/// user's language on the step, as the window words it.
+fn refusal_words(error: &ShellError, lookup: &dyn TextLookup) -> (String, String) {
+    let said = error.to_string();
+    match error {
+        ShellError::SandboxNotAnswering(_) => (lookup.text("sandboxNoAnswerRefused"), said),
+        _ => (said.clone(), said),
     }
 }

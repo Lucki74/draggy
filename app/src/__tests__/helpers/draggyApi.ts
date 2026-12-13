@@ -59,7 +59,7 @@ export interface FakeApi {
   cliChange: { success: boolean; error?: string; command?: string };
   cliCalls: string[];
   /** The app's agent loop: what the window sent it, by channel, and its event channel. */
-  agentCalls: { channel: "run" | "abort" | "approve" | "answer" | "stopSubagent" | "messageSubagent"; payload: Record<string, unknown> }[];
+  agentCalls: { channel: "run" | "abort" | "approve" | "answer" | "sandbox" | "stopSubagent" | "messageSubagent"; payload: Record<string, unknown> }[];
   agentEvents: Channel<CoreAgentEvent>;
   /** What `agent.run` answers. */
   agentStart: { success: boolean; error?: string };
@@ -123,6 +123,7 @@ export function installFakeDraggyApi(): FakeApi {
       abort: agentCall("abort", () => ({ success: true, aborted: true })),
       approve: agentCall("approve", () => ({ success: true, resolved: true })),
       answer: agentCall("answer", () => ({ success: true, resolved: true })),
+      sandbox: agentCall("sandbox", () => ({ success: true, resolved: true })),
       stopSubagent: agentCall("stopSubagent", () => ({ success: true, stopped: true })),
       messageSubagent: agentCall("messageSubagent", () => ({ success: true, queued: true })),
       onEvent: agentEvents.subscribe,

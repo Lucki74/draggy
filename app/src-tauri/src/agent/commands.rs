@@ -32,6 +32,7 @@ use crate::AppState;
 use crate::ipc::terminals::tasks_manager;
 use crate::mcp::Host;
 use crate::terminals::commands::{self as host_commands, Request};
+use crate::terminals::elevate;
 use crate::terminals::tasks::{Manager as TaskManager, OutputOptions, StartOptions};
 use crate::terminals::vm;
 
@@ -39,7 +40,7 @@ use crate::terminals::vm;
 const MAX_TOOL_NAME: usize = 64;
 const CANCELLED: &str = "Tool execution cancelled.";
 
-/// Where a turn's commands run, as the window's `commandSandbox` and `sandboxNetwork` decide it.
+/// Where a turn's `run_command` runs, as `runs_on_host` reads the window's `commandSandbox` and `sandboxNetwork`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CommandPlace {
     /// The project's sandbox VM, without the network.
@@ -51,40 +52,55 @@ pub enum CommandPlace {
     Host,
 }
 
-/// Adds `run_command` and the task tools for `project_root`, when there is one, and the tools of the user's running
-/// MCP servers, named apart from every tool `registry` already has.
+/// A turn's command tools: where `run_command` runs and which of the others the model is offered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Commands {
+    pub place: CommandPlace,
+    /// `request_outside_sandbox`, offered while the sandbox is ready or its state is not read yet.
+    pub offer_outside: bool,
+    /// `run_as_admin`, offered in YOLO on Windows.
+    pub elevate: bool,
+}
+
+/// Adds the command tools for `root`, the project's folder or the chat's own, the task tools when `tasks` says the
+/// chat has a project, and the tools of the user's running MCP servers, named apart from every tool `registry` has.
 pub fn with_command_tools(
     mut registry: ToolRegistry,
     app: &AppHandle,
     run: &RunContext,
-    project_root: Option<&Path>,
-    place: CommandPlace,
+    root: Option<&Path>,
+    commands: Commands,
+    tasks: bool,
 ) -> ToolRegistry {
-    if let Some(root) = project_root {
+    if let Some(root) = root {
         let runtime = tauri::async_runtime::handle().inner().clone();
         let workspace = WorkspaceContext::new(root.to_path_buf(), runtime);
-        let tasks: Arc<dyn TaskBackend> = Arc::new(AppTasks {
+        let backend: Arc<dyn TaskBackend> = Arc::new(AppTasks {
             manager: tasks_manager(app),
             chat_id: run.chat_id.clone(),
             workspace: workspace.clone(),
         });
-        let runner = AppRunner {
-            app: app.clone(),
-            place,
-            run_id: run.run_id.clone(),
-            chat_id: run.chat_id.clone(),
-            next: AtomicU64::new(1),
-        };
-        let foreground = CommandsGroup::new(workspace.clone()).with_vm(Some(Box::new(runner)));
-        registry = if place == CommandPlace::Host {
-            registry.with_group(HostCommands {
-                foreground,
-                background: CommandsGroup::new(workspace).with_tasks(Some(Arc::clone(&tasks))),
+        let next = Arc::new(AtomicU64::new(1));
+        let runner = |place: CommandPlace, elevated: bool| -> Box<dyn CommandRunner> {
+            Box::new(AppRunner {
+                app: app.clone(),
+                place,
+                elevated,
+                run_id: run.run_id.clone(),
+                chat_id: run.chat_id.clone(),
+                next: Arc::clone(&next),
             })
-        } else {
-            registry.with_group(foreground)
         };
-        registry = registry.with_group(TasksGroup::new(tasks));
+        registry = registry.with_group(command_group(
+            workspace,
+            commands,
+            Arc::clone(&backend),
+            runner,
+        ));
+        // A chat without a project has no task tools, as in the window: its commands leave no task to read.
+        if tasks {
+            registry = registry.with_group(TasksGroup::new(backend));
+        }
     }
     let taken: HashSet<String> = registry
         .specs()
@@ -95,19 +111,44 @@ pub fn with_command_tools(
     registry.with_group(AppMcpGroup::new(host, run.run_id.clone(), taken))
 }
 
+/// `run_command` in the VM unless the turn runs on this computer, `request_outside_sandbox` on this computer, and
+/// `run_as_admin` elevated. `runner` makes the runner for a place, and whether it runs as administrator.
+fn command_group(
+    workspace: WorkspaceContext,
+    commands: Commands,
+    tasks: Arc<dyn TaskBackend>,
+    runner: impl Fn(CommandPlace, bool) -> Box<dyn CommandRunner>,
+) -> CommandsGroup {
+    let vm = (commands.place != CommandPlace::Host).then(|| runner(commands.place, false));
+    let group = CommandsGroup::new(workspace)
+        .with_vm(vm)
+        .with_tasks(Some(tasks))
+        .with_outside(runner(CommandPlace::Host, false), commands.offer_outside);
+    if commands.elevate {
+        group.with_elevated(runner(CommandPlace::Host, true))
+    } else {
+        group
+    }
+}
+
 /// The command runners `commands:run` reaches: the project's VM, or this computer with the chat's folder and
-/// variables carried from one command to the next. A command past its time limit is stopped, not moved to a task.
+/// variables carried from one command to the next, or as administrator. A command past its time limit is stopped,
+/// not moved to a task.
 struct AppRunner {
     app: AppHandle,
     place: CommandPlace,
+    elevated: bool,
     run_id: String,
     chat_id: String,
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
 }
 
 impl AppRunner {
     async fn start(&self, run_id: String, root: PathBuf, request: CommandRequest) -> Value {
         let on_output: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+        if self.elevated {
+            return elevate::run_elevated(&request.command, &root, request.timeout_ms).await;
+        }
         let network = match self.place {
             CommandPlace::Vm => false,
             CommandPlace::VmOnline => true,
@@ -181,7 +222,7 @@ fn command_output(result: &Value) -> Result<CommandOutput, ShellError> {
         && exit_code.is_none()
         && !cancelled
     {
-        return Err(refusal(error));
+        return Err(refusal(error, result));
     }
     let outside = result["outside"].as_str().map(|folder| {
         format!("It ended in {folder}, outside the project, so the next command starts in the project folder.")
@@ -206,57 +247,13 @@ fn command_output(result: &Value) -> Result<CommandOutput, ShellError> {
     })
 }
 
-/// The core's own error when the app refused in the same words, else the sandbox's.
-fn refusal(error: &str) -> ShellError {
-    [
-        ShellError::NoCommand,
-        ShellError::TooLong,
-        ShellError::NoFolder,
-    ]
-    .into_iter()
-    .find(|known| known.to_string() == error)
-    .unwrap_or_else(|| ShellError::Vm(error.to_owned()))
-}
-
-/// `run_command` on this computer: a background command starts as one of the app's tasks, any other runs in the
-/// foreground. The core group sends every call to its runner once one is set, so the two are kept apart here.
-struct HostCommands {
-    foreground: CommandsGroup,
-    background: CommandsGroup,
-}
-
-impl ToolGroup for HostCommands {
-    fn group(&self) -> &'static str {
-        self.foreground.group()
-    }
-
-    fn specs(&self) -> &[ToolSpec] {
-        self.foreground.specs()
-    }
-
-    fn run(
-        &mut self,
-        name: &str,
-        args: &Value,
-        ctx: &mut ToolContext<'_>,
-        text: &dyn TextLookup,
-    ) -> String {
-        self.run_outcome(name, args, ctx, text).text
-    }
-
-    fn run_outcome(
-        &mut self,
-        name: &str,
-        args: &Value,
-        ctx: &mut ToolContext<'_>,
-        text: &dyn TextLookup,
-    ) -> ToolOutcome {
-        let commands = if args["background"] == true || args["background"] == "true" {
-            &mut self.background
-        } else {
-            &mut self.foreground
-        };
-        commands.run_outcome(name, args, ctx, text)
+/// The app's refusal in its own words, as the window hands it to the model. A sandbox that stopped answering is
+/// marked, so the step names it in the user's language.
+fn refusal(error: &str, result: &Value) -> ShellError {
+    if result["sandbox"]["state"] == "failed" {
+        ShellError::SandboxNotAnswering(error.to_owned())
+    } else {
+        ShellError::Refused(error.to_owned())
     }
 }
 
@@ -701,8 +698,233 @@ fn json_arguments(args: &Value, json_args: &[(String, &'static str)]) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use draggy_agent::agent_loop::IdSource;
+    use draggy_agent::commands::runs_on_host;
+    use draggy_agent::permissions::PermissionMode;
+    use draggy_agent::prompts::CommandSandbox;
+
     use super::*;
+
+    /// The window's `commands:run` answer, read back the way `AppRunner` reads it.
+    struct Replying(Value);
+
+    impl CommandRunner for Replying {
+        fn run(&self, _root: &Path, _request: CommandRequest) -> RunFuture<'_> {
+            Box::pin(async move { command_output(&self.0) })
+        }
+    }
+
+    /// The task the window's `commands:run` started for a background command.
+    struct Started(Value);
+
+    impl TaskBackend for Started {
+        fn start(&self, command: &str, _shell: Option<&str>) -> Result<TaskInfo, TaskError> {
+            Ok(TaskInfo {
+                id: self.0["taskId"].as_str().unwrap_or_default().to_owned(),
+                command: command.to_owned(),
+                shell: self.0["shell"].as_str().unwrap_or_default().to_owned(),
+                status: Status::Running,
+                exit_code: None,
+                running_for: Duration::ZERO,
+                last_line: String::new(),
+                log: PathBuf::new(),
+            })
+        }
+        fn list(&self) -> Vec<TaskInfo> {
+            Vec::new()
+        }
+        fn output(&self, id: &str, _query: &OutputQuery) -> Result<OutputRead, TaskError> {
+            Err(TaskError::Unknown(id.to_owned()))
+        }
+        fn wait(
+            &self,
+            id: &str,
+            _pattern: Option<&str>,
+            _timeout: Duration,
+            _cancel: &CancelSignal,
+        ) -> Result<WaitResult, TaskError> {
+            Err(TaskError::Unknown(id.to_owned()))
+        }
+        fn stop(&self, id: &str) -> Result<TaskInfo, TaskError> {
+            Err(TaskError::Unknown(id.to_owned()))
+        }
+        fn input(&self, id: &str, _data: &str) -> Result<(), TaskError> {
+            Err(TaskError::Unknown(id.to_owned()))
+        }
+    }
+
+    struct Keys;
+
+    impl TextLookup for Keys {
+        fn text(&self, key: &str) -> String {
+            key.to_owned()
+        }
+    }
+
+    struct Ids(usize);
+
+    impl IdSource for Ids {
+        fn next_id(&mut self) -> String {
+            self.0 += 1;
+            format!("step-{}", self.0)
+        }
+    }
+
+    /// The runner a call of `name` reaches in the command tools `commands` makes, and the tools the model is offered:
+    /// `here`, `vm`, `vm online` or `admin`.
+    pub(crate) fn ran(commands: Commands, name: &str) -> (String, Vec<String>) {
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime);
+        let mut group = command_group(
+            workspace,
+            commands,
+            Arc::new(Started(json!({}))),
+            |place, elevated| {
+                let label = match (place, elevated) {
+                    (_, true) => "admin",
+                    (CommandPlace::Host, _) => "here",
+                    (CommandPlace::Vm, _) => "vm",
+                    (CommandPlace::VmOnline, _) => "vm online",
+                };
+                Box::new(Replying(
+                    json!({ "success": true, "exitCode": 0, "output": label }),
+                ))
+            },
+        );
+        let offered: Vec<String> = group
+            .specs()
+            .iter()
+            .map(|spec| spec.name().to_owned())
+            .collect();
+        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        let args = json!({ "command": "ls", "reason": "why" });
+        let text = group.run_outcome(name, &args, &mut ctx, &Keys).text;
+        (
+            text.rsplit("\n\n").next().unwrap_or_default().to_owned(),
+            offered,
+        )
+    }
+
+    /// Where each call is sent: `run_command` to the VM unless the turn runs here, a request to leave to this
+    /// computer even when it is not offered, and `run_as_admin` elevated.
+    #[test]
+    fn each_command_tool_reaches_its_own_runner() {
+        let unready = Commands {
+            place: CommandPlace::Vm,
+            offer_outside: false,
+            elevate: false,
+        };
+        assert_eq!(
+            ran(unready, "run_command"),
+            ("vm".to_owned(), vec!["run_command".to_owned()])
+        );
+        assert_eq!(ran(unready, "request_outside_sandbox").0, "here");
+        let ready = Commands {
+            place: CommandPlace::VmOnline,
+            offer_outside: true,
+            elevate: false,
+        };
+        assert_eq!(
+            ran(ready, "run_command"),
+            (
+                "vm online".to_owned(),
+                vec![
+                    "run_command".to_owned(),
+                    "request_outside_sandbox".to_owned()
+                ]
+            )
+        );
+        let yolo = Commands {
+            place: CommandPlace::Host,
+            offer_outside: false,
+            elevate: true,
+        };
+        assert_eq!(ran(yolo, "run_command").0, "here");
+        assert_eq!(
+            ran(yolo, "run_as_admin"),
+            (
+                "admin".to_owned(),
+                vec!["run_command".to_owned(), "run_as_admin".to_owned()]
+            )
+        );
+    }
+
+    /// A command's step and result as `commandTool.test.ts` reads them from the TypeScript `runInBox`.
+    #[test]
+    fn command_steps_read_as_the_shared_fixture_says() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/command-steps.json"
+        ))
+        .unwrap();
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        for case in fixture["cases"].as_array().unwrap() {
+            let input = &case["input"];
+            let reply = input["reply"].clone();
+            let place: Option<CommandSandbox> = serde_json::from_value(input["place"].clone()).ok();
+            let mode: PermissionMode = serde_json::from_value(input["mode"].clone()).unwrap();
+            let commands = Commands {
+                place: if runs_on_host(mode, place, false) {
+                    CommandPlace::Host
+                } else {
+                    CommandPlace::Vm
+                },
+                offer_outside: true,
+                elevate: false,
+            };
+            let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime.clone());
+            let mut group = command_group(
+                workspace,
+                commands,
+                Arc::new(Started(reply.clone())),
+                |_, _| Box::new(Replying(reply.clone())),
+            );
+            let mut steps = Vec::new();
+            let mut ids = Ids(0);
+            let cancel = CancelSignal::new();
+            let mut ctx = ToolContext {
+                steps: &mut steps,
+                ids: &mut ids,
+                cancel: &cancel,
+                plan: None,
+                images: Vec::new(),
+            };
+            let name = input["tool"].as_str().unwrap();
+            let text = group
+                .run_outcome(name, &input["args"], &mut ctx, &Keys)
+                .text;
+            let shown: Vec<Value> = steps
+                .iter()
+                .map(|step| {
+                    let full = serde_json::to_value(step).unwrap();
+                    let mut shape = json!({
+                        "type": full["type"],
+                        "content": full["content"],
+                        "isComplete": full["isComplete"],
+                    });
+                    for field in ["failed", "stdout", "taskId"] {
+                        if !full[field].is_null() {
+                            shape[field] = full[field].clone();
+                        }
+                    }
+                    shape
+                })
+                .collect();
+            assert_eq!(
+                json!({ "steps": shown, "text": text }),
+                case["expected"],
+                "{}",
+                case["name"]
+            );
+        }
+    }
 
     fn tool(qualified: &str, schema: Value) -> ToolState {
         ToolState {
@@ -827,11 +1049,15 @@ mod tests {
         let stopped =
             json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
         assert!(command_output(&stopped).unwrap().cancelled);
-        let empty = json!({ "success": false, "error": "No command was given." });
-        assert!(matches!(command_output(&empty), Err(ShellError::NoCommand)));
-        let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up." });
+        // The model reads the app's own words, as the window hands them on.
+        let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up.", "sandbox": { "state": "missing" } });
+        assert_eq!(
+            command_output(&not_ready).unwrap_err().to_string(),
+            "The sandbox VM is not set up."
+        );
+        let silent = json!({ "success": false, "error": "The sandbox is not working.", "sandbox": { "state": "failed" } });
         assert!(
-            matches!(command_output(&not_ready), Err(ShellError::Vm(error)) if error == "The sandbox VM is not set up.")
+            matches!(command_output(&silent), Err(ShellError::SandboxNotAnswering(error)) if error == "The sandbox is not working.")
         );
     }
 

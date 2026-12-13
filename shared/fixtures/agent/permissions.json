@@ -2454,6 +2454,196 @@
         "command": null
       },
       "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at vm",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "vm",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at settingUp",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "settingUp",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at notSetUp",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "notSetUp",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at failed",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "failed",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at unavailable",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "unavailable",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: turbo at host",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "host",
+        "outside": false
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: turbo at mac",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": "mac",
+        "outside": false
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: turbo at a place not read yet",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "turbo",
+        "place": null,
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at vm",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "vm",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at settingUp",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "settingUp",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at notSetUp",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "notSetUp",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at failed",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "failed",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at unavailable",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "unavailable",
+        "outside": false
+      },
+      "expected": false
+    },
+    {
+      "name": "runs on this computer: auto at host",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "host",
+        "outside": false
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: auto at mac",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": "mac",
+        "outside": false
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: auto at a place not read yet",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "auto",
+        "place": null,
+        "outside": false
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: an allowed request to leave the sandbox at vm",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "ask",
+        "place": "vm",
+        "outside": true
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: an allowed request to leave the sandbox at notSetUp",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "ask",
+        "place": "notSetUp",
+        "outside": true
+      },
+      "expected": true
+    },
+    {
+      "name": "runs on this computer: an allowed request to leave the sandbox at a place not read yet",
+      "input": {
+        "op": "runsOnHost",
+        "mode": "ask",
+        "place": null,
+        "outside": true
+      },
+      "expected": true
     }
   ]
 }

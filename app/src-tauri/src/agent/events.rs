@@ -19,6 +19,15 @@ use tauri::{AppHandle, Emitter};
 
 use super::prompts::UserQuestion;
 
+/// What a `Sandbox` event asks of the window before it answers with where commands run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxAsk {
+    Place,
+    Settled,
+    SetUp,
+}
+
 /// The channel every event goes out on.
 pub const EVENT_CHANNEL: &str = "agent:event";
 
@@ -79,6 +88,11 @@ pub enum EventBody {
     ResearchPlan {
         id: String,
         plan: ResearchPlan,
+    },
+    /// The window reads where commands run, after waiting for a running setup or starting one, and answers it.
+    Sandbox {
+        id: String,
+        ask: SandboxAsk,
     },
     /// Whether the subagent of step `step_id` still takes a stop or a message, and the messages it has not read yet.
     SubagentState {

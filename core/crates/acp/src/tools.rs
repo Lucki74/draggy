@@ -95,6 +95,8 @@ mod tests {
             .iter()
             .flat_map(|json| draggy_agent_tools::parse_specs(json))
             .map(|spec| spec.name().to_owned())
+            // The app's ways past its sandbox, which acp has no card for.
+            .filter(|name| !matches!(name.as_str(), "request_outside_sandbox" | "run_as_admin"))
             .collect();
         assert_eq!(names, all_acp_tool_names());
     }
