@@ -2304,6 +2304,12 @@ fn a_turns_hook_notices_are_stored_and_a_once_a_chat_line_shows_once() {
         chat_id: CHAT.to_owned(),
     });
     harness.settled();
+    assert_eq!(harness.turns.lock().shown_once.len(), 1);
+    harness.turns.delete(|session| session.id == CHAT, || ());
+    assert!(
+        harness.turns.lock().shown_once.is_empty(),
+        "a deleted chat's lines are forgotten"
+    );
 }
 
 /// An approved run of this chat, gathering, held in a slot as a turn's research group holds it.

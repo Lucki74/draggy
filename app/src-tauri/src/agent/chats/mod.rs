@@ -503,6 +503,9 @@ impl ChatTurns {
             .map(|session| session.id.clone())
             .collect();
         Self::let_go(&mut state, &doomed);
+        state
+            .shown_once
+            .retain(|(chat_id, _)| !doomed.contains(chat_id));
         let deleted = delete();
         state.missing.clear();
         if !state.closing {
