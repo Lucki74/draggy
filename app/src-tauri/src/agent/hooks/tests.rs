@@ -252,7 +252,7 @@ fn stopping_during_a_hook_ends_it_and_starts_no_more_hooks() {
 fn a_denying_stop_hook_sends_the_model_back_at_most_three_times() {
     let gateway = Gateway::new(
         (1..=5)
-            .map(|n| text_reply(&format!("Answer {n}.")))
+            .map(|number| text_reply(&format!("Answer {number}.")))
             .collect(),
     );
     let turn = Turn::start(

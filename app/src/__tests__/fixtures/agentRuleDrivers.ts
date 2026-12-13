@@ -129,7 +129,7 @@ export async function hookRunnerCase(input: Json): Promise<unknown> {
   const set = input.set as { user: HookEntry[]; project: HookEntry[]; untrusted: boolean; unreadable: string | null; loadError: string | null };
   const replies = new Map(Object.entries((input.replies ?? {}) as Record<string, Json[]>).map(([command, list]) => [command, [...list]]));
   const strings = (input.strings ?? {}) as Record<string, string>;
-  const t = (key: string) => strings[key] ?? key;
+  const text = (key: string) => strings[key] ?? key;
   let ran: string[] = [];
   let notices: string[] = [];
   const controller = { aborted: false };
@@ -153,7 +153,7 @@ export async function hookRunnerCase(input: Json): Promise<unknown> {
         if (set.loadError) throw new Error(set.loadError);
         return { entries: set.project, untrusted: set.untrusted, unreadable: set.unreadable };
       },
-      onNotice: (notice) => (notices.push(hookNoticeText(notice, t)), true),
+      onNotice: (notice) => (notices.push(hookNoticeText(notice, text)), true),
       workspaceId: "ws",
       chatId: String(input.chatId),
       cwd: "/project",
