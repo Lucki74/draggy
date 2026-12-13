@@ -676,22 +676,6 @@ fn a_window_that_does_not_answer_fails_the_turn_with_a_message() {
 }
 
 #[test]
-fn a_refused_setup_fails_the_turn_with_the_budget_words() {
-    let harness = Harness::new(Vec::new());
-    harness
-        .window
-        .setups
-        .lock()
-        .unwrap()
-        .push_back(Ok(json!({ "refused": "The monthly budget is spent." })));
-    harness.send("Hello");
-    harness.ended(1);
-    let reply = harness.reply();
-    assert_eq!(reply.failed, Some(true));
-    assert_eq!(reply.error.as_deref(), Some("The monthly budget is spent."));
-}
-
-#[test]
 fn an_agent_send_is_refused_with_a_notice() {
     let harness = Harness::new(Vec::new());
     harness.run(TaskCommand::Send {

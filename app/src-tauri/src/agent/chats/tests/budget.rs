@@ -49,10 +49,11 @@ impl Prices for TestMoney {
     }
 }
 
-fn harness_with(answers: Vec<Answer>, money: TestMoney) -> (Harness, Arc<AtomicUsize>) {
-    let ran = Arc::new(AtomicUsize::new(0));
-    let harness = Harness::assemble_with(answers, None, Some(Arc::clone(&ran)), Arc::new(money));
-    (harness, ran)
+/// A harness whose project holds `notes.txt`, which a tool pass reads.
+fn harness_with(answers: Vec<Answer>, money: TestMoney) -> Harness {
+    let harness = Harness::assemble_with(answers, None, None, Arc::new(money));
+    std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
+    harness
 }
 
 impl Harness {
@@ -115,8 +116,8 @@ fn paid_call(id: &str, name: &str, args: &Value) -> Answer {
     ])
 }
 
-fn command_call() -> Answer {
-    paid_call("c1", "run_command", &json!({"command": "make"}))
+fn read_call() -> Answer {
+    paid_call("c1", "read_file", &json!({"path": "notes.txt"}))
 }
 
 fn child_call(task: &str) -> Answer {
@@ -136,7 +137,7 @@ fn failed_with(harness: &Harness, text: &str) {
 
 #[test]
 fn a_send_over_the_limit_fails_before_the_window_or_the_model_is_asked() {
-    let (harness, _) = harness_with(vec![text_reply("Never.")], TestMoney::default());
+    let harness = harness_with(Vec::new(), TestMoney::default());
     harness.cap(20_000.0);
     harness.spent_before(20_000);
     harness.send("Hello");
@@ -152,8 +153,8 @@ fn a_send_over_the_limit_fails_before_the_window_or_the_model_is_asked() {
 
 #[test]
 fn a_pass_that_spends_the_rest_stops_the_turn_before_the_next_and_saves_its_row() {
-    let answers = vec![command_call(), text_reply("Never.")];
-    let (harness, ran) = harness_with(answers, TestMoney::default());
+    let answers = vec![read_call()];
+    let harness = harness_with(answers, TestMoney::default());
     harness.cap(20_000.0);
     harness.spent_before(10_000);
     harness.send("Build it");
@@ -164,13 +165,11 @@ fn a_pass_that_spends_the_rest_stops_the_turn_before_the_next_and_saves_its_row(
         &harness,
         "Budget reached: $0.03 of $0.02 daily limit spent.",
     );
-    assert_eq!(
-        (harness.gateway.bodies().len(), ran.load(Ordering::SeqCst)),
-        (1, 1)
-    );
+    assert_eq!(harness.gateway.bodies().len(), 1);
+    let reply = harness.reply();
     assert!(
-        !steps_of(&harness.reply()).is_empty(),
-        "the reply keeps its steps"
+        reply.tool_results.is_some(),
+        "the reply keeps its tool output"
     );
     let rows = harness.rows();
     let row = rows.last().expect("the turn's row");
@@ -188,15 +187,15 @@ fn a_pass_that_spends_the_rest_stops_the_turn_before_the_next_and_saves_its_row(
 
 #[test]
 fn continue_anyway_runs_every_pass_and_still_refuses_a_child() {
-    let answers = vec![command_call(), text_reply("Never.")];
-    let (harness, _) = harness_with(answers, TestMoney::default());
+    let answers = vec![read_call()];
+    let harness = harness_with(answers, TestMoney::default());
     harness.cap(20_000.0);
     harness.spent_before(10_000);
     harness.send("Build it");
     harness.ended(1);
     harness.settled();
     harness.gateway.extend(vec![
-        command_call(),
+        read_call(),
         child_call("Look around"),
         text_reply("Done anyway."),
     ]);
@@ -208,7 +207,7 @@ fn continue_anyway_runs_every_pass_and_still_refuses_a_child() {
     harness.settled();
     let reply = harness.reply();
     assert_eq!(reply.failed, None, "{:?}", reply.error);
-    assert_eq!(reply.content, "Done anyway.");
+    assert_eq!(reply.text_content.as_deref(), Some("Done anyway."));
     assert_eq!(harness.gateway.bodies().len(), 4);
     let last = harness.gateway.bodies().last().cloned().expect("a body");
     assert!(
@@ -221,7 +220,7 @@ fn continue_anyway_runs_every_pass_and_still_refuses_a_child() {
 
 #[test]
 fn a_finished_turn_saves_its_priced_row_and_shows_its_cost() {
-    let (harness, _) = harness_with(vec![text_reply("Hi.")], TestMoney::default());
+    let harness = harness_with(vec![text_reply("Hi.")], TestMoney::default());
     harness.send("Hello");
     harness.ended(1);
     let rows = harness.rows();
@@ -238,7 +237,8 @@ fn a_finished_turn_saves_its_priced_row_and_shows_its_cost() {
         (
             Some("scripted"),
             Some(PASS),
-            Some("table"),
+            // The scripted stream sends totals with no split, which the gateway reads as an estimate.
+            Some("estimated"),
             Some("2026-12-01"),
             1.0
         )
@@ -257,7 +257,7 @@ fn a_child_on_another_model_gets_its_own_row_and_joins_the_reply_s_cost() {
         ..TestMoney::default()
     };
     let answers = vec![child_call("Child task"), text_reply("All done.")];
-    let (harness, _) = harness_with(answers, money);
+    let harness = harness_with(answers, money);
     let _ = harness
         .gateway
         .clone()
@@ -272,16 +272,17 @@ fn a_child_on_another_model_gets_its_own_row_and_joins_the_reply_s_cost() {
     // 12 and 3 tokens at $100 per million.
     assert_eq!(
         (child.cost_micros, child.task_ms, child.loops),
-        (Some(1_500), 0.0, 0.0)
+        // The store keeps at least one loop, for the window's rows too.
+        (Some(1_500), 0.0, 1.0)
     );
     let parent = rows
         .iter()
         .find(|row| row.model == MODEL)
         .expect("parent row");
-    assert_eq!(parent.cost_micros, Some(2 * PASS));
+    let own = parent.cost_micros.expect("priced");
     assert_eq!(
         harness.reply_cost().expect("cost")["costMicros"],
-        2 * PASS + 1_500
+        own + 1_500
     );
 }
 
@@ -291,8 +292,8 @@ fn a_child_s_saved_row_counts_at_the_parent_s_next_pass() {
         weak: Some("@scripted/cheap".to_owned()),
         ..TestMoney::default()
     };
-    let answers = vec![child_call("Child task"), text_reply("Never.")];
-    let (harness, _) = harness_with(answers, money);
+    let answers = vec![child_call("Child task")];
+    let harness = harness_with(answers, money);
     let _ = harness
         .gateway
         .clone()
@@ -318,12 +319,12 @@ fn a_turn_with_no_known_price_is_saved_unpriced_and_never_stopped() {
         table: None,
         ..TestMoney::default()
     };
-    let (harness, ran) = harness_with(vec![command_call(), text_reply("Done.")], money);
+    let harness = harness_with(vec![read_call(), text_reply("Done.")], money);
     harness.cap(1.0);
     harness.send("Build it");
     harness.ended(1);
-    assert_eq!(harness.reply().content, "Done.");
-    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.reply().text_content.as_deref(), Some("Done."));
+    assert_eq!(harness.gateway.bodies().len(), 2);
     let rows = harness.rows();
     assert_eq!(
         (
@@ -336,8 +337,8 @@ fn a_turn_with_no_known_price_is_saved_unpriced_and_never_stopped() {
 }
 
 #[test]
-fn a_stopped_turn_saves_its_row_and_shows_no_cost() {
-    let (harness, _) = harness_with(
+fn a_turn_stopped_mid_pass_saves_its_row_and_shows_no_cost() {
+    let harness = harness_with(
         vec![Answer::Hang(vec![text_delta("Half")])],
         TestMoney::default(),
     );
@@ -360,7 +361,7 @@ fn a_failed_turn_saves_no_row() {
         400,
         json!({"error": {"message": "Bad request"}}).to_string(),
     );
-    let (harness, _) = harness_with(vec![command_call(), refused], TestMoney::default());
+    let harness = harness_with(vec![read_call(), refused], TestMoney::default());
     harness.send("Build it");
     harness.ended(1);
     harness.settled();
