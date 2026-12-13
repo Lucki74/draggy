@@ -1474,7 +1474,7 @@ fn without_tools(environment: &PromptEnvironment) -> PromptEnvironment {
         library_ready: false,
         code_execution: false,
         has_skills: false,
-        browser_not_set_up: false,
+        browser_absence: None,
         ..environment.clone()
     }
 }

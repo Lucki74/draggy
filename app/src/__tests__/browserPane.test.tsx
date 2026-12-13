@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import BrowserPane from "../browser/BrowserPane";
 import { registerOverlay } from "../ui/overlays";
 import { translations } from "../translations";
+import { GLYPHS } from "../ui/icons/glyphs.generated";
 
 /** The Browser pane only reports where its body is and whether the native page should show. */
 
@@ -367,6 +368,7 @@ describe("the Agent setup tab", () => {
           sendProgress = null;
         };
       }),
+      onStatus: vi.fn(() => () => {}),
     };
     Object.assign((window as unknown as { draggy: object }).draggy, { browserDriver: driver });
   });
@@ -411,6 +413,7 @@ describe("the Agent setup tab", () => {
     expect(screen.getByRole("tab", { name: /SQLite/ }).getAttribute("aria-selected")).toBe("false");
     expect(calls.at(-1)).toBe(false);
     expect(screen.getByText(t("browserSetupAddress"))).toBeTruthy();
+    expect(setupTab()?.querySelector("path")?.getAttribute("d")).toBe(GLYPHS["download-simple"].regular[0]);
     const facts = screen.getAllByRole("listitem").map((item) => item.textContent);
     expect(facts).toEqual([
       "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download that unpacks to about 400 MB",

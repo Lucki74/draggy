@@ -2,12 +2,13 @@ import { Icon, type IconName } from "../ui/icons/Icon";
 import { ProgressLine } from "../ui/ProgressLine";
 import {
   BROWSER_DRIVER_FAILURE_KEYS,
+  BROWSER_SANDBOX_CAUSE_KEYS,
   browserDriverMegabytes,
   cancelBrowserDriver,
   installBrowserDriver,
   type BrowserDriverState,
 } from "../app/browserDriver";
-import type { BrowserDriverSetup } from "../types";
+import type { BrowserDriverSetup, BrowserSandboxBlocked } from "../types";
 
 const PILL = "inline-flex h-8 items-center gap-1.5 rounded-pill px-3.5 text-[0.8125rem] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus";
 const PRIMARY = `${PILL} bg-accent text-[var(--accent-text)] hover:bg-[var(--accent-hover)]`;
@@ -52,6 +53,23 @@ export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; se
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Where Chrome's sandbox cannot start, why there is no agent browser: in the Browser pane's Agent setup tab, and in
+ * onboarding when the status changes to it on the step. */
+export function AgentBrowserUnavailableCard({ t, blocked }: { t: (key: string) => string; blocked: BrowserSandboxBlocked }) {
+  return (
+    <div className="w-full max-w-[396px] rounded-2xl border border-rule-strong bg-surface-base p-5 shadow-md">
+      <div className="mb-3 flex items-center gap-3">
+        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px] border border-rule bg-surface-canvas text-text-secondary">
+          <Icon name="warning" size={18} />
+        </div>
+        <h2 className="min-w-0 text-[0.90625rem] font-semibold text-text-primary">{t("agentBrowserNoSandboxTitle")}</h2>
+      </div>
+      <p className="mb-2 break-words text-[0.78125rem] leading-[1.55] text-text-secondary">{t(BROWSER_SANDBOX_CAUSE_KEYS[blocked.cause])}</p>
+      <p className="text-[0.78125rem] leading-[1.55] text-text-secondary">{t("agentBrowserNoSandboxDetail")}</p>
+    </div>
   );
 }
 

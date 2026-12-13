@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use draggy_agent::agent_loop::{ApprovalAnswer, ModelProfile, Permission, ToolAccess, TurnRequest};
 use draggy_agent::effort::Effort;
 use draggy_agent::permissions::PermissionMode;
-use draggy_agent::prompts::{PromptEnvironment, PromptProfile, PromptSettings, WebMode};
+use draggy_agent::prompts::{
+    BrowserAbsence, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
+};
 use draggy_agent::skills::{LoadedSkill, SkillReader};
 use draggy_agent::subagent::{SubagentConfig, SubagentStatus, SubagentStepState};
 use draggy_agent::task_manager::{CancelSignal, Message};
@@ -286,7 +288,7 @@ fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             command_sandbox: None,
             sandbox_network: false,
             sandbox_tools: Vec::new(),
-            browser_not_set_up: false,
+            browser_absence: None,
         },
         tools: registry(None, root).definitions(),
         prompt_tools: Vec::new(),
@@ -1027,7 +1029,7 @@ fn only_the_parent_hears_where_the_browser_can_be_set_up() {
     let mut request = turn_request(harness.folder.path(), PermissionMode::Auto);
     request.messages[0].content = "Parent 1".to_owned();
     request.settings.web_mode = WebMode::On;
-    request.environment.browser_not_set_up = true;
+    request.environment.browser_absence = Some(BrowserAbsence::NotSetUp);
     let parts = build_with(
         &gateway,
         harness.folder.path(),

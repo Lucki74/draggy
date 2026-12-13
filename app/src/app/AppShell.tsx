@@ -99,7 +99,7 @@ import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
-import { browserDriverReady, browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
+import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 
@@ -397,7 +397,7 @@ export default function AppShell({
     webMode: effectiveSettings.webMode,
     browserAvailable,
     browserActions: browserAvailable && effectiveSettings.browserActions !== false,
-    browserNotSetUp: browserDriverSetup(browserStatus) !== null,
+    browserAbsence: browserAbsence(browserStatus),
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),

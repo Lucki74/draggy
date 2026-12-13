@@ -477,7 +477,7 @@ fn child_request(
     request.compaction = None;
     request.context_base = None;
     // A child never gets browser tools, so it is not told where to set the browser up.
-    request.environment.browser_not_set_up = false;
+    request.environment.browser_absence = None;
     request.permission = Some(spec.permission.clone());
     request.subagent = spec.child_config();
     request

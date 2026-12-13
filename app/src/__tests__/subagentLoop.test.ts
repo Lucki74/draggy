@@ -169,7 +169,7 @@ describe("run_subagent through the agent loop with a scripted model", () => {
 
   it("tells only the parent where the browser can be set up, since a child never gets browser tools", async () => {
     const requests = scriptModel([SUBAGENT_CALL, { content: "Found it." }, { content: "Done." }]);
-    await runTurn(SETTINGS, { ...ENVIRONMENT, webMode: "on", browserNotSetUp: true });
+    await runTurn(SETTINGS, { ...ENVIRONMENT, webMode: "on", browserAbsence: "notSetUp" });
     const systemOf = (index: number) => requests[index].messages.find((message) => message.role === "system")?.content ?? "";
     expect(systemOf(0)).toContain(BROWSER_NOT_SET_UP_PROMPT);
     expect(systemOf(1)).not.toContain(BROWSER_NOT_SET_UP_PROMPT);
