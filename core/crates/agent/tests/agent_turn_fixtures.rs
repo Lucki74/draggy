@@ -206,6 +206,21 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
         });
     // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
     // still arriving.
+    // A stream hands calls over while they are written, then whole at the finish.
+    if pass["streamCalls"] == true {
+        chunks.push(Ok(ModelChunk {
+            tool_call_deltas: calls
+                .iter()
+                .map(|call| ToolCallDelta {
+                    id: call.id.clone(),
+                    name: Some(call.name.clone()),
+                    arguments: Some(call.arguments.to_string()),
+                })
+                .collect(),
+            streaming_calls: Some(calls.iter().map(streaming_call).collect()),
+            ..ModelChunk::default()
+        }));
+    }
     let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
         (calls, None)
     } else {

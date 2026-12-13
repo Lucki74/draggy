@@ -40,6 +40,8 @@ interface FixturePass {
   content?: string[];
   toolCalls?: FixtureCall[];
   finishReason?: string;
+  /** The calls arrive in a chunk of their own before the finish, as a stream hands them over while they are written. */
+  streamCalls?: boolean;
   counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
   /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
   error?: string | Json;
@@ -79,9 +81,10 @@ function passEvents(pass: FixturePass): unknown[] {
     events.push({ error: typeof pass.error === "string" ? { message: pass.error } : pass.error });
     return events;
   }
+  if (pass.streamCalls) events.push({ choices: [{ delta: { tool_calls: deltas }, finish_reason: null }] });
   const counts = pass.counts ?? {};
   events.push({
-    choices: [{ delta: calls.length > 0 ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
+    choices: [{ delta: calls.length > 0 && !pass.streamCalls ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
     usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
     timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
   });

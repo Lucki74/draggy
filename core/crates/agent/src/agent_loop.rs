@@ -73,7 +73,8 @@ pub const CONTINUE_PROMPT: &str = "Your previous reply was cut off. Carry straig
 pub const FINAL_ANSWER_PROMPT: &str = "Please provide your final answer to the user based on your reasoning and the gathered information.";
 
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
-const FILE_TOOLS: [&str; 2] = ["create_file", "write_file"];
+/// The one call streamed as a file card; project writes stay one row each, as in the web loop.
+const FILE_TOOL: &str = "create_file";
 /// Step kinds that clear every live call row when they arrive.
 const CLEARS_ALL_LIVE: [&str; 5] = ["text", "thinking", "loading", "steer", "tool_call"];
 const MAX_IMAGE_CHARS: i64 = 4000;
@@ -2716,12 +2717,10 @@ impl<'a> Turn<'a> {
             let streaming_call = match chunk.streaming_calls.as_ref() {
                 Some(calls) => calls
                     .iter()
-                    .find(|call| FILE_TOOLS.contains(&call.name.as_str()))
+                    .find(|call| call.name == FILE_TOOL)
                     .map(|call| call.args_string.clone())
                     .filter(|args| !args.is_empty()),
-                None if pass.raw.contains("create_file") || pass.raw.contains("write_file") => {
-                    Some(pass.raw.clone())
-                }
+                None if pass.raw.contains(FILE_TOOL) => Some(pass.raw.clone()),
                 None => None,
             };
             if let Some(args) = streaming_call {
@@ -4094,7 +4093,7 @@ impl<'a> Turn<'a> {
     /// Shows the calls the model is still writing as rows with their arguments so far. Display only.
     fn show_live_calls(&mut self, pass: &mut Pass, calls: &[crate::agent_loop::StreamingCall]) {
         for (index, call) in calls.iter().enumerate() {
-            if FILE_TOOLS.contains(&call.name.as_str()) {
+            if call.name == FILE_TOOL {
                 continue;
             }
             if pass.live_calls.len() <= index {
