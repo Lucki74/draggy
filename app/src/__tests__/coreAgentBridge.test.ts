@@ -229,6 +229,7 @@ describe("the app's agent loop behind agentRuntime", () => {
     manager.answerApproval("a1", "sandbox");
     await vi.waitFor(() => expect(fake.agentCalls.find((call) => call.channel === "approve")?.payload).toEqual({ approvalId: "a1", kind: "tool", answer: "sandbox" }));
     emit({ type: "sandbox", id: "x2", ask: "setUp" });
+    await vi.waitFor(() => expect(answered()).toHaveLength(2));
     emit({ type: "sandbox", id: "x3", ask: "settled" });
     await vi.waitFor(() => expect(answered()).toHaveLength(3));
     expect(done).toEqual(["setUp", "settled"]);

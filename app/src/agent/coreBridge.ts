@@ -249,7 +249,6 @@ function deliver(event: CoreAgentEvent, host: AgentHost, api: CoreAgentApi, open
   }
 }
 
-/** The Rust loop has no sandbox setup on the card yet, so that answer refuses the call. */
 function approvedPlan(reply: UserReply | null, drafted: ResearchPlan): ResearchPlan | null {
   return reply?.choices.includes(APPROVE) ? editedPlan(reply.text, drafted) : null;
 }
