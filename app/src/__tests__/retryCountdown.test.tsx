@@ -5,7 +5,7 @@ import { WorkBlock } from "../chat/WorkBlock";
 import type { SearchStep } from "../types";
 
 /** A provider's retry counts down to the next attempt. Under the core runtime every write of the chat hands the window
- * new step objects, the same retry included, so the countdown must follow the time, not the object. */
+ * new step objects, the same retry included; under the web runtime the step keeps its object until it changes. */
 
 const translate = (key: string) => (key === "providerRetrying" ? "{seconds} s ({attempt} of {of})" : key);
 
@@ -22,18 +22,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("the retry countdown", () => {
-  it("starts the second wait at its own length while the chat keeps being written", () => {
+describe.each([
+  ["core", (step: SearchStep) => ({ ...step, retry: { ...step.retry! } })],
+  ["web", (step: SearchStep) => step],
+] as const)("the retry countdown under the %s runtime", (_runtime, written) => {
+  it("counts the first wait down while the chat is written, and starts the second at its own length", () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
-    const view = render(<WorkBlock step={waiting(1, 11_000)} t={translate} />);
-    expect(screen.getByText("1 s (1 of 2)")).toBeTruthy();
-    // The first wait, with a write of the chat every 100 ms carrying the same retry in a new object.
-    for (let elapsed = 0; elapsed < 1_000; elapsed += 100) {
+    const first = waiting(1, 22_000);
+    const view = render(<WorkBlock step={written(first)} t={translate} />);
+    expect(screen.getByText("12 s (1 of 2)")).toBeTruthy();
+    // A write of the chat every 100 ms during the first wait.
+    for (let elapsed = 0; elapsed < 1_250; elapsed += 100) {
       act(() => vi.advanceTimersByTime(100));
-      view.rerender(<WorkBlock step={waiting(1, 11_000)} t={translate} />);
+      view.rerender(<WorkBlock step={written(first)} t={translate} />);
     }
-    view.rerender(<WorkBlock step={waiting(2, 13_000)} t={translate} />);
+    expect(screen.getByText("11 s (1 of 2)")).toBeTruthy();
+    // The second wait arrives between two ticks, 2 s from now.
+    const second = waiting(2, Date.now() + 2_000);
+    view.rerender(<WorkBlock step={written(second)} t={translate} />);
     expect(screen.getByText("2 s (2 of 2)")).toBeTruthy();
     act(() => vi.advanceTimersByTime(1_250));
     expect(screen.getByText("1 s (2 of 2)")).toBeTruthy();
