@@ -41,7 +41,7 @@ it("sends a Rust turn the person's strings and the error page in their language"
   const tasks = () => fake.agentCalls.filter((call) => call.channel === "task").map((call) => call.payload as unknown as CoreTaskCommand);
   await vi.waitFor(() => expect(tasks().some((command) => command.type === "attach")).toBe(true));
 
-  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, overBudget: false, hasContext: false, measuredKey: "" });
+  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" });
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
   await vi.waitFor(() => expect(replies()).toHaveLength(1));
   const setup = replies()[0].value as { strings: Record<string, string>; errorPage: string };

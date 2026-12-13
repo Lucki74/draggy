@@ -80,6 +80,14 @@ impl Gateway {
         self
     }
 
+    /// More answers after the ones still waiting.
+    pub fn extend(&self, answers: Vec<Answer>) {
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(answers);
+    }
+
     /// The bodies of the turns whose first user message holds `key`.
     pub fn bodies_for(&self, key: &str) -> Vec<Value> {
         self.bodies()
@@ -395,6 +403,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             plan: None,
             steering: None,
             places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+            spend: None,
         }),
         refs: Box::new(AppMessageRefs),
         children: Some(Children {
@@ -402,6 +411,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             text: AppText::default(),
             unattended: false,
             profiles: HashMap::new(),
+            spend: None,
         }),
     }
 }
@@ -1532,6 +1542,7 @@ fn a_parent_that_panics_stops_its_running_child() {
             text: AppText::default(),
             unattended: false,
             profiles: HashMap::new(),
+            spend: None,
         },
         request: &request,
     };

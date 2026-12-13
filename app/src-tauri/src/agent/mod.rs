@@ -10,6 +10,7 @@ pub mod host;
 pub mod media;
 pub mod model;
 pub mod prompts;
+pub mod spend;
 pub mod subagent;
 pub mod tools;
 
@@ -89,6 +90,8 @@ pub struct HostOptions {
     pub tier_profiles: HashMap<String, ModelProfile>,
     /// Where the notes the user adds while the turn runs are read from.
     pub steering: Option<Steering>,
+    /// The turn's budget and prices, shared with its children.
+    pub spend: Option<Arc<spend::TurnSpend>>,
 }
 
 /// The parts of a turn in the app: the in-process gateway, the app's engine, skills and tools, and the window.
@@ -103,6 +106,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             text: options.text.clone(),
             unattended: options.tools.unattended,
             profiles: options.tier_profiles.clone(),
+            spend: options.spend.clone(),
         };
         TurnParts {
             model: Box::new(GatewayModelClient {
@@ -138,6 +142,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 plan: options.plan,
                 steering: options.steering,
                 places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+                spend: options.spend,
             }),
             refs: Box::new(AppMessageRefs),
             children: Some(children),

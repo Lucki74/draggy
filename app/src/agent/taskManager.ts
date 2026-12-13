@@ -19,7 +19,7 @@ import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
-import type { RunningSpend } from "../stats/budgetGuard";
+import { runningSpend, type RunningSpend } from "../stats/budgetGuard";
 import { setLiveTurn } from "./liveTurn";
 import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
@@ -590,13 +590,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function passBudget(model: string): AgentHost["passBudget"] {
     const { priceTurn, checkBudget } = host;
     if (!priceTurn || !checkBudget) return undefined;
-    return async (sending, spent) => {
-      const running = await Promise.all(spent.map(async (metrics) => {
-        const spentOn = metrics.model || model;
-        return { model: spentOn, costMicros: (await priceTurn(spentOn, metrics)).costMicros ?? 0 };
-      }));
-      return checkBudget(sending, running);
-    };
+    return async (sending, spent) => checkBudget(sending, await runningSpend(model, spent, priceTurn));
   }
 
   function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {

@@ -1355,6 +1355,12 @@ fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {
     if let Some(stop) = &result.budget_stop {
         shape["budgetStop"] = json!(stop);
     }
+    // What the turn spent, which its statistics row and the budget count.
+    if flag(input, "spentDetails") {
+        shape["spent"] = result.metrics.as_ref().map_or(Value::Null, |metrics| {
+            json!({ "promptTokens": count(metrics.prompt_tokens), "responseTokens": count(metrics.response_tokens) })
+        });
+    }
     shape
 }
 
