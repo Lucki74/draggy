@@ -404,7 +404,25 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
     fireEvent.change(composer, { target: { value: "Book me a table" } });
     await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
     await vi.waitFor(() => expect(turn).toHaveBeenCalled());
-    expect(turn.mock.calls[0][0].environment.browserNotSetUp).toBe(true);
+    expect(turn.mock.calls[0][0].environment.browserAbsence).toBe("notSetUp");
+  });
+
+  it("takes the browser tools away once a launch finds no sandbox, without a restart", async () => {
+    const driver = (window as unknown as { draggy: { browserDriver: Record<string, unknown> } }).draggy.browserDriver;
+    Object.assign(driver, { status: async () => ({ state: "ready", engine: "chrome-for-testing", version: "1" }) });
+    const turn = vi.mocked(runAgentTurn);
+    turn.mockImplementationOnce(() => new Promise(() => {}));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    act(() => api.browserDriverStatus.emit({ state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true }));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Book me a table" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(turn).toHaveBeenCalled());
+    const environment = turn.mock.calls[0][0].environment;
+    expect(environment.browserAvailable).toBe(false);
+    expect(environment.browserAbsence).toBe("unavailable");
   });
 });
 

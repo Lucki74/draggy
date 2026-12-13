@@ -205,6 +205,11 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "Tell the user it can be set up in the Browser pane, under Agent setup. Use read_url or search_web instead, and do not call a browser tool again this turn.",
     ),
     (
+        "sandbox_blocked",
+        "The agent browser is not available on this system. The system blocks the sandbox Chrome needs, and Draggy never runs Chrome without it.",
+        "Tell the user the agent browser is not available on this system and why. Use read_url or search_web instead, and do not call a browser tool again this turn.",
+    ),
+    (
         "unknown",
         "The browser step failed.",
         "Call browser_get_elements to see the page, then retry.",

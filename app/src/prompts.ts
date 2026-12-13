@@ -29,9 +29,13 @@ For recent, version-specific, or numerical data, search the web or state that kn
 
 `;
 
+const BROWSER_CAPABILITY = "It can search the web, read pages, and control a browser session.";
+/** In place of BROWSER_CAPABILITY when the browser tools are not offered, so the prompt never promises them. */
+const NO_BROWSER_CAPABILITY = "It can search the web and read pages.";
+
 // What each side can do. Chat makes files and browses; Code works inside the user's project.
 const CHAT_CAPABILITIES = `<capabilities>
-Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. It can search the web, read pages, and control a browser session. Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
+Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. ${BROWSER_CAPABILITY} Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
 
 Never claim missing capabilities or pretend an action succeeded. On tool failures, state what failed and available alternatives. Format math with LaTeX: $...$ inline and $$...$$ for display.
 </capabilities>
@@ -139,6 +143,9 @@ ${WEB_SEARCH_PROMPT}`;
 
 /** Chrome for Testing has a build for this computer but is not installed, so the browser tools are hidden. */
 export const BROWSER_NOT_SET_UP_PROMPT = `The agent browser is not set up on this computer: when the user asks for something that needs clicking or filling in a page, tell them they can set it up in the Browser pane under "Agent setup", and otherwise use read_url and search_web.`;
+
+/** Chrome's sandbox cannot start on this system and Draggy never runs Chrome without it, so there is nothing to set up. */
+export const BROWSER_UNAVAILABLE_PROMPT = `The agent browser is not available on this system: use read_url and search_web, and when the user asks for something that needs clicking or filling in a page, tell them the agent browser cannot run here.`;
 
 export const LIBRARY_PROMPT = `The user indexed local documents in a private library. Call search_library before web search when questions may involve their files, notes, contracts, or code. Base answers on returned passages, citing the source filename. If no relevant documents exist, state so plainly.`;
 
@@ -341,8 +348,10 @@ export function buildSystemPrompt(
   cloud?: boolean,
 ) {
   const inProject = Boolean(environment.hasFolder && environment.projectRoot);
+  const base = inProject ? CODE_BASE_PROMPT : BASE_PROMPT;
+  const browserAbsent = settings.webMode !== "off" && environment.browserAbsence !== undefined;
   const parts = [
-    inProject ? CODE_BASE_PROMPT : BASE_PROMPT,
+    browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base,
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
   const identity = modelIdentityNote(model, cloud);
@@ -418,7 +427,8 @@ export function buildSystemPrompt(
   } else {
     // On means the model decides for itself whether a question needs the web.
     if (!mode.nativeTools) parts.push(environment.browserAvailable === false ? WEB_SEARCH_PROMPT : BROWSING_WORKFLOW_PROMPT);
-    if (environment.browserNotSetUp) parts.push(BROWSER_NOT_SET_UP_PROMPT);
+    if (environment.browserAbsence === "notSetUp") parts.push(BROWSER_NOT_SET_UP_PROMPT);
+    if (environment.browserAbsence === "unavailable") parts.push(BROWSER_UNAVAILABLE_PROMPT);
   }
 
   if (mode.profile === "full") parts.push(...fullProfileParts(mode, environment));

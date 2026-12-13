@@ -1674,13 +1674,22 @@ export interface ExchangeRates {
 /** The sets of tools a sandbox image comes with: Minimal is the developer basics, Standard and Full add more. */
 export type SandboxTierId = "minimal" | "standard" | "full";
 
-/** What the agent's browser tools drive. Windows uses WebView2; macOS and Linux use a pinned Chrome for Testing the
- * user downloads from Settings. `unavailable` is a machine with no published build, like an Intel Mac. */
+/** What the agent's browser tools drive: WebView2 on Windows, a downloaded Chrome for Testing on macOS and Linux.
+ * `unavailable` is a machine with no published build, or a Linux system where Chrome's sandbox cannot start. */
 export type BrowserDriverStatus =
   | { state: "ready"; engine: "webview2" | "chrome-for-testing"; version: string | null }
   | ({ state: "missing" } & BrowserDriverSetup)
   | ({ state: "installing" } & BrowserDriverSetup)
-  | { state: "unavailable"; reason: "arch" };
+  | { state: "unavailable"; reason: "arch" }
+  | BrowserSandboxBlocked;
+
+/** Chrome's sandbox cannot start here, named by its cause. `installed`: Chrome is installed and its launch found it. */
+export interface BrowserSandboxBlocked {
+  state: "unavailable";
+  reason: "sandbox";
+  cause: "appArmor" | "usernsOff" | "other";
+  installed: boolean;
+}
 
 /** The pinned Chrome for Testing: its download and unpacked sizes in bytes, and the folder it goes in. */
 export interface BrowserDriverSetup {
@@ -2017,7 +2026,6 @@ declare global {
       browserScreenshot: (options?: { mode?: "viewport" | "full" | "element"; ref?: string; marks?: boolean }) => Promise<
         BrowserResult<{ data: string; width: number; height: number; scale?: number; cssWidth?: number; cssHeight?: number; url: string }>
       >;
-      browserAvailable?: () => Promise<{ available: boolean }>;
       browserType: (
         target: number | string,
         text: string,
@@ -2644,6 +2652,8 @@ declare global {
         cancel: () => Promise<{ success: boolean }>;
         remove: () => Promise<{ success: boolean; error?: string }>;
         onProgress: (callback: (progress: BrowserDriverProgress) => void) => Unsubscribe;
+        /** A status the main process found without being asked, such as a launch that found no sandbox. */
+        onStatus: (callback: (status: BrowserDriverStatus) => void) => Unsubscribe;
       };
 
       mcp: {

@@ -28,8 +28,8 @@ import { logSwallow, swallowed } from "../logger";
 import Logo from "../Logo";
 import type { IconName } from "../ui/icons/Icon";
 import { ensureSandbox, refreshSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
-import { browserDriverSetup, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
-import AgentSetupCard from "../browser/AgentSetupCard";
+import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
+import AgentSetupCard, { AgentBrowserUnavailableCard } from "../browser/AgentSetupCard";
 import type { ExtraDownload } from "./useFirstDownload";
 
 /** The sidebar's four sections, each over the steps it holds. */
@@ -95,6 +95,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   // Kept once seen, so a download that finishes on the step leaves the step, and the flow, as they were.
   const [browserSetup, setBrowserSetup] = useState<BrowserDriverSetup | null>(null);
   const setupNow = browserDriverSetup(driver.status);
+  // The status can change to a blocked sandbox while the step shows; the step then says so.
+  const blocked = browserSandboxBlocked(driver.status);
   if (setupNow && setupNow !== browserSetup) setBrowserSetup(setupNow);
   const steps = useMemo(() => stepsFor(path, browserSetup !== null), [path, browserSetup]);
   const providers = useProviders({ scanOnOpen: false });
@@ -482,7 +484,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
           )}
           {step === "browser" && browserSetup && (
             <div className="flex justify-center">
-              <AgentSetupCard t={t} driver={driver} setup={browserSetup} onNotNow={next} />
+              {blocked ? (
+                <AgentBrowserUnavailableCard t={t} blocked={blocked} />
+              ) : (
+                <AgentSetupCard t={t} driver={driver} setup={browserSetup} onNotNow={next} />
+              )}
             </div>
           )}
           {step === "ready" && (

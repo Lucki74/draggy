@@ -203,7 +203,7 @@ describe("Chat's preferences", () => {
   });
 });
 
-describe("the assistant's browser row", () => {
+describe("the agent browser row", () => {
   const missing = { state: "missing", version: "131.0.6778.85", bytes: 160_000_000, platform: "mac-arm64", sha256: "ab" };
 
   /** Chrome for Testing's bridge answering `status`, with install and remove recorded. */
@@ -214,6 +214,7 @@ describe("the assistant's browser row", () => {
       cancel: vi.fn(async () => ({ success: true })),
       remove: vi.fn(async () => ({ success: true })),
       onProgress: () => () => {},
+      onStatus: () => () => {},
     };
     Object.assign(window.draggy!, { browserDriver });
     return browserDriver;
@@ -224,7 +225,7 @@ describe("the assistant's browser row", () => {
 
     await screen.findByRole("switch", { name: "Browser actions" });
     await act(async () => {});
-    expect(screen.queryByText("Assistant's browser")).toBeNull();
+    expect(screen.queryByText("Agent browser")).toBeNull();
   });
 
   it("downloads Chrome for Testing only after the user agrees", async () => {
@@ -241,6 +242,25 @@ describe("the assistant's browser row", () => {
 
     await act(async () => within(dialog).getByRole("button", { name: "Download" }).click());
     expect(browserDriver.install).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ state: "unavailable", reason: "sandbox", cause: "appArmor", installed: true }, "The agent browser is not available on this system because Chrome's sandbox cannot start."],
+    [{ state: "unavailable", reason: "arch" }, "The agent browser is not available on this computer."],
+  ])("leaves out Browser actions where the agent browser cannot run: %o", async (status, reason) => {
+    driver(status);
+    renderSettings("chat");
+
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Browser actions" })).toBeNull();
+  });
+
+  it("keeps Browser actions while the agent browser is only not set up", async () => {
+    driver(missing);
+    renderSettings("chat");
+
+    await screen.findByRole("button", { name: "Set up" });
+    expect(screen.getByRole("switch", { name: "Browser actions" })).toBeTruthy();
   });
 
   it("removes a ready Chrome for Testing once confirmed", async () => {

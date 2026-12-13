@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::agent::{TurnBasis, TurnSetup, offer_tools, payload, refused};
+use super::agent::{TurnBasis, TurnSetup, offer_tools, payload, refused, turn_browser_absence};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::agent::chats::{
@@ -94,8 +94,10 @@ impl Launch for AppLaunch {
             compaction: start.compaction,
             plan: start.plan,
         };
-        let awaits_setup = crate::ipc::browser::driver_awaits_setup(&self.0);
-        let mut turn = setup.into_turn(basis, awaits_setup)?;
+        // Only the parent turn hears why the browser is missing; its children never get browser tools.
+        let (installer, data_dir) = crate::ipc::browser::driver_parts(&self.0);
+        let absence = tauri::async_runtime::block_on(turn_browser_absence(&installer, &data_dir));
+        let mut turn = setup.into_turn(basis, absence)?;
         turn.options.steering = Some(start.steering);
         offer_tools(
             &self.0,

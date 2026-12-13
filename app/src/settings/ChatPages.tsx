@@ -87,6 +87,9 @@ export function AgentBrowserRow({ t }: { t: Translate }) {
   } else if (status.state === "missing") {
     description = failure ? t(BROWSER_DRIVER_FAILURE_KEYS[failure]) : t("agentBrowserMissing").replace("{size}", browserDriverMegabytes(status.bytes));
     action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
+  } else if (status.reason === "sandbox") {
+    description = t("agentBrowserNoSandbox");
+    if (status.installed) action = <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>;
   } else {
     description = t("agentBrowserUnavailable");
   }
@@ -148,6 +151,8 @@ export function ChatPreferencesPage({
   t,
 }: ChatPageProps & { chatModel: string; onSelectChatModel: (name: string) => void }) {
   const providerGroups = useProviderGroups();
+  // Hidden where the agent browser cannot run, as the sandbox settings are on an Intel Mac.
+  const { status: browserStatus } = useBrowserDriver();
   return (
     <Page title={t("preferences")}>
       <Group>
@@ -192,9 +197,11 @@ export function ChatPreferencesPage({
           />
         </Row>
         <AgentBrowserRow t={t} />
-        <Row label={t("browserActions")} description={t("browserActionsHint")}>
-          <Toggle label={t("browserActions")} checked={settings.browserActions !== false} onChange={(browserActions) => onUpdate({ browserActions })} />
-        </Row>
+        {browserStatus.state !== "unavailable" && (
+          <Row label={t("browserActions")} description={t("browserActionsHint")}>
+            <Toggle label={t("browserActions")} checked={settings.browserActions !== false} onChange={(browserActions) => onUpdate({ browserActions })} />
+          </Row>
+        )}
         <TrustedSites t={t} />
       </Group>
 

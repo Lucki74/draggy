@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { translations } from "../translations";
+import { GLYPHS } from "../ui/icons/glyphs.generated";
 
 /** The Settings row for the agent's Chrome for Testing: what agreeing to it says, and what Remove leaves behind. */
 
@@ -33,6 +34,7 @@ beforeEach(() => {
       return { success: true };
     }),
     onProgress: vi.fn(() => () => {}),
+    onStatus: vi.fn(() => () => {}),
   };
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -89,6 +91,46 @@ describe("the agent browser row in Settings", () => {
     expect(driver.install).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: english("agentBrowserDownload") })));
     expect(driver.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("where Chrome's sandbox cannot start, says why in the row and the Agent setup tab and offers no download", async () => {
+    status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed: false };
+    await renderRow(true);
+    expect(screen.getByText(english("agentBrowserNoSandbox"))).toBeTruthy();
+    expect(screen.queryByText(english("agentBrowserNoSandboxAppArmor"))).toBeNull();
+    expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
+    expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: english("browserSetupTab") })));
+    expect(screen.getByRole("heading", { name: english("agentBrowserNoSandboxTitle") })).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxAppArmor"))).toBeTruthy();
+    expect(screen.getByText(english("agentBrowserNoSandboxDetail"))).toBeTruthy();
+    expect(screen.queryByText(english("browserSetupTitle"))).toBeNull();
+    expect(driver.install).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("names the refusal in the address bar and the tab's icon, installed: %s", async (installed) => {
+    status = { state: "unavailable", reason: "sandbox", cause: "appArmor", installed };
+    await renderRow(true);
+    const tab = screen.getByRole("tab", { name: english("browserSetupTab") });
+    expect(tab.querySelector("path")?.getAttribute("d")).toBe(GLYPHS.warning.regular[0]);
+    await act(async () => fireEvent.click(tab));
+    expect(screen.getByLabelText(english("browserAddress")).textContent).toBe(english("agentBrowserNoSandboxTitle"));
+    expect(screen.queryByText(english("browserSetupAddress"))).toBeNull();
+  });
+
+  it("lets the user remove a copy whose launch found no sandbox", async () => {
+    status = { state: "unavailable", reason: "sandbox", cause: "other", installed: true };
+    driver.remove = vi.fn(async () => {
+      status = { ...status, installed: false };
+      return { success: true };
+    });
+    await renderRow();
+    fireEvent.click(screen.getByRole("button", { name: english("remove") }));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: english("remove") })));
+    expect(driver.remove).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(english("agentBrowserNoSandbox"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: english("remove") })).toBeNull();
+    expect(screen.queryByRole("button", { name: english("agentBrowserSetUp") })).toBeNull();
   });
 
   it("after Remove offers the setup again, in the row and as the pane's Agent setup tab", async () => {
