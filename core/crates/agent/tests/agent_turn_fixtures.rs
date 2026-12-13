@@ -974,6 +974,13 @@ fn step_shape(step: &SearchStep) -> Value {
                 shape["approval"][field] = approval[field].clone();
             }
         }
+        // What "Always" would remember, so a card that offers it where it must not differs.
+        if approval["allows"]
+            .as_array()
+            .is_some_and(|allows| !allows.is_empty())
+        {
+            shape["approval"]["allows"] = approval["allows"].clone();
+        }
     }
     if let Some(state) = step.subagent() {
         let mut card = json!({

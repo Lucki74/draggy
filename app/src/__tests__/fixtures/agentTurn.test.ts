@@ -150,6 +150,8 @@ function stepShape(step: SearchStep): Json {
             reason: step.approval.reason,
             ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
             ...(step.approval.rerouted ? { rerouted: true } : {}),
+            // What "Always" would remember, so a card that offers it where it must not differs.
+            ...(step.approval.allows?.length ? { allows: step.approval.allows } : {}),
           },
         }
       : {}),
