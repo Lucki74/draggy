@@ -623,8 +623,14 @@ fn last_ids() -> &'static Mutex<HashMap<String, String>> {
 
 /// The configured providers as the budget and pricing read them, as `providers:list` serves them to the window.
 pub(crate) fn provider_instances(app: &AppHandle) -> Vec<draggy_agent::budget::ProviderInstance> {
-    store(app)
-        .list()
+    instances_of(store(app).list())
+}
+
+/// The fields the budget and pricing read of each view: its id, type, kind and label.
+fn instances_of(
+    views: Vec<draggy_providers::registry::ProviderView>,
+) -> Vec<draggy_agent::budget::ProviderInstance> {
+    views
         .into_iter()
         .filter_map(|view| serde_json::to_value(view).ok())
         .filter_map(|view| serde_json::from_value(view).ok())
@@ -690,6 +696,67 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct MemoryKv(HashMap<String, String>);
+
+    impl KvStore for MemoryKv {
+        fn get(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set(&mut self, key: &str, value: &str) {
+            self.0.insert(key.to_owned(), value.to_owned());
+        }
+    }
+
+    #[derive(Default)]
+    struct MemoryKeys(HashMap<String, String>);
+
+    impl Keystore for MemoryKeys {
+        fn available(&self) -> bool {
+            true
+        }
+        fn get(&self, owner: &str) -> Option<String> {
+            self.0.get(owner).cloned()
+        }
+        fn set(&mut self, owner: &str, key: Option<&str>) -> bool {
+            match key {
+                Some(key) => self.0.insert(owner.to_owned(), key.to_owned()),
+                None => self.0.remove(owner),
+            };
+            true
+        }
+        fn remove(&mut self, owner: &str) {
+            self.0.remove(owner);
+        }
+    }
+
+    #[test]
+    fn the_budget_reads_each_provider_s_kind_from_the_list_the_window_gets() {
+        let mut registry = Providers::new(
+            MemoryKv::default(),
+            MemoryKeys::default(),
+            Catalog::bundled(),
+        );
+        for provider_type in ["openai", "chatgpt", "ollama"] {
+            let add = AddArgs {
+                provider_type: provider_type.to_owned(),
+                ..AddArgs::default()
+            };
+            registry.add(add).expect("added");
+        }
+        let read: Vec<(Option<String>, Option<String>)> = instances_of(registry.list())
+            .into_iter()
+            .map(|instance| (instance.r#type, instance.kind))
+            .collect();
+        let expected = [
+            ("openai", "cloud"),
+            ("chatgpt", "account"),
+            ("ollama", "local"),
+        ]
+        .map(|(kind_of, kind)| (Some(kind_of.to_owned()), Some(kind.to_owned())));
+        assert_eq!(read, expected);
+    }
 
     fn source(
         id: &str,

@@ -1,0 +1,8 @@
+{
+  "description": "Part of the view the window sends Rust on `agent:task` configure, as coreTaskManager.ts writes it. The renderer test checks the window still sends these keys; the Rust test reads them, so a renamed key fails both instead of meaning no spending limit.",
+  "view": {
+    "workspaceId": "default",
+    "permissionMode": "ask",
+    "budgets": { "enabled": true, "global": { "dailyMicros": 1000000, "monthlyMicros": null }, "providers": {} }
+  }
+}

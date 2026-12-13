@@ -11,8 +11,15 @@ use super::*;
 
 /// One request of the scripted model costs 15000 micro-dollars: 12 prompt and 3 output tokens at $1000 per million.
 const PASS: i64 = 15_000;
+/// The turns' clock: 2026-07-15 12:00 UTC, far from midnight in the zone below, so no run crosses a day.
+pub(super) const NOON: f64 = 1_784_116_800_000.0;
 
-/// Prices and providers for the scripted model, and the model a "weak" child runs.
+/// A price table as the app's refresher writes it, tier sizes as floats.
+const REFRESHED: &str = r#"{"version":1,"generatedAt":"2026-12-01","providers":{"openai":{
+    "model":{"inputPerM":1000.0,"outputPerM":1000.0,"tiers":[{"aboveInputTokens":1000000.0,"inputPerM":2000.0}]},
+    "cheap":{"inputPerM":100.0,"outputPerM":100.0}}}}"#;
+
+/// Prices and providers for the scripted model, the model a "weak" child runs, and a fixed clock in UTC.
 pub(super) struct TestMoney {
     pub table: Option<Arc<PriceTable>>,
     pub weak: Option<String>,
@@ -20,15 +27,8 @@ pub(super) struct TestMoney {
 
 impl Default for TestMoney {
     fn default() -> Self {
-        let table = json!({
-            "generatedAt": "2026-12-01",
-            "providers": {"openai": {
-                "model": {"inputPerM": 1000.0, "outputPerM": 1000.0},
-                "cheap": {"inputPerM": 100.0, "outputPerM": 100.0},
-            }},
-        });
         Self {
-            table: serde_json::from_value(table).ok().map(Arc::new),
+            table: serde_json::from_str(REFRESHED).ok().map(Arc::new),
             weak: None,
         }
     }
@@ -46,6 +46,14 @@ impl Prices for TestMoney {
             kind: Some("cloud".to_owned()),
             label: Some("Scripted".to_owned()),
         }]
+    }
+
+    fn now(&self) -> f64 {
+        NOON
+    }
+
+    fn local_offset(&self, _at: f64) -> Option<f64> {
+        Some(0.0)
     }
 }
 
@@ -80,7 +88,7 @@ impl Harness {
     /// A billed turn saved earlier today.
     fn spent_before(&self, micros: i64) {
         let row = MetricInput {
-            recorded_at: now_ms(),
+            recorded_at: NOON,
             model: MODEL.to_owned(),
             provider_id: Some("scripted".to_owned()),
             kind: Some("billed".to_owned()),
@@ -348,7 +356,10 @@ fn a_turn_stopped_mid_pass_saves_its_row_and_shows_no_cost() {
         chat_id: CHAT.to_owned(),
     });
     harness.ended(1);
-    harness.settled();
+    // The stop ends the turn at once; its run saves the row when it returns.
+    harness.until("the stopped turn's row was saved", |harness| {
+        !harness.rows().is_empty()
+    });
     let rows = harness.rows();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].aborted);
@@ -367,4 +378,89 @@ fn a_failed_turn_saves_no_row() {
     harness.settled();
     assert_eq!(harness.reply().failed, Some(true));
     assert!(harness.rows().is_empty());
+}
+
+#[test]
+fn a_child_s_own_passes_are_priced_on_its_model() {
+    let money = TestMoney {
+        weak: Some("@scripted/cheap".to_owned()),
+        ..TestMoney::default()
+    };
+    let harness = harness_with(
+        vec![child_call("Child task"), text_reply("All done.")],
+        money,
+    );
+    let _ = harness
+        .gateway
+        .clone()
+        .with_route("Child task", vec![read_call(), text_reply("Child answer.")]);
+    // Before the child's second pass: 15000 of the parent's and 1500 of its own, under the cap. Priced on the
+    // parent's model its own pass would read 15000 and stop it.
+    harness.cap(20_000.0);
+    harness.send("Hello");
+    harness.ended(1);
+    assert_eq!(harness.reply().text_content.as_deref(), Some("All done."));
+    let child = harness
+        .rows()
+        .into_iter()
+        .find(|row| row.model == "@scripted/cheap")
+        .expect("child row");
+    // The scripted stream sends totals with no split, so the turn is one estimate: its last prompt and both outputs.
+    assert_eq!(
+        child.cost_micros,
+        Some(1_800),
+        "both of the child's passes ran"
+    );
+}
+
+#[test]
+fn a_child_s_own_pass_stops_at_the_cap() {
+    let money = TestMoney {
+        weak: Some("@scripted/cheap".to_owned()),
+        ..TestMoney::default()
+    };
+    let harness = harness_with(vec![child_call("Child task")], money);
+    let _ = harness
+        .gateway
+        .clone()
+        .with_route("Child task", vec![read_call()]);
+    // 15000 of the parent's and 1500 of the child's first pass reach the cap before its second.
+    harness.cap(16_000.0);
+    harness.send("Hello");
+    harness.ended(1);
+    let child = harness
+        .rows()
+        .into_iter()
+        .find(|row| row.model == "@scripted/cheap")
+        .expect("child row");
+    assert_eq!(
+        child.cost_micros,
+        Some(1_500),
+        "the child stopped after one pass"
+    );
+    failed_with(
+        &harness,
+        "Budget reached: $0.02 of $0.02 daily limit spent.",
+    );
+}
+
+/// The view as the window sends it, which `coreTaskManager.test.tsx` checks against the window's own output.
+const SENT_VIEW: &str =
+    include_str!("../../../../../../shared/fixtures/agentevents/configure-view.json");
+
+#[test]
+fn the_budgets_are_read_from_the_view_as_the_window_sends_it() {
+    let sent: Value = serde_json::from_str(SENT_VIEW).expect("fixture");
+    let command: TaskCommand =
+        serde_json::from_value(json!({ "type": "configure", "view": sent["view"] }))
+            .expect("configure");
+    let TaskCommand::Configure { view } = command else {
+        panic!("not a configure");
+    };
+    let budgets = view.budgets.expect("the window's budgets reach Rust");
+    assert!(budgets.enabled);
+    assert_eq!(
+        budgets.global.and_then(|limits| limits.daily_micros),
+        Some(1_000_000.0)
+    );
 }

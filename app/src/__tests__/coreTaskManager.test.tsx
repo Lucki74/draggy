@@ -12,6 +12,7 @@ import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import type { ChatSession, ChatStateEvent } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
+import SENT_VIEW from "../../../shared/fixtures/agentevents/configure-view.json";
 
 /** Under the hidden "core" runtime the Rust task manager owns every chat the window drives. The window forwards each
  * call, shows what Rust writes without saving it, and answers what a turn asks of it. */
@@ -208,11 +209,11 @@ describe("createCoreTaskManager", () => {
     expect(checkBudget).not.toHaveBeenCalled();
   });
 
-  it("sends the budgets with its view, again only when they change", async () => {
-    let settings = { ...defaultSettings, budgets: { enabled: true, global: { dailyMicros: 1_000_000, monthlyMicros: null }, providers: {} } };
+  it("sends the budgets with its view as Rust reads them, again only when they change", async () => {
+    let settings = { ...defaultSettings, budgets: SENT_VIEW.view.budgets };
     const { manager, host } = await started({ getSettings: () => settings });
     expect(commands("configure")).toHaveLength(1);
-    expect(commands("configure")[0]).toMatchObject({ view: { budgets: settings.budgets } });
+    expect(commands("configure")[0]).toMatchObject({ view: SENT_VIEW.view });
     manager.configure(host);
     expect(commands("configure")).toHaveLength(1);
     settings = { ...settings, budgets: { ...settings.budgets, enabled: false } };
