@@ -55,6 +55,8 @@ struct Scripted {
     setups: Mutex<VecDeque<Result<Value, WindowError>>>,
     asked: Mutex<Vec<SetupRequest>>,
     fold: Mutex<Option<FoldDone>>,
+    /// Holds the summary until the test sets it.
+    fold_gate: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl TurnWindow for Scripted {
@@ -74,6 +76,15 @@ impl TurnWindow for Scripted {
         _request: &FoldAsk,
         _cancel: &CancelSignal,
     ) -> Result<Option<FoldDone>, WindowError> {
+        let gate = self.fold_gate.lock().unwrap().clone();
+        let started = Instant::now();
+        while gate
+            .as_ref()
+            .is_some_and(|gate| !gate.load(Ordering::SeqCst))
+        {
+            assert!(started.elapsed() < WAIT, "the fold was never let go");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Ok(self.fold.lock().unwrap().clone())
     }
 }
@@ -1069,4 +1080,88 @@ fn a_price_and_a_dismissed_notice_land_on_the_chat() {
         stored.messages[0].metrics,
         Some(json!({ "model": MODEL, "cost": { "costMicros": 12 } }))
     );
+}
+
+#[test]
+fn a_send_waits_for_the_fold_and_says_so_once_the_summary_runs() {
+    let harness = Harness::new(vec![text_reply("After the fold.")]);
+    let messages: Vec<Message> = ["user", "assistant"]
+        .iter()
+        .enumerate()
+        .map(|(index, role)| Message {
+            id: format!("m{index}"),
+            role: (*role).to_owned(),
+            content: format!("Message {index}"),
+            ..Message::default()
+        })
+        .collect();
+    harness.run(TaskCommand::Create {
+        session: Box::new(ChatSession {
+            id: CHAT.to_owned(),
+            workspace_id: Some("ws".to_owned()),
+            messages,
+            ..ChatSession::default()
+        }),
+    });
+    let gate = Arc::new(AtomicBool::new(false));
+    *harness.window.fold_gate.lock().unwrap() = Some(Arc::clone(&gate));
+    *harness.window.fold.lock().unwrap() = Some(FoldDone {
+        compaction: CompactionState {
+            through_index: 1,
+            summary: "They said hello.".to_owned(),
+            updated_at: 1.0,
+        },
+        tokens: 10,
+    });
+    let folding = {
+        let turns = Arc::clone(&harness.turns);
+        std::thread::spawn(move || {
+            turns.command(TaskCommand::Compact {
+                chat_id: CHAT.to_owned(),
+            })
+        })
+    };
+    harness.until("the fold is under way", |harness| {
+        harness.turns.lock().folds.contains_key(CHAT)
+    });
+    harness.send("Next");
+    let loading = |harness: &Harness| {
+        let state = harness.turns.lock();
+        let reply = state
+            .manager
+            .session(CHAT)
+            .and_then(|chat| chat.messages.last().cloned());
+        reply.is_some_and(|reply| {
+            steps_of(&reply).iter().any(|step| {
+                step.kind == "loading" && step.content.as_deref() == Some("compactingConversation")
+            })
+        })
+    };
+    assert!(
+        !loading(&harness),
+        "nothing says it folds before the summary runs"
+    );
+    harness.run(TaskCommand::FoldStarted {
+        chat_id: CHAT.to_owned(),
+        tokens: 10,
+    });
+    harness.until("the waiting reply says the chat is folding", loading);
+    assert!(
+        harness.window.asked.lock().unwrap().is_empty(),
+        "the turn waits for the fold"
+    );
+    gate.store(true, Ordering::SeqCst);
+    assert_eq!(folding.join().expect("joined"), Ok(json!("done")));
+    harness.ended(1);
+    let stored = harness.stored().expect("stored");
+    assert_eq!(stored.compaction.map(|notes| notes.through_index), Some(1));
+    assert_eq!(
+        stored
+            .messages
+            .last()
+            .and_then(|reply| reply.text_content.clone())
+            .as_deref(),
+        Some("After the fold.")
+    );
+    assert!(!loading(&harness));
 }
