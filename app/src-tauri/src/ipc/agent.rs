@@ -695,6 +695,7 @@ mod tests {
             "skills": [{"id": "s1", "name": "Review", "description": "Reviews", "surface": "code", "path": "/x", "source": "user"}],
             "unattended": false,
             "strings": {"approvalNeeded": "Besoin"},
+            "errorPage": "https://docs.draggy.org/fr/error",
             "date": "Saturday, December 12, 2026",
             "now": "10:00"
         })
@@ -834,6 +835,8 @@ mod tests {
             draggy_agent_tools::TextLookup::text(&turn.options.text, "approvalNeeded"),
             "Besoin"
         );
+        // Read with a default, so a setup without it would only show as a link to nowhere.
+        assert_eq!(turn.options.error_page, "https://docs.draggy.org/fr/error");
     }
 
     #[test]
