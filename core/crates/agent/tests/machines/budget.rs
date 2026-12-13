@@ -4,7 +4,7 @@
 use draggy_agent::budget::{
     BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO, BudgetPeriod, BudgetSettings, BudgetSources,
     BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop, check_budget,
-    spend_since,
+    dollars, spend_since,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -15,20 +15,6 @@ fn field<T: DeserializeOwned + Default>(input: &Value, name: &str) -> T {
         Some(value) => serde_json::from_value(value.clone())
             .unwrap_or_else(|error| panic!("bad {name}: {error}")),
     }
-}
-
-/// Whole cents as en-US writes US dollars: "$1,600.25". The fixture keeps every amount to whole cents.
-fn dollars(micros: f64) -> String {
-    let cents = (micros / 10_000.0).round() as i64;
-    let whole = (cents / 100).to_string();
-    let mut grouped = String::new();
-    for (index, digit) in whole.chars().enumerate() {
-        if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    format!("${grouped}.{:02}", cents % 100)
 }
 
 fn micros(amount: f64) -> String {
@@ -66,6 +52,8 @@ pub fn drive(input: &Value) -> Value {
             let label: Option<String> = field(input, "providerLabel");
             json!(budget_message(&status, &micros, label.as_deref()))
         }
+        // The writer takes no locale, so a case's `systemLocale` has nothing to reach on this side.
+        "dollars" => json!(dollars(input["micros"].as_f64().unwrap_or(f64::NAN))),
         "budgetStop" => {
             let running: Vec<RunningSpend> = field(input, "running");
             let instances = field::<Vec<_>>(input, "instances");
@@ -74,7 +62,6 @@ pub fn drive(input: &Value) -> Value {
                 instances: &instances,
                 now,
                 starts,
-                money: &dollars,
             };
             let model = input["model"].as_str().unwrap_or_default();
             json!(budget_stop(model, budgets.as_ref(), &running, &sources))

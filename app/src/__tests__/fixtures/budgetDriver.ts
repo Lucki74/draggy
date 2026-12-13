@@ -1,6 +1,6 @@
 // Budget fixtures: the spend cap's rules, driven through src/stats/budget.ts and budgetGuard.ts. A case runs in a
 // fixed-offset zone so local midnight is the same on every machine; core/crates/agent/src/budget.rs takes that offset.
-import { budgetMessage, checkBudget, periodStart, spendSince, BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO } from "../../stats/budget";
+import { budgetMessage, checkBudget, dollars, periodStart, spendSince, BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO } from "../../stats/budget";
 import type { BudgetPeriod, BudgetStatus } from "../../stats/budget";
 import { budgetStop } from "../../stats/budgetGuard";
 import type { RunningSpend } from "../../stats/budgetGuard";
@@ -8,7 +8,7 @@ import type { BudgetSettings, MetricRow, ProviderInstance } from "../../types";
 
 type Json = Record<string, unknown>;
 
-/** Money for `budgetMessage`, written alike on both sides. `budgetStop` writes US dollars in en-US. */
+/** Money for `budgetMessage`, written alike on both sides. `budgetStop` writes US dollars in en-US whatever the locale. */
 const fixtureMoney = (micros: number) => `${micros} micros`;
 
 /** Etc/GMT zones name the offset with the opposite sign: Etc/GMT+5 is five hours behind UTC. */
@@ -29,11 +29,27 @@ async function inZone<T>(offsetMinutes: number, run: () => Promise<T> | T): Prom
   }
 }
 
+/** Runs `run` as on a system whose locale is `locale`: an `Intl` formatter given no locale takes it, as the webview's do.
+ * Node fixes its default locale at start, so the default is swapped for the case. */
+async function inSystemLocale<T>(locale: string | undefined, run: () => Promise<T>): Promise<T> {
+  if (!locale) return run();
+  const System = Intl.NumberFormat;
+  Intl.NumberFormat = function (locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) {
+    return new System(locales ?? locale, options);
+  } as typeof Intl.NumberFormat;
+  try {
+    return await run();
+  } finally {
+    Intl.NumberFormat = System;
+  }
+}
+
 export async function budgetCase(input: Json): Promise<unknown> {
   const rows = (input.rows ?? []) as MetricRow[];
   const budgets = (input.budgets ?? undefined) as BudgetSettings | undefined;
   const now = input.now as number;
-  return inZone((input.utcOffsetMinutes ?? 0) as number, async () => {
+  const locale = (input.systemLocale ?? undefined) as string | undefined;
+  return inZone((input.utcOffsetMinutes ?? 0) as number, () => inSystemLocale(locale, async () => {
     switch (input.op) {
       case "constants":
         return { BUDGET_WARN_RATIO, BUDGET_ERROR_PREFIX };
@@ -45,15 +61,16 @@ export async function budgetCase(input: Json): Promise<unknown> {
         return checkBudget(rows, budgets, (input.providerId ?? null) as string | null, now);
       case "budgetMessage":
         return budgetMessage(input.status as BudgetStatus, fixtureMoney, (input.providerLabel ?? undefined) as string | undefined);
+      case "dollars":
+        return dollars(input.micros as number);
       case "budgetStop":
         return budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], {
           rows: async () => rows,
           instances: async () => (input.instances ?? []) as ProviderInstance[],
           now: () => now,
-          locale: "en-US",
         });
       default:
         throw new Error(`no budget case for ${JSON.stringify(input)}`);
     }
-  });
+  }));
 }

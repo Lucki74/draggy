@@ -3,14 +3,13 @@
 
 import { parseRef } from "../ai/providers";
 import type { BudgetSettings, MetricRow, ProviderInstance } from "../types";
-import { budgetMessage, checkBudget, periodStart } from "./budget";
-import { costKindOf, formatMoney } from "./cost";
+import { budgetMessage, checkBudget, dollars, periodStart } from "./budget";
+import { costKindOf } from "./cost";
 
 export interface BudgetSources {
   rows: (since: number) => Promise<MetricRow[]>;
   instances: () => Promise<readonly ProviderInstance[]>;
   now: () => number;
-  locale?: string;
 }
 
 const appSources: BudgetSources = {
@@ -49,7 +48,7 @@ export async function budgetStop(
   });
   const status = checkBudget([...rows, ...unsaved], budgets, ref.instanceId, now);
   if (status.state !== "blocked") return null;
-  return budgetMessage(status, (micros) => formatMoney(micros, "USD", { locale: sources.locale }), instance?.label);
+  return budgetMessage(status, dollars, instance?.label);
 }
 
 /** The turn under way as the row it will be saved as, so every limit counts it the way it counts saved turns. */

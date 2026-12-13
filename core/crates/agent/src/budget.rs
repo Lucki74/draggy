@@ -266,6 +266,41 @@ pub fn budget_message(
     )
 }
 
+/// Micro-dollars as en-US writes US dollars, whatever the system locale: "$1,234.50". The shortest decimal of the amount
+/// rounds half up to cents, as `Intl.NumberFormat("en-US")` does in `app/src/stats/budget.ts`.
+pub fn dollars(micros: f64) -> String {
+    let amount = micros / 1e6;
+    if !(amount > 0.0 && amount.is_finite()) {
+        return "$0.00".to_string();
+    }
+    // Display writes the shortest decimal that reads back as the same double, never in exponent form.
+    let shortest = amount.to_string();
+    let (whole, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let fraction = format!("{fraction:0<3}");
+    let mut cents: Vec<u8> = format!("{whole}{}", &fraction[..2]).into_bytes();
+    if fraction.as_bytes()[2] >= b'5' {
+        let carried = cents.iter().rposition(|digit| *digit != b'9');
+        for digit in &mut cents[carried.map_or(0, |at| at + 1)..] {
+            *digit = b'0';
+        }
+        match carried {
+            Some(at) => cents[at] += 1,
+            None => cents.insert(0, b'1'),
+        }
+    }
+    let (whole, cents) = cents.split_at(cents.len() - 2);
+    let mut text = String::from("$");
+    for (index, digit) in whole.iter().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(char::from(*digit));
+    }
+    text.push('.');
+    text.extend(cents.iter().map(|digit| char::from(*digit)));
+    text
+}
+
 /// The provider instance of a `@instance/model` name; None for the built-in engine. Only the first slash splits.
 fn instance_of(model: &str) -> Option<&str> {
     let rest = model.strip_prefix('@')?;
@@ -273,13 +308,12 @@ fn instance_of(model: &str) -> Option<&str> {
 }
 
 /// What the host read for one budget check: the rows saved since the month began, the configured providers, the
-/// clock and where its day and month start, and how money is written.
+/// clock and where its day and month start.
 pub struct BudgetSources<'a> {
     pub rows: &'a [SpendRow],
     pub instances: &'a [ProviderInstance],
     pub now: f64,
     pub starts: PeriodStarts,
-    pub money: &'a dyn Fn(f64) -> String,
 }
 
 /// The words to show when a send through `model` must stop, or None when it may go ahead. Local models and account
@@ -315,7 +349,7 @@ pub fn budget_stop(
         return None;
     }
     let label = instance.and_then(|item| item.label.as_deref());
-    Some(budget_message(&status, sources.money, label))
+    Some(budget_message(&status, &dollars, label))
 }
 
 #[cfg(test)]

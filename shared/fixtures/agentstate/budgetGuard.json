@@ -1746,6 +1746,266 @@
         "now": 1773543600000
       },
       "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
+    },
+    {
+      "name": "en-US dollars: nothing spent",
+      "input": {
+        "op": "dollars",
+        "micros": 0
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.004 dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 4000
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.005 dollars, a tie",
+      "input": {
+        "op": "dollars",
+        "micros": 5000
+      },
+      "expected": "$0.01"
+    },
+    {
+      "name": "en-US dollars: five cents",
+      "input": {
+        "op": "dollars",
+        "micros": 50000
+      },
+      "expected": "$0.05"
+    },
+    {
+      "name": "en-US dollars: 12.34 dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 12340000
+      },
+      "expected": "$12.34"
+    },
+    {
+      "name": "en-US dollars: 999.995 dollars, a tie that carries into the thousands",
+      "input": {
+        "op": "dollars",
+        "micros": 999995000
+      },
+      "expected": "$1,000.00"
+    },
+    {
+      "name": "en-US dollars: 1234.5 dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 1234500000
+      },
+      "expected": "$1,234.50"
+    },
+    {
+      "name": "en-US dollars: 1234567.891 dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 1234567891000
+      },
+      "expected": "$1,234,567.89"
+    },
+    {
+      "name": "en-US dollars: 0.015 dollars, whose double lies below the tie",
+      "input": {
+        "op": "dollars",
+        "micros": 15000
+      },
+      "expected": "$0.02"
+    },
+    {
+      "name": "en-US dollars: 1.005 dollars, whose double lies below the tie",
+      "input": {
+        "op": "dollars",
+        "micros": 1005000
+      },
+      "expected": "$1.01"
+    },
+    {
+      "name": "en-US dollars: 2.675 dollars, whose double lies below the tie",
+      "input": {
+        "op": "dollars",
+        "micros": 2675000
+      },
+      "expected": "$2.68"
+    },
+    {
+      "name": "en-US dollars: a fraction of a micro-dollar under the tie",
+      "input": {
+        "op": "dollars",
+        "micros": 4999.5
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: a negative amount",
+      "input": {
+        "op": "dollars",
+        "micros": -5
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "the amounts are en-US dollars on a fr-FR system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a es-ES system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a ru-RU system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
+    },
+    {
+      "name": "the amounts are en-US dollars on a en-US system",
+      "input": {
+        "op": "budgetStop",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 50000,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached for OpenAI: $1,234.50 of $0.05 daily limit spent."
     }
   ]
 }
