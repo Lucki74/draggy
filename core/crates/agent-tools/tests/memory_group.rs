@@ -345,6 +345,7 @@ fn page(id: &str, title: &str) -> Memory {
         body: title.to_owned(),
         updated: 0,
         topic: None,
+        extra: serde_json::Map::new(),
     }
 }
 
@@ -396,4 +397,33 @@ fn a_list_that_cannot_be_read_is_never_overwritten() {
         said,
         "TOOL RESULT (save_memory): The memory could not be saved. Tell the user."
     );
+}
+
+#[test]
+fn a_field_a_later_build_stored_survives_a_change_to_another_page() {
+    let (_data, storage) = temp_storage();
+    let row = json!([
+        { "id": "m1", "title": "Lives in Lyon", "body": "Since 2020.", "updated": 1, "pinned": true },
+    ]);
+    storage
+        .set_value("memory.user", &row.to_string())
+        .expect("stored");
+    let store = StorageMemoryStore(Arc::clone(&storage));
+    let add = MemoryWrite::Change(MemoryChange::Add {
+        title: "Has a cat".to_owned(),
+        body: "Named Miso.".to_owned(),
+        topic: None,
+    });
+    assert!(matches!(
+        write_memories(&store, "memory.user", MemoryScope::User, &add, 2),
+        MemoryWritten::Saved(_)
+    ));
+    let raw: Value = serde_json::from_str(
+        &storage
+            .get_value("memory.user")
+            .expect("read")
+            .expect("row"),
+    )
+    .expect("json");
+    assert_eq!(raw[0]["pinned"], json!(true), "{raw}");
 }
