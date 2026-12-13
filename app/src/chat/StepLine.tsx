@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Icon } from "../ui";
 
 interface StepLineProps {
@@ -6,7 +7,7 @@ interface StepLineProps {
   mono?: boolean;
   /** One quiet note on how it went, shown once the step is done. */
   meta?: string;
-  /** Why the step failed, shown in red in place of the note. */
+  /** Why the step failed, in red on a line of its own under the step. */
   reason?: string;
   failed?: boolean;
   active: boolean;
@@ -24,6 +25,8 @@ interface StepLineProps {
 
 /** One step as one line: the verb, what it acted on, how it went, and a caret that opens the rest. */
 export function StepLine({ verb, target, mono, meta, reason, failed, active, open, onToggle, time, actions, details, hoverCaret, t }: StepLineProps) {
+  const reasonId = useId();
+  const showReason = reason && !active;
   return (
     <div className={`step-rise${open ? " step-open" : ""}${hoverCaret ? " caret-on-hover" : ""}`}>
       <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
@@ -31,6 +34,7 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
           type="button"
           data-testid={onToggle ? "step-details-toggle" : undefined}
           aria-expanded={onToggle ? open : undefined}
+          aria-describedby={showReason ? reasonId : undefined}
           title={onToggle ? (open ? t("hideStepDetails") : t("showStepDetails")) : undefined}
           disabled={!onToggle}
           onClick={onToggle}
@@ -44,8 +48,6 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
             </span>
           )}
           {meta && !active && <span className={`flex-none text-[0.75rem] ${failed ? "text-danger" : "text-text-tertiary"}`}>{meta}</span>}
-          {/* The target truncates first. A reason never shrinks below its own width or half the row, and wraps past that, a long path included. */}
-          {reason && !active && <span className="max-w-[50%] flex-none wrap-anywhere text-[0.75rem] text-danger">{reason}</span>}
           {onToggle && (
             // One line tall and centred in it, so the caret sits on the text whether the row is open or wrapped.
             <span className="step-caret box-content flex h-[1lh] flex-none items-center text-text-tertiary">
@@ -56,9 +58,15 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
         </button>
         {actions && <span className="flex flex-none items-center gap-3 ps-1">{actions}</span>}
       </div>
+      {showReason && (
+        <p id={reasonId} className="m-0 break-words text-[0.75rem] text-danger">
+          {reason}
+        </p>
+      )}
       {details && (
         <div className={`step-more grid transition-[grid-template-rows] duration-[350ms] ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
-          <div className="min-h-0 overflow-hidden" inert={!open}>
+          {/* No min-h-0: WebKit bug 326939 keeps a stale row height after a rewrap. Drop this note once that fix ships. */}
+          <div className="overflow-hidden" inert={!open}>
             <div className="pt-1.5 pb-1">{details}</div>
           </div>
         </div>
