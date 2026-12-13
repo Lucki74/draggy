@@ -1,11 +1,15 @@
 //! The spend cap: `budgetGuard` cases through `draggy_agent::budget`. A case's `utcOffsetMinutes` sets the zone
 //! the day and month start in, as the TypeScript driver sets `TZ`.
 
+use draggy_agent::agent_loop::GenerationMetrics;
+use draggy_agent::budget::ProviderInstance;
 use draggy_agent::budget::{
     BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO, BudgetPeriod, BudgetSettings, BudgetSources,
     BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop, check_budget,
-    spend_since,
+    dollars, spend_since,
 };
+use draggy_agent::pricing::running_spend;
+use draggy_providers::cost::PriceTable;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -15,20 +19,6 @@ fn field<T: DeserializeOwned + Default>(input: &Value, name: &str) -> T {
         Some(value) => serde_json::from_value(value.clone())
             .unwrap_or_else(|error| panic!("bad {name}: {error}")),
     }
-}
-
-/// Whole cents as en-US writes US dollars: "$1,600.25". The fixture keeps every amount to whole cents.
-fn dollars(micros: f64) -> String {
-    let cents = (micros / 10_000.0).round() as i64;
-    let whole = (cents / 100).to_string();
-    let mut grouped = String::new();
-    for (index, digit) in whole.chars().enumerate() {
-        if index > 0 && (whole.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    format!("${grouped}.{:02}", cents % 100)
 }
 
 fn micros(amount: f64) -> String {
@@ -50,6 +40,19 @@ pub fn drive(input: &Value) -> Value {
             Some(BudgetPeriod::Daily) => json!(starts.daily),
             _ => json!(starts.monthly),
         },
+        // The system's zone around one clock change, as the case's zone has it: its offset before and after.
+        "localPeriodStarts" => {
+            let change = &input["change"];
+            let at = change["at"].as_f64().unwrap_or_default();
+            let minutes = |key: &str| change[key].as_f64().unwrap_or_default() * 60_000.0;
+            let (before, after) = (
+                minutes("offsetBeforeMinutes"),
+                minutes("offsetAfterMinutes"),
+            );
+            let mut offset_at = |instant: f64| Some(if instant < at { before } else { after });
+            let starts = PeriodStarts::local(now, &mut offset_at).expect("starts");
+            json!({ "daily": starts.daily, "monthly": starts.monthly })
+        }
         "spendSince" => {
             let provider: Option<String> = field(input, "providerId");
             let since = input["since"].as_f64().unwrap_or(0.0);
@@ -66,6 +69,37 @@ pub fn drive(input: &Value) -> Value {
             let label: Option<String> = field(input, "providerLabel");
             json!(budget_message(&status, &micros, label.as_deref()))
         }
+        // The writer takes no locale, so a case's `systemLocale` has nothing to reach on this side.
+        "dollars" => json!(dollars(input["micros"].as_f64().unwrap_or(f64::NAN))),
+        // The per-pass check as the host composes it: the turn's spend priced, then the budget with that counted.
+        "passStop" => {
+            let instances: Vec<ProviderInstance> = field(input, "instances");
+            let table: Option<PriceTable> = field(input, "table");
+            let spent: Vec<GenerationMetrics> = input["spent"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    let mut metrics =
+                        serde_json::to_value(GenerationMetrics::default()).unwrap_or_default();
+                    if let (Value::Object(all), Value::Object(given)) = (&mut metrics, entry) {
+                        all.extend(given.clone());
+                    }
+                    serde_json::from_value(metrics)
+                        .unwrap_or_else(|error| panic!("bad spent: {error}"))
+                })
+                .collect();
+            let turn_model = input["turnModel"].as_str().unwrap_or_default();
+            let running = running_spend(turn_model, &spent, &instances, table.as_ref());
+            let sources = BudgetSources {
+                rows: &rows,
+                instances: &instances,
+                now,
+                starts,
+            };
+            let sending = input["sending"].as_str().unwrap_or_default();
+            json!(budget_stop(sending, budgets.as_ref(), &running, &sources))
+        }
         "budgetStop" => {
             let running: Vec<RunningSpend> = field(input, "running");
             let instances = field::<Vec<_>>(input, "instances");
@@ -74,7 +108,6 @@ pub fn drive(input: &Value) -> Value {
                 instances: &instances,
                 now,
                 starts,
-                money: &dollars,
             };
             let model = input["model"].as_str().unwrap_or_default();
             json!(budget_stop(model, budgets.as_ref(), &running, &sources))

@@ -153,6 +153,25 @@
       "name": "a turn with no passes is unknown",
       "input": { "passes": [], "price": { "inputPerM": 1, "outputPerM": 1 } },
       "expected": { "micros": null, "source": "unknown" }
+    },
+    {
+      "name": "a request total on an odd 128th of a micro-dollar rounds as TypeScript does",
+      "input": {
+        "passes": [
+          { "input": 1, "cacheRead": 0, "cacheWrite": 0, "output": 0, "reasoning": 0, "source": "reported" },
+          { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 1, "reasoning": 0, "source": "reported" }
+        ],
+        "price": { "inputPerM": 1234.0078125, "outputPerM": 1234.5078125 }
+      },
+      "expected": { "micros": 2469, "source": "table", "parts": { "input": 1234.0078125, "cacheRead": 0, "cacheWrite": 0, "output": 1234.5078125, "reasoning": 0 } }
+    },
+    {
+      "name": "a reported figure of a fraction of a micro rounds half up",
+      "input": {
+        "usage": { "input": 10, "cacheRead": 0, "cacheWrite": 0, "output": 0, "reasoning": 0, "source": "reported", "costUsd": 2.5e-6 },
+        "price": null
+      },
+      "expected": { "micros": 3, "source": "reported" }
     }
   ]
 }

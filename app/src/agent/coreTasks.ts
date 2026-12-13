@@ -1,7 +1,7 @@
 import type { AgentTurn } from "../chat/agentPolicy";
 import type { CompactOutcome } from "./taskManager";
 import type { OutOfContextInfo } from "./agentLoop";
-import type { Attachment, ChatSession, CompactionState, Message, MetricRow, PermissionMode, QueuedMessage } from "../types";
+import type { Attachment, BudgetSettings, ChatSession, CompactionState, Message, PermissionMode, QueuedMessage } from "../types";
 
 /** `HostView` of `core/crates/agent/src/task_manager/line.rs`: what the window's `TaskHost` getters return. */
 export interface CoreHostView {
@@ -14,6 +14,8 @@ export interface CoreHostView {
   fixedContext: boolean;
   /** The window's words for the keys Rust writes into a chat. */
   strings: Record<string, string>;
+  /** The spending limits Rust checks each turn against. */
+  budgets: BudgetSettings | null;
 }
 
 /** The part of a chat's context Rust keeps; the callbacks and the environment stay in the window. */
@@ -57,8 +59,7 @@ export type CoreTaskCommand =
   | { type: "create"; session: ChatSession }
   | ({ type: "append"; message: Message; title: string } & Chat)
   | ({ type: "foldStarted"; tokens: number } & Chat)
-  | ({ type: "dismissNotice"; messageId: string } & Chat)
-  | ({ type: "replyCost"; messageId: string; cost: unknown } & Chat);
+  | ({ type: "dismissNotice"; messageId: string } & Chat);
 
 /** What `compact` answers at once: nothing to fold, not while the chat runs, or folding until `folded` says how. */
 export type CoreFoldStart = "nothing" | "busy" | "folding";
@@ -77,7 +78,6 @@ export interface CoreSetupRequest {
   isRetry: boolean;
   isContinuation: boolean;
   resumeResearchRunId?: string;
-  overBudget: boolean;
   /** Rust holds a context of the chat's own (a compare column, a routine, a Telegram chat). */
   hasContext: boolean;
   growFrom?: OutOfContextInfo;
@@ -94,7 +94,6 @@ export interface CoreFoldDone {
 export type CoreTasksEvent =
   | { type: "running"; chats: string[] }
   | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; idle: boolean }
-  | { type: "metrics"; chatId: string; runId: string | null; messageId: string | null; aborted: boolean; row: MetricRow & { passUsage?: unknown[] } }
   | { type: "saveFailed"; chatId: string; reason: string }
   | { type: "folded"; chatId: string; outcome: CompactOutcome }
   | ({ type: "setupRequest"; requestId: string } & CoreSetupRequest)

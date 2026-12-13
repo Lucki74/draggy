@@ -14,10 +14,8 @@ import { summarizeFold } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
 import { modelHistory } from "./turnHistory";
 import { loadQueues } from "./turnQueue";
-import { withChildCosts } from "../stats/pricing";
-import type { GenerationMetrics } from "../llama";
 import type { ResearchPlan } from "../research/run";
-import type { Attachment, ChatStateEvent, Message, QueuedMessage, TurnCost } from "../types";
+import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
 import type { CommandSandbox } from "../tools/registry";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
@@ -58,8 +56,6 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   const turnPlaces = new Map<string, { yolo: boolean; place: CommandSandbox | undefined }>();
   /** Cards of children that still take input, by the run that opened them. */
   const opened = new Map<string, Set<string>>();
-  /** What children on other models spent in each run, priced, for the figure on that run's reply. */
-  const childCosts = new Map<string, Promise<TurnCost | undefined>[]>();
   /** Manual folds waiting to hear how they went, by chat. */
   const folding = new Map<string, ((outcome: CompactOutcome) => void)[]>();
   let sentView = "";
@@ -116,6 +112,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       oneTurnAtATime: Boolean(next.oneTurnAtATime),
       fixedContext: next.getSettings().fixedContextSize != null,
       strings: Object.fromEntries(VIEW_STRINGS.map((key) => [key, next.t(key)])),
+      budgets: next.getSettings().budgets ?? null,
     };
     const key = JSON.stringify(view);
     if (key === sentView) return;
@@ -132,9 +129,6 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const permission = context?.permission ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
-    // Retry on a reply the budget stopped is the user's "continue anyway", and holds for that one send.
-    const refused = request.overBudget ? null : await (host.checkBudget?.(model).catch(swallowed("chat", "an unreadable budget never blocks a send", null)) ?? null);
-    if (refused) return { refused };
     const base = context?.environment ?? host.getEnvironment();
     // A file-defined agent never runs here yet, so the turn keeps the chat's own mode.
     const yolo = permission.mode === "auto";
@@ -194,43 +188,6 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       .finally(() => asked.delete(requestId));
   }
 
-  /** Prices a finished turn and its children, records the row, and has Rust put the price on the reply. */
-  async function priced(event: Extract<CoreTasksEvent, { type: "metrics" }>) {
-    const { row, chatId, runId, messageId } = event;
-    const children = (runId && childCosts.get(runId)) || [];
-    if (runId) childCosts.delete(runId);
-    const { passUsage, ...recorded } = row;
-    const spent = { promptTokens: row.promptTokens, responseTokens: row.responseTokens, passUsage } as GenerationMetrics;
-    const cost = host.priceTurn ? await host.priceTurn(row.model, spent).catch(swallowed("chat", "the turn is kept without a price")) : undefined;
-    host.recordMetrics?.({ ...recorded, ...cost });
-    // The reply shows its children's spend on other models too; only their own rows count toward Stats and the cap.
-    const shown = event.aborted ? undefined : withChildCosts(cost, await Promise.all(children));
-    if (shown && messageId) send({ type: "replyCost", chatId, messageId, cost: shown });
-  }
-
-  function childSpent(runId: string, chatId: string, child: GenerationMetrics) {
-    const price = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
-    childCosts.set(runId, [...(childCosts.get(runId) ?? []), price]);
-    // Its tool calls already count in the parent's row, and its time is inside the parent's task.
-    void price.then((cost) =>
-      host.recordMetrics?.({
-        recordedAt: Date.now(),
-        workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
-        chatId,
-        model: child.model,
-        promptTokens: child.promptTokens,
-        responseTokens: child.responseTokens,
-        responseMs: child.responseMs,
-        firstTokenMs: child.timeToFirstTokenMs,
-        loadMs: child.loadMs,
-        taskMs: 0,
-        loops: 0,
-        tools: {},
-        ...cost,
-      }),
-    );
-  }
-
   function onTasks(event: CoreTasksEvent) {
     switch (event.type) {
       case "running":
@@ -242,9 +199,6 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         if (event.idle) host.onIdle?.();
         return;
       }
-      case "metrics":
-        void priced(event).catch(swallowed("chat", "the turn is kept without a price"));
-        return;
       case "saveFailed":
         sessions.onSaveFailed(event.reason);
         return;
@@ -306,13 +260,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         });
         return;
       }
-      case "childMetrics":
-        childSpent(event.runId, event.chatId, event.metrics);
-        return;
       case "done":
       case "failed":
-        // A failed run records no row of its own, so its children's prices go nowhere.
-        if (event.type === "failed") childCosts.delete(event.runId);
         // A run that failed or was cut off sends no last word for its children, so their cards stop taking input here.
         clearRemoteSubagents(opened.get(event.runId) ?? []);
         opened.delete(event.runId);

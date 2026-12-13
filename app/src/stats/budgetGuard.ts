@@ -2,15 +2,15 @@
  * never stopped; a billed provider is stopped once a limit that covers it is spent. */
 
 import { parseRef } from "../ai/providers";
-import type { BudgetSettings, MetricRow, ProviderInstance } from "../types";
-import { budgetMessage, checkBudget, periodStart } from "./budget";
-import { costKindOf, formatMoney } from "./cost";
+import type { GenerationMetrics } from "../llama";
+import type { BudgetSettings, MetricRow, ProviderInstance, TurnCost } from "../types";
+import { budgetMessage, checkBudget, dollars, periodStart } from "./budget";
+import { costKindOf } from "./cost";
 
 export interface BudgetSources {
   rows: (since: number) => Promise<MetricRow[]>;
   instances: () => Promise<readonly ProviderInstance[]>;
   now: () => number;
-  locale?: string;
 }
 
 const appSources: BudgetSources = {
@@ -23,6 +23,21 @@ const appSources: BudgetSources = {
 export interface RunningSpend {
   model: string;
   costMicros: number;
+}
+
+/** What the turn under way has spent as the per-pass check counts it: each entry priced on its own model, as its row
+ * will be, `turnModel` for one with none, and an unknown price counting nothing. */
+export async function runningSpend(
+  turnModel: string,
+  spent: readonly GenerationMetrics[],
+  price: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>,
+): Promise<RunningSpend[]> {
+  return Promise.all(
+    spent.map(async (metrics) => {
+      const spentOn = metrics.model || turnModel;
+      return { model: spentOn, costMicros: (await price(spentOn, metrics)).costMicros ?? 0 };
+    }),
+  );
 }
 
 /** The words to show when the send must stop, or null when it may go ahead. `running` is what the turn under way has
@@ -49,7 +64,7 @@ export async function budgetStop(
   });
   const status = checkBudget([...rows, ...unsaved], budgets, ref.instanceId, now);
   if (status.state !== "blocked") return null;
-  return budgetMessage(status, (micros) => formatMoney(micros, "USD", { locale: sources.locale }), instance?.label);
+  return budgetMessage(status, dollars, instance?.label);
 }
 
 /** The turn under way as the row it will be saved as, so every limit counts it the way it counts saved turns. */
