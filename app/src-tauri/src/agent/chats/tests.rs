@@ -11,7 +11,12 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
-use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
+use draggy_agent_tools::files::FilesGroup;
+use draggy_agent_tools::{
+    TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
+};
+use draggy_tools::files::FileOps;
+use draggy_tools::fs_guard::Guard;
 
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
@@ -19,6 +24,8 @@ use super::super::tests::{
 };
 use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
 use super::*;
+use crate::ipc::files::{ChatFiles, chat_dir};
+use crate::storage::checkpoints::{RecycleBin, Store};
 
 const WAIT: Duration = Duration::from_secs(10);
 const CHAT: &str = "chat-1";
@@ -131,6 +138,8 @@ struct TestLaunch {
     root: PathBuf,
     /// Gives the turn a `run_command` that only counts its runs.
     commands: Option<Arc<AtomicUsize>>,
+    /// Gives the turn the app's file tools over this data folder, in the chat's own folder.
+    files: Option<PathBuf>,
 }
 
 /// A `run_command` that never runs anything, so a test sees whether a command started.
@@ -167,8 +176,22 @@ impl Launch for TestLaunch {
         let inner = build(&self.gateway, &self.root, false);
         let steering = start.steering;
         let commands = self.commands.clone();
+        let files = self.files.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
+            if let Some(data) = &files {
+                let folder = data.join("chats").join(&run.chat_id);
+                std::fs::create_dir_all(&folder).expect("the chat's folder");
+                let runtime = tauri::async_runtime::handle().inner().clone();
+                let workspace = format!("chat:{}", run.chat_id);
+                let channels = ChatFiles::at(data, &workspace, &run.chat_id);
+                parts.tools = Box::new(
+                    ToolRegistry::new().with_group(
+                        FilesGroup::new(WorkspaceContext::new(folder, runtime))
+                            .with_channels(Box::new(channels)),
+                    ),
+                );
+            }
             if let Some(ran) = commands {
                 let specs = parse_specs(
                     &json!([{"type": "function", "function": {"name": "run_command", "description": "Runs a command.",
@@ -227,19 +250,28 @@ impl Harness {
 
     /// `ask` replaces the scripted window with the one that asks through the outbox.
     fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
-        Self::assemble(answers, ask, None)
+        Self::assemble(answers, ask, None, false)
     }
 
     /// A harness whose turns have a `run_command` that counts its runs, and that count.
     fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
         let ran = Arc::new(AtomicUsize::new(0));
-        (Self::assemble(answers, None, Some(Arc::clone(&ran))), ran)
+        (
+            Self::assemble(answers, None, Some(Arc::clone(&ran)), false),
+            ran,
+        )
+    }
+
+    /// A harness whose turns have the app's own file tools, in the chat's folder under the data folder.
+    fn with_files(answers: Vec<Answer>) -> Self {
+        Self::assemble(answers, None, None, true)
     }
 
     fn assemble(
         answers: Vec<Answer>,
         ask: Option<Duration>,
         commands: Option<Arc<AtomicUsize>>,
+        files: bool,
     ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
@@ -259,6 +291,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: folder.path().to_path_buf(),
             commands,
+            files: files.then(|| folder.path().join("data")),
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
@@ -288,6 +321,7 @@ impl Harness {
             gateway: gateway.clone(),
             root: root.to_path_buf(),
             commands: None,
+            files: None,
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
     }
@@ -523,6 +557,58 @@ fn a_file_the_model_reads_shows_its_step_as_it_runs_and_keeps_it_in_the_saved_re
     assert!(heard, "the window never heard the read");
     let saved = steps_of(&harness.reply());
     assert!(read(&saved), "{saved:?}");
+}
+
+#[test]
+fn a_write_the_model_makes_is_undone_by_the_checkpoint_on_its_step() {
+    for before in [None, Some("old text")] {
+        let harness = Harness::with_files(vec![
+            call_reply(
+                "c1",
+                "write_file",
+                &json!({"path": "notes.txt", "content": "new text"}),
+            ),
+            text_reply("Written."),
+        ]);
+        let data = harness.folder.path().join("data");
+        let file = data.join("chats").join(CHAT).join("notes.txt");
+        if let Some(text) = before {
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+            std::fs::write(&file, text).expect("the file");
+        }
+        harness.send("Write notes.txt");
+        harness.ended(1);
+        assert_eq!(std::fs::read_to_string(&file).expect("written"), "new text");
+
+        let saved = steps_of(&harness.reply());
+        let step = saved
+            .iter()
+            .find(|step| step.kind == "edit_file")
+            .unwrap_or_else(|| panic!("no write step in {saved:?}"));
+        let id = step.extra["checkpointId"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("the step names no checkpoint: {step:?}"));
+        // The undo as `checkpoint:revert` runs it.
+        let chats = data.join("chats");
+        let roots = move |workspace: &str| {
+            workspace
+                .strip_prefix("chat:")
+                .and_then(|chat| chat_dir(&chats, chat))
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let ops = FileOps::new(
+            Guard::new([data.clone()]),
+            Store::new(Arc::clone(&harness.storage), &data),
+            RecycleBin,
+            roots,
+        );
+        ops.revert(id).expect("undone");
+        match before {
+            Some(text) => assert_eq!(std::fs::read_to_string(&file).expect("kept"), text),
+            None => assert!(!file.exists(), "the new file is still there"),
+        }
+    }
 }
 
 #[test]
