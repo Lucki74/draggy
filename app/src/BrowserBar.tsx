@@ -59,6 +59,8 @@ export default function BrowserBar({ t, embedded = false, onState, agent, setup 
     event.preventDefault();
     editingRef.current = false;
     inputRef.current?.blur();
+    // The blur puts back the old page's address; the typed one stays until the new page reports.
+    setDraft(draft);
     act("navigate", draft);
   };
 
