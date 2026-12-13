@@ -309,7 +309,6 @@ mod tests {
     #[test]
     fn agent_channels_are_refused_outside_the_main_window() {
         for channel in [
-            "agent:run",
             "agent:task",
             "agent:host-reply",
             "agent:abort",

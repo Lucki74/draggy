@@ -54,6 +54,7 @@ export type CoreTaskCommand =
   | { type: "create"; session: ChatSession }
   | ({ type: "append"; message: Message; title: string } & Chat)
   | ({ type: "foldStarted"; tokens: number } & Chat)
+  | ({ type: "dismissNotice"; messageId: string } & Chat)
   | ({ type: "replyCost"; messageId: string; cost: unknown } & Chat);
 
 /** What runs and waits, as `attach` answers it. */

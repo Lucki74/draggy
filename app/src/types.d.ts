@@ -1899,7 +1899,6 @@ declare global {
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */
       agent?: {
-        run: (request: import("./agent/coreBridge").CoreRunRequest) => Promise<{ success: boolean; runId?: string; error?: string }>;
         abort: (target: { runId?: string; chatId?: string }) => Promise<{ success: boolean; aborted?: boolean; error?: string }>;
         approve: (
           payload:

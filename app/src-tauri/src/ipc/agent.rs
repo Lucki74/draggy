@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
@@ -16,7 +15,6 @@ use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
-use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::{SubagentConfig, SubagentSettings, TierModels};
 use draggy_agent::task_manager::{Message, Seed};
@@ -32,31 +30,14 @@ use crate::agent::commands::CommandPlace;
 use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
-use crate::agent::{HostOptions, app_parts, media};
+use crate::agent::{HostOptions, media};
 
 pub fn register_all(registry: &mut Registry) {
-    register!(registry, "agent:run" => run);
     register!(registry, "agent:abort" => abort);
     register!(registry, "agent:approve" => approve);
     register!(registry, "agent:answer" => answer);
     register!(registry, "agent:subagent-stop" => subagent_stop);
     register!(registry, "agent:subagent-message" => subagent_message);
-}
-
-/// A turn as the window starts it: the chat, what the turn starts from, and its setup.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RunTurnPayload {
-    chat_id: String,
-    run_id: Option<String>,
-    messages: Vec<Message>,
-    #[serde(default)]
-    is_continuation: bool,
-    seed: Option<SeedPayload>,
-    compaction: Option<CompactionState>,
-    plan: Option<Vec<PlanItem>>,
-    #[serde(flatten)]
-    setup: TurnSetup,
 }
 
 /// What the window still works out for a turn: the model as it probed it, the settings, the environment and the
@@ -206,14 +187,6 @@ struct GrantPayload {
     target: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct SeedPayload {
-    content: String,
-    text_content: String,
-    steps: Vec<SearchStep>,
-}
-
 #[derive(Debug, Deserialize)]
 struct ContextBasePayload {
     tokens: f64,
@@ -263,25 +236,6 @@ pub(crate) struct TurnBasis {
     pub seed: Option<Seed>,
     pub compaction: Option<CompactionState>,
     pub plan: Option<Vec<PlanItem>>,
-}
-
-impl RunTurnPayload {
-    fn into_turn(self, browser_awaits_setup: bool) -> Result<Turn, String> {
-        let basis = TurnBasis {
-            run_id: self.run_id.unwrap_or_else(new_run_id),
-            chat_id: self.chat_id,
-            messages: self.messages,
-            is_continuation: self.is_continuation,
-            seed: self.seed.map(|seed| Seed {
-                content: seed.content,
-                text_content: seed.text_content,
-                steps: seed.steps,
-            }),
-            compaction: self.compaction,
-            plan: self.plan,
-        };
-        self.setup.into_turn(basis, browser_awaits_setup)
-    }
 }
 
 impl TurnSetup {
@@ -530,16 +484,6 @@ fn installed_skill(skill: SkillPayload) -> InstalledSkill {
     }
 }
 
-fn new_run_id() -> String {
-    static FALLBACK: AtomicU64 = AtomicU64::new(1);
-    let mut random = [0u8; 8];
-    if getrandom::fill(&mut random).is_err() {
-        random = FALLBACK.fetch_add(1, Ordering::Relaxed).to_be_bytes();
-    }
-    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("run-{hex}")
-}
-
 /// The first argument as `T`. A shape the channel does not take is refused, never guessed at.
 pub(super) fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String> {
     let first = args.into_iter().next().unwrap_or(Value::Null);
@@ -548,32 +492,6 @@ pub(super) fn payload<T: DeserializeOwned>(args: Vec<Value>) -> Result<T, String
 
 pub(super) fn refused(error: String) -> Value {
     json!({ "success": false, "error": error })
-}
-
-async fn run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let awaits_setup = crate::ipc::browser::driver_awaits_setup(&app);
-    let turn = match payload::<RunTurnPayload>(args).and_then(|turn| turn.into_turn(awaits_setup)) {
-        Ok(turn) => turn,
-        Err(error) => return Ok(refused(error)),
-    };
-    let Turn {
-        run_id,
-        chat_id,
-        mut request,
-        options,
-    } = turn;
-    let started = tauri::async_runtime::spawn_blocking(move || {
-        offer_tools(&app, &mut request, &options, &run_id, &chat_id);
-        let runs = Arc::clone(&app.state::<AppState>().agent);
-        runs.start(&run_id, &chat_id, request, app_parts(&app, options))
-            .map(|_| run_id)
-    })
-    .await
-    .map_err(|error| IpcError::Failed(error.to_string()))?;
-    Ok(match started {
-        Ok(run_id) => json!({ "success": true, "runId": run_id }),
-        Err(error) => refused(error),
-    })
 }
 
 /// Lists the turn's tools the way its model calls them.
@@ -757,15 +675,28 @@ mod tests {
         })
     }
 
+    fn read_setup(value: Value, browser_awaits_setup: bool) -> Result<Turn, String> {
+        let basis = TurnBasis {
+            run_id: "run-7".to_owned(),
+            chat_id: value["chatId"].as_str().unwrap_or_default().to_owned(),
+            messages: serde_json::from_value(value["messages"].clone()).unwrap_or_default(),
+            is_continuation: false,
+            seed: None,
+            compaction: None,
+            plan: serde_json::from_value(value["plan"].clone()).ok(),
+        };
+        payload::<TurnSetup>(vec![value])
+            .and_then(|setup| setup.into_turn(basis, browser_awaits_setup))
+    }
+
     fn read_turn(value: Value) -> Result<Turn, String> {
-        payload::<RunTurnPayload>(vec![value]).and_then(|turn| turn.into_turn(false))
+        read_setup(value, false)
     }
 
     #[test]
     fn a_turn_with_the_web_hears_that_the_browser_awaits_setup() {
         let awaiting = |value: Value| {
-            payload::<RunTurnPayload>(vec![value])
-                .and_then(|turn| turn.into_turn(true))
+            read_setup(value, true)
                 .expect("turn")
                 .request
                 .environment
@@ -859,21 +790,15 @@ mod tests {
         let mut value = turn_json();
         value["profile"]["toolAccess"] = json!("unavailable");
         value["environment"]["hasFolder"] = json!(false);
-        value["runId"] = Value::Null;
         let turn = read_turn(value).expect("turn");
         assert!(!turn.options.tools.web);
         assert_eq!(turn.options.tools.project_root, None);
         assert_eq!(turn.request.environment.project_root, None);
-        assert!(turn.run_id.starts_with("run-") && turn.run_id.len() == 20);
     }
 
     #[test]
     fn a_payload_the_channel_does_not_take_is_refused() {
-        for (field, bad) in [
-            ("chatId", json!("")),
-            ("model", json!(" ")),
-            ("messages", json!("not a list")),
-        ] {
+        for (field, bad) in [("chatId", json!("")), ("model", json!(" "))] {
             let mut value = turn_json();
             value[field] = bad;
             assert!(read_turn(value).is_err(), "{field}");

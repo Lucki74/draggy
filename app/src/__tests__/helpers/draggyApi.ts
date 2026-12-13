@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { ChatStateEvent } from "../../types";
 import type { CoreAgentEvent } from "../../agent/coreBridge";
+import type { CoreTaskCommand, CoreTasksEvent } from "../../agent/coreTasks";
 
 /** A stand-in for the preload bridge. Component tests need the whole surface to exist, and only
  * ever care about two or three calls of it. */
@@ -57,10 +58,14 @@ export interface FakeApi {
   cliChange: { success: boolean; error?: string; command?: string };
   cliCalls: string[];
   /** The app's agent loop: what the window sent it, by channel, and its event channel. */
-  agentCalls: { channel: "run" | "abort" | "approve" | "answer" | "stopSubagent" | "messageSubagent"; payload: Record<string, unknown> }[];
+  agentCalls: { channel: "task" | "hostReply" | "abort" | "approve" | "answer" | "stopSubagent" | "messageSubagent"; payload: Record<string, unknown> }[];
   agentEvents: Channel<CoreAgentEvent>;
-  /** What `agent.run` answers. */
-  agentStart: { success: boolean; error?: string };
+  /** What the Rust task manager tells the window. */
+  agentTasks: Channel<CoreTasksEvent>;
+  /** What `agent.task` answers as its value, by command. */
+  taskValue: (command: CoreTaskCommand) => unknown;
+  /** The field-level chat writes the window made, in order. */
+  chatCalls: { channel: "patchMeta" | "importQueues"; args: unknown[] }[];
 }
 
 /** Anything not spelled out below answers with an empty result rather than throwing, so a component
@@ -83,6 +88,7 @@ export function installFakeDraggyApi(): FakeApi {
   const ggufProgress = new Channel<Record<string, unknown>>();
   const chatState = new Channel<ChatStateEvent>();
   const agentEvents = new Channel<CoreAgentEvent>();
+  const agentTasks = new Channel<CoreTasksEvent>();
   const fake: FakeApi = {
     updater,
     mcp,
@@ -105,7 +111,9 @@ export function installFakeDraggyApi(): FakeApi {
     cliCalls: [],
     agentCalls: [],
     agentEvents,
-    agentStart: { success: true },
+    agentTasks,
+    taskValue: () => null,
+    chatCalls: [],
   };
   const agentCall = (channel: FakeApi["agentCalls"][number]["channel"], answer: (payload: Record<string, unknown>) => unknown) =>
     async (payload: Record<string, unknown>) => {
@@ -115,7 +123,9 @@ export function installFakeDraggyApi(): FakeApi {
 
   const api = {
     agent: {
-      run: agentCall("run", (payload) => (fake.agentStart.success ? { success: true, runId: payload.runId } : fake.agentStart)),
+      task: agentCall("task", (payload) => ({ success: true, value: fake.taskValue(payload as unknown as CoreTaskCommand) })),
+      hostReply: agentCall("hostReply", () => ({ success: true, resolved: true })),
+      onTasks: agentTasks.subscribe,
       abort: agentCall("abort", () => ({ success: true, aborted: true })),
       approve: agentCall("approve", () => ({ success: true, resolved: true })),
       answer: agentCall("answer", () => ({ success: true, resolved: true })),
@@ -250,6 +260,14 @@ export function installFakeDraggyApi(): FakeApi {
       {
         loadQueues: async () => ({ success: true, queues: {} }),
         onState: chatState.subscribe,
+        patchMeta: async (...args: unknown[]) => {
+          fake.chatCalls.push({ channel: "patchMeta", args });
+          return { success: true, updated: true };
+        },
+        importQueues: async (...args: unknown[]) => {
+          fake.chatCalls.push({ channel: "importQueues", args });
+          return { success: true, imported: 0 };
+        },
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : stub()) },
     ),

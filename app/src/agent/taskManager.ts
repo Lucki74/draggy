@@ -14,7 +14,6 @@ import { keepToolResults } from "./contextFit";
 import { compactBudgetChars } from "./contextBreakdown";
 import { charsPerTokenOf } from "./tokenCount";
 import { measureTurn, runAgentTurn } from "./agentLoop";
-import { runCoreAgentTurn } from "./coreBridge";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { loadProjectHooks } from "./projectHooks";
@@ -34,6 +33,7 @@ import type {
   AppSettings,
   Attachment,
   ChatSession,
+  CompactionState,
   FoldMarker,
   Message,
   MessageVersion,
@@ -79,6 +79,8 @@ export interface TaskHost {
   oneTurnAtATime?: boolean;
   /** Whether a model runs in the cloud, as its provider lists it. Every other model waits its turn. */
   isCloud?: (model: string) => boolean;
+  /** The models `isCloud` answers yes for, for a manager that decides in Rust. */
+  listCloud?: () => readonly string[];
   getSession: (chatId: string) => ChatSession | undefined;
   addSession: (session: ChatSession) => void;
   updateSession: (
@@ -122,6 +124,8 @@ export interface ChatContext {
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
   /** The turn is over, stopped or not. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean }) => void;
+  /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
+  endsWithTurn?: boolean;
 }
 
 export interface RunOptions {
@@ -200,6 +204,9 @@ export interface TaskManager {
   unsteer: (chatId: string, index: number) => boolean;
   /** Stops the running turn and sends this in its place. */
   sendNow: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  /** A message written outside any turn, as Talk mode keeps a spoken one; only a manager whose chats Rust writes has
+   * it. The first one starts the chat with `title`. */
+  appendMessage?: (chatId: string, message: Message, title: string) => void;
   queues: () => Record<string, QueuedMessage[]>;
   subscribeQueues: (listener: () => void) => () => void;
   /** Notes handed to a running turn that its next step has not read yet. */
@@ -224,6 +231,65 @@ const measuredFor = (model: string, messages: Message[]) => {
   const files = (last?.attachments ?? []).map((file) => `${file.name}:${file.content.length}`);
   return [model, messages.length, last?.role ?? "", last?.content ?? "", ...files].join("\n");
 };
+
+/** Characters the conversation and its notes may take before an automatic fold, measured against the chat's
+ * model and the prompt parts its last turn sent. */
+async function budgetFor(session: ChatSession, model: string, settings: AppSettings, charsPerToken: number): Promise<number> {
+  const info = await getModelInfo(model).catch(swallowed("chat", "model info is optional", null));
+  const maxContext = info?.contextLength ?? null;
+  const loaded = peekContextSize(model, 0, maxContext, settings.fixedContextSize);
+  const window = foldWindow(model, maxContext, settings.fixedContextSize, loaded);
+  const parts = session.messages.findLast((message) => message.role === "assistant" && message.metrics?.breakdown)?.metrics?.breakdown;
+  const fixed = parts ? parts.system + parts.tools + parts.memory + parts.skills + parts.loadedSkills : 0;
+  return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed, charsPerToken);
+}
+
+/** The window's half of a fold: plans it on `session` and writes the summary with `model`. `onStarted` hears how many
+ * tokens it folds once there is something to fold. The caller keeps the notes and the marker. */
+export async function summarizeFold(input: {
+  session: ChatSession;
+  /** The chat's model, which counts the tokens. */
+  active: string;
+  model: string;
+  settings: AppSettings;
+  manual: boolean;
+  signal: AbortSignal;
+  onStarted: (tokens: number) => void;
+}): Promise<{ compaction: CompactionState; tokens: number } | "nothing" | "failed"> {
+  const { session, active, model, settings, manual, signal } = input;
+  // A summary pass on a model under 3 tokens per second would hold the chat for minutes.
+  if (!manual && (await isSlowModel(model))) return "nothing";
+  const existing = session.compaction ?? null;
+  const fixed = settings.fixedContextSize;
+  const maxContext = (await getModelInfo(model).catch(swallowed("chat", "model info is optional", null)))?.contextLength ?? null;
+  // The chat model's own count when its engine can give one, so a small window folds before it overflows.
+  const charsPerToken = await charsPerTokenOf(active, conversationTexts(session.messages, existing), signal);
+
+  const plan = manual
+    ? planManualCompaction(session.messages, existing)
+    : planCompaction(session.messages, {
+        existing,
+        budgetChars: await budgetFor(session, active, settings, charsPerToken),
+      });
+
+  if (!plan || signal.aborted) return "nothing";
+
+  input.onStarted(foldedTokens(session.messages, plan, charsPerToken));
+
+  const next = await runCompaction({
+    model,
+    windowTokens: foldWindow(model, maxContext, fixed, peekContextSize(model, 0, maxContext, fixed)),
+    messages: session.messages,
+    plan,
+    existing,
+    signal,
+  });
+
+  if (!next || signal.aborted) return "failed";
+  // A fold that stopped partway counts only what it reached.
+  const tokens = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex }, charsPerToken);
+  return { compaction: next, tokens };
+}
 
 export function createTaskManager(initialHost: TaskHost): TaskManager {
   let host = initialHost;
@@ -385,19 +451,6 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }));
   }
 
-  /** Characters the conversation and its notes may take before an automatic fold, measured against the chat's
-   * model and the prompt parts its last turn sent. */
-  async function budgetFor(session: ChatSession, model: string, charsPerToken: number): Promise<number> {
-    const settings = host.getSettings();
-    const info = await getModelInfo(model).catch(swallowed("chat", "model info is optional", null));
-    const maxContext = info?.contextLength ?? null;
-    const loaded = peekContextSize(model, 0, maxContext, settings.fixedContextSize);
-    const window = foldWindow(model, maxContext, settings.fixedContextSize, loaded);
-    const parts = session.messages.findLast((message) => message.role === "assistant" && message.metrics?.breakdown)?.metrics?.breakdown;
-    const fixed = parts ? parts.system + parts.tools + parts.memory + parts.skills + parts.loadedSkills : 0;
-    return compactBudgetChars(window, settings.compactLimit ?? null, info?.cloud === true, fixed, charsPerToken);
-  }
-
   /** Folds older conversation into notes, in the idle gap after a turn or now when `manual`. A
    * marker under the last reply shows it running, then stays. */
   function compactChat(chatId: string, manual: boolean): Promise<CompactOutcome> {
@@ -426,39 +479,21 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       let marked = false;
 
       try {
-        // A summary pass on a model under 3 tokens per second would hold the chat for minutes.
-        if (!manual && (await isSlowModel(model))) return "nothing";
-        const existing = session.compaction ?? null;
-        const fixed = host.getSettings().fixedContextSize;
-        const maxContext = (await getModelInfo(model).catch(swallowed("chat", "model info is optional", null)))?.contextLength ?? null;
-        // The chat model's own count when its engine can give one, so a small window folds before it overflows.
-        const charsPerToken = await charsPerTokenOf(active, conversationTexts(session.messages, existing), signal);
-
-        const plan = manual
-          ? planManualCompaction(session.messages, existing)
-          : planCompaction(session.messages, {
-              existing,
-              budgetChars: await budgetFor(session, active, charsPerToken),
-            });
-
-        if (!plan || signal.aborted) return "nothing";
-
-        const tokens = foldedTokens(session.messages, plan, charsPerToken);
-
-        fold.started = true;
-        marked = true;
-        markFold(chatId, replyId, { status: "running", tokens, at: Date.now() });
-
-        const next = await runCompaction({
+        const folded = await summarizeFold({
+          session,
+          active,
           model,
-          windowTokens: foldWindow(model, maxContext, fixed, peekContextSize(model, 0, maxContext, fixed)),
-          messages: session.messages,
-          plan,
-          existing,
+          settings: host.getSettings(),
+          manual,
           signal,
+          onStarted: (tokens) => {
+            fold.started = true;
+            marked = true;
+            markFold(chatId, replyId, { status: "running", tokens, at: Date.now() });
+          },
         });
-
-        if (!next || signal.aborted) {
+        if (folded === "nothing") return "nothing";
+        if (folded === "failed") {
           markFold(chatId, replyId, null);
           return "failed";
         }
@@ -466,12 +501,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         host.updateSession(chatId, (s) =>
           // The conversation can have moved on while this ran; it may not have
           // gone backwards past what was just folded.
-          s.messages.length >= next.throughIndex ? { ...s, compaction: next } : s,
+          s.messages.length >= folded.compaction.throughIndex ? { ...s, compaction: folded.compaction } : s,
         );
-
-        // A fold that stopped partway counts only what it reached.
-        const folded = foldedTokens(session.messages, { foldFrom: plan.foldFrom, foldThrough: next.throughIndex }, charsPerToken);
-        markFold(chatId, replyId, { status: "done", tokens: folded, at: Date.now() });
+        markFold(chatId, replyId, { status: "done", tokens: folded.tokens, at: Date.now() });
         return "done";
       } catch (error) {
         // Nothing is lost by a fold that failed, and it will be tried again.
@@ -839,18 +871,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         },
       };
 
-      // The app's loop runs a turn only when asked to, and not yet a file-defined agent's, which narrows the tools.
-      // It retries quietly itself, so it is not retried here too.
-      const useCore = request.settings.agentRuntime === "core" && Boolean(window.draggy?.agent) && !request.agent;
       let result: Awaited<ReturnType<typeof runAgentTurn>>;
       for (let attempt = 1; ; attempt++) {
         try {
-          result = useCore ? await runCoreAgentTurn(request, callbacks) : await runAgentTurn(request, callbacks);
+          result = await runAgentTurn(request, callbacks);
           break;
         } catch (err: unknown) {
           const kind = err instanceof Error && err.name !== "AbortError" ? classifyTurnError(err.message) : null;
           // Once a tool has run, trying again would run it twice.
-          if (useCore || !kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
+          if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || controller.signal.aborted || wroteAnything()) throw err;
 
           logRendererEvent("chat", "WARN", "turn retried", { chatId, kind, attempt }, correlationId);
           patch({

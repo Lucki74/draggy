@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createTaskManager } from "../agent/taskManager";
+import { createCoreTaskManager, type CoreSessionWriter } from "../agent/coreTaskManager";
 import type { CompactOutcome, TaskHost, TaskManager } from "../agent/taskManager";
 import type { AgentTurn } from "../chat/agentPolicy";
 import type { ToolEnvironment } from "../tools/registry";
@@ -48,6 +49,8 @@ interface AgentRunsInput {
     sessionPatch?: Partial<ChatSession>,
     messageId?: string,
   ) => void;
+  /** Set when the window loaded on the "core" runtime: Rust runs the chats and writes them through this. */
+  core?: CoreSessionWriter;
 }
 
 export interface AgentRuns {
@@ -87,6 +90,7 @@ export interface AgentRuns {
   steer: TaskManager["steer"];
   unsteer: TaskManager["unsteer"];
   sendNow: TaskManager["sendNow"];
+  appendMessage: TaskManager["appendMessage"];
 }
 
 /** The task manager wired to React: created once and re-pointed each render, so its handlers keep
@@ -125,6 +129,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     },
     oneTurnAtATime: true,
     isCloud: (model) => cloud.has(model),
+    listCloud: () => [...cloud],
     getSession: input.getSession,
     addSession: input.addSession,
     updateSession: input.updateSession,
@@ -140,7 +145,8 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     t: input.t,
   };
 
-  const [manager] = useState<TaskManager>(() => createTaskManager(host));
+  // Which manager runs the chats is decided once, when the window loads.
+  const [manager] = useState<TaskManager>(() => (input.core ? createCoreTaskManager(host, input.core) : createTaskManager(host)));
 
   useEffect(() => {
     manager.configure(host);
@@ -179,6 +185,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       steer: manager.steer,
       unsteer: manager.unsteer,
       sendNow: manager.sendNow,
+      appendMessage: manager.appendMessage,
     }),
     [running, queues, pendingSteers, manager],
   );
