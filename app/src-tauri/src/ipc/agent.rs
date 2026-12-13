@@ -391,6 +391,7 @@ impl TurnSetup {
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,
+                spend: None,
             },
         })
     }

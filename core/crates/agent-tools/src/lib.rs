@@ -20,7 +20,7 @@ pub mod web;
 pub mod workspace;
 
 pub use commands::{CommandRunner, EditorTerminal};
-pub use files::EditorFiles;
+pub use files::{EditorFiles, FileChannels};
 pub use registry::{
     ConcurrentGroup, ConcurrentOutcome, EnglishText, TextLookup, ToolGroup, ToolOutcome,
     ToolRegistry,

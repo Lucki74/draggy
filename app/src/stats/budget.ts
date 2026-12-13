@@ -79,6 +79,14 @@ export function checkBudget(
   return worst;
 }
 
+const DOLLARS = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/** Micro-dollars as en-US writes US dollars, whatever the system locale: "$1,234.50". Intl rounds the shortest decimal
+ * of the amount half up to cents; core/crates/agent/src/budget.rs writes the same by hand. */
+export function dollars(micros: number): string {
+  return DOLLARS.format(Number.isFinite(micros) && micros > 0 ? micros / 1e6 : 0);
+}
+
 /** The reason a send was stopped, in words the failed reply can show. */
 export function budgetMessage(status: BudgetStatus, money: (micros: number) => string, providerLabel?: string): string {
   const where = status.scope === "provider" && providerLabel ? ` for ${providerLabel}` : "";
