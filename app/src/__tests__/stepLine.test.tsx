@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import WorkBlock from "../chat/WorkBlock";
+import { StepLine } from "../chat/StepLine";
 import type { SearchStep } from "../types";
 
 const keys = (key: string) => key;
@@ -19,9 +20,17 @@ describe("a failed step's row", () => {
     expect(screen.getByText(reason).closest("button")).toBeNull();
   });
 
+  it("gives the step's toggle its reason as a description", () => {
+    render(<StepLine verb="Reading" target="report.docx" reason="Not found." failed active={false} open={false} onToggle={() => {}} t={keys} />);
+    const toggle = screen.getByTestId("step-details-toggle");
+    const described = toggle.getAttribute("aria-describedby");
+    expect(described && document.getElementById(described)?.textContent).toBe("Not found.");
+  });
+
   it("keeps a note that is not a reason on the first line", () => {
     render(<WorkBlock step={{ id: "c", type: "command", isComplete: true, content: "Ran `npm test` (exit 1)", failed: true } as SearchStep} t={keys} />);
     expect(firstLine().textContent).toContain("(exit 1)");
+    expect(screen.getByText("(exit 1)").className).toContain("text-danger");
     cleanup();
     const step = { id: "a", type: "subagent", content: "", isComplete: true, subagent: { task: "Scan", label: "", status: "failed", readOnly: false, toolCount: 12, steps: [] } };
     render(<WorkBlock step={step as SearchStep} t={keys} />);

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Icon } from "../ui";
 
 interface StepLineProps {
@@ -24,6 +25,8 @@ interface StepLineProps {
 
 /** One step as one line: the verb, what it acted on, how it went, and a caret that opens the rest. */
 export function StepLine({ verb, target, mono, meta, reason, failed, active, open, onToggle, time, actions, details, hoverCaret, t }: StepLineProps) {
+  const reasonId = useId();
+  const showReason = reason && !active;
   return (
     <div className={`step-rise${open ? " step-open" : ""}${hoverCaret ? " caret-on-hover" : ""}`}>
       <div className="rail-row flex min-h-6 items-center gap-[7px] text-[0.8125rem] text-text-secondary">
@@ -31,6 +34,7 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
           type="button"
           data-testid={onToggle ? "step-details-toggle" : undefined}
           aria-expanded={onToggle ? open : undefined}
+          aria-describedby={showReason ? reasonId : undefined}
           title={onToggle ? (open ? t("hideStepDetails") : t("showStepDetails")) : undefined}
           disabled={!onToggle}
           onClick={onToggle}
@@ -54,7 +58,11 @@ export function StepLine({ verb, target, mono, meta, reason, failed, active, ope
         </button>
         {actions && <span className="flex flex-none items-center gap-3 ps-1">{actions}</span>}
       </div>
-      {reason && !active && <p className="m-0 break-words text-[0.75rem] text-danger">{reason}</p>}
+      {showReason && (
+        <p id={reasonId} className="m-0 break-words text-[0.75rem] text-danger">
+          {reason}
+        </p>
+      )}
       {details && (
         <div className={`step-more grid transition-[grid-template-rows] duration-[350ms] ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
           {/* No min-h-0: WebKit bug 326939 keeps a stale row height after a rewrap. Drop this note once that fix ships. */}
