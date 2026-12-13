@@ -22,26 +22,32 @@ pub fn drive(input: &Value) -> Value {
         let tool = matches!(event, HookEvent::PreToolUse | HookEvent::PostToolUse)
             .then(|| call["tool"].as_str().unwrap_or_default());
         let mut ran: Vec<String> = Vec::new();
-        let round = runner.run(event, tool, &|| aborted.get(), &mut |entry| {
-            ran.push(entry.command.clone());
-            let reply = replies
-                .get_mut(&entry.command)
-                .and_then(VecDeque::pop_front)
-                .unwrap_or_else(
-                    || json!({ "success": true, "exitCode": 0, "stdout": "", "stderr": "" }),
-                );
-            decide_from_run(event, &reply)
-        });
-        let notices: Vec<String> = round
-            .notices
-            .iter()
-            .filter(|noticed| match &noticed.once_key {
-                Some(key) => shown.insert(key.clone()),
-                None => true,
-            })
-            .map(|noticed| hook_notice_text(&noticed.notice, &text))
-            .collect();
-        results.push(json!({ "decision": round.decision, "ran": ran, "notices": notices }));
+        let mut notices: Vec<String> = Vec::new();
+        let decision = runner.run(
+            event,
+            tool,
+            &|| aborted.get(),
+            &mut |entry| {
+                ran.push(entry.command.clone());
+                let reply = replies
+                    .get_mut(&entry.command)
+                    .and_then(VecDeque::pop_front)
+                    .unwrap_or_else(
+                        || json!({ "success": true, "exitCode": 0, "stdout": "", "stderr": "" }),
+                    );
+                decide_from_run(event, &reply)
+            },
+            &mut |noticed| {
+                let new = match &noticed.once_key {
+                    Some(key) => shown.insert(key.clone()),
+                    None => true,
+                };
+                if new {
+                    notices.push(hook_notice_text(&noticed.notice, &text));
+                }
+            },
+        );
+        results.push(json!({ "decision": decision, "ran": ran, "notices": notices }));
     }
     json!({ "calls": results })
 }

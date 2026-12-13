@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use draggy_agent::hook_runner::{HookRunner, HookSet, decide_from_run, hook_notice_text};
+use draggy_agent::hook_runner::{HookRunner, HookSet, Noticed, decide_from_run, hook_notice_text};
 use draggy_agent::hooks::{
-    HookContext, HookDecision, HookEvent, UnansweredCause, build_hook_payload,
+    HookContext, HookDecision, HookEntry, HookEvent, UnansweredCause, build_hook_payload,
 };
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::TextLookup;
@@ -65,43 +65,54 @@ impl TurnHooks {
             },
         );
         let payload = serde_json::to_string(&payload).unwrap_or_default();
-        let cancel = &self.cancel;
-        let root = &self.root;
-        let round = self
-            .runner
-            .run(event, tool, &|| cancel.is_aborted(), &mut |entry| {
-                let reply = match root() {
-                    Ok(root) => crate::ipc::hooks::run_hook_blocking(
-                        &root,
-                        &entry.command,
-                        &payload,
-                        entry.timeout,
-                        cancel,
-                    ),
-                    Err(error) => json!({ "success": false, "error": error }),
-                };
-                let decision = decide_from_run(event, &reply);
-                let cannot_start = matches!(
-                    decision,
-                    HookDecision::Unanswered {
-                        cause: UnansweredCause::CannotStart,
-                        ..
-                    }
-                );
-                // A hook the stop ended was cancelled, not one that failed.
-                if cancel.is_aborted() && !cannot_start {
-                    return HookDecision::Continue { context: None };
+        let Self {
+            runner,
+            root,
+            cancel,
+            text,
+            events,
+            ..
+        } = self;
+        let mut run_one = |entry: &HookEntry| {
+            let reply = match root() {
+                Ok(root) => crate::ipc::hooks::run_hook_blocking(
+                    &root,
+                    &entry.command,
+                    &payload,
+                    entry.timeout,
+                    cancel,
+                ),
+                Err(error) => json!({ "success": false, "error": error }),
+            };
+            let decision = decide_from_run(event, &reply);
+            let cannot_start = matches!(
+                decision,
+                HookDecision::Unanswered {
+                    cause: UnansweredCause::CannotStart,
+                    ..
                 }
-                decision
-            });
-        for noticed in round.notices {
-            self.events.emit(EventBody::Notice {
+            );
+            // A hook the stop ended was cancelled, not one that failed.
+            if cancel.is_aborted() && !cannot_start {
+                return HookDecision::Continue { context: None };
+            }
+            decision
+        };
+        // Each line goes to the chat as its hook settles, as the window's runner shows it.
+        let mut notify = |noticed: Noticed| {
+            events.emit(EventBody::Notice {
                 notice: HOOK_NOTE.to_owned(),
-                content: hook_notice_text(&noticed.notice, &|key| self.text.text(key)),
+                content: hook_notice_text(&noticed.notice, &|key| text.text(key)),
                 once_key: noticed.once_key,
             });
-        }
-        round.decision
+        };
+        runner.run(
+            event,
+            tool,
+            &|| cancel.is_aborted(),
+            &mut run_one,
+            &mut notify,
+        )
     }
 }
 

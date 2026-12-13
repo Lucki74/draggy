@@ -54,13 +54,6 @@ pub struct Noticed {
     pub notice: HookNotice,
 }
 
-/// What one round of hooks decided, and what the chat should be told.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HookRound {
-    pub decision: HookDecision,
-    pub notices: Vec<Noticed>,
-}
-
 /// The hooks of one turn. The project file's state is told on the first round that reaches the hooks.
 #[derive(Debug, Clone, Default)]
 pub struct HookRunner {
@@ -76,37 +69,37 @@ impl HookRunner {
     }
 
     /// Runs the hooks of `event`. `tool` is the call's name for tool events, "" for a call with none, which matches no
-    /// tool. `aborted` says the chat was stopped, read before each hook. `run_one` runs one hook to its decision.
+    /// tool. `aborted` says the chat was stopped, read before each hook. `run_one` runs one hook to its decision, and
+    /// `notify` hears each notice as it comes.
     pub fn run(
         &mut self,
         event: HookEvent,
         tool: Option<&str>,
         aborted: &dyn Fn() -> bool,
         run_one: &mut dyn FnMut(&HookEntry) -> HookDecision,
-    ) -> HookRound {
-        let mut notices = Vec::new();
-        let round = |decision, notices| HookRound { decision, notices };
+        notify: &mut dyn FnMut(Noticed),
+    ) -> HookDecision {
         if tool == Some("") {
-            return round(CONTINUE, notices);
+            return CONTINUE;
         }
         // A stopped chat does not start Stop or PostToolUse hooks.
         if aborted() && matches!(event, HookEvent::Stop | HookEvent::PostToolUse) {
-            return round(CONTINUE, notices);
+            return CONTINUE;
         }
         if !self.loaded {
             self.loaded = true;
             if let Some(message) = &self.set.load_error {
-                notices.push(every_time(HookNotice::Error {
+                notify(every_time(HookNotice::Error {
                     event: HookEvent::SessionStart,
                     message: message.clone(),
                 }));
             }
             if self.set.untrusted {
-                notices.push(every_time(HookNotice::Untrusted));
+                notify(every_time(HookNotice::Untrusted));
             }
         }
         if let Some(unreadable) = &self.set.unreadable {
-            notices.push(Noticed {
+            notify(Noticed {
                 once_key: Some(PROJECT_HOOKS_PATH.to_owned()),
                 notice: HookNotice::Unreadable {
                     message: unreadable.clone(),
@@ -116,7 +109,7 @@ impl HookRunner {
                 let message = format!(
                     "This call was blocked because the project's hooks file {PROJECT_HOOKS_PATH} cannot be read: {unreadable}. Tell the user; it stays blocked until they fix or remove the file."
                 );
-                return round(HookDecision::Deny { message }, notices);
+                return HookDecision::Deny { message };
             }
         }
         let user = self.set.user.len();
@@ -128,7 +121,7 @@ impl HookRunner {
                 // A stopped chat ends the running hook and skips the hooks that would follow.
                 let decision = if aborted() { CONTINUE } else { run_one(entry) };
                 match decision {
-                    HookDecision::Deny { .. } => return round(decision, notices),
+                    HookDecision::Deny { .. } => return decision,
                     HookDecision::Unanswered { cause, message } => {
                         let what = match cause {
                             UnansweredCause::CannotStart => format!("could not start: {message}"),
@@ -144,7 +137,7 @@ impl HookRunner {
                             cause_name(cause),
                         ]
                         .join("\n");
-                        notices.push(Noticed {
+                        notify(Noticed {
                             once_key: Some(key),
                             notice: HookNotice::Unanswered {
                                 event,
@@ -160,7 +153,7 @@ impl HookRunner {
                                 "This call was blocked because the hook \"{}\" {what}. Tell the user; it stays blocked until they fix or turn off the hook.",
                                 entry.command
                             );
-                            return round(HookDecision::Deny { message }, notices);
+                            return HookDecision::Deny { message };
                         }
                         first_error.get_or_insert(HookDecision::Error {
                             message: format!("{}: {message}", entry.command),
@@ -171,20 +164,19 @@ impl HookRunner {
                         first_error.get_or_insert(HookDecision::Error {
                             message: message.clone(),
                         });
-                        notices.push(every_time(HookNotice::Error { event, message }));
+                        notify(every_time(HookNotice::Error { event, message }));
                     }
                     HookDecision::Continue { context } => contexts.extend(context),
                 }
             }
         }
-        let decision = if contexts.is_empty() {
+        if contexts.is_empty() {
             first_error.unwrap_or(CONTINUE)
         } else {
             HookDecision::Continue {
                 context: Some(contexts.join("\n")),
             }
-        };
-        round(decision, notices)
+        }
     }
 }
 
