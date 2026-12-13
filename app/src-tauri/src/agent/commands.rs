@@ -698,7 +698,7 @@ fn json_arguments(args: &Value, json_args: &[(String, &'static str)]) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use draggy_agent::agent_loop::IdSource;
     use draggy_agent::commands::runs_on_host;
     use draggy_agent::permissions::PermissionMode;
@@ -771,49 +771,52 @@ mod tests {
         }
     }
 
+    /// The runner a call of `name` reaches in the command tools `commands` makes, and the tools the model is offered:
+    /// `here`, `vm`, `vm online` or `admin`.
+    pub(crate) fn ran(commands: Commands, name: &str) -> (String, Vec<String>) {
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime);
+        let mut group = command_group(
+            workspace,
+            commands,
+            Arc::new(Started(json!({}))),
+            |place, elevated| {
+                let label = match (place, elevated) {
+                    (_, true) => "admin",
+                    (CommandPlace::Host, _) => "here",
+                    (CommandPlace::Vm, _) => "vm",
+                    (CommandPlace::VmOnline, _) => "vm online",
+                };
+                Box::new(Replying(
+                    json!({ "success": true, "exitCode": 0, "output": label }),
+                ))
+            },
+        );
+        let offered: Vec<String> = group
+            .specs()
+            .iter()
+            .map(|spec| spec.name().to_owned())
+            .collect();
+        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+        };
+        let args = json!({ "command": "ls", "reason": "why" });
+        let text = group.run_outcome(name, &args, &mut ctx, &Keys).text;
+        (
+            text.rsplit("\n\n").next().unwrap_or_default().to_owned(),
+            offered,
+        )
+    }
+
     /// Where each call is sent: `run_command` to the VM unless the turn runs here, a request to leave to this
     /// computer even when it is not offered, and `run_as_admin` elevated.
     #[test]
     fn each_command_tool_reaches_its_own_runner() {
-        let runtime = tauri::async_runtime::handle().inner().clone();
-        let ran = |commands: Commands, name: &str| {
-            let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime.clone());
-            let mut group = command_group(
-                workspace,
-                commands,
-                Arc::new(Started(json!({}))),
-                |place, elevated| {
-                    let label = match (place, elevated) {
-                        (_, true) => "admin",
-                        (CommandPlace::Host, _) => "here",
-                        (CommandPlace::Vm, _) => "vm",
-                        (CommandPlace::VmOnline, _) => "vm online",
-                    };
-                    Box::new(Replying(
-                        json!({ "success": true, "exitCode": 0, "output": label }),
-                    ))
-                },
-            );
-            let offered: Vec<String> = group
-                .specs()
-                .iter()
-                .map(|spec| spec.name().to_owned())
-                .collect();
-            let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
-            let mut ctx = ToolContext {
-                steps: &mut steps,
-                ids: &mut ids,
-                cancel: &cancel,
-                plan: None,
-                images: Vec::new(),
-            };
-            let args = json!({ "command": "ls", "reason": "why" });
-            let text = group.run_outcome(name, &args, &mut ctx, &Keys).text;
-            (
-                text.rsplit("\n\n").next().unwrap_or_default().to_owned(),
-                offered,
-            )
-        };
         let unready = Commands {
             place: CommandPlace::Vm,
             offer_outside: false,

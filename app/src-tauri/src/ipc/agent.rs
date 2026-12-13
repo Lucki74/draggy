@@ -1056,6 +1056,35 @@ mod tests {
         (resolved, worker.join().expect("worker"))
     }
 
+    /// A command approved without a sandbox reaches this computer in a chat, a project and on an Intel Mac, and
+    /// never the VM that is not there.
+    #[test]
+    fn an_approved_command_without_a_sandbox_runs_on_this_computer() {
+        let reached = |chat: bool, sandbox: &str, name: &str| {
+            let mut value = turn_json();
+            value["permission"]["mode"] = json!("turbo");
+            value["environment"]["commandSandbox"] = json!(sandbox);
+            if chat {
+                value["environment"]["hasFolder"] = json!(false);
+                value["environment"]["projectRoot"] = Value::Null;
+                value["environment"]["chatFolder"] = json!(true);
+            }
+            let commands = read_turn(value).expect("turn").options.tools.commands;
+            crate::agent::commands::tests::ran(commands, name).0
+        };
+        for (chat, sandbox) in [(true, "notSetUp"), (false, "notSetUp"), (false, "mac")] {
+            let case = format!("chat {chat} in {sandbox}");
+            assert_eq!(
+                reached(chat, sandbox, "request_outside_sandbox"),
+                "here",
+                "{case}"
+            );
+        }
+        // The loop asks to run a command here instead; one that reaches the tools unasked stays in the VM.
+        assert_eq!(reached(true, "notSetUp", "run_command"), "vm");
+        assert_eq!(reached(false, "mac", "run_command"), "here");
+    }
+
     #[test]
     fn where_commands_run_and_the_cards_setup_reach_the_waiting_turn() {
         let place = |id: &'static str| {
