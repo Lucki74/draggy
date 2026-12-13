@@ -1,0 +1,151 @@
+{
+  "area": "turnSetup",
+  "description": "The hooks and memories the window sends a Rust turn in its setup. The TypeScript test checks the window builds exactly this; the Rust test reads it as the turn setup, so a field renamed on either side fails",
+  "cases": [
+    {
+      "name": "an untrusted project file is skipped and both memory scopes are sent",
+      "input": {
+        "workspaceId": "ws-1",
+        "settings": {
+          "hooks": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "hookTrust": {},
+          "memoryEnabled": true,
+          "memoryProactive": true
+        },
+        "projectFile": "{\"hooks\": {\"Stop\": [{\"command\": \"./project.sh\"}]}}",
+        "userMemories": [
+          {
+            "id": "m1",
+            "title": "Lives in Lyon",
+            "body": "Since 2020.",
+            "updated": 1
+          }
+        ]
+      },
+      "expected": {
+        "hooks": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": true,
+          "unreadable": null,
+          "loadError": null
+        },
+        "autoMemory": {
+          "user": [
+            {
+              "id": "m1",
+              "title": "Lives in Lyon",
+              "body": "Since 2020.",
+              "updated": 1
+            }
+          ],
+          "project": [],
+          "proactive": true
+        }
+      }
+    },
+    {
+      "name": "a trusted project file's hooks are sent after the user's",
+      "input": {
+        "workspaceId": "ws-1",
+        "settings": {
+          "hooks": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "hookTrust": {
+            "ws-1": "2a1f526e64b3ef3f66b84da31a69d408580f9db22f30fc77d89e5c0ab32508d0"
+          },
+          "memoryEnabled": true,
+          "memoryProactive": false
+        },
+        "projectFile": "{\"hooks\": {\"Stop\": [{\"command\": \"./project-stop.sh\", \"timeout\": 30}]}}",
+        "userMemories": []
+      },
+      "expected": {
+        "hooks": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file",
+              "command": "./check.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "project": [
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./project-stop.sh",
+              "timeout": 30,
+              "enabled": true
+            }
+          ],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "autoMemory": {
+          "user": [],
+          "project": [],
+          "proactive": false
+        }
+      }
+    },
+    {
+      "name": "a trusted project file that is not JSON says why, and memory off sends none",
+      "input": {
+        "workspaceId": "ws-1",
+        "settings": {
+          "hooks": [],
+          "hookTrust": {
+            "ws-1": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "memoryEnabled": false,
+          "memoryProactive": true
+        },
+        "projectFile": "{ \"hooks\": ",
+        "userMemories": [
+          {
+            "id": "m1",
+            "title": "Lives in Lyon",
+            "body": "Since 2020.",
+            "updated": 1
+          }
+        ]
+      },
+      "expected": {
+        "hooks": {
+          "user": [],
+          "project": [],
+          "untrusted": false,
+          "unreadable": "Unexpected end of JSON input",
+          "loadError": null
+        },
+        "autoMemory": null
+      }
+    }
+  ]
+}

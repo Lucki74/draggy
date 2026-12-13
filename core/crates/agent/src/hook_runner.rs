@@ -12,17 +12,20 @@ use crate::js::trim_js;
 /// Where a project's hooks live, named in the chat when the file cannot be read.
 pub const PROJECT_HOOKS_PATH: &str = ".draggy/hooks.json";
 
-/// The hooks a turn may run, as the window read them: the user's, then a trusted project file's.
+/// The hooks a turn may run, as the window read them: the user's, then a trusted project file's. Every field must be
+/// there, null where it says nothing: a field missing or renamed would quietly run hooks it should block.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookSet {
     pub user: Vec<HookEntry>,
     pub project: Vec<HookEntry>,
     /// The project file has entries but is not the one the user trusted.
     pub untrusted: bool,
     /// Why a trusted project file is not a hooks file: every PreToolUse is blocked.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub unreadable: Option<String>,
     /// Reading the project file failed outright.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub load_error: Option<String>,
 }
 

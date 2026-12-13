@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { TaskHost } from "../agent/taskManager";
 import { defaultSettings } from "../app/settings";
@@ -86,4 +88,29 @@ it("gives a chat with its own context, such as a routine's, the hooks of its own
   const setup = await setupFor({ hooks: [], hookTrust: {} }, "ws-screen", { workspaceId: "ws-routine", unattended: true });
   expect(setup.hooks).toMatchObject({ project: [], untrusted: true });
   expect(setup.unattended).toBe(true);
+});
+
+/** The setup fields the Rust turn setup reads in `ipc/agent.rs`, which its test reads from the same file. */
+const SETUP_CASES = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "../../../shared/fixtures/turnsetup/hooksAndMemory.json"), "utf8"),
+) as { cases: { name: string; input: Record<string, unknown>; expected: unknown }[] };
+
+describe("the hooks and memories a Rust turn is sent", () => {
+  for (const testCase of SETUP_CASES.cases) {
+    it(testCase.name, async () => {
+      const input = testCase.input as {
+        workspaceId: string;
+        settings: Partial<AppSettings>;
+        projectFile: string;
+        userMemories: unknown[];
+      };
+      const draggy = window.draggy as unknown as { files: Record<string, unknown>; db: Record<string, unknown> };
+      draggy.files.read = async (workspaceId: string, file: string) =>
+        workspaceId === input.workspaceId && file === ".draggy/hooks.json" ? { success: true, text: input.projectFile } : { success: false };
+      draggy.db.get = async (key: string) =>
+        key === "memory.user" ? { success: true, value: JSON.stringify(input.userMemories) } : { success: true, value: null };
+      const setup = await setupFor(input.settings, input.workspaceId);
+      expect({ hooks: setup.hooks, autoMemory: setup.autoMemory }).toEqual(testCase.expected);
+    });
+  }
 });

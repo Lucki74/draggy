@@ -79,9 +79,10 @@ pub(crate) struct TurnSetup {
     /// The probe of each subagent tier model other than `model`, by name.
     #[serde(default)]
     subagent_profiles: HashMap<String, ProfilePayload>,
-    /// The user's hooks and the trusted project's, as the window read them.
-    hooks: Option<HookSet>,
-    /// The saved memories the prompt shows, or None with memory off, which also hides `save_memory`.
+    /// The user's hooks and the trusted project's, as the window read them. A setup without them is refused.
+    hooks: HookSet,
+    /// The saved memories the prompt shows, or null with memory off, which also hides `save_memory`. Must be there.
+    #[serde(deserialize_with = "Option::deserialize")]
     auto_memory: Option<TurnMemories>,
 }
 
@@ -352,12 +353,12 @@ impl TurnSetup {
                 },
             },
         };
-        let hooks = self.hooks.map(|set| HookSetup {
-            set,
+        let hooks = HookSetup {
+            set: self.hooks,
             workspace_id: self.workspace_id.clone(),
             cwd: environment.project_root.clone().unwrap_or_default(),
             permission_mode: mode.unwrap_or(Mode::Auto).name().to_owned(),
-        });
+        };
         let request = TurnRequest {
             auto_memory: None,
             resume_research_prompt: None,
@@ -434,7 +435,7 @@ impl TurnSetup {
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,
-                hooks,
+                hooks: Some(hooks),
                 research: None,
             },
         })
@@ -789,8 +790,80 @@ mod tests {
             "strings": {"approvalNeeded": "Besoin"},
             "errorPage": "https://docs.draggy.org/fr/error",
             "date": "Saturday, December 12, 2026",
-            "now": "10:00"
+            "now": "10:00",
+            "hooks": {"user": [], "project": [], "untrusted": false, "unreadable": null, "loadError": null},
+            "autoMemory": null
         })
+    }
+
+    #[test]
+    fn the_hooks_and_memories_the_window_sends_read_as_the_turn_setup() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../shared/fixtures/turnsetup/hooksAndMemory.json"
+        );
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("json");
+        for case in fixture["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().unwrap_or_default();
+            let sent = &case["expected"];
+            let mut json = turn_json();
+            json["hooks"] = sent["hooks"].clone();
+            json["autoMemory"] = sent["autoMemory"].clone();
+            let turn = read_turn(json.clone()).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let set = &turn.options.hooks.as_ref().expect("hooks").set;
+            let commands = |entries: &[draggy_agent::hooks::HookEntry]| -> Vec<String> {
+                entries.iter().map(|entry| entry.command.clone()).collect()
+            };
+            let sent_commands = |field: &str| -> Vec<String> {
+                sent["hooks"][field]
+                    .as_array()
+                    .expect("entries")
+                    .iter()
+                    .map(|entry| entry["command"].as_str().expect("command").to_owned())
+                    .collect()
+            };
+            assert_eq!(commands(&set.user), sent_commands("user"), "{name}");
+            assert_eq!(commands(&set.project), sent_commands("project"), "{name}");
+            assert_eq!(json!(set.untrusted), sent["hooks"]["untrusted"], "{name}");
+            assert_eq!(json!(set.unreadable), sent["hooks"]["unreadable"], "{name}");
+            assert_eq!(json!(set.load_error), sent["hooks"]["loadError"], "{name}");
+            let titles: Option<Vec<String>> = turn.memories.as_ref().map(|memories| {
+                memories
+                    .user
+                    .iter()
+                    .map(|memory| memory.title.clone())
+                    .collect()
+            });
+            let sent_titles: Option<Vec<String>> =
+                sent["autoMemory"]["user"].as_array().map(|user| {
+                    user.iter()
+                        .map(|memory| memory["title"].as_str().expect("title").to_owned())
+                        .collect()
+                });
+            assert_eq!(titles, sent_titles, "{name}");
+            assert_eq!(
+                turn.memories.as_ref().map(|memories| memories.proactive),
+                sent["autoMemory"]["proactive"].as_bool(),
+                "{name}"
+            );
+
+            // A setup that leaves either out, or names a hooks field otherwise, is refused rather than run without.
+            let mut broken = json.clone();
+            broken.as_object_mut().expect("setup").remove("hooks");
+            assert!(read_turn(broken).is_err(), "{name}: no hooks");
+            let mut broken = json.clone();
+            broken.as_object_mut().expect("setup").remove("autoMemory");
+            assert!(read_turn(broken).is_err(), "{name}: no memories");
+            let mut broken = json.clone();
+            let unreadable = broken["hooks"]
+                .as_object_mut()
+                .expect("hooks")
+                .remove("unreadable")
+                .expect("unreadable");
+            broken["hooks"]["unreadableError"] = unreadable;
+            assert!(read_turn(broken).is_err(), "{name}: a renamed field");
+        }
     }
 
     fn read_setup(value: Value, browser_absence: Option<BrowserAbsence>) -> Result<Turn, String> {
