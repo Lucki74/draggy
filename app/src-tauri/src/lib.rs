@@ -556,15 +556,18 @@ pub(crate) fn begin_quit(app: &tauri::AppHandle) {
     }
 }
 
-/// Saves the chats Rust drives as they stand and lets their turns go, without marking them stopped.
+/// Saves the chats Rust drives as they stand and lets their turns go, without marking them stopped, while the
+/// database is still open. Live research runs are let go first, so none is cancelled by its stopped turn.
 async fn flush_core_chats(app: &tauri::AppHandle) {
-    let Some(turns) = app
-        .try_state::<AppState>()
-        .and_then(|state| state.chats.get().map(|core| Arc::clone(&core.turns)))
-    else {
+    let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    if let Err(error) = tauri::async_runtime::spawn_blocking(move || turns.flush()).await {
+    let turns = state.chats.get().map(|core| Arc::clone(&core.turns));
+    let runs = Arc::clone(&state.agent);
+    let stopped = tauri::async_runtime::spawn_blocking(move || {
+        agent::stop_for_quit(turns.as_deref(), &runs, &ipc::research::SESSIONS);
+    });
+    if let Err(error) = stopped.await {
         tracing::error!(target: "agent.chats", %error, "chats not flushed at quit");
     }
 }
@@ -575,8 +578,8 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    // The updater's hand-over skips the quit's flush, so the chats Rust drives are saved here too. A turn still
-    // running stops before the gateway and engines it uses go away; live research runs stay open to resume.
+    // The updater's hand-over and a restart skip the quit's flush, so the same step runs here, and does nothing a
+    // second time after a quit. A turn still running stops before the gateway and engines it uses go away.
     let core = state.chats.get().map(|core| core.turns.as_ref());
     agent::stop_for_quit(core, &state.agent, &ipc::research::SESSIONS);
     // No engine child or open port may outlive the window.

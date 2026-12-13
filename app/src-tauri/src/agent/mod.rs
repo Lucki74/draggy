@@ -560,8 +560,8 @@ impl Runs {
     }
 }
 
-/// The quit's first step: lets live research runs go, then saves the chats Rust drives and stops every turn. A turn
-/// stopped with its run still held would cancel it, and the next launch could not resume it.
+/// What every way of stopping the app does to turns, in order: live research runs are let go, then the chats Rust
+/// drives are saved and every turn stops. A turn stopped with its run held would cancel it. Safe to run twice.
 pub(crate) fn stop_for_quit(chats: Option<&chats::ChatTurns>, runs: &Runs, research: &Sessions) {
     research.detach_all();
     if let Some(chats) = chats {

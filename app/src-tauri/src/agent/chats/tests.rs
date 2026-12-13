@@ -2345,49 +2345,62 @@ fn slot_is_empty(slot: &LiveSlot) -> bool {
     slot.lock().unwrap().is_none()
 }
 
+/// A turn holding a gathering run, streaming, with its slot in `sessions` as the registry's listener puts it.
+fn researching(sessions: &Sessions) -> (Harness, LiveSlot) {
+    let held = Mutex::new(None);
+    let harness =
+        Harness::with_research(vec![Answer::Hang(vec![text_delta("Reading")])], |storage| {
+            let slot = gathering_run(storage, "run-q");
+            sessions.adopt("run-q", &slot);
+            *held.lock().unwrap() = Some(slot.clone());
+            Some(TurnResearch {
+                storage: Arc::clone(storage),
+                slot,
+                resumed: false,
+                hold: None,
+            })
+        });
+    harness.send("Research it");
+    harness.streaming();
+    let slot = held.into_inner().unwrap().expect("slot");
+    (harness, slot)
+}
+
 #[test]
-fn quitting_mid_run_leaves_the_research_run_to_resume_and_a_stop_cancels_it() {
-    for quit in [true, false] {
-        let sessions = Sessions::default();
-        let held = Mutex::new(None);
-        let harness =
-            Harness::with_research(vec![Answer::Hang(vec![text_delta("Reading")])], |storage| {
-                let slot = gathering_run(storage, "run-q");
-                sessions.adopt("run-q", &slot);
-                *held.lock().unwrap() = Some(slot.clone());
-                Some(TurnResearch {
-                    storage: Arc::clone(storage),
-                    slot,
-                    resumed: false,
-                    hold: None,
-                })
-            });
-        harness.send("Research it");
-        harness.streaming();
-        if quit {
-            super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
-        } else {
-            harness.run(TaskCommand::Stop {
-                chat_id: CHAT.to_owned(),
-            });
-        }
-        harness.settled();
-        let status = ledger_status(&harness.storage, "run-q");
-        if quit {
-            assert_eq!(status, RunStatus::Gathering, "a quit leaves the run open");
-            let again = Sessions::default();
-            let (_, prompt) = crate::ipc::research::resumed(&again, &harness.storage, "run-q")
-                .expect("carries on");
-            assert!(prompt.contains("Search and read"), "{prompt}");
-        } else {
-            assert_eq!(
-                status,
-                RunStatus::Cancelled,
-                "the person's Stop cancels the run"
-            );
-            assert!(!slot_is_empty(held.lock().unwrap().as_ref().expect("slot")));
-        }
-    }
+fn a_quit_mid_run_leaves_the_research_run_to_resume() {
+    let sessions = Sessions::default();
+    let (harness, _slot) = researching(&sessions);
+    // `begin_quit`: once the window has saved, its step for turns runs with the database still open.
+    super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    // The stopped turn wakes and settles before the close, so whatever it writes reaches the ledger.
+    harness.settled();
+    harness.storage.close();
+    // `shutdown`, on the exit event that follows, runs the same step again.
+    super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    let reopened = Arc::new(Storage::open(&harness.folder.path().join("data")).expect("storage"));
+    assert_eq!(
+        ledger_status(&reopened, "run-q"),
+        RunStatus::Gathering,
+        "a quit leaves the run open"
+    );
+    let (_, prompt) = crate::ipc::research::resumed(&Sessions::default(), &reopened, "run-q")
+        .expect("carries on");
+    assert!(prompt.contains("Search and read"), "{prompt}");
+}
+
+#[test]
+fn the_persons_stop_cancels_the_research_run() {
+    let sessions = Sessions::default();
+    let (harness, slot) = researching(&sessions);
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.settled();
+    assert_eq!(
+        ledger_status(&harness.storage, "run-q"),
+        RunStatus::Cancelled
+    );
+    assert!(!slot_is_empty(&slot));
 }
 
 #[test]
