@@ -251,3 +251,52 @@ pub fn hook_notice_text(notice: &HookNotice, text: &dyn Fn(&str) -> String) -> S
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hook(command: &str) -> HookEntry {
+        HookEntry {
+            event: HookEvent::Stop,
+            matcher: String::new(),
+            command: command.to_owned(),
+            timeout: 5,
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn each_notice_is_heard_as_its_hook_settles() {
+        let mut runner = HookRunner::new(HookSet {
+            user: vec![hook("./first.sh"), hook("./second.sh")],
+            ..HookSet::default()
+        });
+        let log = std::cell::RefCell::new(Vec::new());
+        runner.run(
+            HookEvent::Stop,
+            None,
+            &|| false,
+            &mut |entry| {
+                log.borrow_mut().push(format!("ran {}", entry.command));
+                HookDecision::Error {
+                    message: "hook exited with 1".to_owned(),
+                }
+            },
+            &mut |noticed| {
+                if let HookNotice::Error { message, .. } = noticed.notice {
+                    log.borrow_mut().push(format!("told {message}"));
+                }
+            },
+        );
+        assert_eq!(
+            log.into_inner(),
+            [
+                "ran ./first.sh",
+                "told ./first.sh: hook exited with 1",
+                "ran ./second.sh",
+                "told ./second.sh: hook exited with 1",
+            ]
+        );
+    }
+}
