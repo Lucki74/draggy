@@ -658,6 +658,7 @@ mod tests {
             step.extra.insert("tool".into(), json!("search_web"));
         }
         ctx.steps.push(step);
+        ctx.show_steps();
         format!("ran {name}")
     }
 
@@ -735,6 +736,37 @@ mod tests {
             steps[0].extra.get("tool"),
             None,
             "an earlier step is not the call's"
+        );
+    }
+
+    /// Showing a row puts it in place of the live row above it, as the loop does, so the call's rows move up a place.
+    #[test]
+    fn a_row_shown_in_place_of_a_live_row_still_names_its_tool() {
+        let mut registry = ToolRegistry::new().with_group(Shows(vec![spec("read_it", true)]));
+        let mut steps = vec![SearchStep {
+            id: Some("live".to_string()),
+            kind: "tool_call".to_string(),
+            ..SearchStep::default()
+        }];
+        let mut ids = LocalIds(0);
+        let cancel = CancelSignal::new();
+        let mut show =
+            |steps: &mut Vec<SearchStep>| steps.retain(|step| step.id.as_deref() != Some("live"));
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+            show: Some(&mut show),
+        };
+        registry.run("read_it", &json!({}), &mut ctx);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].extra.get("tool"), Some(&json!("read_it")));
+        assert_eq!(
+            tool_sequence(Some(&steps)),
+            ["read_it: Did read_it"],
+            "the skill draft reads the tool from the row"
         );
     }
 
