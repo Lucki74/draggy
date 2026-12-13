@@ -816,3 +816,31 @@ fn the_group_of_a_tool_is_named_only_when_the_turn_offers_it() {
     assert_eq!(registry.group("alone"), None);
     assert_eq!(registry.group("nothing"), None);
 }
+
+/// A turn held to read-only tools, a child's included, keeps the command tools in its registry but never runs one: a
+/// request to leave the sandbox it names anyway reads as an unknown kind of call and is refused before any runner.
+#[test]
+fn a_read_only_turn_never_runs_a_request_to_leave_the_sandbox() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let runtime = runtime();
+    let (vm, outside) = (FakeVm::default(), FakeVm::default());
+    let mut registry = ToolRegistry::new()
+        .with_group(
+            CommandsGroup::new(workspace(dir.path(), &runtime))
+                .with_vm(Some(Box::new(vm.clone())))
+                .with_outside(Box::new(outside.clone()), false),
+        )
+        .with_read_only(true);
+    assert!(!registry.annotations("request_outside_sandbox").executes);
+    let answer = Turn::default().call(
+        &mut registry,
+        "request_outside_sandbox",
+        json!({"command": "npm install", "reason": "needs the network"}),
+    );
+    assert_eq!(
+        answer,
+        "TOOL RESULT (request_outside_sandbox): This tool is not available here."
+    );
+    assert!(outside.0.lock().expect("calls").is_empty());
+    assert!(vm.0.lock().expect("calls").is_empty());
+}

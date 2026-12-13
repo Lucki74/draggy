@@ -1541,3 +1541,43 @@ fn a_stop_while_the_place_is_read_starts_no_command() {
     assert_eq!(actual["result"]["toolRuns"], json!([]));
     assert_eq!(actual["result"]["aborted"], json!(true));
 }
+
+/// A turn that cannot run commands gets no command tools from the app, so a request to leave the sandbox the model
+/// names anyway is a call to a tool the turn does not have: whatever is asked and answered, nothing runs.
+#[test]
+fn a_turn_that_cannot_run_commands_never_runs_a_request_to_leave_the_sandbox() {
+    let summary = |place: Value, mode: &str| {
+        let mut input = command_case(
+            "a request to leave the sandbox that became ready mid turn asks and runs on this computer",
+        );
+        input["environment"] = json!({"hasFolder": false, "canRunCommands": false, "chatFolder": false, "commandSandbox": place});
+        input["commandPlaces"] = json!([]);
+        input["permission"]["mode"] = json!(mode);
+        input["tools"] = json!([]);
+        let actual = drive(&input).0;
+        let result = &actual["result"];
+        assert_eq!(result["toolRuns"], json!([]), "{place} {mode}");
+        assert_eq!(
+            tool_answers(&actual),
+            ["TOOL ERROR: There is no tool called \"request_outside_sandbox\". Available tools: ."],
+            "{place} {mode}"
+        );
+        (
+            result["approvals"].as_array().map_or(0, Vec::len),
+            result["grants"].clone(),
+        )
+    };
+    let none = json!([]);
+    let web_grant = json!([{"tool": "request_outside_sandbox", "target": "npm install"}]);
+    // With the sandbox ready, Ask first asks and keeps what the web loop keeps; the other modes let the call reach
+    // the tools, which do not have it.
+    assert_eq!(summary(json!("vm"), "ask"), (1, web_grant));
+    assert_eq!(summary(json!("vm"), "acceptEdits"), (0, none.clone()));
+    assert_eq!(summary(json!("vm"), "turbo"), (0, none.clone()));
+    // Without a ready sandbox the one command is asked about and remembers nothing.
+    for place in [Value::Null, json!("notSetUp")] {
+        for mode in ["ask", "acceptEdits", "turbo"] {
+            assert_eq!(summary(place.clone(), mode), (1, none.clone()));
+        }
+    }
+}

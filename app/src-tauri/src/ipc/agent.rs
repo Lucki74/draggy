@@ -1235,6 +1235,16 @@ mod tests {
     fn tool_setup_carries_command_gating_chat_folder_and_research_limits() {
         let chat_in_folder = read_turn(turn_json()).expect("chat in folder");
         assert_eq!(chat_in_folder.options.tools.can_run_commands, Some(false));
+        // `canRunCommands` in commands.ts: a turn without a folder for commands, or held to read-only tools, gets no
+        // command tools at all, so a request to leave the sandbox it names anyway has nothing to run on.
+        for (key, value) in [("hasFolder", json!(false)), ("readOnlyTools", json!(true))] {
+            let mut held = turn_json();
+            held["environment"]["canRunCommands"] = json!(true);
+            held["environment"]["commandSandbox"] = json!("vm");
+            held["environment"][key] = value;
+            let held = read_turn(held).expect("turn");
+            assert_eq!(held.options.tools.can_run_commands, Some(false), "{key}");
+        }
 
         let mut code_turn = turn_json();
         code_turn["environment"]["canRunCommands"] = json!(true);
