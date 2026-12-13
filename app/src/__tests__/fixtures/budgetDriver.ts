@@ -70,15 +70,15 @@ async function freshGuard(): Promise<typeof import("../../stats/budgetGuard")> {
 async function budgetFailure(input: Json, rows: MetricRow[], now: number, budgets: BudgetSettings | undefined) {
   const language = input.language as string;
   const words = input.strings as Record<string, string>;
-  const t = (key: string) => translate(language, key);
+  const say = (key: string) => translate(language, key);
   for (const [key, text] of Object.entries(words)) {
-    if (t(key) !== text) throw new Error(`the case's ${language} words for ${key} are not the app's: ${t(key)}`);
+    if (say(key) !== text) throw new Error(`the case's ${language} words for ${key} are not the app's: ${say(key)}`);
   }
   const guard = await freshGuard();
   const { budgetShown } = await import("../../stats/budget");
   const stop = await guard.budgetVerdict(input.model as string, budgets, [], sources(input, rows, now));
   if (!stop) throw new Error("the case does not stop the send");
-  return { headline: t("errorKindBudget"), sentence: budgetShown(stop.status, t, stop.providerLabel) };
+  return { headline: say("errorKindBudget"), sentence: budgetShown(stop.status, say, stop.providerLabel) };
 }
 
 function sources(input: Json, rows: MetricRow[], now: number) {

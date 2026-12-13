@@ -463,7 +463,7 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
         let after = &rest[open + 1..];
         let slot = after.find('}').map(|close| &after[..close]);
         match slot.filter(|name| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            !name.is_empty() && name.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
         }) {
             Some(name) => {
                 let value = values.iter().find(|(slot, _)| *slot == name);
