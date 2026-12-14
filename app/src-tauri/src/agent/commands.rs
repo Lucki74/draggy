@@ -185,6 +185,7 @@ fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Liv
         timeout: request.timeout_ms,
         chat_id: chat_id.to_owned(),
         on_output: live.output,
+        hide_state: true,
     }
 }
 
@@ -833,7 +834,7 @@ pub(crate) mod tests {
         }
     }
 
-    struct Keys;
+    pub(super) struct Keys;
 
     impl TextLookup for Keys {
         fn text(&self, key: &str) -> String {
@@ -1266,64 +1267,6 @@ pub(crate) mod tests {
         tasks.stop("host-chat", &task_id).expect("the task stops");
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_flood_runs_at_its_own_speed_while_the_pane_is_slow() {
-        /// This computer as a core turn's runner reaches it, without a window.
-        struct OnHost(&'static TaskManager);
-
-        impl CommandRunner for OnHost {
-            fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_> {
-                let root = root.to_path_buf();
-                Box::pin(async move {
-                    let request = host_request("host-chat", root, request, live);
-                    command_output(&host_commands::run(self.0, request).await)
-                })
-            }
-        }
-
-        /// A terminal pane that takes 100 ms over each piece of output, as a busy window might.
-        struct SlowPane;
-
-        impl CommandBlocks for SlowPane {
-            fn start(&self, _run_id: &str, _command: &str, _shell: Option<&str>) {}
-            fn output(&self, _run_id: &str, _chunk: &str) {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            fn finish(&self, _run_id: &str, _end: BlockEnd) {}
-        }
-
-        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
-        let root = tempfile::tempdir().unwrap();
-        let runtime = tauri::async_runtime::handle().inner().clone();
-        let workspace = WorkspaceContext::new(root.path().to_path_buf(), runtime);
-        let mut group = CommandsGroup::new(workspace)
-            .with_outside(Box::new(OnHost(tasks)), false)
-            .with_blocks(Arc::new(SlowPane));
-        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
-        let mut show = |_: &mut Vec<SearchStep>| {};
-        let mut ctx = ToolContext {
-            steps: &mut steps,
-            ids: &mut ids,
-            cancel: &cancel,
-            plan: None,
-            images: Vec::new(),
-            show: Some(&mut show),
-        };
-        let args = json!({ "command": "yes | head -c 2000000", "shell": "sh" });
-        let started = std::time::Instant::now();
-        let text = group
-            .run_outcome("run_command", &args, &mut ctx, &Keys)
-            .text;
-        let took = started.elapsed();
-        // Two megabytes arrive in about 245 reads; a pane called from the reader would hold it 24 s.
-        assert!(took < Duration::from_secs(5), "the command took {took:?}");
-        assert!(
-            text.starts_with("TOOL RESULT (run_command): Exit code 0."),
-            "{text}"
-        );
-    }
-
     #[test]
     fn a_run_reads_as_the_core_reads_a_command() {
         let finished = json!({
@@ -1387,5 +1330,228 @@ pub(crate) mod tests {
             "That pattern is not a valid regular expression.".to_owned(),
         );
         assert!(matches!(pattern, TaskError::BadPattern));
+    }
+}
+
+/// Real commands on this computer through the core's command tool, as a turn runs them without a window.
+#[cfg(all(test, unix))]
+mod on_host {
+    use std::sync::Mutex;
+
+    use super::tests::Keys;
+    use super::*;
+    use draggy_agent::agent_loop::IdSource;
+
+    /// This computer as a core turn's runner reaches it, stopped as `AppRunner` stops it.
+    struct OnHost(&'static TaskManager);
+
+    impl CommandRunner for OnHost {
+        fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_> {
+            let root = root.to_path_buf();
+            Box::pin(async move {
+                let (cancel, run_id) = (request.cancel.clone(), live.run_id.clone());
+                let running =
+                    host_commands::run(self.0, host_request("host-chat", root, request, live));
+                tokio::pin!(running);
+                let result = tokio::select! {
+                    biased;
+                    result = &mut running => result,
+                    () = cancel.cancelled() => {
+                        host_commands::cancel(&run_id);
+                        running.await
+                    }
+                };
+                command_output(&result)
+            })
+        }
+    }
+
+    /// Step ids, and so run ids, that no other test running at the same time uses.
+    struct Named(&'static str, usize);
+
+    impl IdSource for Named {
+        fn next_id(&mut self) -> String {
+            self.1 += 1;
+            format!("{}-{}", self.0, self.1)
+        }
+    }
+
+    /// What the terminal pane was sent, taking `delay` over each piece of output, as a busy window might.
+    #[derive(Default)]
+    struct Pane {
+        delay: Duration,
+        output: Mutex<Vec<String>>,
+        ended: Mutex<Option<BlockEnd>>,
+    }
+
+    impl CommandBlocks for Pane {
+        fn start(&self, _run_id: &str, _command: &str, _shell: Option<&str>) {}
+        fn output(&self, _run_id: &str, chunk: &str) {
+            std::thread::sleep(self.delay);
+            self.output.lock().unwrap().push(chunk.to_owned());
+        }
+        fn finish(&self, _run_id: &str, end: BlockEnd) {
+            *self.ended.lock().unwrap() = Some(end);
+        }
+    }
+
+    struct Ran {
+        text: String,
+        pane: Arc<Pane>,
+        /// The row's output each time it was shown while the command ran.
+        rows: Vec<String>,
+        took: Duration,
+    }
+
+    /// Runs `command` in `sh` here; `seen` gets each row shown while it runs.
+    fn run_here(
+        name: &'static str,
+        command: &str,
+        delay: Duration,
+        mut seen: impl FnMut(&SearchStep, &CancelSignal),
+    ) -> Ran {
+        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
+        let root = tempfile::tempdir().unwrap();
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let workspace = WorkspaceContext::new(root.path().to_path_buf(), runtime);
+        let pane = Arc::new(Pane {
+            delay,
+            ..Pane::default()
+        });
+        let mut group = CommandsGroup::new(workspace)
+            .with_outside(Box::new(OnHost(tasks)), false)
+            .with_blocks(Arc::clone(&pane) as Arc<dyn CommandBlocks>);
+        let (mut steps, mut ids, cancel) = (Vec::new(), Named(name, 0), CancelSignal::new());
+        let mut rows = Vec::new();
+        let stop = cancel.clone();
+        let mut show = |steps: &mut Vec<SearchStep>| {
+            if let Some(out) = &steps[0].stdout {
+                rows.push(out.clone());
+            }
+            seen(&steps[0], &stop);
+        };
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+            show: Some(&mut show),
+        };
+        let args = json!({ "command": command, "shell": "sh" });
+        let started = std::time::Instant::now();
+        let text = group
+            .run_outcome("run_command", &args, &mut ctx, &Keys)
+            .text;
+        let took = started.elapsed();
+        drop(ctx);
+        Ran {
+            text,
+            pane,
+            rows,
+            took,
+        }
+    }
+
+    /// Neither the pane nor the row ever showed the shell's state report, or any piece of it.
+    fn assert_clean(ran: &Ran) {
+        let pane = ran.pane.output.lock().unwrap().concat();
+        for shown in ran.rows.iter().chain([&pane]) {
+            assert!(
+                !shown.contains(":cwd:") && !shown.contains(":env:") && !shown.contains(":end"),
+                "{}",
+                &shown[shown.len().saturating_sub(300)..]
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_command_reaches_the_pane_without_the_state_report() {
+        let ran = run_here("short", "echo hello", Duration::ZERO, |_, _| {});
+        assert_clean(&ran);
+        assert_eq!(ran.pane.output.lock().unwrap().concat(), "hello\n");
+        assert_eq!(
+            ran.pane.ended.lock().unwrap().as_ref().unwrap().exit_code,
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_flood_reaches_the_pane_without_the_state_report() {
+        let ran = run_here(
+            "flood-clean",
+            "yes | head -c 2000000",
+            Duration::ZERO,
+            |_, _| {},
+        );
+        assert_clean(&ran);
+        assert!(ran.pane.output.lock().unwrap().concat().ends_with("y\n"));
+    }
+
+    #[test]
+    fn a_command_moved_to_a_task_leaves_the_pane_without_the_state_report() {
+        let ran = run_here("moved", "echo first; sleep 30", Duration::ZERO, |row, _| {
+            if row
+                .stdout
+                .as_deref()
+                .is_some_and(|out| out.contains("first"))
+            {
+                host_commands::detach("moved-1");
+            }
+        });
+        assert_clean(&ran);
+        assert!(ran.text.contains("background task"), "{}", ran.text);
+        assert_eq!(ran.pane.output.lock().unwrap().concat(), "first\n");
+    }
+
+    #[test]
+    fn a_command_stopped_mid_run_leaves_the_pane_without_the_state_report() {
+        let ran = run_here(
+            "stopped",
+            "echo first; sleep 30",
+            Duration::ZERO,
+            |row, stop| {
+                if row
+                    .stdout
+                    .as_deref()
+                    .is_some_and(|out| out.contains("first"))
+                {
+                    stop.abort();
+                }
+            },
+        );
+        assert_clean(&ran);
+        assert_eq!(
+            ran.text,
+            "TOOL RESULT (run_command): The user stopped the command."
+        );
+        assert!(
+            ran.took < Duration::from_secs(20),
+            "stopped after {:?}",
+            ran.took
+        );
+        assert_eq!(ran.pane.output.lock().unwrap().concat(), "first\n");
+    }
+
+    #[test]
+    fn a_flood_runs_at_its_own_speed_while_the_pane_is_slow() {
+        let ran = run_here(
+            "flood-slow",
+            "yes | head -c 2000000",
+            Duration::from_millis(100),
+            |_, _| {},
+        );
+        // Two megabytes arrive in about 245 reads; a pane called from the reader would hold it 24 s.
+        assert!(
+            ran.took < Duration::from_secs(5),
+            "the command took {:?}",
+            ran.took
+        );
+        assert!(
+            ran.text
+                .starts_with("TOOL RESULT (run_command): Exit code 0."),
+            "{}",
+            ran.text
+        );
     }
 }

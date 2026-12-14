@@ -44,6 +44,8 @@ pub struct Request {
     pub timeout: Option<f64>,
     pub chat_id: String,
     pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
+    /// `on_output` gets the command's output without the shell's state report at its end.
+    pub hide_state: bool,
 }
 
 #[derive(Clone, Default)]
@@ -67,7 +69,45 @@ struct Shared {
     started: Instant,
     tasks: &'static TaskManager,
     on_output: Arc<dyn Fn(&str) + Send + Sync>,
+    /// Set for a caller that wants the output without the state report.
+    shown: Option<Shown>,
     live: Mutex<Live>,
+}
+
+/// Output on its way to a caller that shows it, with the shell's state report held back and dropped.
+struct Shown {
+    filter: Mutex<StateFilter>,
+    to: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
+impl Shown {
+    fn new(marker: &str, to: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
+        Self {
+            filter: Mutex::new(StateFilter::new(marker)),
+            to,
+        }
+    }
+
+    fn push(&self, chunk: &str) {
+        let shown = self.lock().push(chunk);
+        self.send(&shown);
+    }
+
+    /// The output stops reaching this caller, ended or moved to a task: what is held and cannot be the report.
+    fn release(&self) {
+        let rest = self.lock().release();
+        self.send(&rest);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, StateFilter> {
+        self.filter.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn send(&self, text: &str) {
+        if !text.is_empty() {
+            (self.to)(text);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -218,6 +258,10 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
     };
 
     let (reply, answer) = oneshot::channel();
+    let shown = marker
+        .as_ref()
+        .filter(|_| request.hide_state)
+        .map(|marker| Shown::new(marker, Arc::clone(&request.on_output)));
     let shared = Arc::new(Shared {
         run_id: key.clone(),
         root: request.root.clone(),
@@ -231,6 +275,7 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
         started: Instant::now(),
         tasks,
         on_output: Arc::clone(&request.on_output),
+        shown,
         live: Mutex::new(Live {
             reply: Some(reply),
             ..Live::default()
@@ -344,7 +389,10 @@ impl Shared {
                 live.output = head + &tail;
             }
         }
-        (self.on_output)(chunk);
+        match &self.shown {
+            Some(shown) => shown.push(chunk),
+            None => (self.on_output)(chunk),
+        }
     }
 
     fn exited(&self, exit: PipeExit) {
@@ -368,11 +416,13 @@ impl Shared {
         }
         if let Some(error) = exit.error {
             drop(guard);
+            self.release_shown();
             self.finish(refused(&error));
             return;
         }
         let (output, timed_out, cancelled) = (live.output.clone(), live.timed_out, live.cancelled);
         drop(guard);
+        self.release_shown();
 
         let (shown, outside) = self.record_state(&output);
         let clipped = clip(&shown);
@@ -457,6 +507,7 @@ impl Shared {
         live.sink = Some(adopted);
         let output = clean_output(&shown);
         drop(guard);
+        self.release_shown();
         self.finish(json!({
             "success": true,
             "detached": true,
@@ -465,6 +516,13 @@ impl Shared {
             "truncated": false,
         }));
         json!({ "success": true, "taskId": id })
+    }
+
+    /// Output stops reaching the caller that wanted it without the state report: what it still holds goes out.
+    fn release_shown(&self) {
+        if let Some(shown) = &self.shown {
+            shown.release();
+        }
     }
 
     fn kill(&self) {
@@ -604,6 +662,40 @@ mod tests {
         );
     }
 
+    /// What `Shown` hands on when `pieces` arrive and the stream then stops.
+    fn shown_of(marker: &str, pieces: &[&str]) -> Vec<String> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let to = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |text: &str| seen.lock().unwrap().push(text.to_owned()))
+        };
+        let shown = Shown::new(marker, to);
+        for piece in pieces {
+            shown.push(piece);
+        }
+        shown.release();
+        seen.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn shown_output_leaves_out_the_state_report_wherever_it_is_split() {
+        let marker = "DG0123456789ab";
+        let printed = "hello\nworld\n";
+        let report = format!(
+            "\n{marker}:cwd:/work/sub\n{marker}:env:PATH=/usr/bin\n{marker}:env:HOME=/home/me\n{marker}:end\n"
+        );
+        let stream = format!("{printed}{report}");
+        for at in (0..=stream.len()).filter(|at| stream.is_char_boundary(*at)) {
+            let pieces = shown_of(marker, &[&stream[..at], &stream[at..]]);
+            assert_eq!(pieces.concat(), printed, "split at {at}: {pieces:?}");
+        }
+        // A command stopped or moved before its report hands on all it printed.
+        for at in 0..=printed.len() {
+            let pieces = shown_of(marker, &[&printed[..at], &printed[at..]]);
+            assert_eq!(pieces.concat(), printed, "split at {at}");
+        }
+    }
+
     #[test]
     fn shell_paths_become_windows_paths() {
         assert_eq!(from_shell_path("/d/work"), "D:\\work");
@@ -633,6 +725,7 @@ mod run_tests {
             timeout: None,
             chat_id: "test-chat".to_owned(),
             on_output: Arc::new(|_| {}),
+            hide_state: false,
         }
     }
 

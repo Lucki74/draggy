@@ -29,6 +29,7 @@ describe("a command the core runtime runs", () => {
 
     send("start", { runId: "run-1", command: "npm test", shell: null });
     send("output", { runId: "run-1", chunk: "one\n" });
+    expect(agentBlocks().at(-1)).toMatchObject({ output: "one\n", status: "running" });
     send("output", { runId: "run-1", chunk: "two\n" });
     expect(agentBlocks().at(-1)).toEqual({ id: "run-1", command: "npm test", shell: undefined, output: "one\ntwo\n", status: "running" });
     expect(latestForeground()).toBe("run-1");

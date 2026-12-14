@@ -209,6 +209,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         default_shell,
         timeout: option(options, "timeoutMs").and_then(Value::as_f64),
         chat_id,
+        hide_state: false,
         on_output: Arc::new(move |chunk: &str| {
             emit(
                 &output_app,

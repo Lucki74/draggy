@@ -294,18 +294,42 @@ impl StateFilter {
             self.held.clear();
             return shown;
         }
-        let keep = self.tag.chars().count() - 1;
-        let total = self.held.chars().count();
-        let split = if total > keep {
-            self.held
-                .char_indices()
-                .nth(total - keep)
-                .map_or(self.held.len(), |(i, _)| i)
-        } else {
-            0
-        };
+        let split = self.report_start();
         let shown = self.held[..split].to_string();
         self.held.drain(..split);
+        shown
+    }
+
+    /// Where a tail of the held text that may still grow into the report begins, the line break before it included.
+    fn report_start(&self) -> usize {
+        let from = self.held.len().saturating_sub(self.tag.len() + 2);
+        (from..self.held.len())
+            .filter(|at| self.held.is_char_boundary(*at))
+            .find(|at| {
+                let rest = &self.held[*at..];
+                let rest = rest
+                    .strip_prefix("\r\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                    .unwrap_or(rest);
+                self.tag.starts_with(rest)
+            })
+            .unwrap_or(self.held.len())
+    }
+
+    /// For a stream that stops or moves on before any report: the held text, except a tail that may still begin one.
+    pub fn release(&mut self) -> String {
+        if self.hidden {
+            self.held.clear();
+            return String::new();
+        }
+        let start = self
+            .held
+            .char_indices()
+            .map(|(at, _)| at)
+            .find(|at| self.tag.starts_with(&self.held[*at..]))
+            .unwrap_or(self.held.len());
+        let shown = self.held[..start].to_string();
+        self.held.drain(..start);
         shown
     }
 
@@ -356,4 +380,21 @@ pub fn apply_env_diff(base: &BTreeMap<String, String>, diff: &EnvDiff) -> BTreeM
         env.remove(key);
     }
     env
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_shown_at_once_and_only_a_possible_report_waits() {
+        let mut filter = StateFilter::new("DG01");
+        assert_eq!(filter.push("first\n"), "first");
+        assert_eq!(filter.push("second\nD"), "\nsecond");
+        assert_eq!(filter.push("G01:cwd:/x\nDG01:env:A=b\n"), "");
+        assert_eq!(filter.end(), "");
+        let mut stopped = StateFilter::new("DG01");
+        assert_eq!(stopped.push("last\nDG"), "last");
+        assert_eq!(stopped.release(), "\n");
+    }
 }
