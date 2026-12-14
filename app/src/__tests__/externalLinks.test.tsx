@@ -47,13 +47,18 @@ describe("links to the system browser", () => {
     expect(opened()).toEqual(["https://example.com/a", "mailto:someone@example.com"]);
   });
 
-  it("has no target=\"_blank\" link that would now go nowhere", () => {
-    // Search results keep target="_blank" for the look; their own click handler opens them in the Browser pane.
-    const reviewed = new Set(["chat/WorkBlock.tsx"]);
+  it("sends no link of the app's own to the Browser pane when it meant the system browser", () => {
+    const blank = /\btarget\s*=\s*\{?\s*["'`]_blank["'`]/;
     const files = (readdirSync(SRC, { recursive: true }) as string[])
       .map((file) => file.split(sep).join("/"))
-      .filter((file) => file.endsWith(".tsx") && !file.includes("__tests__") && !file.includes("gallery"));
-    const bare = files.filter((file) => !reviewed.has(file) && readFileSync(join(SRC, file), "utf8").includes('target="_blank"'));
-    expect(bare).toEqual([]);
+      .filter((file) => /\.tsx?$/.test(file) && !file.includes("__tests__") && !file.includes("gallery"));
+    const found = files.flatMap((file) =>
+      readFileSync(join(SRC, file), "utf8")
+        .split("\n")
+        .filter((line) => blank.test(line))
+        .map((line) => `${file}: ${line.trim()}`),
+    );
+    // Search results keep the attribute for its look; their own click handler opens them in the Browser pane.
+    expect(found).toEqual(['chat/WorkBlock.tsx: target="_blank"']);
   });
 });
