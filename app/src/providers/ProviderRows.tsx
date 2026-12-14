@@ -27,6 +27,7 @@ import type {
 } from "../types";
 import { swallowed } from "../logger";
 import { composing } from "../ui/shortcuts";
+import { ExternalLink } from "../ui/ExternalLink";
 
 type Translate = (key: string) => string;
 
@@ -1010,15 +1011,13 @@ function KeyField({
     <>
       {instance.hasKey && !instance.keys?.length && <Button onClick={() => void providers.setKey(instance.id, "").then(onSaved)}>{t("remove")}</Button>}
       {entry?.keyUrl && (
-        <a
+        <ExternalLink
           href={entry.keyUrl}
-          target="_blank"
-          rel="noreferrer"
           className="inline-flex items-center gap-1 text-[0.6875rem] font-medium text-text-secondary hover:text-text-primary transition-colors"
         >
           <Icon name="arrow-square-out" size={12} />
           {t("getApiKey")}
-        </a>
+        </ExternalLink>
       )}
     </>
   );
