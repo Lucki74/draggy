@@ -1042,6 +1042,7 @@ impl Batcher {
     }
 
     /// Queues an event at `now`. Returns a batch when the interval has passed since the last one was handed over.
+    #[must_use = "the batch handed back must be delivered, or its events are lost"]
     pub fn push(&mut self, event: TurnEvent, now: f64) -> Option<Vec<TurnEvent>> {
         if let Some(position) = self.pending.iter().position(|kept| kept.same_kind(&event)) {
             self.pending.remove(position);
@@ -1057,6 +1058,7 @@ impl Batcher {
     }
 
     /// Takes whatever is queued, if anything, and starts the next interval at `now`.
+    #[must_use = "the batch handed back must be delivered, or its events are lost"]
     pub fn flush(&mut self, now: f64) -> Option<Vec<TurnEvent>> {
         if self.pending.is_empty() {
             return None;
@@ -4058,7 +4060,7 @@ impl<'a> Turn<'a> {
             context_window: self.num_ctx as f64,
             parts: Some(self.prepared.prompt_parts.clone()),
         };
-        self.events.push(TurnEvent::Live(live), now);
+        self.emit(TurnEvent::Live(live));
     }
 
     // -- steps and the observer --------------------------------------------------------------------------------
