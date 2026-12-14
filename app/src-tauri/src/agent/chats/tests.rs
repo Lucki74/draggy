@@ -2890,8 +2890,9 @@ fn a_write_a_pre_hook_blocks_leaves_no_step_no_checkpoint_and_no_file() {
     assert_eq!(sent, ["Blocked by hook."]);
 }
 
+/// A chat without a project has no folder rules, as `folderRules` in files.ts gives none without a project root.
 #[test]
-fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
+fn a_read_through_the_apps_files_in_a_chat_folder_brings_no_rules() {
     let harness = Harness::with_files(vec![
         call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
         call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
@@ -2915,7 +2916,7 @@ fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
         .iter()
         .map(|result| result.contains("Use tabs in this folder."))
         .collect();
-    assert_eq!(told, [true, false], "{sent:?}");
+    assert_eq!(told, [false, false], "{sent:?}");
 }
 
 mod budget;
