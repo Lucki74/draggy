@@ -1533,10 +1533,14 @@ fn build_wire(
         .compaction
         .as_ref()
         .filter(|state| state.through_index < history.len());
-    let carried: &[Message] = match compaction {
+    // A skill offer is for the user to read: it stays in the chat but is never sent.
+    let carried: Vec<&Message> = match compaction {
         Some(state) => &history[state.through_index..],
         None => history,
-    };
+    }
+    .iter()
+    .filter(|message| message.extra.get("notice").and_then(Value::as_str) != Some("skill_draft"))
+    .collect();
 
     let mut wire = vec![WireMessage::text("system", system)];
     if let Some(state) = compaction {
@@ -1544,7 +1548,7 @@ fn build_wire(
     }
     let offset = wire.len();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
-    for message in carried {
+    for message in &carried {
         let mut entry =
             to_wire_message_with_videos(message, profile.native_vision, native_thinking, &videos);
         if remote {
