@@ -100,12 +100,12 @@ impl<T> Tabs<T> {
         Ok(self.front)
     }
 
-    /// Adds a tab in front, right after the tab at `at`. Gives the tab back when the pane is full.
-    pub fn open_beside(&mut self, view: T, at: usize) -> Result<usize, T> {
+    /// Adds a tab in front at place `at`. Gives the tab back when the pane is full.
+    pub fn open_at(&mut self, view: T, at: usize) -> Result<usize, T> {
         if self.views.len() >= MAX_TABS {
             return Err(view);
         }
-        self.front = (at + 1).min(self.views.len());
+        self.front = at.min(self.views.len());
         self.views.insert(self.front, view);
         Ok(self.front)
     }
@@ -361,15 +361,15 @@ mod tests {
     }
 
     #[test]
-    fn a_link_tab_opens_in_front_right_after_the_tab_it_came_from() {
+    fn a_tab_opened_at_a_place_comes_to_the_front_there() {
         let mut tabs: Tabs<&str> = Tabs::default();
         for page in ["a", "b", "c"] {
             tabs.open(page).unwrap();
         }
-        assert_eq!(tabs.open_beside("link", 0), Ok(1));
+        assert_eq!(tabs.open_at("link", 1), Ok(1));
         assert_eq!(tabs.views(), ["a", "link", "b", "c"]);
         assert_eq!(tabs.current(), Some(&"link"));
-        assert_eq!(tabs.open_beside("last", 3), Ok(4));
+        assert_eq!(tabs.open_at("last", 9), Ok(4));
         assert_eq!(tabs.views(), ["a", "link", "b", "c", "last"]);
     }
 
@@ -379,7 +379,7 @@ mod tests {
         for tab in 0..MAX_TABS {
             tabs.open(tab).unwrap();
         }
-        assert_eq!(tabs.open_beside(99, 0), Err(99));
+        assert_eq!(tabs.open_at(99, 1), Err(99));
         assert_eq!(tabs.front(), MAX_TABS - 1);
     }
 

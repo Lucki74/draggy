@@ -548,25 +548,17 @@ async fn show(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
 }
 
 fn add_tab(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
-    add_tab_beside(app, owner, None).map(|_| ())
+    add_tab_at(app, owner, None).map(|_| ())
 }
 
-/// Adds a tab in front: at the end, or right after the tab labelled `beside`. A tab opened beside another is
-/// for a link, so it counts as sent from the start and never reports empty before its page does.
-fn add_tab_beside(
-    app: &AppHandle,
-    owner: TabOwner,
-    beside: Option<&str>,
-) -> Result<Webview, Value> {
+/// Adds a tab in front: at the end, or at place `at`.
+fn add_tab_at(app: &AppHandle, owner: TabOwner, at: Option<usize>) -> Result<Webview, Value> {
     let panes = app.state::<Panes>();
     if panes.lock().of(owner).views().len() >= MAX_TABS {
         return Err(pages::failure("tab_limit", None));
     }
     let webview = create_tab(app, &panes, owner)
         .map_err(|error| pages::failure("pane_unavailable", Some(&error)))?;
-    if beside.is_some() {
-        locked(&panes.sent).insert(webview.label().to_owned());
-    }
     // Checked under the tab lock, so a popup racing the pane's close cannot add a tab after the close cleared them.
     let opened = {
         let mut tabs = panes.lock();
@@ -574,11 +566,9 @@ fn add_tab_beside(
             Err((webview, closed_failure()))
         } else {
             let tabs = tabs.of_mut(owner);
-            let opener =
-                beside.and_then(|label| tabs.views().iter().position(|view| view.label() == label));
             let shown = webview.clone();
-            match opener {
-                Some(at) => tabs.open_beside(webview, at),
+            match at {
+                Some(at) => tabs.open_at(webview, at),
                 None => tabs.open(webview),
             }
             .map(|_| shown)
@@ -588,7 +578,6 @@ fn add_tab_beside(
     let webview = match opened {
         Ok(webview) => webview,
         Err((extra, failed)) => {
-            locked(&panes.sent).remove(extra.label());
             let _ = extra.close();
             return Err(failed);
         }
@@ -616,9 +605,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
         .on_new_window(move |url: Url, _features| {
             let app = opener.clone();
             let from = from.clone();
-            tauri::async_runtime::spawn(
-                async move { open_link(&app, url, owner, Some(&from)).await },
-            );
+            tauri::async_runtime::spawn(async move { open_link(&app, url, owner, &from).await });
             NewWindowResponse::Deny
         });
     let builder = if agent_owned {
@@ -2559,10 +2546,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_new_window(move |url: Url, _features| {
-            let app = opener.clone();
-            tauri::async_runtime::spawn(
-                async move { open_link(&app, url, TabOwner::User, None).await },
-            );
+            open_from_main_window(&opener, url);
             NewWindowResponse::Deny
         });
     let page = window
@@ -2669,37 +2653,61 @@ const LINK_CLICKS: &str = r#"(() => {
     if (event.defaultPrevented || event.button !== 0 || event.altKey) return;
     if (!event.ctrlKey && !event.shiftKey && !event.metaKey) return;
     const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement && node.href);
-    if (!link) return;
+    if (!link || !["http:", "https:"].includes(link.protocol)) return;
     event.preventDefault();
     open(link.href, "_blank");
   });
 })();"#;
 
-/// Whether a page may open `url` in a new tab: the person's tabs take what a typed address may, the agent's tabs
-/// only public web pages.
-fn link_allowed(url: &Url, owner: TabOwner) -> bool {
+/// Where a page's request for a new window lands: the place a new tab takes among its owner's `count` tabs, which
+/// is also the tab the address loads into, or None for no tab. `from` is the requesting tab's place, and `shown`
+/// says whether the pane shows that owner's tabs.
+fn link_tab(
+    owner: TabOwner,
+    from: Option<usize>,
+    front: usize,
+    count: usize,
+    shown: bool,
+    allowed: bool,
+) -> Option<usize> {
+    if !allowed {
+        return None;
+    }
     match owner {
-        TabOwner::Agent => policy::check(url.as_str()).is_ok(),
-        TabOwner::User => policy::check_typed(url.as_str()).is_ok(),
+        TabOwner::Agent => Some(count),
+        // A click only comes from the tab on screen, so a background or hidden page's popup opens nothing.
+        TabOwner::User => from.filter(|&at| shown && at == front).map(|at| at + 1),
     }
 }
 
-/// A link that asks for a new window. From the agent's tab it opens another agent tab; from the person's it
-/// opens a tab right after the one it came from, which keeps its page. A refused address opens nothing, as typed.
-async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: Option<&str>) {
-    if !link_allowed(&url, owner) {
-        return;
-    }
-    let webview = match owner {
-        TabOwner::Agent => match add_tab(app, owner) {
-            Ok(()) => front_webview(app, owner),
-            Err(_) => return,
-        },
-        TabOwner::User => add_tab_beside(app, owner, from).ok(),
+/// A link that asks for a new window. From the agent's tab it opens another agent tab; from the person's front tab
+/// it opens a tab right after it, which keeps its page. A refused address opens nothing, as typed.
+async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str) {
+    let allowed = match owner {
+        TabOwner::Agent => policy::check(url.as_str()).is_ok(),
+        TabOwner::User => user_opens(&url),
     };
-    if let Some(webview) = webview {
-        load(&webview, &url).await;
+    let place = {
+        let panes = app.state::<Panes>();
+        let all = panes.lock();
+        let tabs = all.of(owner);
+        let at = tabs.views().iter().position(|view| view.label() == from);
+        link_tab(
+            owner,
+            at,
+            tabs.front(),
+            tabs.views().len(),
+            all.shown(owner),
+            allowed,
+        )
+    };
+    let Some(webview) = place.and_then(|at| add_tab_at(app, owner, Some(at)).ok()) else {
+        return;
+    };
+    if owner == TabOwner::User {
+        emit_load_state(app, &webview, url.as_str(), true, None).await;
     }
+    load(&webview, &url).await;
     broadcast_bar_state(app).await;
     emit_user_tabs(app).await;
 }
@@ -3052,7 +3060,7 @@ mod tests {
 
     #[test]
     fn a_link_from_the_persons_tab_opens_only_what_a_typed_address_may() {
-        let opens = |raw: &str| link_allowed(&Url::parse(raw).unwrap(), TabOwner::User);
+        let opens = |raw: &str| user_opens(&Url::parse(raw).unwrap());
         for web in ["https://example.com/a", "http://192.168.1.4:8080/"] {
             assert!(opens(web), "{web}");
             assert!(typed_url(web).is_some(), "{web}");
@@ -3073,10 +3081,31 @@ mod tests {
     }
 
     #[test]
-    fn a_link_from_the_agents_tab_keeps_the_agents_rules() {
-        let opens = |raw: &str| link_allowed(&Url::parse(raw).unwrap(), TabOwner::Agent);
-        assert!(opens("https://example.com/"));
-        assert!(!opens("http://192.168.1.4:8080/"));
+    fn a_link_from_the_persons_front_tab_opens_a_new_tab_right_after_it() {
+        // Tabs a, b, c with b in front: the address loads into a new tab at place 2, so b keeps its page.
+        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, true, true), Some(2));
+        assert_eq!(link_tab(TabOwner::User, Some(2), 2, 3, true, true), Some(3));
+    }
+
+    #[test]
+    fn a_link_from_a_background_or_hidden_tab_opens_nothing() {
+        assert_eq!(link_tab(TabOwner::User, Some(0), 1, 3, true, true), None);
+        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, false, true), None);
+        assert_eq!(link_tab(TabOwner::User, None, 1, 3, true, true), None);
+    }
+
+    #[test]
+    fn a_refused_address_opens_nothing() {
+        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, true, false), None);
+        assert_eq!(link_tab(TabOwner::Agent, Some(0), 0, 1, true, false), None);
+    }
+
+    #[test]
+    fn a_link_from_the_agents_tab_opens_an_agent_tab_at_the_end() {
+        assert_eq!(
+            link_tab(TabOwner::Agent, Some(0), 0, 2, false, true),
+            Some(2)
+        );
     }
 
     /// The bar's address and its back and forward buttons for one state.
