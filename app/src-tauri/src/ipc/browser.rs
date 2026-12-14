@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -600,13 +600,23 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     let opener = app.clone();
     let from = label.clone();
     let agent_owned = owner == TabOwner::Agent;
+    // Set only on Windows, once the hook that reads WebView2's click flag is installed in the person's tab.
+    let hooked = Arc::new(AtomicBool::new(false));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
-        .on_new_window(move |url: Url, _features| {
-            let app = opener.clone();
-            let from = from.clone();
-            tauri::async_runtime::spawn(async move { open_link(&app, url, owner, &from).await });
-            NewWindowResponse::Deny
+        .on_new_window({
+            let hooked = hooked.clone();
+            move |url: Url, _features| {
+                let via = Via::Closure {
+                    hooked: hooked.load(Ordering::Relaxed),
+                };
+                let app = opener.clone();
+                let from = from.clone();
+                tauri::async_runtime::spawn(async move {
+                    open_link(&app, url, owner, &from, via).await
+                });
+                NewWindowResponse::Deny
+            }
         });
     let builder = if agent_owned {
         builder
@@ -638,6 +648,10 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     webview.hide().map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::browser::adblock::install(&webview);
+    #[cfg(windows)]
+    if owner == TabOwner::User {
+        watch_new_windows(app, &webview, hooked);
+    }
     // The trace starts with the tab, as Electron's does, so early console lines are kept.
     trace_of(app, &webview);
     watch_tab(app, &webview);
@@ -2659,10 +2673,21 @@ const LINK_CLICKS: &str = r#"(() => {
   });
 })();"#;
 
+/// How a page's request for a new window reached the app.
+#[derive(Clone, Copy)]
+enum Via {
+    /// Tauri's closure. `hooked` says the tab's Windows hook is installed, so the hook handles the request instead.
+    Closure { hooked: bool },
+    /// The Windows hook, with WebView2's IsUserInitiated, or None when it could not be read.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Hook { clicked: Option<bool> },
+}
+
 /// Where a page's request for a new window lands: the place a new tab takes among its owner's `count` tabs, which
 /// is also the tab the address loads into, or None for no tab. `from` is the requesting tab's place, and `shown`
 /// says whether the pane shows that owner's tabs.
 fn link_tab(
+    via: Via,
     owner: TabOwner,
     from: Option<usize>,
     front: usize,
@@ -2670,7 +2695,14 @@ fn link_tab(
     shown: bool,
     allowed: bool,
 ) -> Option<usize> {
-    if !allowed {
+    // Each request is handled once: by the Windows hook while it is installed, otherwise by Tauri's closure.
+    let clicked = match via {
+        Via::Closure { hooked: true } => return None,
+        Via::Closure { hooked: false } => None,
+        Via::Hook { clicked } => clicked,
+    };
+    // Refused only when WebView2 says for certain that no click started it; an unknown flag opens as before.
+    if !allowed || clicked == Some(false) {
         return None;
     }
     match owner {
@@ -2682,7 +2714,7 @@ fn link_tab(
 
 /// A link that asks for a new window. From the agent's tab it opens another agent tab; from the person's front tab
 /// it opens a tab right after it, which keeps its page. A refused address opens nothing, as typed.
-async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str) {
+async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str, via: Via) {
     let allowed = match owner {
         TabOwner::Agent => policy::check(url.as_str()).is_ok(),
         TabOwner::User => user_opens(&url),
@@ -2693,6 +2725,7 @@ async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str) {
         let tabs = all.of(owner);
         let at = tabs.views().iter().position(|view| view.label() == from);
         link_tab(
+            via,
             owner,
             at,
             tabs.front(),
@@ -2710,6 +2743,55 @@ async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str) {
     load(&webview, &url).await;
     broadcast_bar_state(app).await;
     emit_user_tabs(app).await;
+}
+
+/// Opens the tab's new-window requests itself, because only WebView2's own event says whether a click started one.
+/// It reads the address and the flag from the same event, so two quick requests cannot swap flags.
+#[cfg(windows)]
+fn watch_new_windows(app: &AppHandle, webview: &Webview, hooked: Arc<AtomicBool>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2NewWindowRequestedEventArgs,
+    };
+    use webview2_com::{NewWindowRequestedEventHandler, take_pwstr};
+    use windows::core::{BOOL, PWSTR};
+
+    let app = app.clone();
+    let from = webview.label().to_owned();
+    let _ = webview.with_webview(move |platform| {
+        let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
+            return;
+        };
+        let handler = NewWindowRequestedEventHandler::create(Box::new(
+            move |_: Option<ICoreWebView2>,
+                  args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let mut uri = PWSTR::null();
+                if unsafe { args.Uri(&mut uri) }.is_err() {
+                    return Ok(());
+                }
+                let uri = take_pwstr(uri);
+                // Read as Tauri reads it before its closure, which skips the request when this fails.
+                let Ok(url) = Url::parse(if uri.is_empty() { BLANK } else { &uri }) else {
+                    return Ok(());
+                };
+                let mut user = BOOL::default();
+                let clicked = unsafe { args.IsUserInitiated(&mut user) }
+                    .ok()
+                    .map(|()| user.as_bool());
+                let (app, from) = (app.clone(), from.clone());
+                tauri::async_runtime::spawn(async move {
+                    open_link(&app, url, TabOwner::User, &from, Via::Hook { clicked }).await
+                });
+                Ok(())
+            },
+        ));
+        let mut token = 0i64;
+        if unsafe { core.add_NewWindowRequested(&handler, &mut token) }.is_ok() {
+            hooked.store(true, Ordering::Relaxed);
+        }
+    });
 }
 
 /// A link the main window asked to open (window.open or a navigation away from the app). It goes to the
@@ -3080,30 +3162,129 @@ mod tests {
         assert!(typed_url("ftp://example.com/").is_none());
     }
 
+    /// A request through Tauri's closure with no Windows hook installed, which is every request before this change.
+    const CLOSURE: Via = Via::Closure { hooked: false };
+
     #[test]
     fn a_link_from_the_persons_front_tab_opens_a_new_tab_right_after_it() {
         // Tabs a, b, c with b in front: the address loads into a new tab at place 2, so b keeps its page.
-        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, true, true), Some(2));
-        assert_eq!(link_tab(TabOwner::User, Some(2), 2, 3, true, true), Some(3));
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(1), 1, 3, true, true),
+            Some(2)
+        );
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(2), 2, 3, true, true),
+            Some(3)
+        );
     }
 
     #[test]
     fn a_link_from_a_background_or_hidden_tab_opens_nothing() {
-        assert_eq!(link_tab(TabOwner::User, Some(0), 1, 3, true, true), None);
-        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, false, true), None);
-        assert_eq!(link_tab(TabOwner::User, None, 1, 3, true, true), None);
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(0), 1, 3, true, true),
+            None
+        );
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(1), 1, 3, false, true),
+            None
+        );
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, None, 1, 3, true, true),
+            None
+        );
     }
 
     #[test]
     fn a_refused_address_opens_nothing() {
-        assert_eq!(link_tab(TabOwner::User, Some(1), 1, 3, true, false), None);
-        assert_eq!(link_tab(TabOwner::Agent, Some(0), 0, 1, true, false), None);
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(1), 1, 3, true, false),
+            None
+        );
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::Agent, Some(0), 0, 1, true, false),
+            None
+        );
     }
 
     #[test]
     fn a_link_from_the_agents_tab_opens_an_agent_tab_at_the_end() {
         assert_eq!(
-            link_tab(TabOwner::Agent, Some(0), 0, 2, false, true),
+            link_tab(CLOSURE, TabOwner::Agent, Some(0), 0, 2, false, true),
+            Some(2)
+        );
+    }
+
+    /// Every request the tests compare: owner, requesting tab, front tab, tab count, pane shown, address allowed.
+    fn requests() -> Vec<(TabOwner, Option<usize>, usize, usize, bool, bool)> {
+        let mut all = Vec::new();
+        for owner in [TabOwner::User, TabOwner::Agent] {
+            for from in [None, Some(0), Some(1)] {
+                for front in 0..2 {
+                    for shown in [true, false] {
+                        for allowed in [true, false] {
+                            all.push((owner, from, front, 2, shown, allowed));
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn a_click_or_an_unknown_flag_opens_as_before_the_hook() {
+        for (owner, from, front, count, shown, allowed) in requests() {
+            let before = link_tab(CLOSURE, owner, from, front, count, shown, allowed);
+            for clicked in [Some(true), None] {
+                let via = Via::Hook { clicked };
+                assert_eq!(
+                    link_tab(via, owner, from, front, count, shown, allowed),
+                    before,
+                    "{clicked:?} {owner:?} {from:?} {front} {shown} {allowed}"
+                );
+            }
+        }
+        let clicked = Via::Hook {
+            clicked: Some(true),
+        };
+        assert_eq!(
+            link_tab(clicked, TabOwner::User, Some(1), 1, 3, true, true),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_request_webview2_says_no_click_started_opens_nothing() {
+        let unclicked = Via::Hook {
+            clicked: Some(false),
+        };
+        for (owner, from, front, count, shown, allowed) in requests() {
+            assert_eq!(
+                link_tab(unclicked, owner, from, front, count, shown, allowed),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn while_the_hook_is_installed_the_closure_opens_nothing() {
+        let hooked = Via::Closure { hooked: true };
+        for (owner, from, front, count, shown, allowed) in requests() {
+            assert_eq!(
+                link_tab(hooked, owner, from, front, count, shown, allowed),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn without_the_hook_the_closure_opens_the_tab() {
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::User, Some(1), 1, 3, true, true),
+            Some(2)
+        );
+        assert_eq!(
+            link_tab(CLOSURE, TabOwner::Agent, Some(0), 0, 2, false, true),
             Some(2)
         );
     }
