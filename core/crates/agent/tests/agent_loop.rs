@@ -372,6 +372,8 @@ struct Recorder {
     batches: Vec<Vec<TurnEvent>>,
     calls: Vec<ToolCall>,
     results: Vec<(ToolCall, String)>,
+    /// How many batches had arrived when each result came back.
+    batches_at_result: Vec<usize>,
 }
 
 impl Recorder {
@@ -413,6 +415,7 @@ impl TurnObserver for Recorder {
 
     fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
         self.results.push((call.clone(), result.to_string()));
+        self.batches_at_result.push(self.batches.len());
     }
 }
 
@@ -2946,6 +2949,61 @@ fn a_model_in_memory_at_another_window_says_so_because_the_engine_reloads_for_it
     run_ok(&mut h, &request(vec![user("hi")]));
 
     assert!(!loading_steps(&h).is_empty());
+}
+
+#[test]
+fn a_model_being_loaded_is_on_screen_before_the_load_is_waited_on() {
+    // A clock that never moves makes no batch due, so the row shows only if the loop hands it over before waiting.
+    let mut harness = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
+    harness.clock = StepClock::new(0.0);
+    harness.engine.loaded = Some(false);
+    run_ok(&mut harness, &request(vec![user("hi")]));
+
+    assert!(!loading_steps(&harness).is_empty());
+}
+
+#[test]
+fn a_provider_retry_is_on_screen_before_its_wait() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![vec![
+        ModelChunk {
+            retry: Some(Retry {
+                attempt: 1,
+                of: 2,
+                retry_after_ms: 4000.0,
+            }),
+            ..ModelChunk::default()
+        },
+        text("Hi"),
+        finished("stop"),
+    ]]));
+    harness.clock = StepClock::new(0.0);
+    run_ok(
+        &mut harness,
+        &remote_request("@openai/gpt-x", vec![user("hi")]),
+    );
+
+    let mut shown = harness.observer.step_lists().into_iter().flatten();
+    assert!(shown.any(|step| step.extra.contains_key("retry")));
+}
+
+#[test]
+fn what_the_model_wrote_before_a_call_is_on_screen_before_the_call_runs() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        vec![
+            text("Let me look that up."),
+            call("search_web", json!({"query": "paris"})),
+            finished("tool_calls"),
+        ],
+        reply(&["Done."]),
+    ]));
+    harness.clock = StepClock::new(0.0);
+    run_ok(&mut harness, &native_request(vec![user("where is Paris")]));
+
+    let before_result = &harness.observer.batches[..harness.observer.batches_at_result[0]];
+    assert!(before_result.iter().flatten().any(|event| matches!(
+        event,
+        TurnEvent::Patch(patch) if patch.content.contains("Let me look that up.")
+    )));
 }
 
 // -- a plain answer, sized and marked by the engine --------------------------------------------------------------
