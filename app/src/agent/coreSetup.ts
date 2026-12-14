@@ -7,6 +7,9 @@ import { loadSkills } from "../skills/skills";
 import { translations } from "../translations";
 import { isRemote } from "../ai/providers";
 import { errorPage } from "../ai/engineErrors";
+import { sanitizeHookEntries, type HookEntry } from "./hooks";
+import { turnProjectHooks } from "./projectHooks";
+import { loadProjectMemories, loadUserMemories, type Memory } from "../project/autoMemory";
 import type { ToolEnvironment } from "../tools/registry";
 import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule } from "../types";
 
@@ -23,6 +26,18 @@ export interface CoreModelProfile {
   fixedContext: number | "max" | null;
   constrainedToolCalls: boolean;
   colibri: boolean;
+}
+
+/** The hooks a Rust turn runs: the user's, then the project's when its file is the one the user trusted. */
+export interface CoreHookSet {
+  user: HookEntry[];
+  project: HookEntry[];
+  /** The project file has entries but is not the one the user trusted. */
+  untrusted: boolean;
+  /** Why a trusted project file is not a hooks file, which blocks every tool call. */
+  unreadable: string | null;
+  /** Why the project file could not be read at all. */
+  loadError: string | null;
 }
 
 /** What a Rust turn still takes from the window: `TurnSetup` of `src-tauri/src/ipc/agent.rs`. Rust holds the chat,
@@ -60,6 +75,9 @@ export interface CoreTurnSetup {
   now: string;
   /** The probe of each subagent tier model other than `model`, by name. */
   subagentProfiles: Record<string, CoreModelProfile>;
+  hooks: CoreHookSet;
+  /** The saved memories the prompt shows, null with memory off, which also leaves out save_memory. */
+  autoMemory: { user: Memory[]; project: Memory[]; proactive: boolean } | null;
 }
 
 export interface SetupInput {
@@ -78,11 +96,13 @@ export interface SetupInput {
  * shelf; the tools, their registry and the prompt are worked out in Rust. */
 export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
   const { model, settings, environment, workspaceId } = input;
-  const [profile, subagentProfiles, memory, skills] = await Promise.all([
+  const [profile, subagentProfiles, memory, skills, hooks, autoMemory] = await Promise.all([
     modelProfile(model, settings),
     tierProfiles(model, settings),
     environment.hasFolder && environment.projectRoot && workspaceId ? loadProjectMemory(workspaceId, environment.projectRoot) : null,
     environment.hasSkills ? loadSkills(workspaceId || "default", environment.hasFolder ? "code" : "chat") : [],
+    hookSet(workspaceId, settings),
+    memories(workspaceId, environment, settings),
   ]);
   const clock = new Date();
   return {
@@ -114,7 +134,29 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
     date: clock.toLocaleDateString(),
     now: clock.toLocaleTimeString(),
     subagentProfiles,
+    hooks,
+    autoMemory,
   };
+}
+
+/** Both scopes' memories, read as the web loop reads them, so build 19's notes are carried over before the turn can
+ * save. Null with memory off. */
+async function memories(workspaceId: string, environment: ToolEnvironment, settings: AppSettings): Promise<CoreTurnSetup["autoMemory"]> {
+  if (settings.memoryEnabled === false) return null;
+  const user = await loadUserMemories();
+  const project = environment.hasFolder && environment.projectRoot && workspaceId ? await loadProjectMemories(workspaceId) : [];
+  return { user, project, proactive: settings.memoryProactive !== false };
+}
+
+/** The turn's hooks as the web loop's runner reads them, the project file read once as the turn starts. */
+async function hookSet(workspaceId: string, settings: AppSettings): Promise<CoreHookSet> {
+  const user = sanitizeHookEntries(settings.hooks);
+  try {
+    const project = await turnProjectHooks(workspaceId, settings.hookTrust[workspaceId]);
+    return { user, project: project.entries, untrusted: project.untrusted, unreadable: project.unreadable, loadError: null };
+  } catch (error) {
+    return { user, project: [], untrusted: false, unreadable: null, loadError: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** `model` as the renderer's probe finds it. */

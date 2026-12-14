@@ -441,10 +441,13 @@ fn the_plan_is_approved_capped_or_refused_before_any_run_exists() {
     );
     let mut turn = Turn::default();
     let refused = turn.call(&mut registry, "start_research", start_args());
-    assert!(
-        refused.contains("The user cancelled the research"),
-        "{refused}"
-    );
+    // The web loop's words for the card's Cancel, which both runtimes read from one file.
+    let file: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/research/planRefused.json"
+    ))
+    .expect("fixture");
+    let said = file["cases"][0]["expected"].clone();
+    assert_eq!(serde_json::Value::String(refused), said);
     assert!(
         setup
             .storage

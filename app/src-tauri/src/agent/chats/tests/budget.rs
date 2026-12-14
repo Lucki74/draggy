@@ -59,7 +59,8 @@ impl Prices for TestMoney {
 
 /// A harness whose project holds `notes.txt`, which a tool pass reads.
 fn harness_with(answers: Vec<Answer>, money: TestMoney) -> Harness {
-    let harness = Harness::assemble_with(answers, None, None, false, Arc::new(money));
+    let harness =
+        Harness::assemble_with(answers, None, None, false, Arc::new(money), |_| None, None);
     std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
     harness
 }
@@ -347,11 +348,32 @@ fn a_turn_with_no_known_price_is_saved_unpriced_and_never_stopped() {
 #[test]
 fn a_turn_stopped_mid_pass_saves_its_row_and_shows_no_cost() {
     let harness = harness_with(
-        vec![Answer::Hang(vec![text_delta("Half")])],
+        vec![Answer::Writing(vec![text_delta("Half")])],
         TestMoney::default(),
     );
     harness.send("Hello");
-    harness.streaming();
+    // A pass stopped before its first word was read has nothing to count and saves no row, so the stop waits for it.
+    let shows_half = |steps: &[SearchStep]| {
+        steps.iter().any(|step| {
+            step.kind == "text"
+                && step
+                    .content
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Half"))
+        })
+    };
+    harness.until("the reply shows its first word", |harness| {
+        harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| match &event.body {
+                EventBody::Steps { steps } | EventBody::Patch { steps, .. } => shows_half(steps),
+                _ => false,
+            })
+    });
     harness.run(TaskCommand::Stop {
         chat_id: CHAT.to_owned(),
     });
@@ -463,4 +485,176 @@ fn the_budgets_are_read_from_the_view_as_the_window_sends_it() {
         budgets.global.and_then(|limits| limits.daily_micros),
         Some(1_000_000.0)
     );
+}
+
+// Where the budget meets the turn host's hooks, research and quit.
+
+/// `harness_with`, with the user's hooks run in the project folder and the research run `research` makes.
+fn hooked_with(
+    answers: Vec<Answer>,
+    hooks: Vec<HookEntry>,
+    research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+) -> Harness {
+    let money = Arc::new(TestMoney::default());
+    let harness = Harness::assemble_with(answers, None, None, false, money, research, Some(hooks));
+    std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
+    harness
+}
+
+fn every(event: HookEvent, command: &str) -> HookEntry {
+    HookEntry {
+        event,
+        matcher: String::new(),
+        command: command.to_owned(),
+        timeout: 30,
+        enabled: true,
+    }
+}
+
+#[test]
+fn a_send_the_budget_refuses_runs_no_hook_and_takes_no_research_run() {
+    let launched = Arc::new(AtomicBool::new(false));
+    let held = Mutex::new(None);
+    let harness = hooked_with(
+        Vec::new(),
+        vec![
+            every(HookEvent::SessionStart, "echo start > started.txt"),
+            every(HookEvent::Stop, "echo stop > stopped.txt"),
+        ],
+        |storage| {
+            let slot = gathering_run(storage, "run-b");
+            *held.lock().unwrap() = Some(slot.clone());
+            Some(TurnResearch {
+                storage: Arc::clone(storage),
+                slot,
+                resumed: true,
+                hold: Some((Arc::clone(&launched), Arc::new(AtomicBool::new(true)))),
+            })
+        },
+    );
+    harness.cap(20_000.0);
+    harness.spent_before(20_000);
+    harness.run(TaskCommand::ResumeResearch {
+        chat_id: CHAT.to_owned(),
+        run_id: "run-b".to_owned(),
+        content: "Resume the research on: Q?".to_owned(),
+        title: String::new(),
+    });
+    harness.ended(1);
+    // A resumed research turn is checked as any send is, before the window, the model or the launch.
+    failed_with(
+        &harness,
+        "Budget reached: $0.02 of $0.02 daily limit spent.",
+    );
+    assert!(harness.window.asked.lock().unwrap().is_empty());
+    assert!(
+        !launched.load(Ordering::SeqCst),
+        "the turn was never launched"
+    );
+    for marker in ["started.txt", "stopped.txt"] {
+        assert!(!harness.folder.path().join(marker).exists(), "{marker}");
+    }
+    let stored = harness.stored().expect("stored");
+    assert!(
+        !stored
+            .messages
+            .iter()
+            .any(|message| message.extra.contains_key("notice"))
+    );
+    // The run was never taken, so it stays as the next launch would offer it.
+    assert!(!slot_is_empty(held.lock().unwrap().as_ref().expect("slot")));
+    assert_eq!(
+        ledger_status(&harness.storage, "run-b"),
+        RunStatus::Gathering
+    );
+}
+
+#[test]
+fn a_turn_the_pass_cap_stops_runs_no_stop_hook() {
+    let harness = hooked_with(
+        vec![read_call()],
+        vec![every(HookEvent::Stop, "echo stop > stopped.txt")],
+        |_| None,
+    );
+    harness.cap(20_000.0);
+    harness.spent_before(10_000);
+    harness.send("Build it");
+    harness.ended(1);
+    harness.settled();
+    failed_with(
+        &harness,
+        "Budget reached: $0.03 of $0.02 daily limit spent.",
+    );
+    assert!(
+        !harness.folder.path().join("stopped.txt").exists(),
+        "a cap stop is not a finish"
+    );
+    assert_eq!(harness.rows().len(), 2);
+}
+
+#[test]
+fn a_turn_a_stop_hook_sends_back_is_priced_and_saved_once() {
+    let answers = (1..=4)
+        .map(|number| text_reply(&format!("Answer {number}.")))
+        .collect();
+    let harness = hooked_with(answers, vec![every(HookEvent::Stop, "exit 2")], |_| None);
+    harness.cap(1_000_000.0);
+    harness.send("Hello");
+    harness.ended(1);
+    harness.settled();
+    assert_eq!(harness.gateway.bodies().len(), 4);
+    let rows = harness.rows();
+    assert_eq!(rows.len(), 1, "one row for the whole turn");
+    // Every pass the hook sent back is in it: 3 output tokens a pass.
+    assert_eq!(rows[0].response_tokens, 12.0);
+    let cost = rows[0].cost_micros.expect("priced");
+    assert_eq!(harness.reply_cost().expect("cost")["costMicros"], cost);
+}
+
+#[test]
+fn a_slow_post_hook_is_counted_once_and_the_cap_is_checked_after_it() {
+    let harness = hooked_with(
+        vec![read_call()],
+        vec![every(
+            HookEvent::PostToolUse,
+            "sleep 1; echo post > post.txt",
+        )],
+        |_| None,
+    );
+    harness.cap(20_000.0);
+    harness.spent_before(10_000);
+    harness.send("Build it");
+    harness.ended(1);
+    harness.settled();
+    assert!(
+        harness.folder.path().join("post.txt").exists(),
+        "the hook ran before the turn ended"
+    );
+    failed_with(
+        &harness,
+        "Budget reached: $0.03 of $0.02 daily limit spent.",
+    );
+    assert_eq!(harness.gateway.bodies().len(), 1);
+    let rows = harness.rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].cost_micros, Some(PASS));
+}
+
+#[test]
+fn a_quit_saves_no_row_for_the_turn_it_stops_as_before() {
+    let harness = harness_with(
+        vec![Answer::Hang(vec![text_delta("Working")])],
+        TestMoney::default(),
+    );
+    harness.cap(1_000_000.0);
+    harness.send("Hello");
+    harness.streaming();
+    let sessions = Sessions::default();
+    // `begin_quit`'s step, then the database closes, then `shutdown`'s.
+    super::super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    harness.settled();
+    harness.storage.close();
+    super::super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    let reopened = Storage::open(&harness.folder.path().join("data")).expect("storage");
+    assert!(reopened.list_metrics(0.0).expect("rows").is_empty());
 }

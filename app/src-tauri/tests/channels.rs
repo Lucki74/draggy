@@ -82,7 +82,7 @@ fn the_session_import_channel_is_served_and_called() {
 }
 
 #[test]
-fn the_agent_channels_are_served_and_called() {
+fn the_agent_and_memory_channels_are_served_and_called() {
     let registered = Registry::build().channels();
     let called = renderer_channels();
     for channel in [
@@ -94,6 +94,7 @@ fn the_agent_channels_are_served_and_called() {
         "agent:sandbox",
         "agent:subagent-stop",
         "agent:subagent-message",
+        "memory:change",
     ] {
         assert!(registered.contains(&channel), "{channel} is not served");
         assert!(called.contains(channel), "{channel} is not called");

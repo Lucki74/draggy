@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::compaction::utf16_prefix;
 use crate::js::{CaseFold, Flags, JsRegex, is_js_space, trim_js, utf16_len};
@@ -68,7 +68,13 @@ pub struct Memory {
     /// A label such as "interests" that groups user memories. Never set on project memories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Fields a later build stored on the page, kept through a write as the reference keeps them.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
+
+/// The fields a page is read by; any other is kept in `extra`.
+const PAGE_FIELDS: [&str; 5] = ["id", "title", "body", "updated", "topic"];
 
 impl Memory {
     /// The topic, when it groups the page; an empty topic groups nothing, as in the reference.
@@ -363,6 +369,7 @@ pub fn apply_change(
         body,
         updated: now,
         topic: kept_topic,
+        extra: Map::new(),
     };
     Ok(match existing {
         Some(old) => memories
@@ -580,12 +587,20 @@ fn stored_memory(item: &Value) -> Option<Memory> {
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
         _ => 0.0,
     };
+    let extra = item
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(field, _)| !PAGE_FIELDS.contains(&field.as_str()))
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect();
     Some(Memory {
         id: text("id")?,
         title: text("title")?,
         body: text("body")?,
         updated: updated as i64,
         topic: text("topic"),
+        extra,
     })
 }
 
@@ -622,6 +637,7 @@ pub fn from_legacy_notes(text: &str) -> Vec<Memory> {
                 body: utf16_prefix(&note, MAX_BODY_CHARS).to_owned(),
                 updated: 0,
                 topic: None,
+                extra: Map::new(),
             }
         })
         .collect()

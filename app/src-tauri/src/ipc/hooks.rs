@@ -1,9 +1,12 @@
 //! The hook runner: one command with its JSON payload on stdin, a timeout that stops the whole tree, output capped.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
+
+use draggy_agent::task_manager::CancelSignal;
 
 use serde_json::{Value, json};
 use tauri::AppHandle;
@@ -20,6 +23,8 @@ use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
 const OUTPUT_CAP: usize = 64 * 1024;
 const DEFAULT_TIMEOUT_MS: f64 = 60_000.0;
 const MAX_TIMEOUT_MS: f64 = 600_000.0;
+/// How often a turn's hook looks for a stop: `CancelSignal` has no waker.
+const STOP_POLL: Duration = Duration::from_millis(50);
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "hooks:run" => hooks_run);
@@ -60,17 +65,9 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     }
 
     let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
-    let root = match workspace_root(&app, &workspace).await {
-        Some(root) => root,
-        None if flag(options, "chatFolder") => match chat_dir(&app, &chat_id) {
-            Ok(dir) => dir,
-            Err(error) => return Ok(cannot_start(&error)),
-        },
-        None => {
-            return Ok(cannot_start(
-                "Hooks run inside a project, and this conversation has none.",
-            ));
-        }
+    let root = match hook_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
+        Ok(root) => root,
+        Err(error) => return Ok(cannot_start(&error)),
     };
 
     let run_id = text(args.get(1));
@@ -83,10 +80,67 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     let payload = opt_text(options, "payload").unwrap_or_default();
     let limit = Duration::from_millis(timeout_ms(options) as u64);
     let result = run_in(&Env::system(), &run_id, &hook, &payload, limit).await;
-    if let Ok(mut running) = RUNNING.lock() {
-        running.remove(&run_id);
-    }
+    forget_run(&run_id);
     Ok(result)
+}
+
+fn forget_run(run_id: &str) {
+    if let Ok(mut running) = RUNNING.lock() {
+        running.remove(run_id);
+    }
+}
+
+/// Where a hook runs: the project's folder, or the chat's own folder when the chat has no project.
+pub(crate) async fn hook_root(
+    app: &AppHandle,
+    workspace: &str,
+    chat_id: &str,
+    chat_folder: bool,
+) -> Result<PathBuf, String> {
+    match workspace_root(app, workspace).await {
+        Some(root) => Ok(root),
+        None if chat_folder => chat_dir(app, chat_id),
+        None => Err("Hooks run inside a project, and this conversation has none.".to_owned()),
+    }
+}
+
+/// Runs one hook as `hooks:run` runs the renderer's, on the calling thread, and answers as it does. Stopping the turn
+/// ends the hook's whole tree.
+pub(crate) fn run_hook_blocking(
+    root: &Path,
+    command: &str,
+    payload: &str,
+    timeout_seconds: u32,
+    cancel: &CancelSignal,
+) -> Value {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let run_id = format!("turn-hook-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let hook = Hook {
+        command,
+        shell: None,
+        default_shell: None,
+        root,
+    };
+    let limit = json!({ "timeoutMs": f64::from(timeout_seconds) * 1000.0 });
+    let limit = Duration::from_millis(timeout_ms(Some(&limit)) as u64);
+    let env = Env::system();
+    let result = tauri::async_runtime::block_on(async {
+        let run = run_in(&env, &run_id, &hook, payload, limit);
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+                result = &mut run => break result,
+                // Until the hook has started there is nothing to end yet, so the stop is tried again.
+                () = tokio::time::sleep(STOP_POLL) => {
+                    if cancel.is_aborted() && cancel_run(&run_id).await {
+                        break run.await;
+                    }
+                }
+            }
+        }
+    });
+    forget_run(&run_id);
+    result
 }
 
 /// A hook that never ran its command. The renderer blocks what the hook guards and shows `error` in the chat.
@@ -454,6 +508,24 @@ mod tests {
             result.get("error").is_none(),
             "a killed hook did start: {result}"
         );
+    }
+
+    #[test]
+    fn a_turns_hook_answers_as_the_channel_does() {
+        let root = tempfile::tempdir().expect("folder");
+        let command = "echo said; exit 3";
+        let hook = Hook {
+            command,
+            shell: None,
+            default_shell: None,
+            root: root.path(),
+        };
+        let limit = Duration::from_secs(20);
+        let channel =
+            tauri::async_runtime::block_on(run_in(&Env::system(), "same", &hook, "{}", limit));
+        let turn = run_hook_blocking(root.path(), command, "{}", 20, &CancelSignal::new());
+        assert_eq!(turn, channel);
+        assert_eq!(turn["exitCode"], json!(3), "{turn}");
     }
 
     #[tokio::test]

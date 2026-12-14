@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../ui";
 import SiteBadge from "./SiteBadge";
 import { StepLine, linkClass } from "./StepLine";
@@ -191,9 +191,24 @@ function Coverage({ run }: { run: ResearchRunView }) {
   );
 }
 
+/** The run as the newest push for it says, until the step's own view changes. Each streamed chunk under the Rust
+ * runtime brings the same view as a new object, so the step is compared by value. */
+function usePushedRun(run: ResearchRunView | undefined, open: boolean): ResearchRunView | undefined {
+  const shown = useMemo(() => (run ? JSON.stringify(run) : ""), [run]);
+  const [pushed, setPushed] = useState<{ over: string; run: ResearchRunView }>();
+  const id = run?.id;
+  useEffect(() => {
+    if (!open || !id) return;
+    return window.draggy?.research?.onRunUpdated?.((update) => {
+      if (update.runId === id) setPushed({ over: shown, run: update.run });
+    });
+  }, [open, id, shown]);
+  return pushed && pushed.over === shown ? pushed.run : run;
+}
+
 /** A research run as one rail row: how far it got on the line, coverage under it, its questions and sources inside. */
 export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
-  const run = step.researchRun;
+  const run = usePushedRun(step.researchRun, !step.isComplete);
   const [now, setNow] = useState(() => Date.now());
   const [clicked, setClicked] = useViewOverride();
   const live = Boolean(run) && !step.isComplete && run!.endedAt === undefined;
