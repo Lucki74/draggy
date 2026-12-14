@@ -2194,8 +2194,9 @@ fn a_stopped_fold_that_ends_after_the_next_compact_leaves_the_new_one_alone() {
             harness.window.folds_asked.load(Ordering::SeqCst) == count
         });
     };
-    // Each fold's thread holds the owner until its end is written; the count says when the first is done.
-    let held = Arc::strong_count(&harness.turns);
+    // Each fold's thread keeps a weak handle on the owner until its end is written; the count says when the first is done.
+    // The save thread's strong handle comes and goes, so only the weak count is steady.
+    let held = Arc::weak_count(&harness.turns);
     let compact = || {
         harness.run(TaskCommand::Compact {
             chat_id: CHAT.to_owned(),
@@ -2227,7 +2228,7 @@ fn a_stopped_fold_that_ends_after_the_next_compact_leaves_the_new_one_alone() {
     );
     first.store(true, Ordering::SeqCst);
     harness.until("the stopped fold ended", |harness| {
-        Arc::strong_count(&harness.turns) == held + 1
+        Arc::weak_count(&harness.turns) == held + 1
     });
     fold_started(40);
     second.store(true, Ordering::SeqCst);
