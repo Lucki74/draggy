@@ -1,7 +1,7 @@
 //! Agent turn loop, driven the way `src/__tests__/agentLoop.test.ts` drives `runAgentTurn`: scripted fake models,
 //! tools, host and observer behind the traits, with a fixed clock and ids so every run is the same.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -293,6 +293,9 @@ struct FakeHost {
     /// A stop the user makes while the Nth (1-based) PreToolUse hook runs.
     stop_in_pre: Option<(usize, CancelSignal)>,
     pre_hook_calls: usize,
+    /// What the window showed while each PreToolUse hook ran.
+    screen: Option<Rc<RefCell<Vec<SearchStep>>>>,
+    seen_in_pre: Vec<Vec<SearchStep>>,
     /// What each `take_task_inbox` hands over, in order.
     inbox: VecDeque<Vec<TaskInboxItem>>,
     /// What each `take_steering` hands over, in order.
@@ -342,6 +345,9 @@ impl TurnHost for FakeHost {
         self.hook_runs
             .push((event, tool.to_string(), response.map(str::to_string)));
         let queue = if event == HookEvent::PreToolUse {
+            if let Some(screen) = &self.screen {
+                self.seen_in_pre.push(screen.borrow().clone());
+            }
             self.pre_hook_calls += 1;
             if let Some((at, stop)) = &self.stop_in_pre
                 && *at == self.pre_hook_calls
@@ -382,6 +388,8 @@ struct Recorder {
     results: Vec<(ToolCall, String)>,
     /// How many batches had arrived when each result came back.
     batches_at_result: Vec<usize>,
+    /// The rows the window shows: the last step list it was handed. A tool or hook reads it while it waits.
+    screen: Rc<RefCell<Vec<SearchStep>>>,
 }
 
 impl Recorder {
@@ -414,6 +422,13 @@ impl Recorder {
 
 impl TurnObserver for Recorder {
     fn on_events(&mut self, events: &[TurnEvent]) {
+        for event in events {
+            match event {
+                TurnEvent::Steps(steps) => *self.screen.borrow_mut() = steps.clone(),
+                TurnEvent::Patch(patch) => *self.screen.borrow_mut() = patch.steps.clone(),
+                _ => {}
+            }
+        }
         self.batches.push(events.to_vec());
     }
 
@@ -5019,5 +5034,131 @@ fn a_live_update_delivers_the_rows_held_before_it_then_the_figures() {
         delivered_in_order,
         "batches: {:?}",
         harness.observer.batches
+    );
+}
+
+// -- what the window shows while a call waits -----------------------------------------------------------------
+
+/// A pass that writes `prose`, streams each call as the provider does, then hands the calls over.
+fn streamed_calls(prose: &str, calls: &[(&str, Value)]) -> Vec<ModelChunk> {
+    let streaming = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (name, args))| StreamingCall {
+            id: Some(format!("call_{index}")),
+            name: name.to_string(),
+            args_string: args.to_string(),
+        })
+        .collect();
+    let mut chunks = Vec::new();
+    if !prose.is_empty() {
+        chunks.push(text(prose));
+    }
+    chunks.push(ModelChunk {
+        streaming_calls: Some(streaming),
+        ..ModelChunk::default()
+    });
+    chunks.push(ModelChunk {
+        tool_calls: calls
+            .iter()
+            .enumerate()
+            .map(|(index, (name, args))| ToolCall {
+                id: Some(format!("call_{index}")),
+                name: name.to_string(),
+                arguments: args.clone(),
+            })
+            .collect(),
+        ..ModelChunk::default()
+    });
+    chunks.push(finished("tool_calls"));
+    chunks
+}
+
+type Seen = Rc<RefCell<Vec<Vec<SearchStep>>>>;
+
+/// A tool that pushes and shows its own row, as the app's tools do, and notes what the window shows once it waits.
+fn waiting_tool(harness: &mut Harness, name: &str, row: &str, complete: bool) -> Seen {
+    let seen: Seen = Rc::default();
+    let (screen, noted) = (harness.observer.screen.clone(), seen.clone());
+    let row = row.to_string();
+    harness.tools.bodies.insert(
+        name.to_string(),
+        Box::new(move |_args, ctx| {
+            let id = ctx.new_id();
+            ctx.steps.push(step(&id, "tool", &row, complete));
+            ctx.show_steps();
+            noted.borrow_mut().push(screen.borrow().clone());
+            "TOOL RESULT: done".to_string()
+        }),
+    );
+    seen
+}
+
+/// What each row reads; a call still being written shows as `live:` and its tool.
+fn contents(steps: &[SearchStep]) -> Vec<String> {
+    steps
+        .iter()
+        .filter_map(|s| match s.kind.as_str() {
+            "tool_call" => Some(format!("live:{}", s.extra.get("tool")?.as_str()?)),
+            _ => s.content.clone().filter(|c| !c.is_empty()),
+        })
+        .collect()
+}
+
+#[test]
+fn a_running_call_shows_the_prose_before_it_and_its_own_row() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        streamed_calls(
+            "Let me check.",
+            &[("run_command", json!({"command": "sleep 10"}))],
+        ),
+        reply(&["Done."]),
+    ]));
+    harness.clock = StepClock::new(0.0);
+    let seen = waiting_tool(&mut harness, "run_command", "Running sleep 10", false);
+    run_ok(&mut harness, &native_request(vec![user("check")]));
+
+    let shown = contents(&seen.borrow()[0]);
+    assert_eq!(shown, ["Let me check.", "Running sleep 10"]);
+}
+
+#[test]
+fn a_slow_call_after_a_quick_one_shows_both_rows_in_the_order_called() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        streamed_calls(
+            "",
+            &[
+                ("read_file", json!({"path": "a.txt"})),
+                ("run_command", json!({"command": "sleep 10"})),
+            ],
+        ),
+        reply(&["Done."]),
+    ]));
+    harness.clock = StepClock::new(0.0);
+    waiting_tool(&mut harness, "read_file", "Read a.txt", true);
+    let seen = waiting_tool(&mut harness, "run_command", "Running sleep 10", false);
+    run_ok(&mut harness, &native_request(vec![user("check")]));
+
+    assert_eq!(
+        contents(&seen.borrow()[0]),
+        ["Read a.txt", "Running sleep 10"]
+    );
+}
+
+#[test]
+fn a_pre_tool_hook_waits_with_the_prose_on_screen_and_the_call_then_shows_its_row() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        streamed_calls("Let me check.", &[("read_file", json!({"path": "a.txt"}))]),
+        reply(&["Done."]),
+    ]));
+    harness.clock = StepClock::new(0.0);
+    harness.host.screen = Some(harness.observer.screen.clone());
+    let seen = waiting_tool(&mut harness, "read_file", "Reading a.txt", false);
+    run_ok(&mut harness, &native_request(vec![user("check")]));
+
+    assert_eq!(contents(&harness.host.seen_in_pre[0]), ["Let me check."]);
+    assert_eq!(
+        contents(&seen.borrow()[0]),
+        ["Let me check.", "Reading a.txt"]
     );
 }
