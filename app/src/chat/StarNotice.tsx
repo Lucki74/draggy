@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
+import { ExternalLink } from "../ui/ExternalLink";
 import { logSwallow } from "../logger";
 
 const SEEN_KEY = "draggy_star_notice";
@@ -61,16 +62,14 @@ export default function StarNotice({ generating, t }: Props) {
     <div data-star-notice className="flex items-center gap-3 px-4 py-2.5 border-b border-rule bg-surface-raised">
       <Icon name="star" size={16} className="flex-shrink-0 text-text-secondary" />
       <p className="flex-1 min-w-0 text-xs font-medium">{t("starNotice")}</p>
-      <a
+      <ExternalLink
         href={REPO_URL}
-        target="_blank"
-        rel="noreferrer"
         onClick={dismiss}
         className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary hover:text-text-primary transition-colors flex-shrink-0"
       >
         <Icon name="arrow-square-out" size={12} />
         {t("starOnGithub")}
-      </a>
+      </ExternalLink>
       <button
         type="button"
         onClick={dismiss}

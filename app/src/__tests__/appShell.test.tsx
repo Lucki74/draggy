@@ -82,10 +82,14 @@ describe("the app shell", () => {
   ])("opens settings with %s, even from the composer", async (_name, modifier) => {
     render(<App />);
     const overlay = await settingsOverlay();
-    const composer = document.querySelector("form textarea");
-    expect(composer).toBeTruthy();
+    // The settings page can be on screen before the chat's composer is.
+    const composer = await waitFor(() => {
+      const found = document.querySelector("form textarea");
+      expect(found).toBeTruthy();
+      return found!;
+    });
 
-    fireEvent.keyDown(composer!, { key: ",", code: "Comma", ...modifier });
+    fireEvent.keyDown(composer, { key: ",", code: "Comma", ...modifier });
 
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
   });
