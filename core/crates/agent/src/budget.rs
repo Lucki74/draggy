@@ -302,9 +302,13 @@ pub fn budget_message(
 /// Micro-dollars as en-US dollars in every locale: "$1,234.50". The shortest decimal rounds half up to cents, as
 /// `Intl.NumberFormat("en-US")` does in `budget.ts`; the two part only past about $72 trillion.
 pub fn dollars(micros: f64) -> String {
-    let amount = micros / 1e6;
-    if !(amount > 0.0 && amount.is_finite()) {
+    if !(micros > 0.0 && micros.is_finite()) {
         return "$0.00".to_string();
+    }
+    let amount = micros / 1e6;
+    // Under a cent, decided before any rounding, so 0.009 is not shown as a whole cent.
+    if micros < 10_000.0 {
+        return "<$0.01".to_string();
     }
     // Display writes the shortest decimal that reads back as the same double, never in exponent form.
     let shortest = amount.to_string();
@@ -363,14 +367,24 @@ pub fn billed_instance<'a>(
         .filter(|item| item.kind.as_deref() == Some("cloud"))
 }
 
-/// The words to show when a send through `model` must stop, or None when it may go ahead. Local models and account
-/// logins are never stopped. `running` is what the turn under way has spent and not saved, each on its own provider.
+/// The English words when a send through `model` must stop, or None when it may go ahead, as `budget_verdict` decides.
 pub fn budget_stop(
     model: &str,
     budgets: Option<&BudgetSettings>,
     running: &[RunningSpend],
     sources: &BudgetSources,
 ) -> Option<String> {
+    budget_verdict(model, budgets, running, sources).map(|stop| stop.message())
+}
+
+/// The limit that stops a send through `model`, or None when it may go ahead. Local models and account logins are
+/// never stopped. `running` is what the turn under way has spent and not saved, each on its own provider.
+pub fn budget_verdict(
+    model: &str,
+    budgets: Option<&BudgetSettings>,
+    running: &[RunningSpend],
+    sources: &BudgetSources,
+) -> Option<BudgetStop> {
     if !budgets.is_some_and(|budgets| budgets.enabled) {
         return None;
     }
@@ -392,13 +406,125 @@ pub fn budget_stop(
     if status.state != BudgetState::Blocked {
         return None;
     }
-    let label = instance.label.as_deref();
-    Some(budget_message(&status, &dollars, label))
+    Some(BudgetStop {
+        status,
+        label: instance.label.clone(),
+    })
+}
+
+/// The person's sentence for each period, with and without the provider's name: keys the window sends in every
+/// language.
+pub const BUDGET_WORDS: [&str; 4] = [
+    "budgetReachedDaily",
+    "budgetReachedMonthly",
+    "budgetReachedDailyFor",
+    "budgetReachedMonthlyFor",
+];
+
+/// A limit that stops a send: which one, and the provider it names.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetStop {
+    pub status: BudgetStatus,
+    pub label: Option<String>,
+}
+
+impl BudgetStop {
+    /// The English sentence the model reads, in a subagent's summary or a refused subagent's tool result.
+    pub fn message(&self) -> String {
+        budget_message(&self.status, &dollars, self.label.as_deref())
+    }
+
+    /// The sentence the person reads on the failed reply, as `budgetShown` writes it: `text` gives the words of one
+    /// key, and the amounts stay en-US dollars, filled in literally.
+    pub fn shown(&self, text: &dyn Fn(&str) -> String) -> String {
+        let label = self
+            .label
+            .as_deref()
+            .filter(|label| !label.is_empty() && self.status.scope == Some(BudgetScope::Provider));
+        let monthly = usize::from(self.status.period == Some(BudgetPeriod::Monthly));
+        let key = BUDGET_WORDS[monthly + if label.is_some() { 2 } else { 0 }];
+        let spent = dollars(self.status.spent_micros);
+        let limit = dollars(self.status.limit_micros);
+        let values = [
+            ("spent", spent.as_str()),
+            ("limit", limit.as_str()),
+            ("provider", label.unwrap_or_default()),
+        ];
+        fill(&text(key), &values)
+    }
+}
+
+/// `{name}` slots filled in one pass, so a value is never read as a slot itself; an unknown slot stays as written.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let slot = after.find('}').map(|close| &after[..close]);
+        match slot.filter(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
+        }) {
+            Some(name) => {
+                let value = values.iter().find(|(slot, _)| *slot == name);
+                out.push_str(value.map_or(&rest[open..open + name.len() + 2], |(_, value)| *value));
+                rest = &after[name.len() + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_sends_every_word_the_stop_is_written_in() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../shared/strings/view.json"))
+                .expect("list");
+        let keys: Vec<&str> = list["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .filter_map(|key| key.as_str())
+            .collect();
+        for word in BUDGET_WORDS {
+            assert!(
+                keys.contains(&word),
+                "{word} is not in shared/strings/view.json"
+            );
+        }
+    }
+
+    #[test]
+    fn a_provider_name_is_filled_in_as_written() {
+        let stop = BudgetStop {
+            status: BudgetStatus {
+                state: BudgetState::Blocked,
+                scope: Some(BudgetScope::Provider),
+                period: Some(BudgetPeriod::Daily),
+                spent_micros: 20_000.0,
+                limit_micros: 10_000.0,
+                ratio: 2.0,
+            },
+            label: Some("$& {limit} $1".to_string()),
+        };
+        let text = |key: &str| format!("{key}: {{provider}} {{spent}} {{limit}} {{other}}");
+        assert_eq!(
+            stop.shown(&text),
+            "budgetReachedDailyFor: $& {limit} $1 $0.02 $0.01 {other}"
+        );
+    }
 
     #[test]
     fn a_fixed_offset_day_and_month_start_at_local_midnight() {

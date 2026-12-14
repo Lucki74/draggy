@@ -3,12 +3,12 @@
   "description": "Sorting a turn's failure and which kinds get a quiet retry (retry.rs). The TypeScript reference is classifyTurnError and isTransient in turnHistory.ts.",
   "cases": [
     {
-      "name": "a budget stop",
+      "name": "the budget's English words are not a budget stop: a stop carries its kind, in any language",
       "input": {
         "op": "classify",
         "text": "Budget reached: this month's spending limit is used up"
       },
-      "expected": "budget"
+      "expected": "unknown"
     },
     {
       "name": "out of memory",

@@ -1,13 +1,14 @@
 //! One turn's money under the "core" runtime: the budget checks, its rows and its reply's cost. The parent's and its
 //! children's hosts share one per turn, as `taskManager.ts`'s closures over `priceTurn` and `checkBudget` do.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::GenerationMetrics;
 use draggy_agent::budget::{
-    BudgetSettings, BudgetSources, PeriodStarts, ProviderInstance, RunningSpend, SpendRow,
-    budget_stop,
+    BudgetSettings, BudgetSources, BudgetStop, PeriodStarts, ProviderInstance, RunningSpend,
+    SpendRow, budget_verdict,
 };
 use draggy_agent::pricing::{TurnCost, running_spend, turn_cost, with_child_costs};
 use draggy_agent::task_manager::MetricRow;
@@ -51,6 +52,8 @@ pub struct TurnSpend {
     prices: Arc<dyn Prices>,
     /// What this turn's children on other models cost, for the reply's figure.
     children: Mutex<Vec<TurnCost>>,
+    /// Each stop handed to the loop, by the English words it read, for the failed reply's own words.
+    stops: Mutex<HashMap<String, BudgetStop>>,
 }
 
 impl std::fmt::Debug for TurnSpend {
@@ -70,21 +73,46 @@ impl TurnSpend {
             storage,
             prices,
             children: Mutex::new(Vec::new()),
+            stops: Mutex::new(HashMap::new()),
         }
     }
 
     /// `budgetStop`: why a send through `model` must stop, with `running` spent and not saved yet. A store that
     /// cannot be read lets the send go, as a failed lookup does in the window.
     pub fn check(&self, model: &str, running: &[RunningSpend]) -> Option<String> {
-        self.check_with(model, running, &self.prices.instances())
+        let stop = self.verdict(model, running, &self.prices.instances());
+        self.read_by_the_loop(stop)
     }
 
-    fn check_with(
+    /// The limit that stops a send through `model` before the turn starts, worded by the caller for the person.
+    pub fn stop(&self, model: &str) -> Option<BudgetStop> {
+        self.verdict(model, &[], &self.prices.instances())
+    }
+
+    /// The person's words for a stop the loop ended the turn on, given its English words; None for one it did not get
+    /// from here.
+    pub fn shown(&self, english: &str, text: &dyn Fn(&str) -> String) -> Option<String> {
+        let stops = self.stops.lock().unwrap_or_else(PoisonError::into_inner);
+        stops.get(english).map(|stop| stop.shown(text))
+    }
+
+    /// The English words the loop reads for a stop, kept so the failed reply can show the person's.
+    fn read_by_the_loop(&self, stop: Option<BudgetStop>) -> Option<String> {
+        let stop = stop?;
+        let english = stop.message();
+        self.stops
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(english.clone(), stop);
+        Some(english)
+    }
+
+    fn verdict(
         &self,
         model: &str,
         running: &[RunningSpend],
         instances: &[ProviderInstance],
-    ) -> Option<String> {
+    ) -> Option<BudgetStop> {
         let budgets = self
             .start
             .budgets
@@ -120,7 +148,7 @@ impl TurnSpend {
             now,
             starts,
         };
-        budget_stop(model, Some(budgets), running, &sources)
+        budget_verdict(model, Some(budgets), running, &sources)
     }
 
     /// The per-pass check: what the turn spent so far, each entry priced on its own model as its row will be.
@@ -131,7 +159,8 @@ impl TurnSpend {
         let instances = self.prices.instances();
         let table = self.prices.table();
         let running = running_spend(&self.start.model, spent, &instances, table.as_deref());
-        self.check_with(sending, &running, &instances)
+        let stop = self.verdict(sending, &running, &instances);
+        self.read_by_the_loop(stop)
     }
 
     /// A child turn on another model than the parent's ended: it gets its own row now, and its cost joins the

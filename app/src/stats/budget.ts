@@ -6,8 +6,11 @@ import type { BudgetLimits, BudgetSettings, MetricRow } from "../types";
 /** A budget turns to a warning at this share of its limit and blocks new cloud sends at the whole of it. */
 export const BUDGET_WARN_RATIO = 0.8;
 
-/** Shown to the user and classified by `classifyTurnError`; keep the two in step. */
+/** How the English sentence the model and the local API read begins. A failed reply carries its kind instead. */
 export const BUDGET_ERROR_PREFIX = "Budget reached";
+
+/** The person's sentence for each period, with and without the provider's name: keys in every app language. */
+export const BUDGET_WORDS = ["budgetReachedDaily", "budgetReachedMonthly", "budgetReachedDailyFor", "budgetReachedMonthlyFor"] as const;
 
 export type BudgetPeriod = "daily" | "monthly";
 export type BudgetScope = "global" | "provider";
@@ -81,13 +84,22 @@ export function checkBudget(
 
 const DOLLARS = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
-/** Micro-dollars as en-US writes US dollars, whatever the system locale: "$1,234.50". Intl rounds the shortest decimal
- * of the amount half up to cents; core/crates/agent/src/budget.rs writes the same by hand. */
+/** Micro-dollars as en-US dollars in every locale: "$1,234.50", "<$0.01" above zero and under a cent, "$0.00" for none.
+ * Intl rounds the shortest decimal half up to cents; core/crates/agent/src/budget.rs writes the same by hand. */
 export function dollars(micros: number): string {
-  return DOLLARS.format(Number.isFinite(micros) && micros > 0 ? micros / 1e6 : 0);
+  if (!(Number.isFinite(micros) && micros > 0)) return "$0.00";
+  return micros < 10_000 ? "<$0.01" : DOLLARS.format(micros / 1e6);
 }
 
-/** The reason a send was stopped, in words the failed reply can show. */
+/** The reason a send was stopped in the person's language: the amounts stay en-US dollars, filled in literally. */
+export function budgetShown(status: BudgetStatus, t: (key: string) => string, providerLabel?: string): string {
+  const named = status.scope === "provider" && Boolean(providerLabel);
+  const key = BUDGET_WORDS[(status.period === "monthly" ? 1 : 0) + (named ? 2 : 0)];
+  const values: Record<string, string> = { spent: dollars(status.spentMicros), limit: dollars(status.limitMicros), provider: providerLabel ?? "" };
+  return t(key).replace(/\{(\w+)\}/g, (slot, name: string) => values[name] ?? slot);
+}
+
+/** The reason a send was stopped, in the English the model and the local API read. */
 export function budgetMessage(status: BudgetStatus, money: (micros: number) => string, providerLabel?: string): string {
   const where = status.scope === "provider" && providerLabel ? ` for ${providerLabel}` : "";
   return `${BUDGET_ERROR_PREFIX}${where}: ${money(status.spentMicros)} of ${money(status.limitMicros)} ${status.period} limit spent.`;
