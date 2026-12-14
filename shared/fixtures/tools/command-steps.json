@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "What a command's step and result say, and where it is sent, as runInBox in commands.ts does it",
+  "description": "What a command's step and result say, and where it is sent, as runInBox in commands.ts does it. A case with chunks prints them while it runs; running is its row then.",
   "cases": [
     {
       "name": "a command that ran says Ran and keeps its output",
@@ -28,6 +28,44 @@
           }
         ],
         "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
+      }
+    },
+    {
+      "name": "a running command shows its output so far",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm test"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "chunks": [
+          "one\n",
+          "two\n"
+        ],
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "one\ntwo\nthree\n",
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "running": {
+          "type": "command",
+          "content": "runningCommand `npm test`",
+          "isComplete": false,
+          "stdout": "one\ntwo\n"
+        },
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `npm test`",
+            "isComplete": true,
+            "stdout": "one\ntwo\nthree\n"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\none\ntwo\nthree\n"
       }
     },
     {

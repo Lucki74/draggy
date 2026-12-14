@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
@@ -27,10 +27,48 @@ use crate::workspace::{WorkspaceContext, flag, text};
 pub type RunFuture<'a> =
     Pin<Box<dyn Future<Output = Result<CommandOutput, ShellError>> + Send + 'a>>;
 
-/// The sandbox VM: runs a command with `root` as its project folder and stops it when `request.cancel` fires.
-pub trait CommandRunner: Send + Sync {
-    fn run(&self, root: &Path, request: CommandRequest) -> RunFuture<'_>;
+/// Where a running command's output goes as it arrives.
+pub type OutputSink = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// One command's link to its row: the id it runs under, and where its output goes meanwhile.
+pub struct Live {
+    pub run_id: String,
+    pub output: OutputSink,
 }
+
+/// The sandbox VM or this computer: runs a command with `root` as its project folder and stops it when
+/// `request.cancel` fires.
+pub trait CommandRunner: Send + Sync {
+    fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_>;
+}
+
+/// The terminal pane's copy of each command, as commands.ts feeds `startAgentBlock`, `appendAgentBlock` and
+/// `finishAgentBlock`.
+pub trait CommandBlocks: Send + Sync {
+    fn start(&self, run_id: &str, command: &str, shell: Option<&str>);
+    fn output(&self, run_id: &str, chunk: &str);
+    fn finish(&self, run_id: &str, end: BlockEnd);
+}
+
+/// How a block ended, as `finishAgentBlock` takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockEnd {
+    pub status: BlockStatus,
+    pub exit_code: Option<i32>,
+    pub shell: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockStatus {
+    Done,
+    Failed,
+    Stopped,
+}
+
+/// How much of a running command's output its row holds before it ends, as `LIVE_OUTPUT_CHARS` in commands.ts.
+const LIVE_OUTPUT_CHARS: usize = 20_000;
+/// The row redraws a few times a second while output arrives, not on every chunk.
+const REDRAW: Duration = Duration::from_millis(150);
 
 /// The editor's own terminal, where the user watches a command that runs on this computer.
 pub trait EditorTerminal: Send + Sync {
@@ -61,6 +99,7 @@ pub struct CommandsGroup {
     elevated: Option<Box<dyn CommandRunner>>,
     terminal: Option<Box<dyn EditorTerminal>>,
     tasks: Option<Arc<dyn TaskBackend>>,
+    blocks: Option<Arc<dyn CommandBlocks>>,
 }
 
 fn spec(name: &str) -> ToolSpec {
@@ -81,6 +120,7 @@ impl CommandsGroup {
             elevated: None,
             terminal: None,
             tasks: None,
+            blocks: None,
         }
     }
 
@@ -122,6 +162,12 @@ impl CommandsGroup {
         self
     }
 
+    /// The terminal pane, which gets every command this group runs.
+    pub fn with_blocks(mut self, blocks: Arc<dyn CommandBlocks>) -> Self {
+        self.blocks = Some(blocks);
+        self
+    }
+
     /// `runInBox` in commands.ts: runs the call where it belongs and keeps a step that says what happened.
     fn command(
         &self,
@@ -157,7 +203,22 @@ impl CommandsGroup {
             ..SearchStep::default()
         });
         ctx.show_steps();
+        if let Some(blocks) = &self.blocks {
+            blocks.start(&id, command, shell);
+        }
+        let finish = |status: BlockStatus, exit_code: Option<i32>, ran_in: Option<&str>| {
+            if let Some(blocks) = &self.blocks {
+                let shell = ran_in.filter(|ran_in| !ran_in.is_empty()).or(shell);
+                let end = BlockEnd {
+                    status,
+                    exit_code,
+                    shell: shell.map(str::to_owned),
+                };
+                blocks.finish(&id, end);
+            }
+        };
         let refused = |ctx: &mut ToolContext<'_>, why: &str, error: &str| {
+            finish(BlockStatus::Failed, None, None);
             patch_step(ctx.steps, &id, |step| {
                 step.kind = "error".to_owned();
                 step.is_complete = Some(true);
@@ -174,6 +235,7 @@ impl CommandsGroup {
                 return Err(refused(ctx, VM_BACKGROUND, VM_BACKGROUND));
             }
             let Some(tasks) = &self.tasks else {
+                finish(BlockStatus::Failed, None, None);
                 patch_step(ctx.steps, &id, |step| {
                     step.kind = "error".to_owned();
                     step.is_complete = Some(true);
@@ -187,6 +249,7 @@ impl CommandsGroup {
                     return Err(refused(ctx, &error, &error));
                 }
             };
+            finish(BlockStatus::Stopped, None, Some(&info.shell));
             patch_step(ctx.steps, &id, |step| {
                 step.is_complete = Some(true);
                 step.content = Some(format!("{} `{command}`", lookup.text("commandBackground")));
@@ -200,13 +263,13 @@ impl CommandsGroup {
         }
 
         let result = if let Some(runner) = runner {
-            self.in_process(Some(runner), command, shell, asked, ctx.cancel)
+            self.in_process(Some(runner), command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         } else if let Some(terminal) = &self.terminal {
             self.in_terminal(terminal.as_ref(), command, shell, asked, ctx.cancel)
                 .map_err(|error| (error.clone(), error))
         } else {
-            self.in_process(None, command, shell, asked, ctx.cancel)
+            self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
         let output = match result {
@@ -222,6 +285,14 @@ impl CommandsGroup {
         } else {
             "commandFailed"
         };
+        let status = if output.cancelled || output.timed_out {
+            BlockStatus::Stopped
+        } else if output.success {
+            BlockStatus::Done
+        } else {
+            BlockStatus::Failed
+        };
+        finish(status, output.exit_code, Some(&output.shell));
         let settled = output.success || output.cancelled;
         let exit = output
             .exit_code
@@ -243,14 +314,17 @@ impl CommandsGroup {
         });
         describe(&output, asked, sandboxed)
     }
-    /// Runs a command here, in `vm` when there is one, else on this computer.
+
+    /// Runs a command here, in `runner` when there is one, else on this computer. Output that arrives meanwhile
+    /// reaches the row `id` a few times a second and the terminal pane at once.
     fn in_process(
         &self,
-        vm: Option<&dyn CommandRunner>,
+        runner: Option<&dyn CommandRunner>,
         command: &str,
         shell: Option<&str>,
         asked: Option<f64>,
-        cancel: &CancelSignal,
+        id: &str,
+        ctx: &mut ToolContext<'_>,
     ) -> Result<CommandOutput, ShellError> {
         let token = CancelToken::new();
         let request = CommandRequest {
@@ -262,12 +336,45 @@ impl CommandsGroup {
             cancel: token.clone(),
             sandbox: None,
         };
+        let tail = Arc::new(Mutex::new(LiveTail::default()));
+        let output: OutputSink = {
+            let (tail, blocks, run_id) = (Arc::clone(&tail), self.blocks.clone(), id.to_owned());
+            Arc::new(move |chunk: &str| {
+                tail.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(chunk);
+                if let Some(blocks) = &blocks {
+                    blocks.output(&run_id, chunk);
+                }
+            })
+        };
+        let live = Live {
+            run_id: id.to_owned(),
+            output,
+        };
         let root = &self.workspace.root;
+        let running = async move {
+            match runner {
+                Some(runner) => runner.run(root, request, live).await,
+                None => run_command(request).await,
+            }
+        };
+        let cancel = ctx.cancel;
         self.workspace
             .block_until_cancelled(cancel, token, async move {
-                match vm {
-                    Some(vm) => vm.run(root, request).await,
-                    None => run_command(request).await,
+                tokio::pin!(running);
+                let mut redraw = tokio::time::interval(REDRAW);
+                loop {
+                    tokio::select! {
+                        ran = &mut running => return ran,
+                        _ = redraw.tick() => {
+                            let shown = tail.lock().unwrap_or_else(PoisonError::into_inner).take();
+                            if let Some(shown) = shown {
+                                patch_step(ctx.steps, id, |step| step.stdout = Some(shown));
+                                ctx.show_steps();
+                            }
+                        }
+                    }
                 }
             })
     }
@@ -295,6 +402,45 @@ impl CommandsGroup {
             timeout_for(asked),
             cancel,
         )
+    }
+}
+
+/// The end of a running command's output, and whether it grew since the row last showed it.
+#[derive(Default)]
+struct LiveTail {
+    text: String,
+    changed: bool,
+}
+
+impl LiveTail {
+    // TS quirk: JavaScript counts UTF-16 units, so an emoji counts as two there and as one here.
+    fn push(&mut self, chunk: &str) {
+        self.text.push_str(chunk);
+        self.changed |= !chunk.is_empty();
+        // Four bytes per character at most: trimming only past twice that keeps a flood from growing it.
+        if self.text.len() > LIVE_OUTPUT_CHARS * 8 {
+            self.trim();
+        }
+    }
+
+    fn take(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        self.trim();
+        Some(self.text.clone())
+    }
+
+    fn trim(&mut self) {
+        let count = self.text.chars().count();
+        if count > LIVE_OUTPUT_CHARS {
+            let cut = self
+                .text
+                .char_indices()
+                .nth(count - LIVE_OUTPUT_CHARS)
+                .map_or(0, |(at, _)| at);
+            self.text.drain(..cut);
+        }
     }
 }
 

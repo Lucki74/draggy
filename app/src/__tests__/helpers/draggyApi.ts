@@ -142,6 +142,10 @@ export function installFakeDraggyApi(): FakeApi {
     sandbox: new Proxy({ image: async () => null, status: async () => ({ state: "ready" }) } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
+    // The core runtime's command events: nothing runs, and each subscription hands back its disposer.
+    commands: new Proxy({ onOutput: () => () => {}, onBlockStart: () => () => {}, onBlockEnd: () => () => {} } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
     providers: {
       list: async () => [],
       catalog: async () => [],

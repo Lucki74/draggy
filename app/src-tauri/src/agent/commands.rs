@@ -5,20 +5,19 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
-use draggy_agent_tools::commands::{CommandsGroup, RunFuture};
+use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, RunFuture};
 use draggy_agent_tools::mcp::{to_annotations, unique};
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::workspace::CANCEL_POLL;
 use draggy_agent_tools::{
-    CommandRunner, ConcurrentGroup, TaskBackend, TextLookup, ToolGroup, ToolOutcome, ToolRegistry,
-    ToolSpec, WorkspaceContext,
+    CommandBlocks, CommandRunner, ConcurrentGroup, TaskBackend, TextLookup, ToolGroup, ToolOutcome,
+    ToolRegistry, ToolSpec, WorkspaceContext,
 };
 use draggy_mcp::server::{CallOptions, CallOutcome, ToolState};
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
@@ -29,6 +28,7 @@ use tauri::{AppHandle, Manager};
 
 use super::RunContext;
 use crate::AppState;
+use crate::ipc::emit;
 use crate::ipc::terminals::tasks_manager;
 use crate::mcp::Host;
 use crate::terminals::commands::{self as host_commands, Request};
@@ -80,23 +80,17 @@ pub fn with_command_tools(
             chat_id: run.chat_id.clone(),
             workspace: workspace.clone(),
         });
-        let next = Arc::new(AtomicU64::new(1));
         let runner = |place: CommandPlace, elevated: bool| -> Box<dyn CommandRunner> {
             Box::new(AppRunner {
                 app: app.clone(),
                 place,
                 elevated,
-                run_id: run.run_id.clone(),
                 chat_id: run.chat_id.clone(),
-                next: Arc::clone(&next),
             })
         };
-        registry = registry.with_group(command_group(
-            workspace,
-            commands,
-            Arc::clone(&backend),
-            runner,
-        ));
+        let group = command_group(workspace, commands, Arc::clone(&backend), runner)
+            .with_blocks(Arc::new(WindowBlocks(app.clone())));
+        registry = registry.with_group(group);
         // A chat without a project has no task tools, as in the window: its commands leave no task to read.
         if tasks {
             registry = registry.with_group(TasksGroup::new(backend));
@@ -138,32 +132,24 @@ struct AppRunner {
     app: AppHandle,
     place: CommandPlace,
     elevated: bool,
-    run_id: String,
     chat_id: String,
-    next: Arc<AtomicU64>,
 }
 
 impl AppRunner {
-    async fn start(&self, run_id: String, root: PathBuf, request: CommandRequest) -> Value {
-        let on_output: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+    async fn start(&self, root: PathBuf, request: CommandRequest, live: Live) -> Value {
         if self.elevated {
-            return elevate::run_elevated(&request.command, &root, request.timeout_ms).await;
+            let result = elevate::run_elevated(&request.command, &root, request.timeout_ms).await;
+            // The window gets an elevated command's output in one piece, when it ends.
+            if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
+                (live.output)(chunk);
+            }
+            return result;
         }
         let network = match self.place {
             CommandPlace::Vm => false,
             CommandPlace::VmOnline => true,
             CommandPlace::Host => {
-                let request = Request {
-                    run_id: Some(run_id),
-                    root,
-                    command: request.command,
-                    shell: request.shell,
-                    default_shell: None,
-                    timeout: request.timeout_ms,
-                    chat_id: self.chat_id.clone(),
-                    auto_detach: false,
-                    on_output,
-                };
+                let request = host_request(&self.chat_id, root, request, live);
                 return host_commands::run(tasks_manager(&self.app), request).await;
             }
         };
@@ -175,26 +161,40 @@ impl AppRunner {
             .to_path_buf();
         let resource_dir = self.app.path().resource_dir().ok();
         let run = vm::VmRun {
-            run_id,
+            run_id: live.run_id,
             root,
             command: request.command,
             shell: request.shell,
             timeout: request.timeout_ms,
             network,
-            on_output,
+            on_output: live.output,
         };
         vm::run(&data_dir, resource_dir.as_deref(), run).await
     }
 }
 
+/// A command for this computer as `commands:run` hands it over, named by its row.
+fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Live) -> Request {
+    Request {
+        run_id: Some(live.run_id),
+        root,
+        command: request.command,
+        shell: request.shell,
+        default_shell: None,
+        timeout: request.timeout_ms,
+        chat_id: chat_id.to_owned(),
+        auto_detach: false,
+        on_output: live.output,
+    }
+}
+
 impl CommandRunner for AppRunner {
-    fn run(&self, root: &Path, request: CommandRequest) -> RunFuture<'_> {
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        let run_id = format!("{}-command-{number}", self.run_id);
+    fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_> {
         let root = root.to_path_buf();
         Box::pin(async move {
             let cancel = request.cancel.clone();
-            let running = self.start(run_id.clone(), root, request);
+            let run_id = live.run_id.clone();
+            let running = self.start(root, request, live);
             tokio::pin!(running);
             let result = tokio::select! {
                 biased;
@@ -208,6 +208,34 @@ impl CommandRunner for AppRunner {
             };
             command_output(&result)
         })
+    }
+}
+
+/// The terminal pane's blocks, fed as commands.ts feeds them in the window.
+struct WindowBlocks(AppHandle);
+
+impl CommandBlocks for WindowBlocks {
+    fn start(&self, run_id: &str, command: &str, shell: Option<&str>) {
+        let block = json!({ "runId": run_id, "command": command, "shell": shell });
+        emit(&self.0, "commands:blockStart", block);
+    }
+
+    fn output(&self, run_id: &str, chunk: &str) {
+        emit(
+            &self.0,
+            "commands:output",
+            json!({ "runId": run_id, "chunk": chunk }),
+        );
+    }
+
+    fn finish(&self, run_id: &str, end: BlockEnd) {
+        let status = match end.status {
+            BlockStatus::Done => "done",
+            BlockStatus::Failed => "failed",
+            BlockStatus::Stopped => "stopped",
+        };
+        let block = json!({ "runId": run_id, "status": status, "exitCode": end.exit_code, "shell": end.shell });
+        emit(&self.0, "commands:blockEnd", block);
     }
 }
 
@@ -711,9 +739,50 @@ pub(crate) mod tests {
     struct Replying(Value);
 
     impl CommandRunner for Replying {
-        fn run(&self, _root: &Path, _request: CommandRequest) -> RunFuture<'_> {
+        fn run(&self, _root: &Path, _request: CommandRequest, _live: Live) -> RunFuture<'_> {
             Box::pin(async move { command_output(&self.0) })
         }
+    }
+
+    /// A command that prints `chunks`, then answers `reply` once its row has shown them.
+    struct Printing {
+        chunks: Vec<String>,
+        reply: Value,
+        shown: Arc<tokio::sync::Notify>,
+    }
+
+    impl CommandRunner for Printing {
+        fn run(&self, _root: &Path, _request: CommandRequest, live: Live) -> RunFuture<'_> {
+            Box::pin(async move {
+                for chunk in &self.chunks {
+                    (live.output)(chunk);
+                }
+                // A meeting point, not a sleep; far past what a slow machine needs.
+                let wait = tokio::time::timeout(Duration::from_secs(60), self.shown.notified());
+                if wait.await.is_err() {
+                    return Err(ShellError::Refused(
+                        "the row never showed the output".into(),
+                    ));
+                }
+                command_output(&self.reply)
+            })
+        }
+    }
+
+    /// The fields of a row the shared fixture compares.
+    fn shape(step: &SearchStep) -> Value {
+        let full = serde_json::to_value(step).unwrap();
+        let mut shape = json!({
+            "type": full["type"],
+            "content": full["content"],
+            "isComplete": full["isComplete"],
+        });
+        for field in ["failed", "stdout", "taskId"] {
+            if !full[field].is_null() {
+                shape[field] = full[field].clone();
+            }
+        }
+        shape
     }
 
     /// The task the window's `commands:run` started for a background command.
@@ -882,12 +951,30 @@ pub(crate) mod tests {
                 elevate: false,
             };
             let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime.clone());
+            let chunks: Option<Vec<String>> = serde_json::from_value(input["chunks"].clone()).ok();
+            let printed = chunks.as_ref().map(|chunks| chunks.concat());
+            let shown = Arc::new(tokio::sync::Notify::new());
             let mut group = command_group(
                 workspace,
                 commands,
                 Arc::new(Started(reply.clone())),
-                |_, _| Box::new(Replying(reply.clone())),
+                |_, _| match &chunks {
+                    Some(chunks) => Box::new(Printing {
+                        chunks: chunks.clone(),
+                        reply: reply.clone(),
+                        shown: Arc::clone(&shown),
+                    }),
+                    None => Box::new(Replying(reply.clone())),
+                },
             );
+            let mut running = None;
+            let mut show = |steps: &mut Vec<SearchStep>| {
+                let row = &steps[0];
+                if running.is_none() && row.stdout.is_some() && row.stdout == printed {
+                    running = Some(shape(row));
+                    shown.notify_one();
+                }
+            };
             let mut steps = Vec::new();
             let mut ids = Ids(0);
             let cancel = CancelSignal::new();
@@ -897,35 +984,19 @@ pub(crate) mod tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
-                show: None,
+                show: Some(&mut show),
             };
             let name = input["tool"].as_str().unwrap();
             let text = group
                 .run_outcome(name, &input["args"], &mut ctx, &Keys)
                 .text;
-            let shown: Vec<Value> = steps
-                .iter()
-                .map(|step| {
-                    let full = serde_json::to_value(step).unwrap();
-                    let mut shape = json!({
-                        "type": full["type"],
-                        "content": full["content"],
-                        "isComplete": full["isComplete"],
-                    });
-                    for field in ["failed", "stdout", "taskId"] {
-                        if !full[field].is_null() {
-                            shape[field] = full[field].clone();
-                        }
-                    }
-                    shape
-                })
-                .collect();
-            assert_eq!(
-                json!({ "steps": shown, "text": text }),
-                case["expected"],
-                "{}",
-                case["name"]
-            );
+            drop(ctx);
+            let mut seen =
+                json!({ "steps": steps.iter().map(shape).collect::<Vec<_>>(), "text": text });
+            if let Some(running) = running {
+                seen["running"] = running;
+            }
+            assert_eq!(seen, case["expected"], "{}", case["name"]);
         }
     }
 
@@ -1033,6 +1104,85 @@ pub(crate) mod tests {
         );
     }
 
+    fn ended(result: &Value) -> CommandOutput {
+        command_output(result).expect("a finished command")
+    }
+
+    /// A command that prints `first` at once and then runs for 30 seconds, in this platform's own shell.
+    fn slow(first: &str) -> (String, &'static str) {
+        if cfg!(windows) {
+            (format!("echo {first}& ping -n 30 127.0.0.1 >nul"), "cmd")
+        } else {
+            (format!("echo {first}; sleep 30"), "sh")
+        }
+    }
+
+    /// Runs `command` on this computer as a core turn's host runner starts it, with what it prints sent to `printed`.
+    async fn on_host(
+        tasks: &'static TaskManager,
+        run_id: &str,
+        root: &Path,
+        command: (String, &str),
+        timeout_ms: f64,
+        printed: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> CommandOutput {
+        let request = CommandRequest {
+            cwd: root.to_path_buf(),
+            command: command.0,
+            shell: Some(command.1.to_owned()),
+            timeout_ms: Some(timeout_ms),
+            base_env: None,
+            cancel: CancelToken::new(),
+            sandbox: None,
+        };
+        let live = Live {
+            run_id: run_id.to_owned(),
+            output: Arc::new(move |chunk: &str| {
+                let _ = printed.send(chunk.to_owned());
+            }),
+        };
+        let request = host_request("host-chat", root.to_path_buf(), request, live);
+        command_output(&host_commands::run(tasks, request).await).expect("it ran")
+    }
+
+    /// Far past anything a slow machine needs: a test that waits this long has failed.
+    const NEVER: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn a_host_command_shows_output_while_it_runs() {
+        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
+        let root = tempfile::tempdir().unwrap();
+        let (printed, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let folder = root.path().to_path_buf();
+        let running = tokio::spawn(async move {
+            on_host(
+                tasks,
+                "live-run",
+                &folder,
+                slow("first"),
+                120_000.0,
+                printed,
+            )
+            .await
+        });
+        // The first line arrives while the command still runs; only then is it stopped.
+        let arrived = async {
+            let mut so_far = String::new();
+            while !so_far.contains("first") {
+                so_far += &seen.recv().await.expect("the command is still running");
+            }
+        };
+        tokio::time::timeout(NEVER, arrived)
+            .await
+            .expect("output while running");
+        assert!(host_commands::cancel("live-run"));
+        let ran = tokio::time::timeout(NEVER, running)
+            .await
+            .expect("answered")
+            .unwrap();
+        assert!(ran.cancelled && ran.output.contains("first"), "{ran:?}");
+    }
+
     #[test]
     fn a_run_reads_as_the_core_reads_a_command() {
         let finished = json!({
@@ -1040,7 +1190,7 @@ pub(crate) mod tests {
             "output": "boom", "truncated": true, "shell": "bash", "durationMs": 40,
             "notice": "bash was not found, so sh ran it.", "outside": "/tmp",
         });
-        let output = command_output(&finished).unwrap();
+        let output = ended(&finished);
         assert_eq!(output.exit_code, Some(2));
         assert!(!output.success && output.truncated && !output.cancelled);
         assert_eq!(
@@ -1051,7 +1201,7 @@ pub(crate) mod tests {
 
         let stopped =
             json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
-        assert!(command_output(&stopped).unwrap().cancelled);
+        assert!(ended(&stopped).cancelled);
         // The model reads the app's own words, as the window hands them on.
         let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up.", "sandbox": { "state": "missing" } });
         assert_eq!(

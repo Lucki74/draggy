@@ -1,0 +1,238 @@
+//! A running command's row and terminal block, as `runInBox` in commands.ts keeps them: output shown while it runs,
+//! bounded, and fed to the terminal pane.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use draggy_agent::agent_loop::{IdSource, ToolContext};
+use draggy_agent::resume::SearchStep;
+use draggy_agent::task_manager::CancelSignal;
+use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, RunFuture};
+use draggy_agent_tools::{CommandBlocks, CommandRunner, TextLookup, ToolGroup, WorkspaceContext};
+use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+/// Far past anything a slow machine needs; a test that waits this long has failed.
+const NEVER: Duration = Duration::from_secs(60);
+
+struct Ids(usize);
+
+impl IdSource for Ids {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id-{}", self.0)
+    }
+}
+
+struct Keys;
+
+impl TextLookup for Keys {
+    fn text(&self, key: &str) -> String {
+        key.to_owned()
+    }
+}
+
+fn ended(output: &str) -> CommandOutput {
+    CommandOutput {
+        success: true,
+        exit_code: Some(0),
+        signal: None,
+        timed_out: false,
+        cancelled: false,
+        output: output.to_owned(),
+        truncated: false,
+        shell: "bash".to_owned(),
+        duration: Duration::ZERO,
+    }
+}
+
+/// A runner that prints `chunks`, waits until the row has shown them, then ends as `end` says.
+struct Printing {
+    chunks: Vec<String>,
+    shown: Arc<Notify>,
+    end: fn() -> CommandOutput,
+    run_id: Arc<Mutex<Option<String>>>,
+}
+
+impl CommandRunner for Printing {
+    fn run(&self, _root: &Path, _request: CommandRequest, live: Live) -> RunFuture<'_> {
+        *self.run_id.lock().unwrap() = Some(live.run_id.clone());
+        Box::pin(async move {
+            for chunk in &self.chunks {
+                (live.output)(chunk);
+            }
+            // A meeting point, not a sleep: the row's own redraw lets the command end.
+            tokio::time::timeout(NEVER, self.shown.notified())
+                .await
+                .map_err(|_| ShellError::Refused("the row never showed the output".to_owned()))?;
+            Ok((self.end)())
+        })
+    }
+}
+
+/// What the terminal pane was told, in order.
+#[derive(Default)]
+struct Blocks(Mutex<Vec<Value>>);
+
+impl CommandBlocks for Blocks {
+    fn start(&self, run_id: &str, command: &str, shell: Option<&str>) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(json!({ "start": run_id, "command": command, "shell": shell }));
+    }
+    fn output(&self, run_id: &str, chunk: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(json!({ "output": run_id, "chunk": chunk }));
+    }
+    fn finish(&self, run_id: &str, end: BlockEnd) {
+        let status = match end.status {
+            BlockStatus::Done => "done",
+            BlockStatus::Failed => "failed",
+            BlockStatus::Stopped => "stopped",
+        };
+        self.0.lock().unwrap().push(
+            json!({ "finish": run_id, "status": status, "exitCode": end.exit_code, "shell": end.shell }),
+        );
+    }
+}
+
+struct Run {
+    text: String,
+    steps: Vec<SearchStep>,
+    /// Every row the screen was shown while the command ran.
+    shown: Vec<SearchStep>,
+    run_id: Option<String>,
+}
+
+fn run(
+    chunks: Vec<String>,
+    wanted: impl Fn(&SearchStep) -> bool,
+    end: fn() -> CommandOutput,
+    blocks: Option<Arc<Blocks>>,
+) -> Run {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = WorkspaceContext::new(dir.path().to_path_buf(), runtime.handle().clone());
+    let shown_signal = Arc::new(Notify::new());
+    let run_id = Arc::new(Mutex::new(None));
+    let runner = Printing {
+        chunks,
+        shown: Arc::clone(&shown_signal),
+        end,
+        run_id: Arc::clone(&run_id),
+    };
+    let mut group = CommandsGroup::new(workspace).with_vm(Some(Box::new(runner)));
+    if let Some(blocks) = blocks {
+        group = group.with_blocks(blocks);
+    }
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+    let mut shown = Vec::new();
+    let mut show = |steps: &mut Vec<SearchStep>| {
+        let row = steps[0].clone();
+        if wanted(&row) {
+            shown_signal.notify_one();
+        }
+        shown.push(row);
+    };
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: Some(&mut show),
+    };
+    let text = group
+        .run_outcome(
+            "run_command",
+            &json!({ "command": "make" }),
+            &mut ctx,
+            &Keys,
+        )
+        .text;
+    let run_id = run_id.lock().unwrap().clone();
+    Run {
+        text,
+        steps,
+        shown,
+        run_id,
+    }
+}
+
+#[test]
+fn output_reaches_the_row_while_the_command_runs() {
+    let ran = run(
+        vec!["one\n".to_owned(), "two\n".to_owned()],
+        |row| row.stdout.as_deref() == Some("one\ntwo\n"),
+        || ended("one\ntwo\nthree\n"),
+        None,
+    );
+    let live = ran
+        .shown
+        .iter()
+        .find(|row| row.stdout.is_some())
+        .expect("a row with output shown before the end");
+    assert_eq!(live.is_complete, Some(false));
+    assert_eq!(live.content.as_deref(), Some("runningCommand `make`"));
+    assert_eq!(live.stdout.as_deref(), Some("one\ntwo\n"));
+    assert_eq!(ran.run_id.as_deref(), Some("id-1"));
+    assert_eq!(ran.steps[0].stdout.as_deref(), Some("one\ntwo\nthree\n"));
+    assert_eq!(ran.steps[0].is_complete, Some(true));
+    assert!(ran.text.ends_with("one\ntwo\nthree\n"), "{}", ran.text);
+}
+
+#[test]
+fn a_flood_of_output_keeps_only_the_end_on_the_row() {
+    let line = format!("{}\n", "x".repeat(999));
+    let mut chunks = vec![line; 5_000];
+    chunks.push("last line\n".to_owned());
+    let ran = run(
+        chunks,
+        |row| {
+            row.stdout
+                .as_deref()
+                .is_some_and(|out| out.ends_with("last line\n"))
+        },
+        || ended("clipped"),
+        None,
+    );
+    let live: Vec<&str> = ran
+        .shown
+        .iter()
+        .filter_map(|row| row.stdout.as_deref())
+        .collect();
+    assert!(!live.is_empty());
+    for out in &live {
+        assert!(
+            out.chars().count() <= 20_000,
+            "{} characters",
+            out.chars().count()
+        );
+    }
+    assert!(live.last().unwrap().ends_with("last line\n"));
+    assert_eq!(live.last().unwrap().chars().count(), 20_000);
+}
+
+#[test]
+fn the_terminal_pane_sees_a_command_start_print_and_end() {
+    let blocks = Arc::new(Blocks::default());
+    run(
+        vec!["ok\n".to_owned()],
+        |row| row.stdout.is_some(),
+        || ended("ok\n"),
+        Some(Arc::clone(&blocks)),
+    );
+    assert_eq!(
+        *blocks.0.lock().unwrap(),
+        vec![
+            json!({ "start": "id-1", "command": "make", "shell": null }),
+            json!({ "output": "id-1", "chunk": "ok\n" }),
+            json!({ "finish": "id-1", "status": "done", "exitCode": 0, "shell": "bash" }),
+        ]
+    );
+}
