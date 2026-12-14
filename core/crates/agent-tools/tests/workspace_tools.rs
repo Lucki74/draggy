@@ -58,6 +58,7 @@ impl Turn {
             cancel: &self.cancel,
             plan: None,
             images: std::mem::take(&mut self.images),
+            show: None,
         }
     }
 
@@ -476,6 +477,35 @@ fn stopping_the_turn_stops_the_command() {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(registry.last_failed());
+}
+
+/// `waitingForTask` in tasks.ts is on screen while the wait runs, which can be minutes, not only once it ends.
+#[test]
+fn a_task_wait_shows_its_row_before_it_waits() {
+    let mut registry = ToolRegistry::new().with_group(draggy_agent_tools::tasks::TasksGroup::new(
+        Arc::new(FakeTasks::default()),
+    ));
+    let mut shown: Vec<Vec<SearchStep>> = Vec::new();
+    let mut show = |steps: &mut Vec<SearchStep>| shown.push(steps.clone());
+    let mut turn = Turn::default();
+    let mut ctx = ToolContext {
+        steps: &mut turn.steps,
+        ids: &mut turn.ids,
+        cancel: &turn.cancel,
+        plan: None,
+        images: Vec::new(),
+        show: Some(&mut show),
+    };
+    registry.run("task_wait", &json!({"task_id": "t9"}), &mut ctx);
+    let waiting = shown.iter().flatten().any(|step| {
+        step.kind == "command"
+            && step.is_complete == Some(false)
+            && step
+                .content
+                .as_deref()
+                .is_some_and(|text| text.ends_with("t9"))
+    });
+    assert!(waiting, "{shown:?}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

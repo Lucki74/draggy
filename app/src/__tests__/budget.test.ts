@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { budgetMessage, checkBudget, periodStart, spendSince, BUDGET_ERROR_PREFIX, NO_LIMITS } from "../stats/budget";
+import { budgetMessage, budgetShown, checkBudget, periodStart, spendSince, BUDGET_ERROR_PREFIX, NO_LIMITS } from "../stats/budget";
+import { translate } from "../i18n";
 import { budgetStop, type BudgetSources } from "../stats/budgetGuard";
 import { classifyTurnError } from "../agent/turnHistory";
 import type { BudgetSettings, MetricRow, ProviderInstance } from "../types";
@@ -94,12 +95,17 @@ describe("checkBudget", () => {
 });
 
 describe("the stop message", () => {
-  it("is classified as a budget failure", () => {
+  it("reads in English for the model, and its words do not mark a failed reply: the reply carries its kind", () => {
     const status = checkBudget([row({ costMicros: 10_000_000 })], budgets(), "openai", NOW);
     const text = budgetMessage(status, (micros) => `$${micros / 1e6}`);
     expect(text).toBe("Budget reached: $10 of $10 daily limit spent.");
-    expect(classifyTurnError(text)).toBe("budget");
     expect(text.startsWith(BUDGET_ERROR_PREFIX)).toBe(true);
+    expect(classifyTurnError(text)).toBe("unknown");
+  });
+
+  it("reads in the person's language on the failed reply, with en-US amounts", () => {
+    const status = checkBudget([row({ costMicros: 10_000_000 })], budgets(), "openai", NOW);
+    expect(budgetShown(status, (key) => translate("fr", key))).toBe("Limite quotidienne atteinte : $10.00 dépensés sur $10.00.");
   });
 });
 

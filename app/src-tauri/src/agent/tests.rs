@@ -34,7 +34,7 @@ use super::subagent::{BuildChild, ChildParts, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
-use crate::ipc::files::{ChatFiles, FileNews, rooted};
+use crate::ipc::files::{ChatFiles, FileNews, Quiet, rooted};
 
 pub(super) const MODEL: &str = "@scripted/model";
 const WAIT: Duration = Duration::from_secs(10);
@@ -359,8 +359,16 @@ pub(super) fn build_with(
 
 /// A child's real parts over the same gateway: plan, `ask_user` and the subagent tool too, which the host must hide.
 pub(super) fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
-    let serve = gateway.serve();
     let root = root.to_path_buf();
+    child_parts_over(gateway, move |run| registry(Some(run), &root))
+}
+
+/// A child's real parts over the same gateway, with the tools `tools` gives it.
+pub(super) fn child_parts_over(
+    gateway: &Gateway,
+    tools: impl Fn(&RunContext) -> ToolRegistry + Send + Sync + 'static,
+) -> BuildChild {
+    let serve = gateway.serve();
     Arc::new(move |run: &RunContext| ChildParts {
         model: Box::new(GatewayModelClient {
             serve: Arc::clone(&serve),
@@ -377,7 +385,7 @@ pub(super) fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
             cancel: run.cancel.clone(),
         }),
         skills: Box::new(NoSkills),
-        tools: registry(Some(run), &root),
+        tools: tools(run),
         refs: Box::new(AppMessageRefs),
     })
 }
@@ -1248,7 +1256,7 @@ fn a_message_a_child_takes_shows_taken_after_the_rows_before_it() {
 fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
     let sent: Vec<Value> = events
         .iter()
-        .map(|event| serde_json::to_value(event).expect("json"))
+        .map(|event| untimed(serde_json::to_value(event).expect("json")))
         .collect();
     let done = sent
         .iter()
@@ -1282,6 +1290,20 @@ fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
         kept.push(sent);
     }
     kept
+}
+
+/// `value` without the steps' start times and durations, which the clock decides.
+fn untimed(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(key, _)| key != "startedAt" && key != "tookMs")
+                .map(|(key, item)| (key, untimed(item)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(untimed).collect()),
+        other => other,
+    }
 }
 
 fn subagent_cards(steps: &Value) -> Vec<Value> {
@@ -1398,6 +1420,79 @@ fn a_subagent_life_reads_as_the_window_expects() {
     assert_eq!(saved, recording);
 }
 
+/// The recorded life of a subagent that writes a file, which `subagentUndo.test.tsx` plays through the window's bridge.
+const WRITE_RECORDING: &str = "../../shared/fixtures/agentevents/subagent-write.json";
+
+#[test]
+fn a_subagent_s_write_reads_as_the_window_expects() {
+    let harness = Harness::new();
+    let data = harness.folder.path().join("data");
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Write the notes", true),
+                text_reply("Parent done."),
+            ],
+        )
+        .with_route(
+            "Write the notes",
+            vec![
+                call_reply(
+                    "w1",
+                    "write_file",
+                    &json!({"path": "notes.md", "content": "notes\n"}),
+                ),
+                text_reply("Child: wrote it."),
+            ],
+        );
+    let files_data = data.clone();
+    let children = child_parts_over(&gateway, move |run| {
+        // A chat without a project, as the window sends it, writing through the app's file channels.
+        let setup = ToolSetup {
+            workspace_id: "ws".to_owned(),
+            chat_folder: true,
+            ..ToolSetup::default()
+        };
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let files = files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+            ChatFiles::at(&files_data, workspace, chat, Box::new(Quiet))
+        })
+        .expect("the chat folder's file tools");
+        ToolRegistry::new().with_group(files)
+    });
+    harness.start_parent(1, &gateway, PermissionMode::Auto, children);
+    let result = harness.ended_run("run-1").expect("done");
+    harness.assert_settled();
+    let card = final_card(&result);
+    assert!(
+        card.steps
+            .iter()
+            .any(|step| step.kind == "edit_file" && step.extra["checkpointId"].is_i64()),
+        "{card:?}"
+    );
+
+    let recording = json!({
+        "area": "agentEvents",
+        "description": "The agent:event payloads of one subagent's life, as the Rust host sends them. Written by `a_subagent_s_write_reads_as_the_window_expects` with DRAGGY_WRITE_FIXTURES=1.",
+        "cases": [{
+            "name": "a child writes a file in the chat's folder, its row carrying the checkpoint",
+            "expected": subagent_recording(&harness.sink.taken()),
+        }],
+    });
+    // A file's path starts at the chat's folder, which is {root} in the recording.
+    let folder = std::fs::canonicalize(data.join("chats").join("chat-1")).expect("the folder");
+    let recording = rooted(&recording, &[folder.clone(), strip_verbatim(folder)]);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(WRITE_RECORDING);
+    if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
+        std::fs::write(&path, text).expect("fixture written");
+    }
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
+    assert_eq!(saved, recording);
+}
+
 /// What the file channels told the window: their log lines and their events.
 #[derive(Default)]
 struct Heard {
@@ -1436,8 +1531,10 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
     let mut run = test_context();
     run.run_id = "run-7".to_owned();
     run.chat_id = "chat-7".to_owned();
+    // A chat without a project, as the window sends it: the file tools act in the chat's own folder.
     let setup = ToolSetup {
-        workspace_id: "chat:chat-7".to_owned(),
+        workspace_id: "ws".to_owned(),
+        chat_folder: true,
         ..ToolSetup::default()
     };
     let folder = data.path().join("chats").join("chat-7");
@@ -1445,19 +1542,15 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
     let folder = strip_verbatim(std::fs::canonicalize(&folder).expect("the folder"));
     let heard = Arc::new(Heard::default());
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let mut group = files_group(
-        WorkspaceContext::new(folder.clone(), runtime),
-        &setup,
-        &run,
-        |workspace, chat| {
-            ChatFiles::at(
-                data.path(),
-                workspace,
-                chat,
-                Box::new(Hears(Arc::clone(&heard))),
-            )
-        },
-    );
+    let mut group = files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+        ChatFiles::at(
+            data.path(),
+            workspace,
+            chat,
+            Box::new(Hears(Arc::clone(&heard))),
+        )
+    })
+    .expect("the chat folder's file tools");
     let mut steps = Vec::new();
     let mut ids = ToolIds(0);
     let cancel = CancelSignal::new();
@@ -1477,6 +1570,7 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         group.run_outcome(tool, &args, &mut ctx, &AppText::default());
     }

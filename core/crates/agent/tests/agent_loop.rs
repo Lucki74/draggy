@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
@@ -31,10 +32,12 @@ use serde_json::{Value, json};
 
 const MODEL: &str = "test-model";
 
-/// A clock that moves forward a fixed step on every read, so durations are positive and repeatable.
+/// A clock that moves forward a fixed step on every read, so durations are positive and repeatable. Its wall reading
+/// is the same time moved by `wall_shift`, which a test sets to put the computer's clock forward or back.
 struct StepClock {
     now: Cell<f64>,
     step: f64,
+    wall_shift: Rc<Cell<f64>>,
 }
 
 impl StepClock {
@@ -42,6 +45,7 @@ impl StepClock {
         Self {
             now: Cell::new(1_000.0),
             step,
+            wall_shift: Rc::default(),
         }
     }
 }
@@ -51,6 +55,10 @@ impl Clock for StepClock {
         let now = self.now.get() + self.step;
         self.now.set(now);
         now
+    }
+
+    fn wall_ms(&self) -> f64 {
+        self.now.get() + self.wall_shift.get()
     }
 }
 
@@ -967,6 +975,123 @@ fn native_tool_calling_records_a_step_for_the_tool_it_ran() {
     let result = run_ok(&mut h, &native_request(vec![user("q")]));
 
     assert!(result.steps.iter().any(|step| step.kind == "searching"));
+}
+
+/// The computer's clock steps an hour back, then on: rows follow it as the web loop's `Date.now()` does, while the
+/// throttles and the turn's own durations stay on the steady clock, so nothing stalls.
+#[test]
+fn rows_follow_the_computer_s_clock_and_the_turn_keeps_going_when_it_jumps() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("slow", json!({})),
+        native_call("slow", json!({})),
+        reply(&["done"]),
+    ]));
+    let shift = Rc::clone(&harness.clock.wall_shift);
+    let jumps = Cell::new(0);
+    harness.tools.bodies.insert(
+        "slow".to_string(),
+        Box::new(move |_args, ctx| {
+            let id = ctx.new_id();
+            ctx.steps.push(step(&id, "command", "running", false));
+            ctx.show_steps();
+            let hour = 3_600_000.0;
+            jumps.set(jumps.get() + 1);
+            shift.set(shift.get() + if jumps.get() == 1 { -hour } else { hour });
+            if let Some(row) = ctx
+                .steps
+                .iter_mut()
+                .find(|row| row.id.as_deref() == Some(&id))
+            {
+                row.is_complete = Some(true);
+            }
+            "TOOL RESULT (slow): done".to_string()
+        }),
+    );
+    let result = run_ok(&mut harness, &native_request(vec![user("q")]));
+
+    let rows: Vec<(f64, f64)> = result
+        .steps
+        .iter()
+        .filter(|row| row.kind == "command")
+        .map(|row| {
+            (
+                row.extra["startedAt"].as_f64().unwrap(),
+                row.extra["tookMs"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "{:?}", result.steps);
+    let hour = 3_600_000.0;
+    let near = |value: f64, wanted: f64| (value - wanted).abs() < 1_000.0;
+    assert!(near(rows[0].1, -hour), "{rows:?}");
+    assert!(near(rows[1].0 - rows[0].0, -hour), "{rows:?}");
+    assert!(near(rows[1].1, hour), "{rows:?}");
+    assert_eq!(result.text_content, "done");
+    let shown = harness
+        .observer
+        .last_patch()
+        .expect("a patch")
+        .text_content
+        .clone();
+    assert_eq!(shown, "done");
+    for metrics in metrics_events(&harness.observer) {
+        let durations = [
+            metrics.prompt_ms,
+            metrics.response_ms,
+            metrics.total_ms,
+            metrics.tokens_per_second,
+        ];
+        assert!(durations.iter().all(|ms| *ms >= 0.0), "{metrics:?}");
+        assert!(
+            metrics.time_to_first_token_ms.is_none_or(|ms| ms >= 0.0),
+            "{metrics:?}"
+        );
+    }
+}
+
+/// `use_skill` in skills.ts shows its row before it reads the skill, as every other tool row is shown.
+#[test]
+fn use_skill_shows_its_row_before_it_reads_the_skill() {
+    struct Shelf(Rc<Cell<usize>>);
+    impl draggy_agent::skills::SkillSource for Shelf {
+        fn lookup(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> draggy_agent::skills::SkillLookup {
+            self.0.set(self.0.get() + 1);
+            draggy_agent::skills::SkillLookup::Missing { error: None }
+        }
+    }
+    let looked = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&looked);
+    let mut shown: Vec<(usize, Vec<SearchStep>)> = Vec::new();
+    let mut show = |steps: &mut Vec<SearchStep>| shown.push((seen.get(), steps.clone()));
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids::default(), CancelSignal::new());
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: Some(&mut show),
+    };
+    draggy_agent::skills::use_skill(
+        &mut ctx,
+        &mut Shelf(looked),
+        "default",
+        "review",
+        None,
+        &|key| key.to_owned(),
+    );
+    let before_the_read = shown.iter().any(|(reads, steps)| {
+        *reads == 0
+            && steps
+                .iter()
+                .any(|step| step.kind == "skill" && step.is_complete == Some(false))
+    });
+    assert!(before_the_read, "{shown:?}");
 }
 
 #[test]
@@ -2913,6 +3038,8 @@ fn loading_steps(h: &Harness) -> Vec<SearchStep> {
 #[test]
 fn a_model_being_loaded_is_said_so_while_it_loads_and_not_once_the_reply_is_in() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
+    // The row shows only in a delivered batch, so each read steps past the 16 ms batch interval.
+    h.clock = StepClock::new(20.0);
     h.engine.loaded = Some(false);
     let result = run_ok(&mut h, &request(vec![user("hi")]));
 
@@ -2945,6 +3072,8 @@ fn a_model_already_in_memory_at_that_window_says_nothing() {
 #[test]
 fn a_model_in_memory_at_another_window_says_so_because_the_engine_reloads_for_it() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
+    // The row shows only in a delivered batch, so each read steps past the 16 ms batch interval.
+    h.clock = StepClock::new(20.0);
     h.engine.loaded = Some(false);
     run_ok(&mut h, &request(vec![user("hi")]));
 

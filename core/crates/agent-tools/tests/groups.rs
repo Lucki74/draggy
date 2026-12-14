@@ -63,6 +63,7 @@ impl Turn {
             cancel: &self.cancel,
             plan: None,
             images: std::mem::take(&mut self.images),
+            show: None,
         };
         let result = registry.run(name, &args, &mut ctx);
         self.images = ctx.images;

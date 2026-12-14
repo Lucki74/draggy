@@ -125,6 +125,7 @@ fn file_steps_read_as_the_shared_fixture_says() {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let tool = input["tool"].as_str().expect("a tool");
         let text = group
@@ -174,5 +175,47 @@ fn file_steps_read_in_the_app_s_english_without_the_app() {
             })
             .unwrap_or_else(|| panic!("no English for {key}"));
         assert_eq!(EnglishText.text(key), english, "{key}");
+    }
+}
+
+/// `files.ts` pushes its row and syncs it, then patches it once the main process answers and syncs again, so the window
+/// sees the row running and then done, and the row's time ends at the answer, not when the call returns.
+#[test]
+fn each_file_tool_shows_its_row_running_and_then_done() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let dir = tempfile::tempdir().expect("a folder");
+    for (tool, args) in [
+        ("read_file", json!({"path": "notes.txt"})),
+        ("write_file", json!({"path": "notes.txt", "content": "hi"})),
+        (
+            "edit_file",
+            json!({"path": "notes.txt", "find": "a", "replace": "b"}),
+        ),
+    ] {
+        let channel = Replying {
+            reply: json!({"success": true, "path": "notes.txt", "text": "a", "created": true}),
+            asked: Mutex::new(Value::Null),
+        };
+        let mut group = FilesGroup::new(WorkspaceContext::new(
+            dir.path().to_path_buf(),
+            runtime.handle().clone(),
+        ))
+        .with_channels(Box::new(channel));
+        let mut shown: Vec<Option<bool>> = Vec::new();
+        let mut show = |steps: &mut Vec<_>| {
+            let steps: &mut Vec<draggy_agent::resume::SearchStep> = steps;
+            shown.push(steps.last().and_then(|step| step.is_complete));
+        };
+        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+            show: Some(&mut show),
+        };
+        group.run_outcome(tool, &args, &mut ctx, &Keys);
+        assert_eq!(shown, [Some(false), Some(true)], "{tool}");
     }
 }

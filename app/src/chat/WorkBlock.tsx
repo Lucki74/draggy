@@ -360,11 +360,13 @@ function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string
     return window.draggy?.gguf?.onStage?.(setStage);
   }, [step.model]);
 
+  // On the time, not the object: a chat written again hands over an equal retry in a new object.
+  const until = step.retry?.until;
   useEffect(() => {
-    if (!step.retry) return;
+    if (until === undefined) return;
     const timer = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(timer);
-  }, [step.retry]);
+  }, [until]);
 
   const label = step.retry
     ? t("providerRetrying")
@@ -499,7 +501,8 @@ export function WorkBlock({
   }
 
   if (step.type === "loading" && !step.isComplete) {
-    return <LoadingStep key={step.id} step={step} t={t} />;
+    // A new wait starts its count from now.
+    return <LoadingStep key={step.retry ? `${step.id}:${step.retry.until}` : step.id} step={step} t={t} />;
   }
 
   if (step.type === "tool_call") {
