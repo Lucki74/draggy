@@ -869,25 +869,29 @@ async fn step(webview: &Webview, action: &str) -> Value {
 
 #[cfg(not(windows))]
 async fn step(webview: &Webview, action: &str) -> Value {
-    let Some(script) = history_script(action) else {
-        return pages::failure(
-            "invalid_input",
-            Some("The history action is back, forward or reload."),
-        );
+    let done = match history_script(action) {
+        Some(script) => webview.eval(script),
+        None if action == "reload" => webview.reload(),
+        None => {
+            return pages::failure(
+                "invalid_input",
+                Some("The history action is back, forward or reload."),
+            );
+        }
     };
-    match webview.eval(script) {
+    match done {
         Ok(()) => json!({ "ok": true }),
         Err(error) => pages::failure("navigation_failed", Some(&error.to_string())),
     }
 }
 
-/// The page script for a history step where there is no CDP to ask.
+/// The page script for a history step where there is no CDP to ask. Reload has none: the webview's own reload
+/// retries an address that failed, where the page's location.reload() reloads WebKit's error page as about:blank.
 #[cfg(any(not(windows), test))]
 fn history_script(action: &str) -> Option<&'static str> {
     match action {
         "back" => Some("history.back()"),
         "forward" => Some("history.forward()"),
-        "reload" => Some("location.reload()"),
         _ => None,
     }
 }
@@ -3091,7 +3095,8 @@ mod tests {
     #[test]
     fn history_steps_map_to_page_scripts() {
         assert_eq!(history_script("back"), Some("history.back()"));
-        assert_eq!(history_script("reload"), Some("location.reload()"));
+        // Reload goes through the webview, so an error page retries its address.
+        assert_eq!(history_script("reload"), None);
         assert_eq!(history_script("sideways"), None);
     }
 
