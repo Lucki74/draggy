@@ -1996,6 +1996,510 @@
           }
         ]
       }
+    },
+    {
+      "name": "a tool's row is on screen while the tool runs",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ],
+            "step": "edit_file",
+            "runMs": 250
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ],
+            "streamCalls": true
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "recordSteps": true
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [
+            {
+              "type": "edit_file",
+              "content": "write_file",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "steps",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "steps",
+            "stepTypes": [
+              "edit_file"
+            ]
+          },
+          {
+            "type": "toolDone",
+            "name": "write_file"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "edit_file"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a tool's row is shown while it runs and keeps when it started and how long it took",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt and remember it."
+          }
+        ],
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ],
+            "step": "edit_file",
+            "runMs": 250
+          },
+          {
+            "name": "remember",
+            "description": "Remember a fact.",
+            "usage": "{\"fact\": \"...\"} -> keeps it",
+            "parameters": {
+              "fact": {
+                "type": "string",
+                "description": "The fact."
+              }
+            },
+            "required": [
+              "fact"
+            ],
+            "annotations": {
+              "readOnly": false
+            },
+            "outputs": [
+              "TOOL RESULT (remember): Kept."
+            ],
+            "step": "memory"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ],
+            "streamCalls": true
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "remember",
+                "arguments": {
+                  "fact": "notes.txt holds hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "recordSteps": true,
+        "streamMs": 60,
+        "timings": true
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file",
+              "remember"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt and remember it.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file",
+              "remember"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt and remember it.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file",
+              "remember"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt and remember it.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "remember",
+                    "arguments": {
+                      "fact": "notes.txt holds hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (remember): Kept.",
+                "toolCallId": "call_1",
+                "toolName": "remember"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1,
+            "remember": 1
+          },
+          "steps": [
+            {
+              "type": "edit_file",
+              "content": "write_file",
+              "isComplete": true,
+              "startedAt": 1120,
+              "tookMs": 250
+            },
+            {
+              "type": "memory",
+              "content": "remember",
+              "isComplete": true,
+              "startedAt": 1430,
+              "tookMs": null
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            },
+            {
+              "name": "remember",
+              "args": {
+                "fact": "notes.txt holds hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "steps",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "steps",
+            "stepTypes": [
+              "edit_file"
+            ]
+          },
+          {
+            "type": "toolDone",
+            "name": "write_file"
+          },
+          {
+            "type": "tool",
+            "name": "remember",
+            "args": {
+              "fact": "notes.txt holds hello"
+            }
+          },
+          {
+            "type": "steps",
+            "stepTypes": [
+              "edit_file",
+              "memory"
+            ]
+          }
+        ]
+      }
     }
   ]
 }

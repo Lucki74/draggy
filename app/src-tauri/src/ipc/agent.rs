@@ -1386,6 +1386,53 @@ mod tests {
         assert!(payload::<AnswerPayload>(vec![json!({"reply": null})]).is_err());
     }
 
+    /// `shared/fixtures/tools/file-tools-place.json`: from the environment the window sends, the file tools a turn gets
+    /// and the workspace the app's file channels act for.
+    #[test]
+    fn the_file_tools_act_where_the_web_loop_s_do() {
+        use draggy_agent_tools::ToolGroup;
+
+        use crate::ipc::files::{ChatFiles, Quiet};
+
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/file-tools-place.json"
+        ))
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        for case in fixture["cases"].as_array().unwrap() {
+            let input = &case["input"];
+            let mut value = turn_json();
+            for key in ["environment", "workspaceId", "chatId"] {
+                value[key] = input[key].clone();
+            }
+            let turn = read_turn(value).expect("turn");
+            let mut workspace = Value::Null;
+            let group = tools::files_group(
+                &turn.options.tools,
+                &turn.chat_id,
+                &runtime,
+                |place, chat| {
+                    workspace = json!(place);
+                    ChatFiles::at(data.path(), place, chat, Box::new(Quiet))
+                },
+            );
+            let mut offered: Vec<String> = group
+                .iter()
+                .flat_map(|group| group.specs())
+                .map(|spec| spec.name().to_owned())
+                .collect();
+            offered.sort();
+            let expected = &case["expected"];
+            assert_eq!(
+                json!({"tools": offered, "workspace": workspace}),
+                json!({"tools": expected["tools"], "workspace": expected["workspace"]}),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
     #[test]
     fn tool_setup_carries_command_gating_chat_folder_and_research_limits() {
         let chat_in_folder = read_turn(turn_json()).expect("chat in folder");
@@ -1491,6 +1538,7 @@ mod tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
+                show: None,
             };
             let text = AppText(Arc::new(HashMap::from([(
                 "researchPlanTitle".to_owned(),

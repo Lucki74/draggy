@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
@@ -265,12 +265,20 @@ impl MessageRefs for AppMessageRefs {
     }
 }
 
-/// Milliseconds since the run started.
+/// Milliseconds since the run started, and the computer's own clock, read afresh as the window reads `Date.now()`.
 pub struct AppClock(pub Instant);
 
 impl Clock for AppClock {
     fn now_ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn wall_ms(&self) -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+            * 1000.0
     }
 }
 
@@ -302,6 +310,30 @@ mod tests {
             self.0.set(self.0.get() + 3_600_000.0);
             self.0.get()
         }
+
+        fn wall_ms(&self) -> f64 {
+            self.0.get()
+        }
+    }
+
+    /// The window counts a running step's seconds and a retry's wait from its own `Date.now()`, which reads the
+    /// computer's clock each time; so does the turn, while its durations stay on the steady clock.
+    #[test]
+    fn the_turn_reads_the_computer_s_clock_as_the_window_does() {
+        let epoch = || {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("after 1970")
+                .as_secs_f64()
+                * 1000.0
+        };
+        let clock = AppClock(Instant::now());
+        let before = epoch();
+        let wall = clock.wall_ms();
+        assert!(before <= wall && wall <= epoch(), "{wall}");
+        let steady = clock.now_ms();
+        assert!((0.0..1_000.0).contains(&steady), "{steady}");
+        assert!(steady <= clock.now_ms());
     }
 
     #[test]

@@ -347,6 +347,10 @@ mod tests {
             self.0.set(self.0.get() + 3_600_000.0);
             self.0.get()
         }
+
+        fn wall_ms(&self) -> f64 {
+            self.0.get()
+        }
     }
 
     #[test]
