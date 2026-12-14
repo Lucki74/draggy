@@ -2895,6 +2895,42 @@ fn a_post_hook_that_answers_leaves_the_write_and_its_undo_as_they_are() {
 }
 
 #[test]
+fn a_command_a_pre_hook_blocks_never_starts_and_asks_nothing() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let hook = HookEntry {
+        event: HookEvent::PreToolUse,
+        matcher: "run_command".to_owned(),
+        command: "exit 2".to_owned(),
+        timeout: 10,
+        enabled: true,
+    };
+    let harness = Harness::assemble(
+        vec![
+            call_reply("c1", "run_command", &json!({"command": "make"})),
+            text_reply("Not run."),
+        ],
+        None,
+        Some(Arc::clone(&ran)),
+        false,
+        |_| None,
+        Some(vec![hook]),
+    );
+    harness.send("Build it");
+    harness.ended(1);
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+    let asked = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| matches!(event.body, EventBody::Sandbox { .. }));
+    assert!(!asked, "asked where the blocked command runs");
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[1]);
+    assert_eq!(sent, ["Blocked by hook."]);
+}
+
+#[test]
 fn a_write_a_pre_hook_blocks_leaves_no_step_no_checkpoint_and_no_file() {
     let harness = Harness::with_files_and_hooks(
         vec![

@@ -1397,6 +1397,7 @@ mod on_host {
 
     struct Ran {
         text: String,
+        tasks: &'static TaskManager,
         pane: Arc<Pane>,
         /// The row's output each time it was shown while the command ran.
         rows: Vec<String>,
@@ -1447,6 +1448,7 @@ mod on_host {
         drop(ctx);
         Ran {
             text,
+            tasks,
             pane,
             rows,
             took,
@@ -1502,6 +1504,49 @@ mod on_host {
         assert_clean(&ran);
         assert!(ran.text.contains("background task"), "{}", ran.text);
         assert_eq!(ran.pane.output.lock().unwrap().concat(), "first\n");
+    }
+
+    #[test]
+    fn a_command_moved_to_a_task_reaches_the_inbox_once_when_it_ends() {
+        let ran = run_here(
+            "inbox",
+            "echo first; sleep 1; echo done",
+            Duration::ZERO,
+            |row, _| {
+                if row
+                    .stdout
+                    .as_deref()
+                    .is_some_and(|out| out.contains("first"))
+                {
+                    host_commands::detach("inbox-1");
+                }
+            },
+        );
+        assert!(ran.text.contains("background task"), "{}", ran.text);
+        // The task ends on its own a second later; a minute is far past that.
+        let started = std::time::Instant::now();
+        let ended = loop {
+            let ended = ran.tasks.take_inbox("host-chat");
+            if !ended.is_empty() {
+                break ended;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "never reported"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert_eq!(ended[0]["status"], json!("exited"));
+        let tail = ended[0]["tail"].as_str().unwrap_or_default();
+        assert!(
+            tail.contains("done") && !tail.contains(":env:") && !tail.contains(":cwd:"),
+            "{tail}"
+        );
+        assert!(
+            ran.tasks.take_inbox("host-chat").is_empty(),
+            "reported twice"
+        );
     }
 
     #[test]
