@@ -4803,3 +4803,34 @@ fn a_failed_turn_detaches_and_a_stopped_one_finishes_as_aborted() {
     assert_eq!(stopped.tools.finished, [(String::new(), true)]);
     assert_eq!(settled(&result.steps).as_deref(), Some("finished"));
 }
+
+#[test]
+fn a_live_update_delivers_the_rows_held_before_it_then_the_figures() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("search_web", json!({"query": "capital of France"})),
+        reply(&["Paris."]),
+    ]));
+    // A 3 ms step makes the batch fall due at the live update after the search, with the search row held.
+    harness.clock = StepClock::new(3.0);
+    run_ok(
+        &mut harness,
+        &native_request(vec![user("capital of France?")]),
+    );
+
+    let finished_search = |event: &TurnEvent| {
+        matches!(event, TurnEvent::Steps(steps)
+            if steps.iter().any(|step| step.kind == "searching" && step.is_complete == Some(true)))
+    };
+    let delivered_in_order = harness.observer.batches.iter().any(|batch| {
+        let row = batch.iter().position(finished_search);
+        let live = batch
+            .iter()
+            .position(|event| matches!(event, TurnEvent::Live(_)));
+        matches!((row, live), (Some(row), Some(live)) if row < live)
+    });
+    assert!(
+        delivered_in_order,
+        "batches: {:?}",
+        harness.observer.batches
+    );
+}

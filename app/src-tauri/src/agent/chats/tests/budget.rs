@@ -348,11 +348,32 @@ fn a_turn_with_no_known_price_is_saved_unpriced_and_never_stopped() {
 #[test]
 fn a_turn_stopped_mid_pass_saves_its_row_and_shows_no_cost() {
     let harness = harness_with(
-        vec![Answer::Hang(vec![text_delta("Half")])],
+        vec![Answer::Writing(vec![text_delta("Half")])],
         TestMoney::default(),
     );
     harness.send("Hello");
-    harness.streaming();
+    // A pass stopped before its first word was read has nothing to count and saves no row, so the stop waits for it.
+    let shows_half = |steps: &[SearchStep]| {
+        steps.iter().any(|step| {
+            step.kind == "text"
+                && step
+                    .content
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Half"))
+        })
+    };
+    harness.until("the reply shows its first word", |harness| {
+        harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| match &event.body {
+                EventBody::Steps { steps } | EventBody::Patch { steps, .. } => shows_half(steps),
+                _ => false,
+            })
+    });
     harness.run(TaskCommand::Stop {
         chat_id: CHAT.to_owned(),
     });
