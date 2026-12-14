@@ -45,6 +45,8 @@ pub(super) enum Answer {
     Stream(Vec<String>),
     /// These pieces, then a stream that stays open until the reader goes.
     Hang(Vec<String>),
+    /// These pieces, then a word every few milliseconds until the reader goes, as a reply still being written.
+    Writing(Vec<String>),
     /// A refusal with this status and body.
     Refuse(u16, String),
     /// This answer once the flag is set, so a test can act while the request is in flight.
@@ -133,9 +135,10 @@ impl Gateway {
                 }
                 next = Some(*answer);
             }
+            let writing = matches!(next, Some(Answer::Writing(_)));
             let (status, pieces, hang) = match next {
                 Some(Answer::Stream(pieces)) => (200, pieces, false),
-                Some(Answer::Hang(pieces)) => (200, pieces, true),
+                Some(Answer::Hang(pieces) | Answer::Writing(pieces)) => (200, pieces, true),
                 Some(Answer::Refuse(status, body)) => (status, vec![body], false),
                 Some(Answer::After(..)) | None => {
                     return Err(TransportError {
@@ -152,10 +155,16 @@ impl Gateway {
                 }
             }
             let started = Instant::now();
+            let mut written = 0;
             while hang && started.elapsed() < WAIT {
                 if gone() {
                     *gateway.left.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some(Instant::now());
+                    break;
+                }
+                // Each word differs, so the loop's repetition check never ends the reply.
+                written += 1;
+                if writing && !sink.chunk(text_delta(&format!(" {written}")).as_bytes()) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(5));
