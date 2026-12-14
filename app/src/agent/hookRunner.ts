@@ -156,7 +156,8 @@ export function createHookRunner(context: HookRunContext): HookRunner {
 export function hookNoticeText(notice: HookNotice, t: (key: string) => string): string {
   if (notice.kind === "untrusted") return t("hooksUntrustedNotice");
   if (notice.kind === "error") return `${t("hookFailedNotice")} ${notice.event}: ${notice.message}`;
-  if (notice.kind === "unreadable") return t("hooksFileUnreadable").replace("{error}", notice.message);
+  // A function replacement keeps the text as written: `$&` in a JSON error must not be read as a pattern.
+  if (notice.kind === "unreadable") return t("hooksFileUnreadable").replace("{error}", () => notice.message);
   const what = notice.cause === "cannotStart" ? "hookCannotStart" : notice.cause === "timedOut" ? "hookTimedOut" : "hookKilled";
   const error = notice.message.trim().replace(/\.$/, "");
   const where = t(notice.project ? "hookFixInProject" : "hookFixInSettings");

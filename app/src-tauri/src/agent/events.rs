@@ -106,6 +106,12 @@ pub enum EventBody {
         active: bool,
         pending: Vec<String>,
     },
+    /// A quiet line for the chat, such as a hook that failed. `once_key` names a line the chat shows only once.
+    Notice {
+        notice: String,
+        content: String,
+        once_key: Option<String>,
+    },
     /// A child run on `model` got its slot, or ended.
     ChildRun {
         model: String,

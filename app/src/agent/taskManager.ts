@@ -17,7 +17,7 @@ import { measureTurn, runAgentTurn } from "./agentLoop";
 import { runWithQuietRetry } from "./retry";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
-import { loadProjectHooks } from "./projectHooks";
+import { turnProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
 import { budgetText, runningSpend, type BudgetStop, type RunningSpend } from "../stats/budgetGuard";
 import { budgetShown } from "../stats/budget";
@@ -771,12 +771,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const workspaceId = request.workspaceId ?? "";
       const hooks = createHookRunner({
         entries: sanitizeHookEntries(request.settings.hooks),
-        loadProject: () =>
-          loadProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]).then((project) => ({
-            entries: project.trusted ? project.entries : [],
-            untrusted: !project.trusted && project.entries.length > 0,
-            unreadable: project.unreadable,
-          })),
+        loadProject: () => turnProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]),
         onNotice: (notice) => hookNote(hookNoticeText(notice, host.t)),
         workspaceId,
         chatId,

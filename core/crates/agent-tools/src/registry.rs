@@ -587,6 +587,10 @@ impl ToolRuntime for ToolRegistry {
             .find_map(|(group, _)| group.gather_nudge())
     }
 
+    fn start_turn(&mut self, steps: &mut Vec<SearchStep>) {
+        self.sync_steps(steps);
+    }
+
     fn finish_turn(&mut self, report: &str, aborted: bool, steps: &mut Vec<SearchStep>) {
         for group in &mut self.groups {
             group.finish_turn(report, aborted, steps);

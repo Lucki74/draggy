@@ -1,0 +1,1573 @@
+{
+  "area": "hookRunner",
+  "description": "One turn's hooks as createHookRunner runs them: the order, the first deny, the hooks that never answered, the project file's states and the chat lines each gives, once per chat where it says so",
+  "cases": [
+    {
+      "name": "the first deny wins and later hooks do not run",
+      "input": {
+        "chatId": "chat-1",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./a.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./b.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./a.sh": [
+            {
+              "success": true,
+              "exitCode": 2,
+              "stdout": "out",
+              "stderr": "no writes here",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "no writes here"
+            },
+            "ran": [
+              "./a.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a deny with no stderr uses stdout, then the fallback",
+      "input": {
+        "chatId": "chat-2",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./a.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./a.sh": [
+            {
+              "success": true,
+              "exitCode": 2,
+              "stdout": "stdout reason",
+              "stderr": "",
+              "timedOut": false
+            },
+            {
+              "success": true,
+              "exitCode": 2,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "stdout reason"
+            },
+            "ran": [
+              "./a.sh"
+            ],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "deny",
+              "message": "Blocked by hook."
+            },
+            "ran": [
+              "./a.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a PreToolUse hook that timed out blocks, with one notice per chat",
+      "input": {
+        "chatId": "chat-3",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./slow.sh",
+              "timeout": 7,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./slow.sh": [
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": true
+            },
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": true
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./slow.sh\" timed out after 7 s. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./slow.sh"
+            ],
+            "notices": [
+              "The hook \"./slow.sh\" timed out after 7 s. Fix it or turn it off in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./slow.sh\" timed out after 7 s. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./slow.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a PreToolUse hook that was killed blocks, with one notice per chat",
+      "input": {
+        "chatId": "chat-4",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./killed.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./killed.sh": [
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            },
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./killed.sh\" was stopped before it finished. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./killed.sh"
+            ],
+            "notices": [
+              "The hook \"./killed.sh\" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./killed.sh\" was stopped before it finished. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./killed.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a PreToolUse hook that could not start blocks, with one notice per chat",
+      "input": {
+        "chatId": "chat-5",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./missing.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./missing.sh": [
+            {
+              "success": false,
+              "error": "No shell to run hooks was found."
+            },
+            {
+              "success": false,
+              "error": "No shell to run hooks was found."
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./missing.sh\" could not start: No shell to run hooks was found.. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./missing.sh"
+            ],
+            "notices": [
+              "The hook \"./missing.sh\" cannot start: No shell to run hooks was found. Fix it or turn it off in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./missing.sh\" could not start: No shell to run hooks was found.. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./missing.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a project hook that never answered names the project file",
+      "input": {
+        "chatId": "chat-6",
+        "set": {
+          "user": [],
+          "project": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./p.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./p.sh": [
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": true
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the hook \"./p.sh\" timed out after 5 s. Tell the user; it stays blocked until they fix or turn off the hook."
+            },
+            "ran": [
+              "./p.sh"
+            ],
+            "notices": [
+              "The hook \"./p.sh\" timed out after 5 s. Fix it or turn it off in the project's .draggy/hooks.json."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an exit other than 0 and 2 lets the call run and notices every time",
+      "input": {
+        "chatId": "chat-7",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./fails.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./after.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./fails.sh": [
+            {
+              "success": true,
+              "exitCode": 1,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            },
+            {
+              "success": true,
+              "exitCode": 3,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "error",
+              "message": "./fails.sh: hook exited with 1"
+            },
+            "ran": [
+              "./fails.sh",
+              "./after.sh"
+            ],
+            "notices": [
+              "A hook failed and was skipped: PreToolUse: ./fails.sh: hook exited with 1"
+            ]
+          },
+          {
+            "decision": {
+              "action": "error",
+              "message": "./fails.sh: hook exited with 3"
+            },
+            "ran": [
+              "./fails.sh",
+              "./after.sh"
+            ],
+            "notices": [
+              "A hook failed and was skipped: PreToolUse: ./fails.sh: hook exited with 3"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unanswered Stop or PostToolUse hook is an error, not a block",
+      "input": {
+        "chatId": "chat-8",
+        "set": {
+          "user": [
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./stop.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PostToolUse",
+              "matcher": "",
+              "command": "./post.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./stop.sh": [
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": true
+            },
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": true
+            }
+          ],
+          "./post.sh": [
+            {
+              "success": true,
+              "exitCode": null,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "Stop",
+            "aborted": false
+          },
+          {
+            "event": "PostToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "Stop",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "error",
+              "message": "./stop.sh: hook timed out"
+            },
+            "ran": [
+              "./stop.sh"
+            ],
+            "notices": [
+              "The hook \"./stop.sh\" timed out after 5 s. Fix it or turn it off in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "error",
+              "message": "./post.sh: hook was stopped before it finished"
+            },
+            "ran": [
+              "./post.sh"
+            ],
+            "notices": [
+              "The hook \"./post.sh\" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "error",
+              "message": "./stop.sh: hook timed out"
+            },
+            "ran": [
+              "./stop.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a PostToolUse deny is passed on and later hooks do not run",
+      "input": {
+        "chatId": "chat-9",
+        "set": {
+          "user": [
+            {
+              "event": "PostToolUse",
+              "matcher": "",
+              "command": "./fmt.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PostToolUse",
+              "matcher": "",
+              "command": "./log.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./fmt.sh": [
+            {
+              "success": true,
+              "exitCode": 2,
+              "stdout": "",
+              "stderr": "Formatted the file.",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PostToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "Formatted the file."
+            },
+            "ran": [
+              "./fmt.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing starts once the chat is stopped",
+      "input": {
+        "chatId": "chat-10",
+        "set": {
+          "user": [
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./stop.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PostToolUse",
+              "matcher": "",
+              "command": "./post.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./pre.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./start.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "Stop",
+            "aborted": true
+          },
+          {
+            "event": "PostToolUse",
+            "tool": "write_file",
+            "aborted": true
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": true
+          },
+          {
+            "event": "SessionStart",
+            "aborted": true
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionStart outputs are joined",
+      "input": {
+        "chatId": "chat-11",
+        "set": {
+          "user": [
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./one.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./empty.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./two.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./one.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "  first\n",
+              "stderr": "",
+              "timedOut": false
+            }
+          ],
+          "./empty.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ],
+          "./two.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "second",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "SessionStart",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue",
+              "context": "first\nsecond"
+            },
+            "ran": [
+              "./one.sh",
+              "./empty.sh",
+              "./two.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "user hooks run before project hooks",
+      "input": {
+        "chatId": "chat-12",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./project.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./user.sh",
+              "./project.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "an untrusted project file notices on the turn's first hook call",
+      "input": {
+        "chatId": "chat-13",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": true,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "Stop",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./user.sh"
+            ],
+            "notices": [
+              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks."
+            ]
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./user.sh"
+            ],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "an untrusted notice waits for a call that reaches the hooks",
+      "input": {
+        "chatId": "chat-14",
+        "set": {
+          "user": [],
+          "project": [],
+          "untrusted": true,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "",
+            "aborted": false
+          },
+          {
+            "event": "Stop",
+            "aborted": true
+          },
+          {
+            "event": "PostToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": [
+              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a trusted unreadable file blocks PreToolUse with one notice",
+      "input": {
+        "chatId": "chat-15",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./stop.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": "Unexpected token } in JSON",
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "Stop",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the project's hooks file .draggy/hooks.json cannot be read: Unexpected token } in JSON. Tell the user; it stays blocked until they fix or remove the file."
+            },
+            "ran": [],
+            "notices": [
+              "The project's hooks file .draggy/hooks.json cannot be read: Unexpected token } in JSON. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+            ]
+          },
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the project's hooks file .draggy/hooks.json cannot be read: Unexpected token } in JSON. Tell the user; it stays blocked until they fix or remove the file."
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./stop.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a project file that cannot be loaded notices once and the user's hooks still run",
+      "input": {
+        "chatId": "chat-16",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": "The file could not be read."
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./user.sh"
+            ],
+            "notices": [
+              "A hook failed and was skipped: SessionStart: The file could not be read."
+            ]
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./user.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a call with no tool name runs no tool hooks",
+      "input": {
+        "chatId": "chat-17",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./pre.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "PostToolUse",
+              "matcher": "",
+              "command": "./post.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "",
+            "aborted": false
+          },
+          {
+            "event": "PostToolUse",
+            "tool": "",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a matcher limits a tool hook to the tools it names",
+      "input": {
+        "chatId": "chat-18",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "write_file|edit_file",
+              "command": "./writes.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "read_file",
+            "aborted": false
+          },
+          {
+            "event": "PreToolUse",
+            "tool": "edit_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [
+              "./writes.sh"
+            ],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "a hook that is turned off does not run",
+      "input": {
+        "chatId": "chat-19",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./off.sh",
+              "timeout": 5,
+              "enabled": false
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue"
+            },
+            "ran": [],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "an unreadable file's error is shown as written, even with $& in it",
+      "input": {
+        "chatId": "chat-20",
+        "set": {
+          "user": [
+            {
+              "event": "PreToolUse",
+              "matcher": "",
+              "command": "./user.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "Stop",
+              "matcher": "",
+              "command": "./stop.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [],
+          "untrusted": false,
+          "unreadable": "Unexpected token $& near $1 in JSON",
+          "loadError": null
+        },
+        "replies": {},
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "PreToolUse",
+            "tool": "write_file",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "deny",
+              "message": "This call was blocked because the project's hooks file .draggy/hooks.json cannot be read: Unexpected token $& near $1 in JSON. Tell the user; it stays blocked until they fix or remove the file."
+            },
+            "ran": [],
+            "notices": [
+              "The project's hooks file .draggy/hooks.json cannot be read: Unexpected token $& near $1 in JSON. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

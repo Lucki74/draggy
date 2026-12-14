@@ -375,7 +375,8 @@ where
         let cap = self.max_depth.map(Depth::as_str);
         drafted.depth = drafted.depth.clamp(cap);
         let Some(mut approved) = self.approver.approve_in(&drafted, ctx, text) else {
-            return "TOOL RESULT (start_research): The user cancelled the research. Do not search; ask what they want instead.".to_owned();
+            // The card's Cancel, as the web loop words it: `shared/fixtures/research/planRefused.json`.
+            return "TOOL RESULT (start_research): The user did not approve the plan. Do not search; ask what they want changed.".to_owned();
         };
         approved.depth = approved.depth.clamp(cap);
         let Some((store, clock)) = self.pending.take() else {

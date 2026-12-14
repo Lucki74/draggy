@@ -21,6 +21,8 @@ use draggy_agent::context_breakdown::{
     context_details, describe_context_window, format_token_count, max_limit_for, measure_breakdown,
     parse_token_count, tokens_of,
 };
+use draggy_agent::hook_runner::{HookNotice, hook_notice_text};
+use draggy_agent::hooks::HookEvent;
 use draggy_agent::json::canonical;
 use draggy_agent::live_turn::{LiveTurn, LiveTurns};
 use draggy_agent::permissions::Grant;
@@ -660,6 +662,18 @@ fn patch_of(op: &Value) -> TurnPatch {
             info: optional(&op["info"]),
         },
         "plan" => TurnPatch::Plan(op["items"].clone()),
+        // The line the app writes when the fixture's one Stop hook exits with 1.
+        "hookNotice" => {
+            let notice = HookNotice::Error {
+                event: HookEvent::Stop,
+                message: "./stop.sh: hook exited with 1".to_owned(),
+            };
+            TurnPatch::Notice {
+                id: "notice".to_owned(),
+                notice: "hook_note".to_owned(),
+                content: hook_notice_text(&notice, &|key| key.to_owned()),
+            }
+        }
         other => panic!("no patch kind {other}"),
     }
 }

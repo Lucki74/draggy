@@ -137,6 +137,8 @@ export interface ResearchPageRead {
 
 /** The research runs kept by the Rust session in draggy.db, one call per step of a run. */
 export interface ResearchSessionApi {
+  /** Whether the store can take a run now. Writes nothing. */
+  ready: () => Promise<ResearchSessionReply>;
   start: (options: { id?: string; plan: ResearchPlan; workspaceId?: string; chatId?: string }) => Promise<ResearchSessionReply>;
   approve: (runId: string, plan?: ResearchPlan) => Promise<ResearchSessionReply>;
   resume: (runId: string) => Promise<ResearchSessionReply>;

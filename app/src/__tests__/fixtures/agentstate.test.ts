@@ -435,7 +435,12 @@ function liveTurnCase(input: Json): unknown {
 // taskManager: an op list over one manager, then the projected final state.
 // ---------------------------------------------------------------------------------------------------------------
 
-const settings = { customInstructions: [] } as unknown as AppSettings;
+// One Stop hook, which a `hookNotice` op makes fail so its turn writes a hook notice.
+const settings = {
+  customInstructions: [],
+  hooks: [{ event: "Stop", matcher: "", command: "./stop.sh", timeout: 5, enabled: true }],
+  hookTrust: {},
+} as unknown as AppSettings;
 
 type TaskOp = Json & { op: string };
 
@@ -686,6 +691,17 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           case "plan":
             turn.onPlan!(op.items as never);
             break;
+          case "hookNotice": {
+            const saved = (globalThis as { window?: unknown }).window;
+            const failing = { run: async () => ({ success: true, exitCode: 1, stdout: "", stderr: "" }), cancel: async () => ({ cancelled: false }) };
+            (globalThis as { window?: unknown }).window = { draggy: { hooks: failing } };
+            try {
+              await turn.runLifecycleHook!("Stop", false);
+            } finally {
+              (globalThis as { window?: unknown }).window = saved;
+            }
+            break;
+          }
           default:
             throw new Error(`no patch kind ${String(op.kind)}`);
         }

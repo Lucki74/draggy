@@ -6,6 +6,7 @@ pub mod chats;
 pub mod commands;
 pub mod engine;
 pub mod events;
+pub mod hooks;
 pub mod host;
 pub mod media;
 pub mod model;
@@ -25,6 +26,7 @@ use draggy_agent::agent_loop::{
     AgentResult, Engine, MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes,
     ToolRuntime, TurnError, TurnHost, TurnRequest,
 };
+use draggy_agent::hook_runner::HookRunner;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::SkillReader;
 use draggy_agent::subagent::SubagentHost;
@@ -34,6 +36,9 @@ use tauri::AppHandle;
 
 use engine::{AppEngine, AppLocalEngine, Windows};
 use events::{EventBody, EventEmitter, EventSink};
+use hooks::TurnHooks;
+
+use crate::ipc::research::{ResumedRun, Sessions};
 use host::{
     AppClock, AppIdSource, AppMessageRefs, AppSkillReader, AppText, AppTurnHost, Steering,
     WindowPlaces,
@@ -75,7 +80,7 @@ pub struct TurnParts {
 pub type BuildParts = Box<dyn FnOnce(&RunContext) -> TurnParts + Send>;
 
 /// What the window sends beside the turn's request.
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
 pub struct HostOptions {
     pub tools: ToolSetup,
     /// The words of the user's language, by key.
@@ -90,6 +95,11 @@ pub struct HostOptions {
     pub tier_profiles: HashMap<String, ModelProfile>,
     /// Where the notes the user adds while the turn runs are read from.
     pub steering: Option<Steering>,
+    /// The turn's hooks, which only a top-level turn runs.
+    pub hooks: Option<hooks::HookSetup>,
+    /// The research run the turn carries on, shared with the research channels. Without one a run it starts gets a
+    /// slot of its own.
+    pub research: Option<crate::ipc::research::ResumedRun>,
     /// The turn's budget and prices, shared with its children.
     pub spend: Option<Arc<spend::TurnSpend>>,
 }
@@ -132,8 +142,13 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
                 &options.tools,
                 run,
                 options.text.clone(),
+                Some(options.research.map(ResumedRun::claim).unwrap_or_default()),
             )),
             host: Box::new(AppTurnHost {
+                inbox: Some(task_inbox(&app, &run.chat_id)),
+                hooks: options
+                    .hooks
+                    .map(|setup| turn_hooks(&app, setup, run, options.text.clone())),
                 text: options.text,
                 unattended: options.tools.unattended,
                 prompts: Arc::clone(&run.prompts),
@@ -148,6 +163,40 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             children: Some(children),
         }
     })
+}
+
+/// What the chat's background tasks reported since the turn last looked.
+fn task_inbox(app: &AppHandle, chat_id: &str) -> host::TaskInbox {
+    let app = app.clone();
+    let chat_id = chat_id.to_owned();
+    Box::new(move || crate::ipc::terminals::tasks_manager(&app).take_inbox(&chat_id))
+}
+
+/// The hooks of run `run`, each run in the project's folder or the chat's own.
+fn turn_hooks(
+    app: &AppHandle,
+    setup: hooks::HookSetup,
+    run: &RunContext,
+    text: AppText,
+) -> TurnHooks {
+    let app = app.clone();
+    let workspace_id = setup.workspace_id;
+    let chat_id = run.chat_id.clone();
+    let root = move || {
+        let root =
+            crate::ipc::hooks::hook_root(&app, &workspace_id, &chat_id, workspace_id.is_empty());
+        tauri::async_runtime::block_on(root)
+    };
+    TurnHooks {
+        runner: HookRunner::new(setup.set),
+        root: Box::new(root),
+        chat_id: run.chat_id.clone(),
+        cwd: setup.cwd,
+        permission_mode: setup.permission_mode,
+        cancel: run.cancel.clone(),
+        text,
+        events: run.events.clone(),
+    }
 }
 
 /// A child's parts in the app: its own gateway client, engine and tools, which stop with the child.
@@ -514,6 +563,16 @@ impl Runs {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// What every way of stopping the app does to turns, in order: live research runs are let go, then the chats Rust
+/// drives are saved and every turn stops. A turn stopped with its run held would cancel it. Safe to run twice.
+pub(crate) fn stop_for_quit(chats: Option<&chats::ChatTurns>, runs: &Runs, research: &Sessions) {
+    research.detach_all();
+    if let Some(chats) = chats {
+        chats.flush();
+    }
+    runs.abort_all();
 }
 
 /// Restores a chat's tail notes even if a turn unwinds on a panic, so the local KV prefix is kept.

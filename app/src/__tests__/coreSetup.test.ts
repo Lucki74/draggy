@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { TaskHost } from "../agent/taskManager";
 import { defaultSettings } from "../app/settings";
+import type { AppSettings } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 
 /** The setup the window sends a Rust turn carries what Rust words a failure with: the person's strings and the docs'
@@ -21,12 +24,17 @@ beforeEach(() => {
 });
 afterEach(() => clearFakeDraggyApi());
 
-it("sends a Rust turn the person's strings and the error page in their language", async () => {
+/** The setup the window answers Rust's first setup request with, for a host with these settings. */
+async function setupFor(
+  settings: Partial<AppSettings>,
+  workspaceId = "default",
+  context?: { workspaceId: string; unattended: boolean },
+): Promise<Record<string, unknown>> {
   const host: TaskHost = {
     getModel: () => "qwen3:8b",
-    getSettings: () => ({ ...defaultSettings, language: "fr" }),
+    getSettings: () => ({ ...defaultSettings, ...settings }),
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
-    getWorkspaceId: () => "default",
+    getWorkspaceId: () => workspaceId,
     getPermission: () => ({ mode: "ask" as const, grants: [] }),
     onGrant: vi.fn(),
     getSession: () => undefined,
@@ -41,11 +49,74 @@ it("sends a Rust turn the person's strings and the error page in their language"
   const tasks = () => fake.agentCalls.filter((call) => call.channel === "task").map((call) => call.payload as unknown as CoreTaskCommand);
   await vi.waitFor(() => expect(tasks().some((command) => command.type === "attach")).toBe(true));
 
-  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" });
   const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
-  await vi.waitFor(() => expect(replies()).toHaveLength(1));
-  const setup = replies()[0].value as { strings: Record<string, string>; errorPage: string };
+  const before = replies().length;
+  if (context) manager.setChatContext("chat-1", context);
+  fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "qwen3:8b", isRetry: false, isContinuation: false, hasContext: Boolean(context), measuredKey: "" });
+  await vi.waitFor(() => expect(replies()).toHaveLength(before + 1));
+  stop?.();
+  return replies()[before].value as Record<string, unknown>;
+}
+
+it("sends a Rust turn the person's strings and the error page in their language", async () => {
+  const setup = (await setupFor({ language: "fr" })) as { strings: Record<string, string>; errorPage: string };
   expect(setup.strings.engineErrorLink).toBe("fr:engineErrorLink");
   expect(setup.errorPage).toBe("https://docs.draggy.org/fr/error");
-  stop?.();
+});
+
+it("sends a Rust turn the user's hooks, and an untrusted project's as skipped", async () => {
+  const user = { event: "PreToolUse", matcher: "write_file", command: "./check.sh", timeout: 30, enabled: true };
+  const projectFile = { hooks: { Stop: [{ command: "./project.sh" }] } };
+  (window.draggy!.files as unknown as Record<string, unknown>).read = async (workspaceId: string, path: string) =>
+    workspaceId === "ws-1" && path === ".draggy/hooks.json" ? { success: true, text: JSON.stringify(projectFile) } : { success: false };
+  const setup = await setupFor({ hooks: [user, { ...user, command: " " }] as never, hookTrust: {} }, "ws-1");
+  expect(setup.hooks).toEqual({ user: [user], project: [], untrusted: true, unreadable: null, loadError: null });
+});
+
+it("sends a Rust turn both scopes' saved memories, or none with memory off", async () => {
+  const user = [{ id: "m1", title: "Lives in Lyon", body: "Since 2020.", updated: 1 }];
+  (window.draggy!.db as unknown as Record<string, unknown>).get = async (key: string) =>
+    key === "memory.user" ? { success: true, value: JSON.stringify(user) } : { success: true, value: null };
+  expect((await setupFor({ memoryEnabled: true, memoryProactive: false })).autoMemory).toEqual({ user, project: [], proactive: false });
+  expect((await setupFor({ memoryEnabled: false })).autoMemory).toBeNull();
+});
+
+it("gives a chat with its own context, such as a routine's, the hooks of its own project", async () => {
+  const projectFile = { hooks: { Stop: [{ command: "./project.sh" }] } };
+  (window.draggy!.files as unknown as Record<string, unknown>).read = async (workspaceId: string) =>
+    workspaceId === "ws-routine" ? { success: true, text: JSON.stringify(projectFile) } : { success: false };
+  const setup = await setupFor({ hooks: [], hookTrust: {} }, "ws-screen", { workspaceId: "ws-routine", unattended: true });
+  expect(setup.hooks).toMatchObject({ project: [], untrusted: true });
+  expect(setup.unattended).toBe(true);
+});
+
+/** The setup fields the Rust turn setup reads in `ipc/agent.rs`, which its test reads from the same file. */
+const SETUP_CASES = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "../../../shared/fixtures/turnsetup/hooksAndMemory.json"), "utf8"),
+) as { cases: { name: string; input: Record<string, unknown>; expected: unknown }[] };
+
+describe("the hooks and memories a Rust turn is sent", () => {
+  for (const testCase of SETUP_CASES.cases) {
+    it(testCase.name, async () => {
+      const input = testCase.input as {
+        workspaceId: string;
+        settings: Partial<AppSettings>;
+        projectFile: string;
+        userMemories: unknown[];
+        /** Hashing the project file fails, the one way its read throws. */
+        digestFails?: string;
+      };
+      if (input.digestFails) {
+        vi.spyOn(crypto.subtle, "digest").mockRejectedValue(new Error(input.digestFails));
+        onTestFinished(() => void vi.restoreAllMocks());
+      }
+      const draggy = window.draggy as unknown as { files: Record<string, unknown>; db: Record<string, unknown> };
+      draggy.files.read = async (workspaceId: string, file: string) =>
+        workspaceId === input.workspaceId && file === ".draggy/hooks.json" ? { success: true, text: input.projectFile } : { success: false };
+      draggy.db.get = async (key: string) =>
+        key === "memory.user" ? { success: true, value: JSON.stringify(input.userMemories) } : { success: true, value: null };
+      const setup = await setupFor(input.settings, input.workspaceId);
+      expect({ hooks: setup.hooks, autoMemory: setup.autoMemory }).toEqual(testCase.expected);
+    });
+  }
 });
