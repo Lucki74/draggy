@@ -209,7 +209,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         default_shell,
         timeout: option(options, "timeoutMs").and_then(Value::as_f64),
         chat_id,
-        auto_detach: option(options, "autoDetach").and_then(Value::as_bool) != Some(false),
         on_output: Arc::new(move |chunk: &str| {
             emit(
                 &output_app,

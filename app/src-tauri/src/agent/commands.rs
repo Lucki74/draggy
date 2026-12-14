@@ -126,8 +126,8 @@ fn command_group(
 }
 
 /// The command runners `commands:run` reaches: the project's VM, or this computer with the chat's folder and
-/// variables carried from one command to the next, or as administrator. On this computer a command the user sends
-/// away moves to a background task; one past its time limit is stopped.
+/// variables carried from one command to the next, or as administrator. On this computer a command past its time
+/// limit, or one the user sends away, moves to a background task.
 struct AppRunner {
     app: AppHandle,
     place: CommandPlace,
@@ -183,7 +183,6 @@ fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Liv
         default_shell: None,
         timeout: request.timeout_ms,
         chat_id: chat_id.to_owned(),
-        auto_detach: false,
         on_output: live.output,
     }
 }
@@ -1161,6 +1160,32 @@ pub(crate) mod tests {
 
     /// Far past anything a slow machine needs: a test that waits this long has failed.
     const NEVER: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn a_host_command_past_its_limit_moves_to_a_task() {
+        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
+        let root = tempfile::tempdir().unwrap();
+        let (printed, _) = tokio::sync::mpsc::unbounded_channel();
+        let ran = on_host(
+            tasks,
+            "limit-run",
+            root.path(),
+            slow("started"),
+            1000.0,
+            printed,
+        );
+        let ran = tokio::time::timeout(NEVER, ran)
+            .await
+            .expect("moved within a minute");
+        let Ran::Moved {
+            task_id, output, ..
+        } = ran
+        else {
+            panic!("stopped instead of moved: {ran:?}");
+        };
+        assert!(output.contains("started"), "{output}");
+        tasks.stop("host-chat", &task_id).expect("the task stops");
+    }
 
     #[tokio::test]
     async fn a_host_command_shows_output_while_it_runs_and_can_be_sent_away() {

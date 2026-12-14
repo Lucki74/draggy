@@ -43,7 +43,6 @@ pub struct Request {
     pub default_shell: Option<String>,
     pub timeout: Option<f64>,
     pub chat_id: String,
-    pub auto_detach: bool,
     pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -248,7 +247,7 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
         cwd: &folder,
         env: &child_env,
     };
-    shared.begin(Launch::direct(&spawn), limit, request.auto_detach);
+    shared.begin(Launch::direct(&spawn), limit);
     await_reply(answer).await
 }
 
@@ -263,8 +262,8 @@ impl Shared {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts the process, with a timer that moves it to the background or stops it at the time limit.
-    fn begin(self: &Arc<Self>, launch: Launch, limit: Duration, auto_detach: bool) {
+    /// Starts the process, with a timer that moves it to the background at the time limit, or stops it when it cannot move.
+    fn begin(self: &Arc<Self>, launch: Launch, limit: Duration) {
         if self.locked().cancelled {
             self.finish(json!({ "success": false, "cancelled": true, "error": "The command was cancelled." }));
             return;
@@ -280,7 +279,7 @@ impl Shared {
             let Some(shared) = weak.upgrade() else {
                 return;
             };
-            if auto_detach && shared.detach()["success"] == json!(true) {
+            if shared.detach()["success"] == json!(true) {
                 return;
             }
             shared.locked().timed_out = true;
@@ -633,7 +632,6 @@ mod run_tests {
             default_shell: None,
             timeout: None,
             chat_id: "test-chat".to_owned(),
-            auto_detach: false,
             on_output: Arc::new(|_| {}),
         }
     }
@@ -668,7 +666,6 @@ mod run_tests {
         let manager = manager();
         let mut req = request("ping -n 20 127.0.0.1 >nul", std::env::temp_dir());
         req.timeout = Some(1000.0);
-        req.auto_detach = true;
         req.chat_id = "timeout-chat".to_owned();
         let result = run(manager, req).await;
         assert_eq!(result["detached"], json!(true));
