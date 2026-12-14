@@ -1,7 +1,7 @@
 //! A running command's row and terminal block, as `runInBox` in commands.ts keeps them: output shown while it runs,
 //! bounded, and a command moved to a background task.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,8 +9,11 @@ use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, Ran, RunFuture};
-use draggy_agent_tools::{CommandBlocks, CommandRunner, TextLookup, ToolGroup, WorkspaceContext};
+use draggy_agent_tools::{
+    CommandBlocks, CommandRunner, TaskBackend, TextLookup, ToolGroup, WorkspaceContext,
+};
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
+use draggy_tools::tasks::{OutputQuery, OutputRead, Status, TaskError, TaskInfo, WaitResult};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -267,6 +270,106 @@ fn the_terminal_pane_sees_a_command_start_print_and_end() {
             json!({ "start": "id-1", "command": "make", "shell": null }),
             json!({ "output": "id-1", "chunk": "ok\n" }),
             json!({ "finish": "id-1", "status": "done", "exitCode": 0, "shell": "bash" }),
+        ]
+    );
+}
+
+/// A runner that refuses every command, as the sandbox does when it is not set up.
+struct Refusing;
+
+impl CommandRunner for Refusing {
+    fn run(&self, _root: &Path, _request: CommandRequest, _live: Live) -> RunFuture<'_> {
+        Box::pin(async { Err(ShellError::Refused("The sandbox is not set up.".to_owned())) })
+    }
+}
+
+/// Background tasks that start every command as task t9 in bash.
+struct Starting;
+
+impl TaskBackend for Starting {
+    fn start(&self, command: &str, _shell: Option<&str>) -> Result<TaskInfo, TaskError> {
+        Ok(TaskInfo {
+            id: "t9".to_owned(),
+            command: command.to_owned(),
+            shell: "bash".to_owned(),
+            status: Status::Running,
+            exit_code: None,
+            running_for: Duration::ZERO,
+            last_line: String::new(),
+            log: PathBuf::new(),
+        })
+    }
+    fn list(&self) -> Vec<TaskInfo> {
+        Vec::new()
+    }
+    fn output(&self, id: &str, _query: &OutputQuery) -> Result<OutputRead, TaskError> {
+        Err(TaskError::Unknown(id.to_owned()))
+    }
+    fn wait(
+        &self,
+        id: &str,
+        _pattern: Option<&str>,
+        _timeout: Duration,
+        _cancel: &CancelSignal,
+    ) -> Result<WaitResult, TaskError> {
+        Err(TaskError::Unknown(id.to_owned()))
+    }
+    fn stop(&self, id: &str) -> Result<TaskInfo, TaskError> {
+        Err(TaskError::Unknown(id.to_owned()))
+    }
+    fn input(&self, id: &str, _data: &str) -> Result<(), TaskError> {
+        Err(TaskError::Unknown(id.to_owned()))
+    }
+}
+
+/// What the terminal pane is told when `args` run in `group`, with nobody watching the rows.
+fn blocks_for(group: CommandsGroup, args: Value) -> Vec<Value> {
+    let blocks = Arc::new(Blocks::default());
+    let mut group = group.with_blocks(Arc::clone(&blocks) as Arc<dyn CommandBlocks>);
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: None,
+    };
+    group.run_outcome("run_command", &args, &mut ctx, &Keys);
+    blocks.0.lock().unwrap().clone()
+}
+
+#[test]
+fn a_refused_command_ends_its_block_as_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = WorkspaceContext::new(dir.path().to_path_buf(), runtime.handle().clone());
+    let group = CommandsGroup::new(workspace).with_vm(Some(Box::new(Refusing)));
+    assert_eq!(
+        blocks_for(group, json!({ "command": "make", "shell": "sh" })),
+        vec![
+            json!({ "start": "id-1", "command": "make", "shell": "sh" }),
+            json!({ "finish": "id-1", "status": "failed", "exitCode": null, "shell": "sh" }),
+        ]
+    );
+}
+
+#[test]
+fn a_command_started_in_the_background_ends_its_block_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = WorkspaceContext::new(dir.path().to_path_buf(), runtime.handle().clone());
+    let group = CommandsGroup::new(workspace)
+        .with_outside(Box::new(Refusing), false)
+        .with_tasks(Some(Arc::new(Starting)));
+    assert_eq!(
+        blocks_for(
+            group,
+            json!({ "command": "npm run dev", "background": true })
+        ),
+        vec![
+            json!({ "start": "id-1", "command": "npm run dev", "shell": null }),
+            json!({ "finish": "id-1", "status": "stopped", "exitCode": null, "shell": "bash" }),
         ]
     );
 }
