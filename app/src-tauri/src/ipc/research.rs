@@ -434,6 +434,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "research:remove" => remove);
     register!(registry, "research:search" => search_runs);
     register!(registry, "research:resumable" => resumable);
+    register!(registry, "research:session:ready" => ready);
     for (channel, op) in SESSION_CHANNELS {
         registry.insert(
             channel,
@@ -667,6 +668,19 @@ fn resumable_runs(
         }
     }
     Ok(kept)
+}
+
+/// Whether a run could start now: the store read `Op::Start` makes first, writing nothing.
+fn store_ready(storage: &Storage) -> Result<Value, String> {
+    storage
+        .load_research_events("", None)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({ "success": true }))
+}
+
+/// Asked before the plan card shows, so a store that cannot take a run never asks for approval.
+async fn ready(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    with_library(&app, |storage| store_ready(storage)).await
 }
 
 async fn resumable(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1299,6 +1313,32 @@ mod tests {
             assert!(channels.contains(&channel), "{channel}");
         }
         assert!(channels.contains(&"research:resumable"));
+        assert!(channels.contains(&"research:session:ready"));
+    }
+
+    #[test]
+    fn ready_answers_for_the_store_a_run_would_use_and_writes_no_run() {
+        let ready = |db: &crate::storage::Db| {
+            db.handle()
+                .is_some_and(|storage| store_ready(&storage).is_ok())
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = crate::storage::Db::open(dir.path(), &crate::storage::test_diag(dir.path()));
+        assert!(ready(&db));
+        let storage = db.handle().expect("open");
+        assert!(
+            storage
+                .list_research_runs(None, 10)
+                .expect("list")
+                .is_empty()
+        );
+        db.close();
+        assert!(!ready(&db), "a closed store takes no run");
+
+        let file = dir.path().join("not-a-folder");
+        std::fs::write(&file, b"").expect("file");
+        let unopened = crate::storage::Db::open(&file, &crate::storage::test_diag(dir.path()));
+        assert!(!ready(&unopened), "a store that never opened takes no run");
     }
 
     /// A run a turn started and approved, in a slot the turn holds, as the research group keeps it.

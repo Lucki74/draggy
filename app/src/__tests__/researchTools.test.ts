@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESEARCH_TOOLS } from "../tools/research";
-import { liveRun, recordRead, spendCall } from "../research/session";
+import { liveRun, recordRead, spendCall, startRunSession } from "../research/session";
 import { toolDefinitions, registerTools, resetRegistry } from "../tools/registry";
 import type { ToolContext } from "../tools/registry";
 import { installResearch, type MemoryResearch } from "./helpers/researchSession";
@@ -83,6 +83,15 @@ describe("start_research", () => {
     });
     await tool("start_research").run(PLAN, ctx);
     expect(runOf(ctx).plan).toMatchObject({ subQuestions: ["Only this"], depth: "standard" });
+  });
+
+  it("shows no plan card when the store cannot take a run", async () => {
+    research.session.ready = async () => ({ success: false, error: "The research library is not open." });
+    const approveResearch = vi.fn(async (plan) => plan);
+    const ctx = context({ approveResearch });
+    expect(await startRunSession(ctx, { question: "Q?", subQuestions: ["Q?"], depth: "quick", sources: ["web"] })).toBe("unavailable");
+    expect(approveResearch).not.toHaveBeenCalled();
+    expect(research.runs.size).toBe(0);
   });
 
   it("says so when the session is not there", async () => {

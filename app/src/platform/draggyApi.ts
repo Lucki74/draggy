@@ -297,6 +297,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       resumable: (workspaceId) => ipc.invoke("research:resumable", workspaceId),
       onRunUpdated: (callback) => subscribe("research:run-updated", callback),
       session: {
+        ready: () => ipc.invoke("research:session:ready"),
         start: (options) => ipc.invoke("research:session:start", options),
         approve: (runId, plan) => ipc.invoke("research:session:approve", runId, plan),
         resume: (runId) => ipc.invoke("research:session:resume", runId),

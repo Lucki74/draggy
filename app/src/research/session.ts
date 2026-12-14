@@ -158,10 +158,12 @@ async function askApproval(ctx: ToolContext, drafted: ResearchPlan): Promise<Res
 export type StartOutcome = "approved" | "cancelled" | "declined" | "unavailable";
 
 /** Asks the user to approve the plan, then starts the run and its gathering. A plan turned down writes no run, so the
- * library keeps nothing of it and the model may draft another in this reply. */
+ * library keeps nothing of it and the model may draft another in this reply. A store that cannot take a run shows no card. */
 export async function startRunSession(ctx: ToolContext, drafted: ResearchPlan): Promise<StartOutcome> {
   const api = sessionApi();
   if (!api) return "unavailable";
+  const ready = await api.ready().catch(swallowed("research", "the store counts as unavailable", null));
+  if (!ready?.success) return failed(ready) ?? "unavailable";
   const answer = await askApproval(ctx, drafted);
   if (answer === "cancelled" || answer === "declined") return answer;
   const started = await api
