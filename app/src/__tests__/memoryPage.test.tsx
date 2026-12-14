@@ -5,6 +5,7 @@ import MemoryPage from "../settings/MemoryPage";
 import { USER_MEMORY_DB_KEY, projectMemoryDbKey, type Memory } from "../project/autoMemory";
 import { translations } from "../translations";
 import type { AppSettings, Workspace } from "../types";
+import { memoryChannel } from "./helpers/memoryChannel";
 
 const en = (key: string) => translations.en[key] ?? key;
 const rows = new Map<string, string>();
@@ -18,11 +19,8 @@ beforeEach(() => {
   window.draggy = {
     db: {
       get: async (key: string) => ({ success: true, value: rows.get(key) ?? null }),
-      set: async (key: string, value: string) => {
-        rows.set(key, value);
-        return { success: true };
-      },
     },
+    memory: memoryChannel(rows),
   } as never;
 });
 
@@ -70,6 +68,24 @@ describe("the Memory settings page", () => {
     fireEvent.click(screen.getByRole("button", { name: en("save") }));
     expect(await screen.findByText("Has a cat")).toBeTruthy();
     expect(stored(USER_MEMORY_DB_KEY)[0]).toMatchObject({ title: "Has a cat", topic: "pets" });
+  });
+
+  it("says a save failed and keeps the stored list when it cannot be read", async () => {
+    const kept = JSON.stringify([{ id: "m1", title: "Lives in Lyon", body: "Since 2020.", updated: 1 }]);
+    rows.set(USER_MEMORY_DB_KEY, kept);
+    const unreadable = new Set([USER_MEMORY_DB_KEY]);
+    window.draggy = {
+      // The old direct write is still there, so a build that took the unread list as empty would overwrite it.
+      db: { get: async () => ({ success: false }), set: async (key: string, value: string) => (rows.set(key, value), { success: true }) },
+      memory: memoryChannel(rows, unreadable),
+    } as never;
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: en("memoryAdd") }));
+    fireEvent.change(screen.getByLabelText(en("memoryTitle")), { target: { value: "Has a cat" } });
+    fireEvent.change(screen.getByLabelText(en("memoryBody")), { target: { value: "Named Miso." } });
+    fireEvent.click(screen.getByRole("button", { name: en("save") }));
+    expect((await screen.findByRole("alert")).textContent).toBe(en("memorySaveFailed"));
+    expect(rows.get(USER_MEMORY_DB_KEY)).toBe(kept);
   });
 
   it("deletes a memory after asking", async () => {

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
+import type { HookDecision } from "../../agent/hooks";
 import type { ToolAnnotations } from "../../agent/permissions";
 import type { ToolSpec } from "../../tools/registry";
 import type { AppSettings, Message, SearchStep } from "../../types";
@@ -365,6 +366,14 @@ export async function driveTurn(input: Json): Promise<Json> {
           commandPlace: async () => (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never,
           sandboxSettled: async () => void events.push({ type: "sandboxSettled" }),
           setUpSandbox: async () => void events.push({ type: "sandboxSetUp" }),
+        }
+      : {}),
+    ...(input.toolHooks
+      ? {
+          runHooks: async (event, tool) => {
+            events.push({ type: "hook", event, tool });
+            return ((input.toolHooks as Json)[event] as HookDecision | undefined) ?? { action: "continue" };
+          },
         }
       : {}),
     ...(permission?.canAsk === false

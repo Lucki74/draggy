@@ -1,6 +1,7 @@
 // Golden fixtures for the agent state machines: compaction, context breakdown, resume, tool channel, live
 // turns, the task manager and its queue. Each case is driven through the TypeScript reference below. core/crates/agent/tests/
 // agentstate.rs runs the same JSON through the Rust port, so both must agree.
+import type { BudgetStop } from "../../stats/budgetGuard";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -434,7 +435,12 @@ function liveTurnCase(input: Json): unknown {
 // taskManager: an op list over one manager, then the projected final state.
 // ---------------------------------------------------------------------------------------------------------------
 
-const settings = { customInstructions: [] } as unknown as AppSettings;
+// One Stop hook, which a `hookNotice` op makes fail so its turn writes a hook notice.
+const settings = {
+  customInstructions: [],
+  hooks: [{ event: "Stop", matcher: "", command: "./stop.sh", timeout: 5, enabled: true }],
+  hookTrust: {},
+} as unknown as AppSettings;
 
 type TaskOp = Json & { op: string };
 
@@ -449,8 +455,8 @@ interface View {
   oneTurnAtATime: boolean;
   /** The settings pin the window size, so a context failure cannot be met by growing it. */
   fixedContext: boolean;
-  /** Why a send must stop for the budget, or null to go ahead. */
-  budget: string | null;
+  /** The limit that stops a send, or null to go ahead. */
+  budget: BudgetStop | null;
 }
 
 function createHost(view: View, sessions: ChatSession[]) {
@@ -510,6 +516,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const strings: Record<string, string> = {
   messageQueued: "queued {position} of {total}",
   errorFallback: "An unexpected error occurred.",
+  budgetReachedDaily: "Budget reached: {spent} of {limit} daily limit spent.",
 };
 
 const stepTypes = (steps: { type: string }[] | undefined) => (steps ? steps.map((step) => step.type) : null);
@@ -684,6 +691,17 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           case "plan":
             turn.onPlan!(op.items as never);
             break;
+          case "hookNotice": {
+            const saved = (globalThis as { window?: unknown }).window;
+            const failing = { run: async () => ({ success: true, exitCode: 1, stdout: "", stderr: "" }), cancel: async () => ({ cancelled: false }) };
+            (globalThis as { window?: unknown }).window = { draggy: { hooks: failing } };
+            try {
+              await turn.runLifecycleHook!("Stop", false);
+            } finally {
+              (globalThis as { window?: unknown }).window = saved;
+            }
+            break;
+          }
           default:
             throw new Error(`no patch kind ${String(op.kind)}`);
         }

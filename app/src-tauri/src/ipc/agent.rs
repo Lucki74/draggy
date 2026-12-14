@@ -9,13 +9,15 @@ use draggy_agent::agent_loop::{
     ApprovalAnswer, ContextBase, FixedContext, ModelProfile, Permission, PlanItem, ToolAccess,
     TurnRequest, Unanswered,
 };
+use draggy_agent::auto_memory::{AutoMemoryOptions, Memory, render_auto_memory};
 use draggy_agent::commands::runs_on_host;
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
+use draggy_agent::hook_runner::HookSet;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
-    PromptSettings, WebMode,
+    PromptSettings, PromptTool, WebMode,
 };
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::{SubagentConfig, SubagentSettings, TierModels};
@@ -29,6 +31,7 @@ use tauri::{AppHandle, Manager};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::agent::commands::{CommandPlace, Commands};
+use crate::agent::hooks::HookSetup;
 use crate::agent::host::AppText;
 use crate::agent::prompts::{PromptBroker, UserReply};
 use crate::agent::tools::{self, ToolSetup};
@@ -43,6 +46,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "agent:subagent-stop" => subagent_stop);
     register!(registry, "agent:subagent-message" => subagent_message);
 }
+
+const SAVE_MEMORY: &str = "save_memory";
 
 /// What the window still works out for a turn: the model as it probed it, the settings, the environment and the
 /// permission, the project's memory, the skills and the user's words. Rust holds the rest of the chat.
@@ -74,6 +79,21 @@ pub(crate) struct TurnSetup {
     /// The probe of each subagent tier model other than `model`, by name.
     #[serde(default)]
     subagent_profiles: HashMap<String, ProfilePayload>,
+    /// The user's hooks and the trusted project's, as the window read them. A setup without them is refused.
+    hooks: HookSet,
+    /// The saved memories the prompt shows, or null with memory off, which also hides `save_memory`. Must be there.
+    #[serde(deserialize_with = "Option::deserialize")]
+    auto_memory: Option<TurnMemories>,
+}
+
+/// Both scopes' memories as the window read them, build 19's notes carried over.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TurnMemories {
+    user: Vec<Memory>,
+    project: Vec<Memory>,
+    /// The model saves what it learns about the user without being asked.
+    proactive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,6 +198,19 @@ enum Mode {
     Auto,
 }
 
+impl Mode {
+    /// The mode as a hook reads it in `permission_mode`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Ask => "ask",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Turbo => "turbo",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GrantPayload {
     tool: String,
@@ -222,6 +255,8 @@ pub(crate) struct Turn {
     pub chat_id: String,
     pub request: TurnRequest,
     pub options: HostOptions,
+    /// The prompt's memories, written once the turn's tools are known.
+    pub memories: Option<TurnMemories>,
 }
 
 /// What a turn starts from that Rust holds: the chat, its messages and the reply it carries on.
@@ -298,6 +333,8 @@ impl TurnSetup {
             subagents_enabled: self.settings.subagents != Some(false)
                 && !environment.read_only_tools,
             allowed_groups: environment.allowed_groups.clone(),
+            save_memory: self.auto_memory.is_some(),
+            plan_mode: mode == Some(Mode::Plan),
         };
         let subagent = SubagentConfig {
             depth: 0,
@@ -315,6 +352,12 @@ impl TurnSetup {
                     strong: self.settings.subagent_model_strong.clone(),
                 },
             },
+        };
+        let hooks = HookSetup {
+            set: self.hooks,
+            workspace_id: self.workspace_id.clone(),
+            cwd: environment.project_root.clone().unwrap_or_default(),
+            permission_mode: mode.unwrap_or(Mode::Auto).name().to_owned(),
         };
         let request = TurnRequest {
             auto_memory: None,
@@ -382,6 +425,7 @@ impl TurnSetup {
         Ok(Turn {
             run_id: basis.run_id,
             chat_id: basis.chat_id,
+            memories: self.auto_memory,
             request,
             options: HostOptions {
                 tools,
@@ -391,6 +435,8 @@ impl TurnSetup {
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,
+                hooks: Some(hooks),
+                research: None,
                 spend: None,
             },
         })
@@ -490,15 +536,33 @@ pub(crate) fn offer_tools(
     options: &HostOptions,
     run_id: &str,
     chat_id: &str,
+    memories: Option<&TurnMemories>,
 ) {
     let (definitions, listed, groups) =
         tools::offered(app, &options.tools, options.text.clone(), run_id, chat_id);
     request.subagent.open_groups = groups;
+    request.auto_memory =
+        memories.and_then(|memories| memory_prompt(memories, request.profile.tool_access, &listed));
     match request.profile.tool_access {
         ToolAccess::Native => request.tools = definitions,
         ToolAccess::Text => request.prompt_tools = listed,
         ToolAccess::Unavailable => {}
     }
+}
+
+/// The prompt's saved memories. Its guide names save_memory only when the model can call it.
+fn memory_prompt(
+    memories: &TurnMemories,
+    access: ToolAccess,
+    listed: &[PromptTool],
+) -> Option<String> {
+    let can_save = !matches!(access, ToolAccess::Unavailable)
+        && listed.iter().any(|tool| tool.name == SAVE_MEMORY);
+    let options = AutoMemoryOptions {
+        proactive: memories.proactive,
+        can_save,
+    };
+    render_auto_memory(&memories.user, &memories.project, options)
 }
 
 /// What the model hears about a browser it cannot use. An Intel Mac, with no build at all, hears nothing.
@@ -727,8 +791,80 @@ mod tests {
             "strings": {"approvalNeeded": "Besoin"},
             "errorPage": "https://docs.draggy.org/fr/error",
             "date": "Saturday, December 12, 2026",
-            "now": "10:00"
+            "now": "10:00",
+            "hooks": {"user": [], "project": [], "untrusted": false, "unreadable": null, "loadError": null},
+            "autoMemory": null
         })
+    }
+
+    #[test]
+    fn the_hooks_and_memories_the_window_sends_read_as_the_turn_setup() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../shared/fixtures/turnsetup/hooksAndMemory.json"
+        );
+        let fixture: Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("json");
+        for case in fixture["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().unwrap_or_default();
+            let sent = &case["expected"];
+            let mut json = turn_json();
+            json["hooks"] = sent["hooks"].clone();
+            json["autoMemory"] = sent["autoMemory"].clone();
+            let turn = read_turn(json.clone()).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let set = &turn.options.hooks.as_ref().expect("hooks").set;
+            let commands = |entries: &[draggy_agent::hooks::HookEntry]| -> Vec<String> {
+                entries.iter().map(|entry| entry.command.clone()).collect()
+            };
+            let sent_commands = |field: &str| -> Vec<String> {
+                sent["hooks"][field]
+                    .as_array()
+                    .expect("entries")
+                    .iter()
+                    .map(|entry| entry["command"].as_str().expect("command").to_owned())
+                    .collect()
+            };
+            assert_eq!(commands(&set.user), sent_commands("user"), "{name}");
+            assert_eq!(commands(&set.project), sent_commands("project"), "{name}");
+            assert_eq!(json!(set.untrusted), sent["hooks"]["untrusted"], "{name}");
+            assert_eq!(json!(set.unreadable), sent["hooks"]["unreadable"], "{name}");
+            assert_eq!(json!(set.load_error), sent["hooks"]["loadError"], "{name}");
+            let titles: Option<Vec<String>> = turn.memories.as_ref().map(|memories| {
+                memories
+                    .user
+                    .iter()
+                    .map(|memory| memory.title.clone())
+                    .collect()
+            });
+            let sent_titles: Option<Vec<String>> =
+                sent["autoMemory"]["user"].as_array().map(|user| {
+                    user.iter()
+                        .map(|memory| memory["title"].as_str().expect("title").to_owned())
+                        .collect()
+                });
+            assert_eq!(titles, sent_titles, "{name}");
+            assert_eq!(
+                turn.memories.as_ref().map(|memories| memories.proactive),
+                sent["autoMemory"]["proactive"].as_bool(),
+                "{name}"
+            );
+
+            // A setup that leaves either out, or names a hooks field otherwise, is refused rather than run without.
+            let mut broken = json.clone();
+            broken.as_object_mut().expect("setup").remove("hooks");
+            assert!(read_turn(broken).is_err(), "{name}: no hooks");
+            let mut broken = json.clone();
+            broken.as_object_mut().expect("setup").remove("autoMemory");
+            assert!(read_turn(broken).is_err(), "{name}: no memories");
+            let mut broken = json.clone();
+            let unreadable = broken["hooks"]
+                .as_object_mut()
+                .expect("hooks")
+                .remove("unreadable")
+                .expect("unreadable");
+            broken["hooks"]["unreadableError"] = unreadable;
+            assert!(read_turn(broken).is_err(), "{name}: a renamed field");
+        }
     }
 
     fn read_setup(value: Value, browser_absence: Option<BrowserAbsence>) -> Result<Turn, String> {
@@ -815,6 +951,45 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn memory_on_offers_save_memory_and_the_prompt_names_it_only_when_offered() {
+        let mut json = turn_json();
+        json["permission"]["mode"] = json!("plan");
+        json["autoMemory"] = json!({
+            "user": [{"id": "m1", "title": "Lives in Lyon", "body": "Since 2020.", "updated": 1}],
+            "project": [],
+            "proactive": true
+        });
+        let turn = read_turn(json).expect("turn");
+        assert!(turn.options.tools.save_memory && turn.options.tools.plan_mode);
+        let memories = turn.memories.as_ref().expect("memories");
+        let save = PromptTool {
+            name: "save_memory".to_owned(),
+            group: "memory".to_owned(),
+            usage: String::new(),
+            required: Vec::new(),
+        };
+        let offered = memory_prompt(memories, ToolAccess::Native, std::slice::from_ref(&save))
+            .expect("a memory section");
+        assert!(
+            offered.contains("Lives in Lyon") && offered.contains("save_memory"),
+            "{offered}"
+        );
+        for (access, listed) in [
+            (ToolAccess::Native, &[][..]),
+            (ToolAccess::Unavailable, std::slice::from_ref(&save)),
+        ] {
+            let prompt = memory_prompt(memories, access, listed).expect("a memory section");
+            assert!(
+                prompt.contains("Lives in Lyon") && !prompt.contains("save_memory"),
+                "{prompt}"
+            );
+        }
+
+        let off = read_turn(turn_json()).expect("turn");
+        assert!(!off.options.tools.save_memory && off.memories.is_none());
     }
 
     #[test]

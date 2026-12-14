@@ -9,16 +9,20 @@ use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, CommandPlaces, DraggyRef, GenerationMetrics, IdSource,
     MessageRefs, PlanItem, TurnHost, Unanswered,
 };
+use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
+use draggy_agent::task_inbox::TaskInboxItem;
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::skills::FsSkillSource;
 use draggy_agent_tools::{EnglishText, TextLookup};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::RunContext;
 use super::events::{EventBody, EventEmitter, SandboxAsk};
+use super::hooks::TurnHooks;
 use super::prompts::{Deadline, PromptBroker};
 use super::spend::TurnSpend;
 
@@ -57,9 +61,16 @@ pub struct AppTurnHost {
     pub plan: Option<Vec<PlanItem>>,
     pub steering: Option<Steering>,
     pub places: WindowPlaces,
+    /// The user's and the trusted project's hooks; None runs none.
+    pub hooks: Option<TurnHooks>,
+    /// Takes what the chat's background tasks reported since the last pass, each item once.
+    pub inbox: Option<TaskInbox>,
     /// The turn's budget and prices; without it nothing is checked or priced here.
     pub spend: Option<Arc<TurnSpend>>,
 }
+
+/// The chat's ended background tasks, as the task manager keeps them for its next turn.
+pub type TaskInbox = Box<dyn FnMut() -> Vec<Value>>;
 
 /// How long the window has to say where commands run: it reads that from what it already holds.
 const PLACE_LIMIT: Duration = Duration::from_secs(10);
@@ -178,6 +189,40 @@ impl TurnHost for AppTurnHost {
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         Some(&mut self.places)
+    }
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        match &mut self.hooks {
+            Some(hooks) => hooks.run(event, Some(tool), Some(input), response, None),
+            None => HookDecision::Continue { context: None },
+        }
+    }
+
+    fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
+        let Some(inbox) = &mut self.inbox else {
+            return Vec::new();
+        };
+        inbox()
+            .into_iter()
+            .filter_map(|item| {
+                serde_json::from_value(item)
+                    .inspect_err(|error| tracing::warn!(target: "agent", %error, "an ended task could not be read"))
+                    .ok()
+            })
+            .collect()
+    }
+
+    fn run_lifecycle_hook(&mut self, event: HookEvent, stop_hook_active: bool) -> HookDecision {
+        match &mut self.hooks {
+            Some(hooks) => hooks.run(event, None, None, None, Some(stop_hook_active)),
+            None => HookDecision::Continue { context: None },
+        }
     }
 }
 

@@ -157,22 +157,20 @@ async function askApproval(ctx: ToolContext, drafted: ResearchPlan): Promise<Res
 
 export type StartOutcome = "approved" | "cancelled" | "declined" | "unavailable";
 
-/** Starts a run in planning, asks the user to approve the plan, then starts gathering or cancels the run. */
+/** Asks the user to approve the plan, then starts the run and its gathering. A plan turned down writes no run, so the
+ * library keeps nothing of it and the model may draft another in this reply. A store that cannot take a run shows no card. */
 export async function startRunSession(ctx: ToolContext, drafted: ResearchPlan): Promise<StartOutcome> {
   const api = sessionApi();
   if (!api) return "unavailable";
+  const ready = await api.ready().catch(swallowed("research", "the store counts as unavailable", null));
+  if (!ready?.success) return failed(ready) ?? "unavailable";
+  const answer = await askApproval(ctx, drafted);
+  if (answer === "cancelled" || answer === "declined") return answer;
   const started = await api
     .start({ plan: drafted, workspaceId: ctx.workspaceId, chatId: ctx.chatId })
     .catch(swallowed("research", "no run is started", null));
   const handle = adopt(ctx, started);
   if (!handle) return "unavailable";
-  const answer = await askApproval(ctx, drafted);
-  if (answer === "cancelled" || answer === "declined") {
-    // A plan turned down leaves no run behind, so the model may draft another in this reply.
-    await cancelRun(ctx);
-    ctx.memo.delete(HANDLE_KEY);
-    return answer;
-  }
   const plan = { ...answer, depth: clampDepth(answer.depth, ctx.environment?.researchMaxDepth) };
   if (!(await call(ctx, (session, runId) => session.approve(runId, plan)))) {
     await detachRun(ctx);

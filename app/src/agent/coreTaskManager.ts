@@ -1,4 +1,5 @@
 import { growContext, nextContextSize } from "../llama";
+import viewStrings from "../../../shared/strings/view.json";
 import { titleFromContent } from "../utils";
 import { logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../logger";
 import { measureTurn } from "./agentLoop";
@@ -24,7 +25,8 @@ const PLACE_WAIT_MS = 5000;
 /** Set once the queues the web runtime kept in this browser were handed to Rust. */
 const QUEUES_IMPORTED_KEY = "draggy_core_queues_imported";
 /** The words Rust writes into a chat itself, sent with the view in the user's language. */
-const VIEW_STRINGS = ["messageQueued", "errorFallback", "compactingConversation", "windowDidNotAnswer", "agentNeedsWebRuntime"];
+/** The words Rust writes into a chat, which it reads from the view: one list both sides read. */
+const VIEW_STRINGS = viewStrings.keys;
 
 /** What the session store does with what Rust wrote, without saving it again. */
 export interface CoreSessionWriter {

@@ -214,7 +214,7 @@ describe("createCoreTaskManager", () => {
   });
 
   it("answers a setup request with the setup and leaves the budget to Rust", async () => {
-    const checkBudget = vi.fn(async () => "The monthly budget is spent.");
+    const checkBudget = vi.fn(async () => null);
     const turnStart = vi.fn();
     await started({ checkBudget, onTurnStart: turnStart });
     act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" }));

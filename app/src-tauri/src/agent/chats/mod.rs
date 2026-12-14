@@ -131,6 +131,8 @@ struct State {
     finished: BTreeMap<String, Finished>,
     /// Set by the quit flush: nothing is written or started after it.
     closing: bool,
+    /// The notices each chat shows once, by chat and key, for as long as the app runs.
+    shown_once: BTreeSet<(String, String)>,
     /// The window has sent its view, budgets included, at least once.
     configured: bool,
 }
@@ -225,6 +227,7 @@ impl ChatTurns {
                 folds: BTreeMap::new(),
                 finished: BTreeMap::new(),
                 closing: false,
+                shown_once: BTreeSet::new(),
                 configured: false,
             }),
             changed: Condvar::new(),
@@ -501,6 +504,9 @@ impl ChatTurns {
             .map(|session| session.id.clone())
             .collect();
         Self::let_go(&mut state, &doomed);
+        state
+            .shown_once
+            .retain(|(chat_id, _)| !doomed.contains(chat_id));
         let deleted = delete();
         state.missing.clear();
         if !state.closing {
@@ -932,12 +938,12 @@ impl ChatTurns {
         // Retry on a reply the budget stopped is the person's "continue anyway", and holds for that one send.
         if turn.options.over_budget {
             tracing::info!(target: "agent.chats", chat_id = %turn.chat_id, model = %turn.model, "budget overridden");
-        } else if let Some(stop) = spend.check(&turn.model, &[]) {
+        } else if let Some(stop) = spend.stop(&turn.model) {
             // As on "web", a stop during the check wins over what it found.
             let outcome = if turn.signal.is_aborted() {
                 TurnOutcome::Aborted
             } else {
-                TurnOutcome::Failed(stop)
+                TurnOutcome::OverBudget(stop.shown(&|key| self.text(key)))
             };
             return self.end(&turn, outcome);
         }
@@ -980,6 +986,7 @@ impl ChatTurns {
                     .and_then(|session| session.plan.clone())
                     .and_then(|plan| serde_json::from_value(plan).ok()),
                 steering: self.steering(&turn),
+                resume_research_run_id: turn.options.resume_research_run_id.clone(),
                 spend: Arc::clone(&spend),
             }
         };
@@ -1100,6 +1107,17 @@ impl ChatTurns {
         };
         let (turn, spend, cut) = cut;
         let grown = cut.and_then(|cut| self.window.next_window(&turn.model, &cut));
+        // The loop ended on a stop in English; the reply shows the person's words for it.
+        let ended = ended.map(|mut result| {
+            let shown = result
+                .budget_stop
+                .as_deref()
+                .and_then(|english| spend.shown(english, &|key| self.text(key)));
+            if let Some(shown) = shown {
+                result.budget_stop = Some(shown);
+            }
+            result
+        });
         let finished = Finished {
             message_id: None,
             spend: Some(spend),
@@ -1159,6 +1177,14 @@ impl ChatTurns {
         };
         let turn = live.turn.clone();
         let current = state.manager.is_latest(&turn);
+        if let EventBody::Notice {
+            notice,
+            content,
+            once_key,
+        } = &event.body
+        {
+            return self.notice(&mut state, &turn, notice, content, once_key.as_deref());
+        }
         let patch = match &event.body {
             EventBody::Patch {
                 content,
@@ -1198,6 +1224,34 @@ impl ChatTurns {
             self.changed.notify_all();
         }
         self.outbox.agent(&sent);
+    }
+
+    /// Writes a running turn's notice into its chat, which sees it whole. A line shown once per chat is marked only
+    /// once it was written, and a turn that is no longer the newest writes nothing.
+    fn notice(
+        &self,
+        state: &mut State,
+        turn: &Turn,
+        notice: &str,
+        content: &str,
+        once_key: Option<&str>,
+    ) {
+        let once = once_key.map(|key| (turn.chat_id.clone(), key.to_owned()));
+        if !state.manager.is_latest(turn)
+            || once
+                .as_ref()
+                .is_some_and(|once| state.shown_once.contains(once))
+        {
+            return;
+        }
+        let patch = TurnPatch::Notice {
+            id: crate::ipc::api_server::new_id(),
+            notice: notice.to_owned(),
+            content: content.to_owned(),
+        };
+        state.manager.patch_turn(turn, patch, now_ms());
+        state.shown_once.extend(once);
+        self.commit(state);
     }
 
     /// A child of a running turn took or gave back its slot, which can hold or free the local engine.

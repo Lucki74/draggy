@@ -1,6 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESEARCH_TOOLS } from "../tools/research";
-import { liveRun, recordRead, spendCall } from "../research/session";
+import { liveRun, recordRead, spendCall, startRunSession } from "../research/session";
 import { toolDefinitions, registerTools, resetRegistry } from "../tools/registry";
 import type { ToolContext } from "../tools/registry";
 import { installResearch, type MemoryResearch } from "./helpers/researchSession";
@@ -52,11 +54,26 @@ describe("start_research", () => {
     expect(ctx.pushStep).toHaveBeenCalledWith(expect.objectContaining({ type: "research_plan" }));
   });
 
-  it("cancels the run when the user does not approve, so another plan may follow", async () => {
+  it("writes no run when the user does not approve, so another plan may follow", async () => {
     const ctx = context({ askUser: vi.fn(async () => ({ choices: ["Cancel"], text: "" })) });
     expect(await tool("start_research").run(PLAN, ctx)).toMatch(/did not approve/);
-    expect([...research.runs.values()].map((run) => run.status)).toEqual(["cancelled"]);
+    expect(research.runs.size).toBe(0);
     expect(liveRun(ctx)).toBeNull();
+  });
+
+  it("says what the Rust runtime says when the card's Cancel turns the plan down", async () => {
+    // The card's Cancel answers null; the Rust research group reads the same sentence from this file.
+    const refused = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../../shared/fixtures/research/planRefused.json"), "utf8"));
+    const ctx = context({ askUser: vi.fn(async () => null) });
+    expect(await tool("start_research").run(PLAN, ctx)).toBe(refused.cases[0].expected);
+    expect(research.runs.size).toBe(0);
+    expect(liveRun(ctx)).toBeNull();
+  });
+
+  it("writes no run when the user cancels the plan", async () => {
+    const ctx = context({ approveResearch: vi.fn(async () => null) });
+    expect(await tool("start_research").run(PLAN, ctx)).toMatch(/cancelled the research/);
+    expect(research.runs.size).toBe(0);
   });
 
   it("uses the plan from the approval card and holds it to the depth allowed", async () => {
@@ -66,6 +83,15 @@ describe("start_research", () => {
     });
     await tool("start_research").run(PLAN, ctx);
     expect(runOf(ctx).plan).toMatchObject({ subQuestions: ["Only this"], depth: "standard" });
+  });
+
+  it("shows no plan card when the store cannot take a run", async () => {
+    research.session.ready = async () => ({ success: false, error: "The research library is not open." });
+    const approveResearch = vi.fn(async (plan) => plan);
+    const ctx = context({ approveResearch });
+    expect(await startRunSession(ctx, { question: "Q?", subQuestions: ["Q?"], depth: "quick", sources: ["web"] })).toBe("unavailable");
+    expect(approveResearch).not.toHaveBeenCalled();
+    expect(research.runs.size).toBe(0);
   });
 
   it("says so when the session is not there", async () => {

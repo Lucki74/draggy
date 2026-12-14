@@ -1356,8 +1356,7 @@ async function runTurn(
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
-        const post = await host.runHooks?.("PostToolUse", name, args, String(toolOutput));
-        return post?.action === "deny" ? `${toolOutput}\n\n${post.message}` : toolOutput;
+        return withPostHooks(name, args, String(toolOutput));
       } catch (err) {
         logToolCall(
           name,
@@ -1428,7 +1427,7 @@ async function runTurn(
       if (signal.aborted) return CANCELLED_RESULT;
       const ready = host.commandPlace ? await host.commandPlace() : place;
       if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
-      return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT);
+      return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT));
     }
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
@@ -1442,11 +1441,18 @@ async function runTurn(
     if (hostFallback) {
       // A command meant for the sandbox runs there if it became ready while the card waited.
       const now = asked.name === "run_command" && host.commandPlace ? await host.commandPlace() : place;
-      if (now === "vm") return raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT);
+      if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
-      if (name === "request_outside_sandbox") return raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT);
+      if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
     }
-    return raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT);
+    return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT));
+  }
+
+  /** A call's result after its PostToolUse hooks, whether the call was allowed or the user approved it. A deny adds
+   * the hook's words. */
+  async function withPostHooks(name: string, args: Record<string, unknown>, output: string): Promise<string> {
+    const post = await host.runHooks?.("PostToolUse", name, args, output);
+    return post?.action === "deny" ? `${output}\n\n${post.message}` : output;
   }
 
   /** One repair per turn for a malformed call: asked again with a JSON schema, so the sampler

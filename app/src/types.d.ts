@@ -2188,6 +2188,14 @@ declare global {
         importSessions: (sessions: unknown[]) => Promise<{ success: boolean; imported?: number }>;
         stats: () => Promise<{ success: boolean; stats?: StorageStats }>;
       };
+      /** The one writer of the agent's memories, shared with save_memory in Rust turns. */
+      memory: {
+        change: (request: {
+          scope: import("./project/autoMemory").MemoryScope;
+          workspaceId?: string;
+          write: import("./project/autoMemory").MemoryWrite;
+        }) => Promise<import("./project/autoMemory").MemoryReply>;
+      };
 
       files: {
         list: (

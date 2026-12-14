@@ -2749,6 +2749,1187 @@
           }
         ]
       }
+    },
+    {
+      "name": "PostToolUse hooks run after a call the user approved, as after one that was allowed",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (write_note): Saved notes/paris.md."
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Saved it."
+            ]
+          }
+        ],
+        "toolHooks": {
+          "PostToolUse": {
+            "action": "deny",
+            "message": "Formatted the note."
+          }
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): Saved notes/paris.md.\n\nFormatted the note.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nSaved it.",
+          "textContent": "Saved it.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_note",
+              "args": {
+                "path": "notes/paris.md",
+                "text": "Paris is the capital of France."
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "hook",
+            "event": "PreToolUse",
+            "tool": "write_note"
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "tool",
+            "name": "write_note",
+            "args": {
+              "path": "notes/paris.md",
+              "text": "Paris is the capital of France."
+            }
+          },
+          {
+            "type": "hook",
+            "event": "PostToolUse",
+            "tool": "write_note"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Saved it.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "PostToolUse hooks do not run after a call the user refused",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Save a note about Paris."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "write_note",
+            "description": "Write a note to a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Where the note goes."
+              },
+              "text": {
+                "type": "string",
+                "description": "The note."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_note",
+                "arguments": {
+                  "path": "notes/paris.md",
+                  "text": "Paris is the capital of France."
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "I did not save it."
+            ]
+          }
+        ],
+        "toolHooks": {
+          "PostToolUse": {
+            "action": "deny",
+            "message": "Logged by the hook."
+          }
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_note"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Save a note about Paris.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_note",
+                    "arguments": {
+                      "path": "notes/paris.md",
+                      "text": "Paris is the capital of France."
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_note): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_0",
+                "toolName": "write_note"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nI did not save it.",
+          "textContent": "I did not save it.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_note": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "write_note",
+                "target": "notes/paris.md",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [
+            {
+              "tool": "write_note",
+              "target": "notes/paris.md",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "hook",
+            "event": "PreToolUse",
+            "tool": "write_note"
+          },
+          {
+            "type": "approval",
+            "tool": "write_note",
+            "target": "notes/paris.md",
+            "reason": "This changes something outside Draggy, so the user is asked first."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "I did not save it.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "PostToolUse hooks run after a command the card's setup button sent to the sandbox",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "sandbox"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "notSetUp",
+          "vm"
+        ],
+        "toolHooks": {
+          "PostToolUse": {
+            "action": "deny",
+            "message": "Logged by the hook."
+          }
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok\n\nLogged by the hook.",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "sandbox",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "hook",
+            "event": "PreToolUse",
+            "tool": "run_command"
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "sandboxSetUp"
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "hook",
+            "event": "PostToolUse",
+            "tool": "run_command"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "PostToolUse hooks run after an approved command that a sandbox made ready while the card waited took",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "notSetUp"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_command",
+                "arguments": {
+                  "command": "npm test"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "notSetUp",
+          "vm"
+        ],
+        "toolHooks": {
+          "PostToolUse": {
+            "action": "deny",
+            "message": "Logged by the hook."
+          }
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_command",
+                    "arguments": {
+                      "command": "npm test"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok\n\nLogged by the hook.",
+                "toolCallId": "call_0",
+                "toolName": "run_command"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm test",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "notSetUp",
+                "rerouted": true
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "run_command",
+              "args": {
+                "command": "npm test"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm test",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "hook",
+            "event": "PreToolUse",
+            "tool": "run_command"
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm test",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "run_command",
+            "args": {
+              "command": "npm test"
+            }
+          },
+          {
+            "type": "hook",
+            "event": "PostToolUse",
+            "tool": "run_command"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "PostToolUse hooks run after an approved request to leave the sandbox",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_command",
+            "description": "Run a command in the project folder.",
+            "usage": "{\"command\": \"npm test\"} -> what it printed",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true
+            },
+            "outputs": []
+          },
+          {
+            "name": "request_outside_sandbox",
+            "description": "Ask to run one command directly on this computer.",
+            "usage": "{\"command\": \"npm install\", \"reason\": \"needs the network\"} -> asks, then runs it",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok"
+            ],
+            "hiddenWithoutSandbox": true
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "workspace"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "request_outside_sandbox",
+                "arguments": {
+                  "command": "npm install",
+                  "reason": "needs the network"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "commandPlaces": [
+          "failed"
+        ],
+        "toolHooks": {
+          "PostToolUse": {
+            "action": "deny",
+            "message": "Logged by the hook."
+          }
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_command",
+              "request_outside_sandbox"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "request_outside_sandbox",
+                    "arguments": {
+                      "command": "npm install",
+                      "reason": "needs the network"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (request_outside_sandbox): Exit code 0.\n\nok\n\nLogged by the hook.",
+                "toolCallId": "call_0",
+                "toolName": "request_outside_sandbox"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "request_outside_sandbox": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "workspace",
+              "approval": {
+                "tool": "request_outside_sandbox",
+                "target": "npm install",
+                "reason": "This runs a command on the user's computer, so the user is asked for this one command.",
+                "sandbox": "failed"
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "request_outside_sandbox",
+              "args": {
+                "command": "npm install",
+                "reason": "needs the network"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "request_outside_sandbox",
+              "target": "npm install",
+              "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "hook",
+            "event": "PreToolUse",
+            "tool": "request_outside_sandbox"
+          },
+          {
+            "type": "approval",
+            "tool": "request_outside_sandbox",
+            "target": "npm install",
+            "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+          },
+          {
+            "type": "tool",
+            "name": "request_outside_sandbox",
+            "args": {
+              "command": "npm install",
+              "reason": "needs the network"
+            }
+          },
+          {
+            "type": "hook",
+            "event": "PostToolUse",
+            "tool": "request_outside_sandbox"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
     }
   ]
 }

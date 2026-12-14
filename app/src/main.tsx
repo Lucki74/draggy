@@ -16,8 +16,10 @@ import { resolveTheme } from "./app/settings";
 import { ReadySignal } from "./app/ReadySignal";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
+import { sendModifierClicksOut } from "./platform/externalLinks";
 
 installGlobalHandlers();
+sendModifierClicksOut();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */

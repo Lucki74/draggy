@@ -1,0 +1,13 @@
+{
+  "area": "research",
+  "description": "What the model reads when the person turns a drafted research plan down on the card. The web loop's start_research and the Rust research group must both say exactly this",
+  "cases": [
+    {
+      "name": "a plan the person cancels on the card",
+      "input": {
+        "reply": null
+      },
+      "expected": "TOOL RESULT (start_research): The user did not approve the plan. Do not search; ask what they want changed."
+    }
+  ]
+}

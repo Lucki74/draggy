@@ -17,9 +17,10 @@ import { measureTurn, runAgentTurn } from "./agentLoop";
 import { runWithQuietRetry } from "./retry";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
-import { loadProjectHooks } from "./projectHooks";
+import { turnProjectHooks } from "./projectHooks";
 import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
-import { runningSpend, type RunningSpend } from "../stats/budgetGuard";
+import { budgetText, runningSpend, type BudgetStop, type RunningSpend } from "../stats/budgetGuard";
+import { budgetShown } from "../stats/budget";
 import { setLiveTurn } from "./liveTurn";
 import { describeEnded } from "../tools/tasks";
 import { autoContinueWindow } from "./autoContinue";
@@ -43,6 +44,7 @@ import type {
   QueuedMessage,
   SearchStep,
   TurnCost,
+  TurnErrorKind,
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
@@ -97,9 +99,9 @@ export interface TaskHost {
   recordMetrics?: (row: MetricRow) => void;
   /** Who paid for a finished turn and what it cost, from its token split. */
   priceTurn?: (model: string, metrics: GenerationMetrics) => Promise<TurnCost>;
-  /** Why a new send through this model must stop, or null to go ahead. Only a paid cloud model can be stopped.
+  /** The limit that stops a new send through this model, or null to go ahead. Only a paid cloud model can be stopped.
    * `running` is what the turn under way has spent and not yet saved, per model. */
-  checkBudget?: (model: string, running?: readonly RunningSpend[]) => Promise<string | null>;
+  checkBudget?: (model: string, running?: readonly RunningSpend[]) => Promise<BudgetStop | null>;
   /** Where a turn's commands run, for its own permission mode; undefined while that cannot be known. */
   commandPlace?: (yolo: boolean) => Promise<CommandSandbox | undefined>;
   /** Resolves when the sandbox setup that is running ends. */
@@ -587,10 +589,20 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   /** Prices what the turn has spent so far as its rows will be priced, and asks the budget with that counted. */
-  function passBudget(model: string): AgentHost["passBudget"] {
+  function passBudget(model: string, stops: Map<string, BudgetStop>): AgentHost["passBudget"] {
     const { priceTurn, checkBudget } = host;
     if (!priceTurn || !checkBudget) return undefined;
-    return async (sending, spent) => checkBudget(sending, await runningSpend(model, spent, priceTurn));
+    return async (sending, spent) => {
+      const stop = await checkBudget(sending, await runningSpend(model, spent, priceTurn));
+      const text = budgetText(stop);
+      if (stop && text) stops.set(text, stop);
+      return text;
+    };
+  }
+
+  /** A reply that fails on a budget stop: the person's words, and its kind whatever language they are in. */
+  function budgetFailure(stop: BudgetStop): Error {
+    return Object.assign(new Error(budgetShown(stop.status, host.t, stop.providerLabel)), { errorKind: "budget" as const });
   }
 
   function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -701,8 +713,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       } else {
         const stopped = host.checkBudget ? await host.checkBudget(model).catch(swallowed("chat", "an unreadable budget never blocks a send", null)) : null;
         if (controller.signal.aborted) return;
-        if (stopped) throw new Error(stopped);
+        if (stopped) throw budgetFailure(stopped);
       }
+      // The loop reads each stop in English; the reply that fails on one shows the person's words for it.
+      const stops = new Map<string, BudgetStop>();
 
       // Where commands run follows this turn's own mode, narrowed by its agent, and is known before the turn starts.
       // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
@@ -757,12 +771,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const workspaceId = request.workspaceId ?? "";
       const hooks = createHookRunner({
         entries: sanitizeHookEntries(request.settings.hooks),
-        loadProject: () =>
-          loadProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]).then((project) => ({
-            entries: project.trusted ? project.entries : [],
-            untrusted: !project.trusted && project.entries.length > 0,
-            unreadable: project.unreadable,
-          })),
+        loadProject: () => turnProjectHooks(workspaceId, request.settings.hookTrust[workspaceId]),
         onNotice: (notice) => hookNote(hookNoticeText(notice, host.t)),
         workspaceId,
         chatId,
@@ -823,8 +832,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           );
         },
         onMetrics: (metrics: TurnMetrics | null) => patch({ metrics }),
-        checkBudget: host.checkBudget,
-        passBudget: overridden ? undefined : passBudget(model),
+        checkBudget: host.checkBudget && (async (sending) => budgetText((await host.checkBudget?.(sending)) ?? null)),
+        passBudget: overridden ? undefined : passBudget(model, stops),
         // A child on another model gets its own row: one row has one model, provider and price.
         onChildMetrics: (child) => {
           const priced = host.priceTurn ? host.priceTurn(child.model, child).catch(swallowed("chat", "the child run is kept without a price")) : Promise.resolve(undefined);
@@ -949,7 +958,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         );
       }
       // The pass that crossed the limit is saved and shown above; the stop reads as the reply's failure, as before a send.
-      if (result.budgetStop) throw Object.assign(new Error(result.budgetStop), { toolResults: result.toolResults ?? [] });
+      if (result.budgetStop) {
+        const stop = stops.get(result.budgetStop);
+        throw Object.assign(stop ? budgetFailure(stop) : new Error(result.budgetStop), { errorKind: "budget", toolResults: result.toolResults ?? [] });
+      }
 
       // A long task that worked may be worth keeping as a skill. The offer is a card; nothing is written until the user says so.
       if (
@@ -975,7 +987,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       if (err instanceof Error && err.name !== "AbortError") {
         failed = true;
         const errorMessage = err.message || host.t("errorFallback");
-        const errorKind = classifyTurnError(errorMessage);
+        const errorKind = (err as Error & { errorKind?: TurnErrorKind }).errorKind ?? classifyTurnError(errorMessage);
         failedKind = errorKind;
         logRendererError("chat", "turn failed", err, { chatId, model, kind: errorKind, shown: "failed assistant message" }, correlationId);
 

@@ -21,6 +21,7 @@ import {
   sanitizeHookEntries,
 } from "../../agent/hooks";
 import type { HookEntry, HookEvent, HookPayload } from "../../agent/hooks";
+import { createHookRunner, hookNoticeText } from "../../agent/hookRunner";
 import {
   SKILL_DRAFT_MIN_TOOL_CALLS,
   SKILL_NAME_MAX,
@@ -112,6 +113,67 @@ export function hooksCase(raw: Json): unknown {
       return describeCommandForLog(input.command as string);
     default:
       throw new Error(`no hooks case for ${JSON.stringify(input)}`);
+  }
+}
+
+interface HookRunnerCall {
+  event: HookEvent;
+  /** The tool's name for PreToolUse and PostToolUse, "" for a call with none. */
+  tool?: string;
+  aborted?: boolean;
+}
+
+/** One turn's hook calls through `createHookRunner`, with each hook's `hooks:run` reply scripted by its command. The
+ * notices are the chat lines the chat shows, each once-per-chat line only the first time. */
+export async function hookRunnerCase(input: Json): Promise<unknown> {
+  const set = input.set as { user: HookEntry[]; project: HookEntry[]; untrusted: boolean; unreadable: string | null; loadError: string | null };
+  const replies = new Map(Object.entries((input.replies ?? {}) as Record<string, Json[]>).map(([command, list]) => [command, [...list]]));
+  const strings = (input.strings ?? {}) as Record<string, string>;
+  const text = (key: string) => strings[key] ?? key;
+  let ran: string[] = [];
+  let notices: string[] = [];
+  const controller = { aborted: false };
+  const signal = { get aborted() { return controller.aborted; }, addEventListener() {}, removeEventListener() {} } as unknown as AbortSignal;
+  const saved = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    draggy: {
+      hooks: {
+        run: async (_workspace: string, _runId: string, command: string) => {
+          ran.push(command);
+          return replies.get(command)?.shift() ?? { success: true, exitCode: 0, stdout: "", stderr: "", timedOut: false };
+        },
+        cancel: async () => ({ cancelled: false }),
+      },
+    },
+  };
+  try {
+    const runner = createHookRunner({
+      entries: set.user,
+      loadProject: async () => {
+        if (set.loadError) throw new Error(set.loadError);
+        return { entries: set.project, untrusted: set.untrusted, unreadable: set.unreadable };
+      },
+      onNotice: (notice) => (notices.push(hookNoticeText(notice, text)), true),
+      workspaceId: "ws",
+      chatId: String(input.chatId),
+      cwd: "/project",
+      permissionMode: "auto",
+      signal,
+    });
+    const results: unknown[] = [];
+    for (const call of input.calls as HookRunnerCall[]) {
+      controller.aborted = call.aborted === true;
+      const decision =
+        call.event === "PreToolUse" || call.event === "PostToolUse"
+          ? await runner.runHooks(call.event, call.tool ?? "", {}, call.event === "PostToolUse" ? "done" : undefined)
+          : await runner.runLifecycleHook(call.event, false);
+      results.push({ decision, ran, notices });
+      ran = [];
+      notices = [];
+    }
+    return { calls: results };
+  } finally {
+    (globalThis as { window?: unknown }).window = saved;
   }
 }
 

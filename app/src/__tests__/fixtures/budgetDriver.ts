@@ -1,6 +1,7 @@
 // Budget fixtures: the spend cap's rules, driven through src/stats/budget.ts and budgetGuard.ts. A case runs in a
 // fixed-offset zone so local midnight is the same on every machine; core/crates/agent/src/budget.rs takes that offset.
 import { vi } from "vitest";
+import { translate } from "../../i18n";
 import { budgetMessage, checkBudget, dollars, periodStart, spendSince, BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO } from "../../stats/budget";
 import type { BudgetPeriod, BudgetStatus } from "../../stats/budget";
 import { budgetStop, runningSpend } from "../../stats/budgetGuard";
@@ -64,6 +65,22 @@ async function freshGuard(): Promise<typeof import("../../stats/budgetGuard")> {
   return import("../../stats/budgetGuard");
 }
 
+/** The failed reply's two lines as the window shows them in `language`: the headline its kind names and the sentence.
+ * The case carries the words Rust gets from the window, so they are checked against the app's own first. */
+async function budgetFailure(input: Json, rows: MetricRow[], now: number, budgets: BudgetSettings | undefined) {
+  const language = input.language as string;
+  const words = input.strings as Record<string, string>;
+  const say = (key: string) => translate(language, key);
+  for (const [key, text] of Object.entries(words)) {
+    if (say(key) !== text) throw new Error(`the case's ${language} words for ${key} are not the app's: ${say(key)}`);
+  }
+  const guard = await freshGuard();
+  const { budgetShown } = await import("../../stats/budget");
+  const stop = await guard.budgetVerdict(input.model as string, budgets, [], sources(input, rows, now));
+  if (!stop) throw new Error("the case does not stop the send");
+  return { headline: say("errorKindBudget"), sentence: budgetShown(stop.status, say, stop.providerLabel) };
+}
+
 function sources(input: Json, rows: MetricRow[], now: number) {
   return { rows: async () => rows, instances: async () => (input.instances ?? []) as ProviderInstance[], now: () => now };
 }
@@ -96,6 +113,8 @@ export async function budgetCase(input: Json): Promise<unknown> {
         const guard = locale ? await freshGuard() : { budgetStop };
         return guard.budgetStop(input.model as string, budgets, (input.running ?? []) as RunningSpend[], sources(input, rows, now));
       }
+      case "budgetFailure":
+        return budgetFailure(input, rows, now, budgets);
       case "passStop": {
         // The per-pass check as the task manager composes it: the turn pricer, then the budget with that counted.
         const pricer = createTurnPricer({
