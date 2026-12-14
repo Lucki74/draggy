@@ -26,7 +26,7 @@ use draggy_providers::http::TransportError;
 use serde_json::{Value, json};
 
 use super::engine::{AppEngine, LocalEngine, Served};
-use super::events::{AgentEvent, EventBody, KeptEvents};
+use super::events::{AgentEvent, EventBody, EventSink, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
@@ -245,7 +245,7 @@ impl LocalEngine for NoLocal {
 }
 
 /// The tools a test turn gets: the plan, `ask_user`, and the file tools over `root`.
-fn registry(run: Option<&RunContext>, root: &Path) -> ToolRegistry {
+pub(super) fn registry(run: Option<&RunContext>, root: &Path) -> ToolRegistry {
     let runtime = tauri::async_runtime::handle().inner().clone();
     let ask_run = run.cloned().unwrap_or_else(test_context);
     ToolRegistry::new()
@@ -343,7 +343,12 @@ pub(super) fn build(gateway: &Gateway, root: &Path, browser: bool) -> BuildParts
     build_with(gateway, root, browser, child_parts(gateway, root))
 }
 
-fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChild) -> BuildParts {
+pub(super) fn build_with(
+    gateway: &Gateway,
+    root: &Path,
+    browser: bool,
+    children: BuildChild,
+) -> BuildParts {
     let serve = gateway.serve();
     let root = root.to_path_buf();
     Box::new(move |run: &RunContext| {
@@ -353,7 +358,7 @@ fn build_with(gateway: &Gateway, root: &Path, browser: bool, children: BuildChil
 }
 
 /// A child's real parts over the same gateway: plan, `ask_user` and the subagent tool too, which the host must hide.
-fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
+pub(super) fn child_parts(gateway: &Gateway, root: &Path) -> BuildChild {
     let serve = gateway.serve();
     let root = root.to_path_buf();
     Arc::new(move |run: &RunContext| ChildParts {
@@ -396,6 +401,8 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
         skills: Box::new(NoSkills),
         tools: Box::new(registry(Some(run), root)),
         host: Box::new(AppTurnHost {
+            inbox: None,
+            hooks: None,
             text: AppText::default(),
             unattended: false,
             prompts: Arc::clone(&run.prompts),
@@ -440,10 +447,15 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::sending_through(|kept| kept)
+    }
+
+    /// Events pass through the sink `through` makes before they are kept.
+    fn sending_through(through: impl FnOnce(Arc<dyn EventSink>) -> Arc<dyn EventSink>) -> Self {
         let sink = Arc::new(KeptEvents::default());
         let browser = Arc::new(Browser::default());
         let runs = Arc::new(Runs::new(
-            Arc::clone(&sink) as Arc<dyn super::events::EventSink>,
+            through(Arc::clone(&sink) as Arc<dyn EventSink>),
             Box::new(Arc::clone(&browser)),
         ));
         Self {
@@ -546,7 +558,7 @@ impl Harness {
 }
 
 /// The tool results the model was sent back, in order.
-fn tool_messages(body: &Value) -> Vec<String> {
+pub(super) fn tool_messages(body: &Value) -> Vec<String> {
     body["messages"]
         .as_array()
         .into_iter()
@@ -769,7 +781,7 @@ fn a_turn_that_panics_still_ends() {
 }
 
 /// A reply that starts a child on `task`, which may edit when `edits` is set.
-fn spawn_call(id: &str, task: &str, edits: bool) -> Answer {
+pub(super) fn spawn_call(id: &str, task: &str, edits: bool) -> Answer {
     call_reply(
         id,
         "run_subagent",
@@ -1160,6 +1172,77 @@ fn a_child_that_panics_fails_and_gives_its_slot_back() {
 /// The recorded life of one subagent, which `subagentCoreEvents.test.tsx` plays through the window's bridge.
 const RECORDING: &str = "../../shared/fixtures/agentevents/subagent.json";
 
+/// Keeps step snapshots back a while, as a busy parent thread does.
+struct SlowSteps(Arc<dyn EventSink>);
+
+impl EventSink for SlowSteps {
+    fn emit(&self, event: &AgentEvent) {
+        if matches!(
+            event.body,
+            EventBody::Steps { .. } | EventBody::Patch { .. }
+        ) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.0.emit(event);
+    }
+}
+
+#[test]
+fn a_message_a_child_takes_shows_taken_after_the_rows_before_it() {
+    let harness = Harness::sending_through(|kept| Arc::new(SlowSteps(kept)));
+    std::fs::write(harness.folder.path().join("notes.txt"), "the port is 8080").expect("notes");
+    let asked = Arc::new(AtomicBool::new(false));
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_call("p1", "Find the port", false),
+                text_reply("All done."),
+            ],
+        )
+        .with_route(
+            "Find the port",
+            vec![
+                Answer::After(
+                    Arc::clone(&asked),
+                    Box::new(call_reply("r1", "read_file", &json!({"path": "notes.txt"}))),
+                ),
+                text_reply("It is 8080."),
+            ],
+        );
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent(1, &gateway, PermissionMode::Auto, children);
+    let (step_id, _) = harness.card("run-1", SubagentStatus::Running);
+    wait_until(|| gateway.bodies_for("Find the port").len() == 1);
+    assert!(
+        harness
+            .runs
+            .message_subagent(&step_id, "Also check the host.")
+    );
+    asked.store(true, Ordering::SeqCst);
+    harness.ended_run("run-1").expect("done");
+
+    let events = harness.events();
+    let shows = |kind: &str| {
+        events.iter().position(|body| {
+            card_of(body).is_some_and(|(_, card)| {
+                card.steps
+                    .iter()
+                    .any(|step| step.kind == kind && step.is_complete == Some(true))
+            })
+        })
+    };
+    let read = shows("reading").expect("the read row");
+    let steered = shows("steer").expect("the message row");
+    let taken = events
+        .iter()
+        .rposition(|body| {
+            matches!(body, EventBody::SubagentState { active: true, pending, .. } if pending.is_empty())
+        })
+        .expect("the message taken");
+    assert!(read < taken && taken < steered, "{events:?}");
+}
+
 /// What the window acts on for a subagent, without what timing decides: a card snapshot keeps the steps the card ends
 /// with, since a step dropped later shows only when a batch edge falls first; a snapshot repeating the last card is dropped.
 fn subagent_recording(events: &[AgentEvent]) -> Vec<Value> {
@@ -1481,4 +1564,99 @@ fn a_parent_that_panics_stops_its_running_child() {
         .expect("the child started");
     assert!(cancel.is_aborted(), "the orphaned child keeps running");
     harness.assert_settled();
+}
+
+#[test]
+fn a_task_that_ended_mid_turn_is_told_to_the_model_once_and_not_shown() {
+    let harness = Harness::new();
+    let gateway = Gateway::new(vec![
+        call_reply(
+            "c1",
+            "write_file",
+            &json!({"path": "out.txt", "content": "hi"}),
+        ),
+        text_reply("Finished."),
+    ]);
+    let mut request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    request.messages[0].content = "Build it.".to_owned();
+    let inner = build(&gateway, harness.folder.path(), false);
+    let parts: BuildParts = Box::new(move |run| {
+        let mut parts = inner(run);
+        let mut ended = vec![
+            json!({"uid": "u1", "id": "t1", "command": "npm run dev", "status": "failed",
+            "exitCode": 1, "durationMs": 12_000.0, "tail": "Port 3000 is taken"}),
+        ];
+        parts.host = Box::new(AppTurnHost {
+            inbox: Some(Box::new(move || std::mem::take(&mut ended))),
+            hooks: None,
+            text: AppText::default(),
+            unattended: false,
+            prompts: Arc::clone(&run.prompts),
+            events: run.events.clone(),
+            cancel: run.cancel.clone(),
+            plan: None,
+            steering: None,
+            places: WindowPlaces::new(run, &run.run_id, run.cancel.clone()),
+            spend: None,
+        });
+        parts
+    });
+    harness
+        .runs
+        .start("run-1", "chat-1", request, parts)
+        .expect("started");
+    let result = harness.ended().expect("done");
+    let told = |body: &Value| {
+        body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|message| {
+                message["role"] == "user"
+                    && message["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("[Background tasks ended]"))
+            })
+            .count()
+    };
+    let bodies = gateway.bodies();
+    assert_eq!(
+        bodies.iter().map(told).collect::<Vec<_>>(),
+        [1, 1],
+        "told once, then kept in the turn's wire"
+    );
+    let last = serde_json::to_string(&bodies[1]).expect("json");
+    assert!(
+        last.contains("Port 3000 is taken") && last.contains("npm run dev"),
+        "{last}"
+    );
+    assert!(
+        !result.content.contains("Background tasks")
+            && !serde_json::to_string(&result.steps)
+                .expect("json")
+                .contains("Background tasks")
+    );
+}
+
+#[test]
+fn a_file_read_under_a_folder_with_rules_brings_them_once() {
+    let harness = Harness::new();
+    let sub = harness.folder.path().join("sub");
+    std::fs::create_dir_all(&sub).expect("folder");
+    std::fs::write(sub.join("AGENTS.md"), "Use tabs in this folder.").expect("rules");
+    std::fs::write(sub.join("x.rs"), "fn main() {}").expect("file");
+    std::fs::write(sub.join("y.rs"), "fn other() {}").expect("file");
+    let gateway = Gateway::new(vec![
+        call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
+        call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
+        text_reply("Read them."),
+    ]);
+    harness.start(&gateway, PermissionMode::Auto, false);
+    assert_eq!(harness.ended().expect("done").content.trim(), "Read them.");
+    let results = tool_messages(&gateway.bodies()[2]);
+    let told: Vec<bool> = results
+        .iter()
+        .map(|result| result.contains("Use tabs in this folder."))
+        .collect();
+    assert_eq!(told, [true, false], "{results:?}");
 }

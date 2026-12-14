@@ -13,6 +13,7 @@ use draggy_agent::auto_memory::{
 };
 use draggy_agent::resume::SearchStep;
 use draggy_storage::{SearchHit, Storage};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::js;
@@ -41,8 +42,8 @@ impl ChatSearch for StorageChatSearch {
 
 /// One scope's memory list, under the database key `auto_memory` names for it.
 pub trait MemoryStore: Send + Sync {
-    /// The stored list, empty when there is none. None when the database could not be read.
-    fn load(&self, key: &str) -> Option<Vec<Memory>>;
+    /// The stored list, `Ok(None)` when the row does not exist. Err when the database could not be read.
+    fn load(&self, key: &str) -> Result<Option<Vec<Memory>>, String>;
     /// Writes the whole list; false when it was not saved.
     fn save(&self, key: &str, memories: &[Memory]) -> bool;
 }
@@ -51,14 +52,12 @@ pub trait MemoryStore: Send + Sync {
 pub struct StorageMemoryStore(pub Arc<Storage>);
 
 impl MemoryStore for StorageMemoryStore {
-    fn load(&self, key: &str) -> Option<Vec<Memory>> {
-        match self.0.get_value(key) {
-            Ok(raw) => Some(parse_stored(raw.as_deref()).unwrap_or_default()),
-            Err(error) => {
-                tracing::warn!(target: "agent-tools", %error, "memory read failed");
-                None
-            }
-        }
+    fn load(&self, key: &str) -> Result<Option<Vec<Memory>>, String> {
+        let raw = self.0.get_value(key).map_err(|error| {
+            tracing::warn!(target: "agent-tools", %error, "memory read failed");
+            error.to_string()
+        })?;
+        Ok(parse_stored(raw.as_deref()))
     }
 
     fn save(&self, key: &str, memories: &[Memory]) -> bool {
@@ -87,15 +86,61 @@ pub struct SaveMemory {
     pub plan_mode: bool,
 }
 
-/// How a change to a scope ended.
-enum Saved {
-    Written,
-    Refused(MemoryRefusal),
+/// A write to one scope's list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryWrite {
+    Change(MemoryChange),
+    /// Build 19's notes carried over: written only when the scope has no row yet.
+    Seed(Vec<Memory>),
+}
+
+/// How a write ended, with the list the scope now holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryWritten {
+    Saved(Vec<Memory>),
+    /// Nothing was written: a seed for a scope that already has its row.
+    Unchanged(Vec<Memory>),
+    Refused(MemoryRefusal, Vec<Memory>),
+    /// The database could not be read or written. A failed read is never taken as an empty list; a row that is not a
+    /// JSON list still reads as empty, as before, and a change then writes over it.
     Failed,
 }
 
-/// Runs `job` alone among the jobs for `key` in this process, so two turns saving to one scope cannot lose each
-/// other's edit. The app's Memory tab queues its own edits the same way.
+/// Reads, changes and writes one scope's list under the scope's lock. Every writer of memories goes through here:
+/// `save_memory` and the app's Memory tab.
+pub fn write_memories(
+    store: &dyn MemoryStore,
+    key: &str,
+    scope: MemoryScope,
+    write: &MemoryWrite,
+    now: i64,
+) -> MemoryWritten {
+    serialized(key, || {
+        let Ok(stored) = store.load(key) else {
+            return MemoryWritten::Failed;
+        };
+        let next = match (write, stored) {
+            (MemoryWrite::Seed(_), Some(current)) => return MemoryWritten::Unchanged(current),
+            (MemoryWrite::Seed(seed), None) => seed.clone(),
+            (MemoryWrite::Change(change), stored) => {
+                let current = stored.unwrap_or_default();
+                match apply_change(&current, change, scope, now) {
+                    Ok(next) => next,
+                    Err(refusal) => return MemoryWritten::Refused(refusal, current),
+                }
+            }
+        };
+        if store.save(key, &next) {
+            MemoryWritten::Saved(next)
+        } else {
+            MemoryWritten::Failed
+        }
+    })
+}
+
+/// Runs `job` alone among the jobs for `key` in this process, so two writers of one scope cannot lose each other's
+/// edit.
 fn serialized<T>(key: &str, job: impl FnOnce() -> T) -> T {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let lock = {
@@ -191,7 +236,7 @@ impl SaveMemory {
         let scope_name = scope.as_str();
 
         if js::string_or_empty(args.get("action")) == "list" {
-            let memories = self.store.load(&key).unwrap_or_default();
+            let memories = self.store.load(&key).ok().flatten().unwrap_or_default();
             return if memories.is_empty() {
                 format!("TOOL RESULT (save_memory): No {scope_name} memories yet.")
             } else {
@@ -220,24 +265,16 @@ impl SaveMemory {
             ..SearchStep::default()
         });
 
-        let saved = serialized(&key, || {
-            // An unreadable list is not taken as empty, which would overwrite every saved page.
-            let Some(current) = self.store.load(&key) else {
-                return Saved::Failed;
-            };
-            match apply_change(&current, &change, scope, now_millis()) {
-                Err(refusal) => Saved::Refused(refusal),
-                Ok(next) if self.store.save(&key, &next) => Saved::Written,
-                Ok(_) => Saved::Failed,
+        let write = MemoryWrite::Change(change);
+        match write_memories(self.store.as_ref(), &key, scope, &write, now_millis()) {
+            MemoryWritten::Refused(refusal, _) => {
+                format!("TOOL RESULT (save_memory): {}", refusal.message())
             }
-        });
-        match saved {
-            Saved::Refused(refusal) => format!("TOOL RESULT (save_memory): {}", refusal.message()),
-            Saved::Failed => {
+            MemoryWritten::Failed | MemoryWritten::Unchanged(_) => {
                 "TOOL RESULT (save_memory): The memory could not be saved. Tell the user."
                     .to_owned()
             }
-            Saved::Written => format!(
+            MemoryWritten::Saved(_) => format!(
                 "TOOL RESULT (save_memory): Saved to {scope_name} memories. The user can see and edit them in Settings, Memory."
             ),
         }

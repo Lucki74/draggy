@@ -228,17 +228,19 @@ impl SubagentRegistry {
         true
     }
 
-    /// Hands over the child's queued messages once each.
+    /// Hands over the child's queued messages once each. `show_inbox` shows the emptied inbox on the parent's thread.
     pub fn take_messages(&self, step_id: &str) -> Vec<String> {
-        let mut children = self.children();
-        let Some(child) = children.get_mut(step_id) else {
-            return Vec::new();
-        };
-        let messages = std::mem::take(&mut child.inbox);
-        if !messages.is_empty() {
+        self.children()
+            .get_mut(step_id)
+            .map(|child| std::mem::take(&mut child.inbox))
+            .unwrap_or_default()
+    }
+
+    /// Shows a running child's messages as they are now.
+    fn show_inbox(&self, step_id: &str) {
+        if let Some(child) = self.children().get(step_id) {
             child.show(step_id, true);
         }
-        messages
     }
 
     /// The child ended: it takes no more stops or messages, and its open approvals close.
@@ -293,9 +295,11 @@ pub struct AppSubagentHost<'a> {
     pub request: &'a TurnRequest,
 }
 
-/// What a child's thread sends the parent's.
+/// What a child's thread sends the parent's, in the order the child did it.
 enum ChildMessage {
     Update(SubagentUpdate),
+    /// The child took its messages, after the rows sent before.
+    Taken,
     Finished(ChildRunResult),
 }
 
@@ -362,6 +366,7 @@ impl SubagentHost for AppSubagentHost<'_> {
                 for message in messages {
                     match message {
                         ChildMessage::Update(update) => on_update(update),
+                        ChildMessage::Taken => self.subagents.show_inbox(&step_id),
                         ChildMessage::Finished(result) => ended = Some(result),
                     }
                 }
@@ -400,14 +405,14 @@ struct ChildThread {
 impl ChildThread {
     /// Runs the child to its end. A panic drops `sender` unsent, which the parent reads as a failed child.
     fn run(self, spec: &ChildRunSpec, sender: &mpsc::Sender<ChildMessage>) {
-        let mut turns = self.turns(spec);
+        let mut turns = self.turns(spec, sender.clone());
         let result = run_child_loop(spec, &mut turns, &mut |update| {
             let _ = sender.send(ChildMessage::Update(update));
         });
         let _ = sender.send(ChildMessage::Finished(result));
     }
 
-    fn turns(&self, spec: &ChildRunSpec) -> AppChildTurns {
+    fn turns(&self, spec: &ChildRunSpec, sender: mpsc::Sender<ChildMessage>) -> AppChildTurns {
         let parts = (self.children.build)(&self.run);
         let tools = parts
             .tools
@@ -437,6 +442,7 @@ impl ChildThread {
                 cancel: spec.cancel.clone(),
                 subagents: Arc::clone(&self.subagents),
                 step_id: spec.step_id.clone(),
+                sender,
                 places: WindowPlaces::new(&self.run, &self.id_prefix, spec.cancel.clone()),
                 spend: self.children.spend.clone(),
                 model: spec.model.clone(),
@@ -543,7 +549,7 @@ impl ChildTurns for AppChildTurns {
     }
 
     fn take_messages(&mut self) -> Vec<String> {
-        self.host.subagents.take_messages(&self.host.step_id)
+        self.host.take_messages()
     }
 
     fn check_budget(&mut self, model: &str) -> Option<String> {
@@ -571,6 +577,8 @@ struct ChildTurnHost {
     cancel: CancelSignal,
     subagents: Arc<SubagentRegistry>,
     step_id: String,
+    /// The parent's thread, which shows a taken message after the rows the child sent before it.
+    sender: mpsc::Sender<ChildMessage>,
     /// The parent's window, so a child's commands go where the parent's do.
     places: WindowPlaces,
     spend: Option<Arc<TurnSpend>>,
@@ -578,6 +586,16 @@ struct ChildTurnHost {
     model: String,
     /// What the parent had spent when this child turn began, its earlier same-model turns included.
     parent_spent: Option<GenerationMetrics>,
+}
+
+impl ChildTurnHost {
+    fn take_messages(&self) -> Vec<String> {
+        let messages = self.subagents.take_messages(&self.step_id);
+        if !messages.is_empty() {
+            let _ = self.sender.send(ChildMessage::Taken);
+        }
+        messages
+    }
 }
 
 impl TurnHost for ChildTurnHost {
@@ -606,7 +624,7 @@ impl TurnHost for ChildTurnHost {
     fn on_plan(&mut self, _items: &[PlanItem]) {}
 
     fn take_steering(&mut self) -> Vec<String> {
-        self.subagents.take_messages(&self.step_id)
+        self.take_messages()
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
