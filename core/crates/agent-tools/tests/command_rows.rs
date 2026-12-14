@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::resume::SearchStep;
@@ -372,4 +372,123 @@ fn a_command_started_in_the_background_ends_its_block_at_once() {
             json!({ "finish": "id-1", "status": "stopped", "exitCode": null, "shell": "bash" }),
         ]
     );
+}
+
+/// A process whose output a thread of its own reads, as the app's pipe readers do: `lines` lines as fast as it can.
+struct Flooding {
+    lines: usize,
+    printed_in: Arc<Mutex<Option<Duration>>>,
+}
+
+impl CommandRunner for Flooding {
+    fn run(&self, _root: &Path, _request: CommandRequest, live: Live) -> RunFuture<'_> {
+        let (lines, printed_in) = (self.lines, Arc::clone(&self.printed_in));
+        Box::pin(async move {
+            let (done, finished) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                for line in 0..lines {
+                    (live.output)(&format!("line {line}\n"));
+                }
+                *printed_in.lock().unwrap() = Some(started.elapsed());
+                let _ = done.send(());
+            });
+            let _ = finished.await;
+            Ok(Ran::ended(ended("done")))
+        })
+    }
+}
+
+/// A terminal pane that takes 20 ms over each piece of output, as a busy window might.
+#[derive(Default)]
+struct SlowPane(Blocks);
+
+impl CommandBlocks for SlowPane {
+    fn start(&self, run_id: &str, command: &str, shell: Option<&str>) {
+        self.0.start(run_id, command, shell);
+    }
+    fn output(&self, run_id: &str, chunk: &str) {
+        std::thread::sleep(Duration::from_millis(20));
+        self.0.output(run_id, chunk);
+    }
+    fn finish(&self, run_id: &str, end: BlockEnd) {
+        self.0.finish(run_id, end);
+    }
+}
+
+#[test]
+fn a_slow_terminal_pane_never_slows_the_command_or_its_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = WorkspaceContext::new(dir.path().to_path_buf(), runtime.handle().clone());
+    let printed_in = Arc::new(Mutex::new(None));
+    let pane = Arc::new(SlowPane::default());
+    let runner = Flooding {
+        lines: 500,
+        printed_in: Arc::clone(&printed_in),
+    };
+    let mut group = CommandsGroup::new(workspace)
+        .with_vm(Some(Box::new(runner)))
+        .with_blocks(Arc::clone(&pane) as Arc<dyn CommandBlocks>);
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+    let mut show = |_: &mut Vec<SearchStep>| {};
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: Some(&mut show),
+    };
+    let started = Instant::now();
+    group.run_outcome(
+        "run_command",
+        &json!({ "command": "make" }),
+        &mut ctx,
+        &Keys,
+    );
+    let took = started.elapsed();
+    // Calling the pane from the reader would take 500 × 20 ms = 10 s.
+    let printed_in = printed_in.lock().unwrap().expect("printed");
+    assert!(
+        printed_in < Duration::from_secs(2),
+        "printing took {printed_in:?}"
+    );
+    assert!(
+        took < Duration::from_secs(4),
+        "the tool returned after {took:?}"
+    );
+    let told = pane.0.0.lock().unwrap().clone();
+    let printed: String = (0..500).map(|line| format!("line {line}\n")).collect();
+    let shown: String = told
+        .iter()
+        .filter_map(|event| event["chunk"].as_str())
+        .collect();
+    assert_eq!(shown, printed, "the pane got every line, in order");
+    assert_eq!(told.last().unwrap()["status"], json!("done"));
+}
+
+#[test]
+fn a_flood_of_wide_characters_is_cut_between_characters() {
+    let line = format!("{}\n", "é".repeat(999));
+    let mut chunks = vec![line; 1_000];
+    chunks.push("last line\n".to_owned());
+    let ran = run(
+        chunks,
+        |row| {
+            row.stdout
+                .as_deref()
+                .is_some_and(|out| out.ends_with("last line\n"))
+        },
+        || Ran::ended(ended("clipped")),
+        None,
+    );
+    let last = ran
+        .shown
+        .iter()
+        .filter_map(|row| row.stdout.as_deref())
+        .last()
+        .expect("output shown");
+    assert_eq!(last.chars().count(), 20_000);
+    assert!(last.ends_with("last line\n"));
 }

@@ -1266,6 +1266,64 @@ pub(crate) mod tests {
         tasks.stop("host-chat", &task_id).expect("the task stops");
     }
 
+    /// This computer as a core turn's runner reaches it, without a window.
+    struct OnHost(&'static TaskManager);
+
+    impl CommandRunner for OnHost {
+        fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_> {
+            let root = root.to_path_buf();
+            Box::pin(async move {
+                let request = host_request("host-chat", root, request, live);
+                command_output(&host_commands::run(self.0, request).await)
+            })
+        }
+    }
+
+    /// A terminal pane that takes 100 ms over each piece of output, as a busy window might.
+    struct SlowPane;
+
+    impl CommandBlocks for SlowPane {
+        fn start(&self, _run_id: &str, _command: &str, _shell: Option<&str>) {}
+        fn output(&self, _run_id: &str, _chunk: &str) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        fn finish(&self, _run_id: &str, _end: BlockEnd) {}
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_runs_at_its_own_speed_while_the_pane_is_slow() {
+        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
+        let root = tempfile::tempdir().unwrap();
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let workspace = WorkspaceContext::new(root.path().to_path_buf(), runtime);
+        let mut group = CommandsGroup::new(workspace)
+            .with_outside(Box::new(OnHost(tasks)), false)
+            .with_blocks(Arc::new(SlowPane));
+        let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+        let mut show = |_: &mut Vec<SearchStep>| {};
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+            show: Some(&mut show),
+        };
+        let args = json!({ "command": "yes | head -c 2000000", "shell": "sh" });
+        let started = std::time::Instant::now();
+        let text = group
+            .run_outcome("run_command", &args, &mut ctx, &Keys)
+            .text;
+        let took = started.elapsed();
+        // Two megabytes arrive in about 245 reads; a pane called from the reader would hold it 24 s.
+        assert!(took < Duration::from_secs(5), "the command took {took:?}");
+        assert!(
+            text.starts_with("TOOL RESULT (run_command): Exit code 0."),
+            "{text}"
+        );
+    }
+
     #[test]
     fn a_run_reads_as_the_core_reads_a_command() {
         let finished = json!({

@@ -91,7 +91,9 @@ pub enum BlockStatus {
 
 /// How much of a running command's output its row holds before it ends, as `LIVE_OUTPUT_CHARS` in commands.ts.
 const LIVE_OUTPUT_CHARS: usize = 20_000;
-/// The row redraws a few times a second while output arrives, not on every chunk.
+/// How much of a block the terminal pane keeps, as `MAX_BLOCK_CHARS` in terminalBus.ts.
+const PANE_CHARS: usize = 40_000;
+/// The row and the pane are brought up to date a few times a second while output arrives, not on every chunk.
 const REDRAW: Duration = Duration::from_millis(150);
 
 /// The editor's own terminal, where the user watches a command that runs on this computer.
@@ -379,18 +381,18 @@ impl CommandsGroup {
             cancel: token.clone(),
             sandbox: None,
         };
-        let tail = Arc::new(Mutex::new(LiveTail::default()));
+        let recent = Arc::new(Mutex::new(Recent::default()));
         let output: OutputSink = {
-            let (tail, blocks, run_id) = (Arc::clone(&tail), self.blocks.clone(), id.to_owned());
+            let recent = Arc::clone(&recent);
             Arc::new(move |chunk: &str| {
-                tail.lock()
+                recent
+                    .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(chunk);
-                if let Some(blocks) = &blocks {
-                    blocks.output(&run_id, chunk);
-                }
             })
         };
+        let take = || recent.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let blocks = self.blocks.as_deref();
         let live = Live {
             run_id: id.to_owned(),
             output,
@@ -407,13 +409,23 @@ impl CommandsGroup {
             .block_until_cancelled(cancel, token, async move {
                 tokio::pin!(running);
                 let mut redraw = tokio::time::interval(REDRAW);
+                redraw.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tokio::select! {
-                        ran = &mut running => return ran,
+                        // An ended command is answered at once; the pane gets its last output, the row its result.
+                        biased;
+                        ran = &mut running => {
+                            if let (Some(blocks), Some((fresh, _))) = (blocks, take()) {
+                                blocks.output(id, &fresh);
+                            }
+                            return ran;
+                        }
                         _ = redraw.tick() => {
-                            let shown = tail.lock().unwrap_or_else(PoisonError::into_inner).take();
-                            if let Some(shown) = shown {
-                                patch_step(ctx.steps, id, |step| step.stdout = Some(shown));
+                            if let Some((fresh, tail)) = take() {
+                                if let Some(blocks) = blocks {
+                                    blocks.output(id, &fresh);
+                                }
+                                patch_step(ctx.steps, id, |step| step.stdout = Some(tail));
                                 ctx.show_steps();
                             }
                         }
@@ -466,42 +478,43 @@ fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
     )
 }
 
-/// The end of a running command's output, and whether it grew since the row last showed it.
+/// What a running command printed lately, at least the last `PANE_CHARS` characters, and how many bytes at its end the
+/// screen has not seen. The reader only appends here, so a slow window never holds the command back.
 #[derive(Default)]
-struct LiveTail {
+struct Recent {
     text: String,
-    changed: bool,
+    unseen: usize,
 }
 
-impl LiveTail {
-    // TS quirk: JavaScript counts UTF-16 units, so an emoji counts as two there and as one here.
+impl Recent {
     fn push(&mut self, chunk: &str) {
         self.text.push_str(chunk);
-        self.changed |= !chunk.is_empty();
-        // Four bytes per character at most: trimming only past twice that keeps a flood from growing it.
-        if self.text.len() > LIVE_OUTPUT_CHARS * 8 {
-            self.trim();
+        self.unseen += chunk.len();
+        // Four bytes per character at most; cutting only past twice that keeps each byte's share of the work constant.
+        if self.text.len() > 8 * PANE_CHARS {
+            let mut cut = self.text.len() - 4 * PANE_CHARS;
+            while !self.text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.text.drain(..cut);
+            self.unseen = self.unseen.min(self.text.len());
         }
     }
 
-    fn take(&mut self) -> Option<String> {
-        if !std::mem::take(&mut self.changed) {
+    /// What arrived since the last look, for the pane, and the row's tail; `None` when nothing did.
+    // TS quirk: JavaScript counts UTF-16 units, so an emoji counts as two there and as one here.
+    fn take(&mut self) -> Option<(String, String)> {
+        if self.unseen == 0 {
             return None;
         }
-        self.trim();
-        Some(self.text.clone())
-    }
-
-    fn trim(&mut self) {
-        let count = self.text.chars().count();
-        if count > LIVE_OUTPUT_CHARS {
-            let cut = self
-                .text
-                .char_indices()
-                .nth(count - LIVE_OUTPUT_CHARS)
-                .map_or(0, |(at, _)| at);
-            self.text.drain(..cut);
-        }
+        let fresh = self.text[self.text.len() - std::mem::take(&mut self.unseen)..].to_owned();
+        let tail = self
+            .text
+            .char_indices()
+            .rev()
+            .nth(LIVE_OUTPUT_CHARS - 1)
+            .map_or(0, |(at, _)| at);
+        Some((fresh, self.text[tail..].to_owned()))
     }
 }
 
