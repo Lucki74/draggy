@@ -5094,9 +5094,9 @@ fn waiting_tool(harness: &mut Harness, name: &str, row: &str, complete: bool) ->
 fn contents(steps: &[SearchStep]) -> Vec<String> {
     steps
         .iter()
-        .filter_map(|s| match s.kind.as_str() {
-            "tool_call" => Some(format!("live:{}", s.extra.get("tool")?.as_str()?)),
-            _ => s.content.clone().filter(|c| !c.is_empty()),
+        .filter_map(|row| match row.kind.as_str() {
+            "tool_call" => Some(format!("live:{}", row.extra.get("tool")?.as_str()?)),
+            _ => row.content.clone().filter(|content| !content.is_empty()),
         })
         .collect()
 }
