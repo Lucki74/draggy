@@ -3035,6 +3035,8 @@ fn loading_steps(h: &Harness) -> Vec<SearchStep> {
 #[test]
 fn a_model_being_loaded_is_said_so_while_it_loads_and_not_once_the_reply_is_in() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
+    // The row shows only in a delivered batch, so each read steps past the 16 ms batch interval.
+    h.clock = StepClock::new(20.0);
     h.engine.loaded = Some(false);
     let result = run_ok(&mut h, &request(vec![user("hi")]));
 
@@ -3067,6 +3069,8 @@ fn a_model_already_in_memory_at_that_window_says_nothing() {
 #[test]
 fn a_model_in_memory_at_another_window_says_so_because_the_engine_reloads_for_it() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
+    // The row shows only in a delivered batch, so each read steps past the 16 ms batch interval.
+    h.clock = StepClock::new(20.0);
     h.engine.loaded = Some(false);
     run_ok(&mut h, &request(vec![user("hi")]));
 
