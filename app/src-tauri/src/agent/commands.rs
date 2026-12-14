@@ -11,7 +11,7 @@ use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
-use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, RunFuture};
+use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, Ran, RunFuture};
 use draggy_agent_tools::mcp::{to_annotations, unique};
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::workspace::CANCEL_POLL;
@@ -126,8 +126,8 @@ fn command_group(
 }
 
 /// The command runners `commands:run` reaches: the project's VM, or this computer with the chat's folder and
-/// variables carried from one command to the next, or as administrator. A command past its time limit is stopped,
-/// not moved to a task.
+/// variables carried from one command to the next, or as administrator. On this computer a command the user sends
+/// away moves to a background task; one past its time limit is stopped.
 struct AppRunner {
     app: AppHandle,
     place: CommandPlace,
@@ -173,7 +173,7 @@ impl AppRunner {
     }
 }
 
-/// A command for this computer as `commands:run` hands it over, named by its row.
+/// A command for this computer as `commands:run` hands it over, named by its row so the row can send it away.
 fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Live) -> Request {
     Request {
         run_id: Some(live.run_id),
@@ -211,7 +211,7 @@ impl CommandRunner for AppRunner {
     }
 }
 
-/// The terminal pane's blocks, fed as commands.ts feeds them in the window.
+/// The terminal pane's blocks and the send-to-background shortcut, fed as commands.ts feeds them in the window.
 struct WindowBlocks(AppHandle);
 
 impl CommandBlocks for WindowBlocks {
@@ -239,9 +239,16 @@ impl CommandBlocks for WindowBlocks {
     }
 }
 
-/// A `commands:run` result as the core reads a finished command. Notes about the shell or a folder left outside the
-/// project come before the output, where the window's text has them.
-fn command_output(result: &Value) -> Result<CommandOutput, ShellError> {
+/// A `commands:run` result as the core reads it: a command moved to a task, or a finished one. Notes about the shell
+/// or a folder left outside the project come before the output, where the window's text has them.
+fn command_output(result: &Value) -> Result<Ran, ShellError> {
+    if result["detached"] == true {
+        return Ok(Ran::Moved {
+            task_id: result["taskId"].as_str().unwrap_or_default().to_owned(),
+            output: result["output"].as_str().unwrap_or_default().to_owned(),
+            shell: result["shell"].as_str().unwrap_or_default().to_owned(),
+        });
+    }
     let cancelled = result["cancelled"] == true;
     let exit_code = result["exitCode"]
         .as_i64()
@@ -262,7 +269,7 @@ fn command_output(result: &Value) -> Result<CommandOutput, ShellError> {
         .chain((!output.is_empty()).then(|| output.to_owned()))
         .collect::<Vec<_>>()
         .join("\n\n");
-    Ok(CommandOutput {
+    Ok(Ran::Ended(CommandOutput {
         success: result["success"] == true,
         exit_code,
         signal: result["signal"].as_str().map(str::to_owned),
@@ -272,7 +279,7 @@ fn command_output(result: &Value) -> Result<CommandOutput, ShellError> {
         truncated: result["truncated"] == true,
         shell: result["shell"].as_str().unwrap_or_default().to_owned(),
         duration: Duration::from_millis(result["durationMs"].as_u64().unwrap_or_default()),
-    })
+    }))
 }
 
 /// The app's refusal in its own words, as the window hands it to the model. A sandbox that stopped answering is
@@ -971,7 +978,11 @@ pub(crate) mod tests {
             let mut show = |steps: &mut Vec<SearchStep>| {
                 let row = &steps[0];
                 if running.is_none() && row.stdout.is_some() && row.stdout == printed {
-                    running = Some(shape(row));
+                    let mut seen = shape(row);
+                    if row.extra.contains_key("runId") {
+                        seen["runId"] = json!(true);
+                    }
+                    running = Some(seen);
                     shown.notify_one();
                 }
             };
@@ -1105,7 +1116,10 @@ pub(crate) mod tests {
     }
 
     fn ended(result: &Value) -> CommandOutput {
-        command_output(result).expect("a finished command")
+        match command_output(result) {
+            Ok(Ran::Ended(output)) => output,
+            other => panic!("not a finished command: {other:?}"),
+        }
     }
 
     /// A command that prints `first` at once and then runs for 30 seconds, in this platform's own shell.
@@ -1125,7 +1139,7 @@ pub(crate) mod tests {
         command: (String, &str),
         timeout_ms: f64,
         printed: tokio::sync::mpsc::UnboundedSender<String>,
-    ) -> CommandOutput {
+    ) -> Ran {
         let request = CommandRequest {
             cwd: root.to_path_buf(),
             command: command.0,
@@ -1149,7 +1163,7 @@ pub(crate) mod tests {
     const NEVER: Duration = Duration::from_secs(60);
 
     #[tokio::test]
-    async fn a_host_command_shows_output_while_it_runs() {
+    async fn a_host_command_shows_output_while_it_runs_and_can_be_sent_away() {
         let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
         let root = tempfile::tempdir().unwrap();
         let (printed, mut seen) = tokio::sync::mpsc::unbounded_channel();
@@ -1157,7 +1171,7 @@ pub(crate) mod tests {
         let running = tokio::spawn(async move {
             on_host(
                 tasks,
-                "live-run",
+                "sent-away-run",
                 &folder,
                 slow("first"),
                 120_000.0,
@@ -1165,7 +1179,7 @@ pub(crate) mod tests {
             )
             .await
         });
-        // The first line arrives while the command still runs; only then is it stopped.
+        // The first line arrives while the command still runs; only then is it sent away.
         let arrived = async {
             let mut so_far = String::new();
             while !so_far.contains("first") {
@@ -1175,12 +1189,22 @@ pub(crate) mod tests {
         tokio::time::timeout(NEVER, arrived)
             .await
             .expect("output while running");
-        assert!(host_commands::cancel("live-run"));
+        assert_eq!(
+            host_commands::detach("sent-away-run")["success"],
+            json!(true)
+        );
         let ran = tokio::time::timeout(NEVER, running)
             .await
             .expect("answered")
             .unwrap();
-        assert!(ran.cancelled && ran.output.contains("first"), "{ran:?}");
+        let Ran::Moved {
+            task_id, output, ..
+        } = ran
+        else {
+            panic!("not moved: {ran:?}");
+        };
+        assert!(output.contains("first"), "{output}");
+        tasks.stop("host-chat", &task_id).expect("the task stops");
     }
 
     #[test]
@@ -1202,6 +1226,11 @@ pub(crate) mod tests {
         let stopped =
             json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
         assert!(ended(&stopped).cancelled);
+        let moved = json!({ "success": true, "detached": true, "taskId": "t5", "output": "half", "truncated": false, "shell": "pwsh" });
+        assert!(matches!(
+            command_output(&moved),
+            Ok(Ran::Moved { task_id, output, shell }) if task_id == "t5" && output == "half" && shell == "pwsh"
+        ));
         // The model reads the app's own words, as the window hands them on.
         let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up.", "sandbox": { "state": "missing" } });
         assert_eq!(

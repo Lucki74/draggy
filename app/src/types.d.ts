@@ -2555,7 +2555,7 @@ declare global {
         resetState: (chatId: string) => Promise<{ success: boolean }>;
         /** Output of a running command as it arrives. */
         onOutput: (callback: (event: { runId: string; chunk: string }) => void) => () => void;
-        /** A command the core runtime started, for the terminal pane. */
+        /** A command the core runtime started, for the terminal pane and the send-to-background shortcut. */
         onBlockStart: (callback: (event: { runId: string; command: string; shell: string | null }) => void) => () => void;
         /** How a command the core runtime ran ended. */
         onBlockEnd: (

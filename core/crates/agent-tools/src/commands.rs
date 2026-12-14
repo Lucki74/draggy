@@ -24,13 +24,23 @@ use crate::tasks::TaskBackend;
 use crate::workspace::{WorkspaceContext, flag, text};
 
 /// A command in progress somewhere other than this process.
-pub type RunFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<CommandOutput, ShellError>> + Send + 'a>>;
+pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<Ran, ShellError>> + Send + 'a>>;
 
 /// Where a running command's output goes as it arrives.
 pub type OutputSink = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// One command's link to its row: the id it runs under, and where its output goes meanwhile.
+/// How a command a runner took ended: it ran to an end, or it moved to a background task while still running.
+#[derive(Debug)]
+pub enum Ran {
+    Ended(CommandOutput),
+    Moved {
+        task_id: String,
+        output: String,
+        shell: String,
+    },
+}
+
+/// One command's link to its row: the id the row's "Send to background" names, and where its output goes meanwhile.
 pub struct Live {
     pub run_id: String,
     pub output: OutputSink,
@@ -43,7 +53,7 @@ pub trait CommandRunner: Send + Sync {
 }
 
 /// The terminal pane's copy of each command, as commands.ts feeds `startAgentBlock`, `appendAgentBlock` and
-/// `finishAgentBlock`.
+/// `finishAgentBlock`. While a block runs, the command is the one the send-to-background shortcut reaches.
 pub trait CommandBlocks: Send + Sync {
     fn start(&self, run_id: &str, command: &str, shell: Option<&str>);
     fn output(&self, run_id: &str, chunk: &str);
@@ -193,7 +203,7 @@ impl CommandsGroup {
         };
 
         let id = ctx.new_id();
-        ctx.steps.push(SearchStep {
+        let mut step = SearchStep {
             id: Some(id.clone()),
             kind: "command".to_owned(),
             content: Some(format!("{} `{command}`", lookup.text("runningCommand"))),
@@ -201,7 +211,9 @@ impl CommandsGroup {
             file_content: Some(command.to_owned()),
             language: shell.map(str::to_owned),
             ..SearchStep::default()
-        });
+        };
+        step.extra.insert("runId".into(), json!(id));
+        ctx.steps.push(step);
         ctx.show_steps();
         if let Some(blocks) = &self.blocks {
             blocks.start(&id, command, shell);
@@ -267,13 +279,32 @@ impl CommandsGroup {
                 .map_err(|error| refusal_words(&error, lookup))
         } else if let Some(terminal) = &self.terminal {
             self.in_terminal(terminal.as_ref(), command, shell, asked, ctx.cancel)
+                .map(Ran::Ended)
                 .map_err(|error| (error.clone(), error))
         } else {
             self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
         let output = match result {
-            Ok(output) => output,
+            Ok(Ran::Ended(output)) => output,
+            Ok(Ran::Moved {
+                task_id,
+                output,
+                shell: ran_in,
+            }) => {
+                finish(BlockStatus::Stopped, None, Some(&ran_in));
+                patch_step(ctx.steps, &id, |step| {
+                    step.is_complete = Some(true);
+                    step.content =
+                        Some(format!("{} `{command}`", lookup.text("commandBackground")));
+                    step.stdout = Some(output.clone());
+                    if !ran_in.is_empty() {
+                        step.language = Some(ran_in.clone());
+                    }
+                    step.extra.insert("taskId".into(), json!(task_id));
+                });
+                return Ok(moved(&task_id, &output, asked, sandboxed));
+            }
             Err((why, error)) => return Err(refused(ctx, &why, &error)),
         };
         let verb = if output.cancelled {
@@ -325,7 +356,7 @@ impl CommandsGroup {
         asked: Option<f64>,
         id: &str,
         ctx: &mut ToolContext<'_>,
-    ) -> Result<CommandOutput, ShellError> {
+    ) -> Result<Ran, ShellError> {
         let token = CancelToken::new();
         let request = CommandRequest {
             cwd: self.workspace.root.clone(),
@@ -356,7 +387,7 @@ impl CommandsGroup {
         let running = async move {
             match runner {
                 Some(runner) => runner.run(root, request, live).await,
-                None => run_command(request).await,
+                None => run_command(request).await.map(Ran::Ended),
             }
         };
         let cancel = ctx.cancel;
@@ -403,6 +434,24 @@ impl CommandsGroup {
             cancel,
         )
     }
+}
+
+/// What the model reads of a command that passed its time limit or that the user sent away: it keeps running as a task.
+fn moved(task_id: &str, output: &str, asked: Option<f64>, sandboxed: bool) -> String {
+    let hint = if sandboxed {
+        " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants."
+    } else {
+        ""
+    };
+    let seen = if output.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nOutput so far:\n{output}")
+    };
+    format!(
+        "TOOL RESULT (run_command): The command is still running: it passed its {} second limit or the user sent it away. It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}",
+        timeout_for(asked).as_secs()
+    )
 }
 
 /// The end of a running command's output, and whether it grew since the row last showed it.

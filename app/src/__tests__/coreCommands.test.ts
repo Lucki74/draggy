@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { watchCoreCommands } from "../agent/coreCommands";
+import { latestForeground } from "../tasks/taskStore";
 import { agentBlocks } from "../terminal/terminalBus";
 
-/** Under "core" the command tool runs in Rust: its events feed the terminal pane as `runInBox` feeds it under
- * "web". */
+/** Under "core" the command tool runs in Rust: its events feed the terminal pane and the send-to-background
+ * shortcut as `runInBox` feeds them under "web". */
 
 type Listener = (event: never) => void;
 
@@ -22,7 +23,7 @@ afterEach(() => {
 });
 
 describe("a command the core runtime runs", () => {
-  it("is a running block, then a finished one", () => {
+  it("is a running block the shortcut reaches, then a finished one it does not", () => {
     const send = stubEvents();
     const stop = watchCoreCommands();
 
@@ -30,12 +31,14 @@ describe("a command the core runtime runs", () => {
     send("output", { runId: "run-1", chunk: "one\n" });
     send("output", { runId: "run-1", chunk: "two\n" });
     expect(agentBlocks().at(-1)).toEqual({ id: "run-1", command: "npm test", shell: undefined, output: "one\ntwo\n", status: "running" });
+    expect(latestForeground()).toBe("run-1");
 
     send("end", { runId: "run-1", status: "stopped", exitCode: null, shell: "bash" });
     expect(agentBlocks().at(-1)).toMatchObject({ id: "run-1", status: "stopped", exitCode: null, shell: "bash" });
+    expect(latestForeground()).toBeNull();
 
     stop();
     send("start", { runId: "run-2", command: "ls", shell: "bash" });
-    expect(agentBlocks().at(-1)?.id).toBe("run-1");
+    expect(latestForeground()).toBeNull();
   });
 });

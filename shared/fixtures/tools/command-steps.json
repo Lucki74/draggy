@@ -55,7 +55,8 @@
           "type": "command",
           "content": "runningCommand `npm test`",
           "isComplete": false,
-          "stdout": "one\ntwo\n"
+          "stdout": "one\ntwo\n",
+          "runId": true
         },
         "steps": [
           {
@@ -413,6 +414,79 @@
           }
         ],
         "text": "TOOL RESULT (run_command): The command was still running after 120 seconds and was stopped.\n\n(no output)"
+      }
+    },
+    {
+      "name": "a command past its time limit on this computer moves to a background task",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm run build",
+          "timeout_seconds": 30
+        },
+        "place": "host",
+        "mode": "auto",
+        "chunks": [
+          "compiling\n"
+        ],
+        "reply": {
+          "success": true,
+          "detached": true,
+          "taskId": "t3",
+          "output": "compiling\n",
+          "truncated": false,
+          "shell": "bash"
+        }
+      },
+      "expected": {
+        "running": {
+          "type": "command",
+          "content": "runningCommand `npm run build`",
+          "isComplete": false,
+          "stdout": "compiling\n",
+          "runId": true
+        },
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandBackground `npm run build`",
+            "isComplete": true,
+            "stdout": "compiling\n",
+            "taskId": "t3"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command is still running: it passed its 30 second limit or the user sent it away. It keeps running as background task t3. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.\n\nOutput so far:\ncompiling\n"
+      }
+    },
+    {
+      "name": "a command the user sent away before it printed says where it went",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm start"
+        },
+        "place": "mac",
+        "mode": "turbo",
+        "reply": {
+          "success": true,
+          "detached": true,
+          "taskId": "t4",
+          "output": "",
+          "truncated": false,
+          "shell": "zsh"
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandBackground `npm start`",
+            "isComplete": true,
+            "stdout": "",
+            "taskId": "t4"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command is still running: it passed its 120 second limit or the user sent it away. It keeps running as background task t4. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends."
       }
     }
   ]

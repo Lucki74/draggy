@@ -16,7 +16,7 @@ use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 #[cfg(unix)]
 use draggy_agent_tools::CoreTaskBackend;
-use draggy_agent_tools::commands::{CommandsGroup, Live, RunFuture};
+use draggy_agent_tools::commands::{CommandsGroup, Live, Ran, RunFuture};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::plan::PlanGroup;
@@ -240,7 +240,7 @@ impl CommandRunner for FakeVm {
     fn run(&self, root: &Path, request: CommandRequest, _live: Live) -> RunFuture<'_> {
         let answer = format!("vm ran {} in {}", request.command, root.display());
         self.0.lock().expect("calls").push(request);
-        Box::pin(async move { Ok::<_, ShellError>(finished(&answer, 0)) })
+        Box::pin(async move { Ok::<_, ShellError>(Ran::Ended(finished(&answer, 0))) })
     }
 }
 

@@ -255,7 +255,7 @@ export async function driveCommand(input: {
   const { calls } = stubCommands(async (_command, emit) => {
     if (input.chunks) {
       for (const chunk of input.chunks) emit(calls[calls.length - 1].runId, chunk);
-      running = shape(steps[0]);
+      running = { ...shape(steps[0]), ...(steps[0].runId ? { runId: true } : {}) };
     }
     return input.reply as CommandResult;
   });

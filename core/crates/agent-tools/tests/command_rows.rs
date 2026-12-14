@@ -1,5 +1,5 @@
 //! A running command's row and terminal block, as `runInBox` in commands.ts keeps them: output shown while it runs,
-//! bounded, and fed to the terminal pane.
+//! bounded, and a command moved to a background task.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -8,7 +8,7 @@ use std::time::Duration;
 use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
-use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, RunFuture};
+use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, Ran, RunFuture};
 use draggy_agent_tools::{CommandBlocks, CommandRunner, TextLookup, ToolGroup, WorkspaceContext};
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
 use serde_json::{Value, json};
@@ -52,7 +52,7 @@ fn ended(output: &str) -> CommandOutput {
 struct Printing {
     chunks: Vec<String>,
     shown: Arc<Notify>,
-    end: fn() -> CommandOutput,
+    end: fn() -> Ran,
     run_id: Arc<Mutex<Option<String>>>,
 }
 
@@ -112,7 +112,7 @@ struct Run {
 fn run(
     chunks: Vec<String>,
     wanted: impl Fn(&SearchStep) -> bool,
-    end: fn() -> CommandOutput,
+    end: fn() -> Ran,
     blocks: Option<Arc<Blocks>>,
 ) -> Run {
     let dir = tempfile::tempdir().unwrap();
@@ -169,7 +169,7 @@ fn output_reaches_the_row_while_the_command_runs() {
     let ran = run(
         vec!["one\n".to_owned(), "two\n".to_owned()],
         |row| row.stdout.as_deref() == Some("one\ntwo\n"),
-        || ended("one\ntwo\nthree\n"),
+        || Ran::Ended(ended("one\ntwo\nthree\n")),
         None,
     );
     let live = ran
@@ -180,6 +180,8 @@ fn output_reaches_the_row_while_the_command_runs() {
     assert_eq!(live.is_complete, Some(false));
     assert_eq!(live.content.as_deref(), Some("runningCommand `make`"));
     assert_eq!(live.stdout.as_deref(), Some("one\ntwo\n"));
+    // The row names the run, so "Send to background" can reach it.
+    assert_eq!(ran.steps[0].extra["runId"], json!("id-1"));
     assert_eq!(ran.run_id.as_deref(), Some("id-1"));
     assert_eq!(ran.steps[0].stdout.as_deref(), Some("one\ntwo\nthree\n"));
     assert_eq!(ran.steps[0].is_complete, Some(true));
@@ -198,7 +200,7 @@ fn a_flood_of_output_keeps_only_the_end_on_the_row() {
                 .as_deref()
                 .is_some_and(|out| out.ends_with("last line\n"))
         },
-        || ended("clipped"),
+        || Ran::Ended(ended("clipped")),
         None,
     );
     let live: Vec<&str> = ran
@@ -219,12 +221,44 @@ fn a_flood_of_output_keeps_only_the_end_on_the_row() {
 }
 
 #[test]
+fn a_command_moved_to_a_task_says_where_it_went() {
+    let blocks = Arc::new(Blocks::default());
+    let ran = run(
+        vec!["building\n".to_owned()],
+        |row| row.stdout.is_some(),
+        || Ran::Moved {
+            task_id: "t4".to_owned(),
+            output: "building\n".to_owned(),
+            shell: "bash".to_owned(),
+        },
+        Some(Arc::clone(&blocks)),
+    );
+    assert_eq!(
+        ran.text,
+        "TOOL RESULT (run_command): The command is still running: it passed its 120 second limit or the user sent it away. It keeps running as background task t4. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends. If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants.\n\nOutput so far:\nbuilding\n"
+    );
+    let row = &ran.steps[0];
+    assert_eq!(row.content.as_deref(), Some("commandBackground `make`"));
+    assert_eq!(row.is_complete, Some(true));
+    assert_eq!(row.extra["taskId"], json!("t4"));
+    assert_eq!(row.language.as_deref(), Some("bash"));
+    assert_eq!(
+        *blocks.0.lock().unwrap(),
+        vec![
+            json!({ "start": "id-1", "command": "make", "shell": null }),
+            json!({ "output": "id-1", "chunk": "building\n" }),
+            json!({ "finish": "id-1", "status": "stopped", "exitCode": null, "shell": "bash" }),
+        ]
+    );
+}
+
+#[test]
 fn the_terminal_pane_sees_a_command_start_print_and_end() {
     let blocks = Arc::new(Blocks::default());
     run(
         vec!["ok\n".to_owned()],
         |row| row.stdout.is_some(),
-        || ended("ok\n"),
+        || Ran::Ended(ended("ok\n")),
         Some(Arc::clone(&blocks)),
     );
     assert_eq!(
