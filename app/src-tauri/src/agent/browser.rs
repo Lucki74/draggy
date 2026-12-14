@@ -92,6 +92,7 @@ fn push_step(ctx: &mut ToolContext<'_>, kind: &str, content: String) -> String {
         is_complete: Some(false),
         ..SearchStep::default()
     });
+    ctx.show_steps();
     id
 }
 

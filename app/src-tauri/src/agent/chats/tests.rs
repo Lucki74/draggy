@@ -2,7 +2,7 @@
 //! Tests meet the turns at explicit points: a scripted answer waits for a flag, and every wait is for a state.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use draggy_agent::agent_loop::{ToolContext, TurnRequest};
@@ -11,21 +11,22 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::{CancelSignal, ChatContext, FoldStatus, HostView, Message};
-use draggy_agent_tools::{
-    TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
-};
+use draggy_agent_tools::files::FilesGroup;
+use draggy_agent_tools::workspace::strip_verbatim;
+use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_specs};
 use draggy_tools::files::FileOps;
 use draggy_tools::fs_guard::Guard;
 
 use super::super::hooks::TurnHooks;
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
-    Answer, Gateway, MODEL, build, call_reply, registry, text_delta, text_reply, turn_request,
+    Answer, Gateway, MODEL, build, call_reply, child_parts_over, registry, text_delta, text_reply,
+    turn_request,
 };
 use super::super::tools::{ToolSetup, files_group};
-use super::super::{BrowserHooks, BuildParts, events::KeptEvents};
+use super::super::{BrowserHooks, BuildParts, RunContext, events::KeptEvents};
 use super::*;
-use crate::ipc::files::{ChatFiles, Quiet, chat_dir};
+use crate::ipc::files::{ChatFiles, Quiet, chat_dir, rooted};
 use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
 use crate::storage::checkpoints::{RecycleBin, Store};
 use draggy_agent::hook_runner::{HookRunner, HookSet};
@@ -167,6 +168,20 @@ struct TurnResearch {
     hold: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
 }
 
+/// The app's file tools for a chat without a project, as the window sends it, over the data folder `data`.
+fn chat_files(data: &Path, run: &RunContext) -> FilesGroup {
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let setup = ToolSetup {
+        workspace_id: "ws".to_owned(),
+        chat_folder: true,
+        ..ToolSetup::default()
+    };
+    files_group(&setup, &run.chat_id, &runtime, |workspace, chat| {
+        ChatFiles::at(data, workspace, chat, Box::new(Quiet))
+    })
+    .expect("the chat folder's file tools")
+}
+
 /// A `run_command` that never runs anything, so a test sees whether a command started.
 struct CountedCommands {
     specs: Vec<ToolSpec>,
@@ -199,7 +214,16 @@ impl Launch for TestLaunch {
         request.messages = start.messages;
         request.is_continuation = start.is_continuation;
         request.seed = start.seed;
+        if self.files.is_some() {
+            request.subagent.open_groups = vec!["files".to_owned()];
+        }
         let inner = build(&self.gateway, &self.root, false);
+        // A child works in the same chat's folder, through the same file channels.
+        let child_files = self.files.clone().map(|data| {
+            child_parts_over(&self.gateway, move |run| {
+                ToolRegistry::new().with_group(chat_files(&data, run))
+            })
+        });
         let steering = start.steering;
         let spend = start.spend;
         let commands = self.commands.clone();
@@ -228,18 +252,10 @@ impl Launch for TestLaunch {
                 parts.tools = Box::new(registry(Some(run), &root).with_group(group));
             }
             if let Some(data) = &files {
-                let folder = data.join("chats").join(&run.chat_id);
-                std::fs::create_dir_all(&folder).expect("the chat's folder");
-                let runtime = tauri::async_runtime::handle().inner().clone();
-                let setup = ToolSetup {
-                    workspace_id: format!("chat:{}", run.chat_id),
-                    ..ToolSetup::default()
-                };
-                let workspace = WorkspaceContext::new(folder, runtime);
-                let files = files_group(workspace, &setup, run, |workspace, chat| {
-                    ChatFiles::at(data, workspace, chat, Box::new(Quiet))
-                });
-                parts.tools = Box::new(ToolRegistry::new().with_group(files));
+                parts.tools = Box::new(ToolRegistry::new().with_group(chat_files(data, run)));
+            }
+            if let (Some(build), Some(children)) = (child_files, parts.children.as_mut()) {
+                children.build = build;
             }
             if let Some(ran) = commands {
                 let specs = parse_specs(
@@ -681,6 +697,167 @@ fn a_file_the_model_reads_shows_its_step_as_it_runs_and_keeps_it_in_the_saved_re
     assert!(heard, "the window never heard the read");
     let saved = steps_of(&harness.reply());
     assert!(read(&saved), "{saved:?}");
+}
+
+/// A chat without a project reaches its own folder through the app's file channels, and nothing else in Draggy's data
+/// folder: not the folder its folder sits in, not another chat's, not the app's own files.
+#[test]
+fn a_chat_folder_s_file_tools_reach_that_folder_only() {
+    let harness = Harness::with_files(vec![
+        call_reply(
+            "c1",
+            "write_file",
+            &json!({"path": "docs/notes.txt", "content": "one two"}),
+        ),
+        call_reply("c2", "read_file", &json!({"path": "docs/notes.txt"})),
+        call_reply(
+            "c3",
+            "edit_file",
+            &json!({"path": "docs/notes.txt", "find": "two", "replace": "three"}),
+        ),
+        call_reply(
+            "c4",
+            "write_file",
+            &json!({"path": "../outside.txt", "content": "x"}),
+        ),
+        call_reply("c5", "read_file", &json!({"path": "../chat-2/secret.txt"})),
+        call_reply(
+            "c6",
+            "write_file",
+            &json!({"path": "../chat-2/secret.txt", "content": "x"}),
+        ),
+        call_reply("c7", "read_file", &json!({"path": "../../settings.json"})),
+        call_reply(
+            "c8",
+            "edit_file",
+            &json!({"path": "../../settings.json", "find": "light", "replace": "dark"}),
+        ),
+        text_reply("Done."),
+    ]);
+    let data = harness.folder.path().join("data");
+    let other = data.join("chats").join("chat-2").join("secret.txt");
+    std::fs::create_dir_all(other.parent().expect("a folder")).expect("the other chat's folder");
+    std::fs::write(&other, "secret").expect("the other chat's file");
+    std::fs::write(data.join("settings.json"), "light").expect("the app's file");
+    // Folder rules come with a project's files only, as in the web loop.
+    let docs = data.join("chats").join(CHAT).join("docs");
+    std::fs::create_dir_all(&docs).expect("a folder");
+    std::fs::write(docs.join("AGENTS.md"), "Use tabs.").expect("rules");
+    harness.send("Work on notes.txt");
+    harness.ended(1);
+
+    let mine = docs.join("notes.txt");
+    assert_eq!(std::fs::read_to_string(mine).expect("mine"), "one three");
+    assert!(!data.join("chats").join("outside.txt").exists());
+    assert_eq!(std::fs::read_to_string(&other).expect("theirs"), "secret");
+    let settings = std::fs::read_to_string(data.join("settings.json")).expect("the app's");
+    assert_eq!(settings, "light");
+
+    let bodies = harness.gateway.bodies.lock().unwrap();
+    let results: Vec<String> = bodies.last().expect("a request")["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(results.len(), 8, "{results:?}");
+    assert!(results[1].contains("one two"), "{results:?}");
+    assert!(
+        results.iter().all(|result| !result.contains("Use tabs")),
+        "{results:?}"
+    );
+    for refused in &results[3..] {
+        assert!(
+            !refused.contains("secret") && !refused.contains("light"),
+            "{refused}"
+        );
+    }
+    let kinds: Vec<String> = steps_of(&harness.reply())
+        .iter()
+        .map(|step| step.kind.clone())
+        .collect();
+    let mut wanted = vec!["edit_file", "reading", "edit_file"];
+    wanted.extend(["error"; 5]);
+    assert_eq!(kinds, wanted, "{results:?}");
+}
+
+/// The reply as the owner saves it once a subagent wrote a file, which `subagentUndo.test.tsx` opens after the turn.
+const SAVED_RECORDING: &str = "../../shared/fixtures/agentevents/subagent-write-saved.json";
+
+#[test]
+fn a_subagent_s_write_is_saved_with_its_checkpoint() {
+    let harness = Harness::with_files(vec![
+        call_reply(
+            "p1",
+            "run_subagent",
+            &json!({"task": "Write the notes", "label": "Write the notes", "allow_edits": true}),
+        ),
+        call_reply(
+            "w1",
+            "write_file",
+            &json!({"path": "notes.md", "content": "notes\n"}),
+        ),
+        text_reply("Child: wrote it."),
+        text_reply("Parent done."),
+    ]);
+    harness.send("Get the notes done");
+    harness.ended(1);
+    harness.settled();
+    let reply = harness.reply();
+    let folder = harness.folder.path().join("data").join("chats").join(CHAT);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("notes.md")).expect("written"),
+        "notes\n"
+    );
+
+    // Ids and times differ from run to run; the recording names them in order of appearance.
+    let run = harness.kept.agent.lock().unwrap()[0].run_id.clone();
+    let text = serde_json::to_string(&reply)
+        .expect("json")
+        .replace(&run, "run-1");
+    let mut saved: Value = serde_json::from_str(&text).expect("json");
+    saved["id"] = json!("r1");
+    strip_times(&mut saved);
+    let folder = std::fs::canonicalize(&folder).expect("the folder");
+    let saved = rooted(&saved, &[folder.clone(), strip_verbatim(folder)]);
+    let card = saved["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["type"] == "subagent"))
+        .unwrap_or_else(|| panic!("no subagent card in {saved}"));
+    assert!(
+        card["subagent"]["steps"]
+            .as_array()
+            .is_some_and(|steps| steps.iter().any(|step| step["checkpointId"].is_i64())),
+        "{card}"
+    );
+    let recording = json!({
+        "area": "agentEvents",
+        "description": "The reply as the owner saves it after a subagent wrote a file in the chat's folder. Written by `a_subagent_s_write_is_saved_with_its_checkpoint` with DRAGGY_WRITE_FIXTURES=1.",
+        "cases": [{"name": "a child's write is saved with its checkpoint", "expected": saved}],
+    });
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SAVED_RECORDING);
+    if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
+        let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
+        std::fs::write(&path, text).expect("fixture written");
+    }
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
+    assert_eq!(kept, recording);
+}
+
+/// Leaves out what the clock decides: when steps started and took, and the reply's own times and speed.
+fn strip_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for key in ["startedAt", "tookMs", "createdAt", "timestamp", "metrics"] {
+                map.remove(key);
+            }
+            map.values_mut().for_each(strip_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_times),
+        _ => {}
+    }
 }
 
 #[test]
@@ -2760,8 +2937,9 @@ fn a_write_a_pre_hook_blocks_leaves_no_step_no_checkpoint_and_no_file() {
     assert_eq!(sent, ["Blocked by hook."]);
 }
 
+/// A chat without a project has no folder rules, as `folderRules` in files.ts gives none without a project root.
 #[test]
-fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
+fn a_read_through_the_apps_files_in_a_chat_folder_brings_no_rules() {
     let harness = Harness::with_files(vec![
         call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
         call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
@@ -2785,7 +2963,7 @@ fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
         .iter()
         .map(|result| result.contains("Use tabs in this folder."))
         .collect();
-    assert_eq!(told, [true, false], "{sent:?}");
+    assert_eq!(told, [false, false], "{sent:?}");
 }
 
 mod budget;

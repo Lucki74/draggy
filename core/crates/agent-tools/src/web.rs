@@ -265,6 +265,7 @@ impl<S: PageSource> WebGroup<S> {
         };
         step.extra.insert("tool".to_owned(), json!("search_web"));
         ctx.steps.push(step);
+        ctx.show_steps();
 
         let Some(found) = block_on_until(&self.runtime, backend.search(&query, kind), ctx.cancel)
         else {
@@ -417,6 +418,7 @@ impl<S: PageSource> WebGroup<S> {
         step.extra.insert("url".to_owned(), json!(url));
         step.extra.insert("retryUrl".to_owned(), json!(url));
         ctx.steps.push(step);
+        ctx.show_steps();
         if let Some(hook) = hook {
             hook.record_reading(&url);
         }

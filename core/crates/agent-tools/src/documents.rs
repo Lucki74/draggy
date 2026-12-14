@@ -112,6 +112,7 @@ impl ToolGroup for DocumentsGroup {
                 id
             }
         };
+        ctx.show_steps();
 
         match self.write(&filename, &content) {
             Err(error) => {

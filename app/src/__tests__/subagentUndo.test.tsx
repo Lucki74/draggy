@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { CoreAgentEvent } from "../agent/coreBridge";
+import { createCoreTaskManager } from "../agent/coreTaskManager";
 import { createTaskManager, type TaskHost, type TaskManager } from "../agent/taskManager";
-import type { AppSettings, ChatSession, MessageVersion } from "../types";
+import type { AppSettings, ChatSession, MessageVersion, SearchStep } from "../types";
 import AssistantTurn from "../chat/AssistantTurn";
 import { forgetContextSize, forgetModelInfo } from "../llama";
 import { registerTools, resetRegistry } from "../tools/registry";
 import { registerSubagentTools } from "../tools/subagent";
 import { FILE_TOOLS } from "../tools/files";
 import { resetTailNotesForTests } from "../agent/agentLoop";
-import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
+import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 
 /** Undo on a file a subagent wrote works from the child's own view, as it does on a file the main chat wrote. */
 
@@ -20,11 +24,20 @@ const CHECKPOINT = 42;
 const SETTINGS = { subagents: true, subagentConcurrency: 2, customInstructions: [], hooks: [], hookTrust: {}, effort: "medium", webMode: "off", fitContext: 8192, compactLimit: null, fixedContextSize: null, agentRuntime: "web" } as unknown as AppSettings;
 const translate = (key: string) => key;
 
+/** Written by `a_subagent_s_write_reads_as_the_window_expects` in `src-tauri/src/agent/tests.rs`. */
+const RECORDING = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/subagent-write.json");
+const recorded = (JSON.parse(fs.readFileSync(RECORDING, "utf8")) as { cases: { expected: CoreAgentEvent[] }[] }).cases[0].expected;
+/** Written by `a_subagent_s_write_is_saved_with_its_checkpoint` in `src-tauri/src/agent/chats/tests.rs`. */
+const SAVED = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/subagent-write-saved.json");
+const saved = (JSON.parse(fs.readFileSync(SAVED, "utf8")) as { cases: { expected: MessageVersion & { id: string; role: "assistant" } }[] }).cases[0].expected;
+
+let fake: FakeApi;
 let manager: TaskManager | null = null;
+let stopListening: (() => void) | undefined;
 let revert: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  installFakeDraggyApi();
+  fake = installFakeDraggyApi();
   resetTailNotesForTests();
   resetRegistry();
   registerSubagentTools();
@@ -48,6 +61,8 @@ afterEach(async () => {
   manager?.stopAll();
   await vi.waitFor(() => expect(manager?.running() ?? []).toEqual([]));
   manager = null;
+  stopListening?.();
+  stopListening = undefined;
   cleanup();
   clearFakeDraggyApi();
   vi.unstubAllGlobals();
@@ -72,14 +87,16 @@ function scriptModel(writer: "parent" | "child") {
   );
 }
 
-/** A chat the web runtime runs, its last reply drawn by the chat's own turn component with the app's undo. */
-async function runChat() {
+/** A chat the real task manager of each runtime runs, its last reply drawn by the chat's own turn component with the
+ * app's undo. Under "core" Rust writes the chat, so the window shows each write as it arrives. */
+function startChat(agentRuntime: "web" | "core") {
+  const settings = { ...SETTINGS, agentRuntime };
   const sessions = new Map<string, ChatSession>();
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((listener) => listener());
   const host: TaskHost = {
     getModel: () => MODEL,
-    getSettings: () => SETTINGS,
+    getSettings: () => settings,
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false, hasFolder: true, canRunCommands: true, commandSandbox: "vm", projectRoot: "/project" }),
     getWorkspaceId: () => "default",
     getPermission: () => ({ mode: "ask" as const, grants: [{ tool: "run_subagent" }, { tool: "write_file" }] }),
@@ -105,7 +122,7 @@ async function runChat() {
     t: translate,
   };
   sessions.set("chat-1", { id: "chat-1", title: "chat-1", messages: [], updatedAt: 0, isGenerating: false });
-  const chat = createTaskManager(host);
+  const chat = agentRuntime === "web" ? createTaskManager(host) : coreManager(host, sessions, changed);
   manager = chat;
   // As the app's own undo does: the file goes back, and only a success marks the row.
   const onRevert = async (checkpointId: number) => Boolean((await window.draggy?.files?.revert(checkpointId))?.success);
@@ -134,7 +151,7 @@ async function runChat() {
         onSwitchVersion={() => undefined}
         copiedIndex={null}
         copyToClipboard={() => undefined}
-        settings={SETTINGS}
+        settings={settings}
         onRevert={onRevert}
         totalVersions={1}
         currentVersionIndex={0}
@@ -144,7 +161,50 @@ async function runChat() {
   }
   render(<Reply />);
   chat.send("chat-1", "Get the notes done");
+  return { sessions };
+}
+
+/** A chat the web runtime runs to its end. */
+async function runChat() {
+  const { sessions } = startChat("web");
   await vi.waitFor(() => expect(sessions.get("chat-1")?.isGenerating).toBe(false), { timeout: 5000 });
+}
+
+function coreManager(host: TaskHost, sessions: Map<string, ChatSession>, changed: () => void) {
+  const chat = createCoreTaskManager(host, {
+    applyStored: (event) => {
+      if (event.session) sessions.set(event.chatId, event.session);
+      changed();
+    },
+    applyTurnPatch: (event) => {
+      const session = sessions.get(event.chatId);
+      if (!session || (event.type !== "steps" && event.type !== "patch")) return;
+      const messages = session.messages.map((message) => (message.id === event.messageId ? { ...message, steps: event.steps } : message));
+      sessions.set(event.chatId, { ...session, messages });
+      changed();
+    },
+    onSaveFailed: () => undefined,
+    onNotRead: () => undefined,
+  });
+  stopListening = chat.start?.();
+  chat.configure(host);
+  return chat;
+}
+
+/** The recorded run played as Rust sends it: the chat it saved, then each event, a write into the reply carrying the
+ * chat's revision and the reply's id as the owner sends it. Returns the checkpoint on the child's row as Rust wrote it. */
+async function playRecordedRun() {
+  await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+  const reply = { id: "r1", role: "assistant" as const, content: "" };
+  const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
+  act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: { id: "chat-1", title: "chat-1", messages: [user, reply], updatedAt: 0, isGenerating: true } }));
+  let revision = 1;
+  for (const event of recorded) {
+    const write = event.type === "steps" ? { revision: ++revision, messageId: reply.id } : {};
+    act(() => fake.agentEvents.emit({ ...event, ...write } as CoreAgentEvent));
+  }
+  const steps = (recorded.filter((event) => event.type === "steps").at(-1) as { steps: SearchStep[] }).steps;
+  return steps.find((step) => step.type === "subagent")?.subagent?.steps.find((step) => step.type === "edit_file")?.checkpointId;
 }
 
 /** Opens the finished reply's folded work in `scope`. */
@@ -167,6 +227,30 @@ describe("undo on a file write", () => {
     fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
     await undoIn(screen.getByRole("dialog", { name: TASK }));
     expect(revert.mock.calls).toEqual([[CHECKPOINT]]);
+  });
+
+  it("puts back a subagent's write from the child's own view after the turn under the core runtime", async () => {
+    startChat("core");
+    await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+    // The chat as the Rust owner saved it once the turn ended.
+    const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: { id: "chat-1", title: "chat-1", messages: [user, saved], updatedAt: 0, isGenerating: false } }));
+    const checkpoint = saved.steps?.find((step) => step.type === "subagent")?.subagent?.steps.find((step) => step.type === "edit_file")?.checkpointId;
+    expect(checkpoint).toEqual(expect.any(Number));
+    unfold(document.body);
+    fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
+    await undoIn(screen.getByRole("dialog", { name: TASK }));
+    expect(revert.mock.calls).toEqual([[checkpoint]]);
+  });
+
+  it("puts back a subagent's write from the child's own view while the turn runs under the core runtime", async () => {
+    startChat("core");
+    const checkpoint = await playRecordedRun();
+    expect(checkpoint).toEqual(expect.any(Number));
+    // The reply is still Rust's to finish, so its work shows unfolded, as in the approval card's test.
+    fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
+    await undoIn(screen.getByRole("dialog", { name: TASK }));
+    expect(revert.mock.calls).toEqual([[checkpoint]]);
   });
 
   it("puts back the main chat's own write", async () => {

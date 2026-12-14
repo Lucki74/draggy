@@ -296,6 +296,7 @@ impl VideoGroup {
             is_complete: Some(false),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         id
     }
 
