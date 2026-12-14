@@ -4,7 +4,7 @@
 import { parseRef } from "../ai/providers";
 import type { GenerationMetrics } from "../llama";
 import type { BudgetSettings, MetricRow, ProviderInstance, TurnCost } from "../types";
-import { budgetMessage, checkBudget, dollars, periodStart } from "./budget";
+import { budgetMessage, checkBudget, dollars, periodStart, type BudgetStatus } from "./budget";
 import { costKindOf } from "./cost";
 
 export interface BudgetSources {
@@ -40,6 +40,15 @@ export async function runningSpend(
   );
 }
 
+/** A limit that stops a send: which one, and the provider it names. */
+export interface BudgetStop {
+  status: BudgetStatus;
+  providerLabel?: string;
+}
+
+/** The English sentence of a stop, which the model and the local API read; null for none. */
+export const budgetText = (stop: BudgetStop | null): string | null => (stop ? budgetMessage(stop.status, dollars, stop.providerLabel) : null);
+
 /** The words to show when the send must stop, or null when it may go ahead. `running` is what the turn under way has
  * spent so far, which has no row yet, each counted against its own model's provider. A failed lookup lets the send through. */
 export async function budgetStop(
@@ -48,6 +57,16 @@ export async function budgetStop(
   running: readonly RunningSpend[] = [],
   sources: BudgetSources = appSources,
 ): Promise<string | null> {
+  return budgetText(await budgetVerdict(model, budgets, running, sources));
+}
+
+/** The limit that stops a send through `model`, or null when it may go ahead, as `budgetStop` decides it. */
+export async function budgetVerdict(
+  model: string,
+  budgets: BudgetSettings | undefined,
+  running: readonly RunningSpend[] = [],
+  sources: BudgetSources = appSources,
+): Promise<BudgetStop | null> {
   if (!budgets?.enabled) return null;
   const ref = parseRef(model);
   if (ref.kind !== "remote") return null;
@@ -64,7 +83,7 @@ export async function budgetStop(
   });
   const status = checkBudget([...rows, ...unsaved], budgets, ref.instanceId, now);
   if (status.state !== "blocked") return null;
-  return budgetMessage(status, dollars, instance?.label);
+  return { status, providerLabel: instance?.label };
 }
 
 /** The turn under way as the row it will be saved as, so every limit counts it the way it counts saved turns. */
