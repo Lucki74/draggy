@@ -600,15 +600,15 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     let opener = app.clone();
     let from = label.clone();
     let agent_owned = owner == TabOwner::Agent;
-    // Set only on Windows, once the hook that reads WebView2's click flag is installed in the person's tab.
-    let hooked = Arc::new(AtomicBool::new(false));
+    // Set only on Windows, the first time the hook that reads WebView2's click flag runs in the person's tab.
+    let hook_ran = Arc::new(AtomicBool::new(false));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
         .on_new_window({
-            let hooked = hooked.clone();
+            let hook_ran = hook_ran.clone();
             move |url: Url, _features| {
                 let via = Via::Closure {
-                    hooked: hooked.load(Ordering::Relaxed),
+                    hook_ran: hook_ran.load(Ordering::Relaxed),
                 };
                 let app = opener.clone();
                 let from = from.clone();
@@ -650,7 +650,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     crate::browser::adblock::install(&webview);
     #[cfg(windows)]
     if owner == TabOwner::User {
-        watch_new_windows(app, &webview, hooked);
+        watch_new_windows(app, &webview, hook_ran);
     }
     // The trace starts with the tab, as Electron's does, so early console lines are kept.
     trace_of(app, &webview);
@@ -2676,8 +2676,8 @@ const LINK_CLICKS: &str = r#"(() => {
 /// How a page's request for a new window reached the app.
 #[derive(Clone, Copy)]
 enum Via {
-    /// Tauri's closure. `hooked` says the tab's Windows hook is installed, so the hook handles the request instead.
-    Closure { hooked: bool },
+    /// Tauri's closure. `hook_ran` says the tab's Windows hook has run, so the hook handles the request instead.
+    Closure { hook_ran: bool },
     /// The Windows hook, with WebView2's IsUserInitiated, or None when it could not be read.
     #[cfg_attr(not(windows), allow(dead_code))]
     Hook { clicked: Option<bool> },
@@ -2695,10 +2695,10 @@ fn link_tab(
     shown: bool,
     allowed: bool,
 ) -> Option<usize> {
-    // Each request is handled once: by the Windows hook while it is installed, otherwise by Tauri's closure.
+    // Each request is handled once: by the Windows hook once it has run, otherwise by Tauri's closure.
     let clicked = match via {
-        Via::Closure { hooked: true } => return None,
-        Via::Closure { hooked: false } => None,
+        Via::Closure { hook_ran: true } => return None,
+        Via::Closure { hook_ran: false } => None,
         Via::Hook { clicked } => clicked,
     };
     // Refused only when WebView2 says for certain that no click started it; an unknown flag opens as before.
@@ -2748,7 +2748,7 @@ async fn open_link(app: &AppHandle, url: Url, owner: TabOwner, from: &str, via: 
 /// Opens the tab's new-window requests itself, because only WebView2's own event says whether a click started one.
 /// It reads the address and the flag from the same event, so two quick requests cannot swap flags.
 #[cfg(windows)]
-fn watch_new_windows(app: &AppHandle, webview: &Webview, hooked: Arc<AtomicBool>) {
+fn watch_new_windows(app: &AppHandle, webview: &Webview, hook_ran: Arc<AtomicBool>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2NewWindowRequestedEventArgs,
     };
@@ -2764,6 +2764,8 @@ fn watch_new_windows(app: &AppHandle, webview: &Webview, hooked: Arc<AtomicBool>
         let handler = NewWindowRequestedEventHandler::create(Box::new(
             move |_: Option<ICoreWebView2>,
                   args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                // Set inside the event, before the closure for this request runs from a message posted to the loop.
+                hook_ran.store(true, Ordering::Relaxed);
                 let Some(args) = args else {
                     return Ok(());
                 };
@@ -2788,9 +2790,7 @@ fn watch_new_windows(app: &AppHandle, webview: &Webview, hooked: Arc<AtomicBool>
             },
         ));
         let mut token = 0i64;
-        if unsafe { core.add_NewWindowRequested(&handler, &mut token) }.is_ok() {
-            hooked.store(true, Ordering::Relaxed);
-        }
+        let _ = unsafe { core.add_NewWindowRequested(&handler, &mut token) };
     });
 }
 
@@ -3162,8 +3162,8 @@ mod tests {
         assert!(typed_url("ftp://example.com/").is_none());
     }
 
-    /// A request through Tauri's closure with no Windows hook installed, which is every request before this change.
-    const CLOSURE: Via = Via::Closure { hooked: false };
+    /// A request through Tauri's closure before any Windows hook has run, which is every request before this change.
+    const CLOSURE: Via = Via::Closure { hook_ran: false };
 
     #[test]
     fn a_link_from_the_persons_front_tab_opens_a_new_tab_right_after_it() {
@@ -3267,18 +3267,19 @@ mod tests {
     }
 
     #[test]
-    fn while_the_hook_is_installed_the_closure_opens_nothing() {
-        let hooked = Via::Closure { hooked: true };
+    fn once_the_hook_has_run_the_closure_opens_nothing() {
+        let hook_ran = Via::Closure { hook_ran: true };
         for (owner, from, front, count, shown, allowed) in requests() {
             assert_eq!(
-                link_tab(hooked, owner, from, front, count, shown, allowed),
+                link_tab(hook_ran, owner, from, front, count, shown, allowed),
                 None
             );
         }
     }
 
+    // A hook that failed to install and one WebView2 never calls both leave `hook_ran` false.
     #[test]
-    fn without_the_hook_the_closure_opens_the_tab() {
+    fn until_the_hook_runs_the_closure_opens_the_tab() {
         assert_eq!(
             link_tab(CLOSURE, TabOwner::User, Some(1), 1, 3, true, true),
             Some(2)
