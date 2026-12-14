@@ -487,7 +487,7 @@ fn a_flood_of_wide_characters_is_cut_between_characters() {
         .shown
         .iter()
         .filter_map(|row| row.stdout.as_deref())
-        .last()
+        .next_back()
         .expect("output shown");
     assert_eq!(last.chars().count(), 20_000);
     assert!(last.ends_with("last line\n"));
