@@ -38,12 +38,13 @@ pub(crate) mod files;
 pub(crate) mod gguf;
 mod git;
 mod hardware;
-mod hooks;
+pub(crate) mod hooks;
 mod images;
 mod import;
 pub(crate) mod library;
 mod logs;
 pub(crate) mod mcp;
+mod memory;
 mod models;
 pub(crate) mod pdf_writer;
 pub mod pending;
@@ -136,6 +137,7 @@ impl Registry {
         video::register_all(&mut registry);
         commands::register_all(&mut registry);
         hooks::register_all(&mut registry);
+        memory::register_all(&mut registry);
         telegram::register_all(&mut registry);
         registry
     }
@@ -248,6 +250,10 @@ fn refusal(label: &str, channel: &str) -> Option<&'static str> {
     if channel.starts_with("agent:") && !is_main_window(label) {
         return Some("agent channels are only accepted from the main window");
     }
+    // What the memory channels write, every later turn reads in its prompt, so only the main window may write it.
+    if channel.starts_with("memory:") && !is_main_window(label) {
+        return Some("memory channels are only accepted from the main window");
+    }
     None
 }
 
@@ -307,7 +313,7 @@ mod tests {
     use super::{is_main_window, refusal};
 
     #[test]
-    fn agent_channels_are_refused_outside_the_main_window() {
+    fn agent_and_memory_channels_are_refused_outside_the_main_window() {
         for channel in [
             "agent:task",
             "agent:host-reply",
@@ -317,6 +323,7 @@ mod tests {
             "agent:sandbox",
             "agent:subagent-stop",
             "agent:subagent-message",
+            "memory:change",
         ] {
             assert_eq!(refusal("main", channel), None, "{channel}");
             for label in [

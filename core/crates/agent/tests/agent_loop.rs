@@ -295,6 +295,8 @@ struct FakeHost {
     pre_hook_calls: usize,
     /// What each `take_task_inbox` hands over, in order.
     inbox: VecDeque<Vec<TaskInboxItem>>,
+    /// What each `take_steering` hands over, in order.
+    steering: VecDeque<Vec<String>>,
 }
 
 impl TurnHost for FakeHost {
@@ -365,6 +367,10 @@ impl TurnHost for FakeHost {
 
     fn take_task_inbox(&mut self) -> Vec<TaskInboxItem> {
         self.inbox.pop_front().unwrap_or_default()
+    }
+
+    fn take_steering(&mut self) -> Vec<String> {
+        self.steering.pop_front().unwrap_or_default()
     }
 }
 
@@ -860,6 +866,36 @@ fn native_tool_calling_runs_the_tool_and_asks_the_model_again() {
     assert!(result.text_content.contains("Paris."));
     assert_eq!(result.loops, 2);
     assert_eq!(h.model.requests.len(), 2);
+}
+
+#[test]
+fn a_note_taken_mid_turn_shows_after_the_rows_before_it_and_at_once() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("search_web", json!({"query": "capital of France"})),
+        reply(&["Paris."]),
+    ]));
+    // A clock that never moves holds every event after the first until something flushes them.
+    harness.clock = StepClock::new(0.0);
+    harness.host.steering = VecDeque::from([Vec::new(), vec!["Also check Lyon.".to_string()]]);
+    run_ok(
+        &mut harness,
+        &native_request(vec![user("capital of France?")]),
+    );
+
+    let lists = harness.observer.step_lists();
+    let steered = |steps: &Vec<SearchStep>| steps.iter().any(|step| step.kind == "steer");
+    let first_steered = lists.iter().position(steered).expect("the note was shown");
+    assert!(
+        lists[..first_steered].iter().any(|steps| steps
+            .iter()
+            .any(|step| step.kind == "searching" && step.is_complete == Some(true))),
+        "the finished search was not shown before the note: {lists:?}"
+    );
+    assert_eq!(
+        lists[first_steered].last().map(|step| step.kind.as_str()),
+        Some("steer"),
+        "the note waited for the next pass: {lists:?}"
+    );
 }
 
 #[test]
@@ -4891,4 +4927,35 @@ fn a_failed_turn_detaches_and_a_stopped_one_finishes_as_aborted() {
     let result = run_ok(&mut stopped, &request(vec![user("research this")]));
     assert_eq!(stopped.tools.finished, [(String::new(), true)]);
     assert_eq!(settled(&result.steps).as_deref(), Some("finished"));
+}
+
+#[test]
+fn a_live_update_delivers_the_rows_held_before_it_then_the_figures() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("search_web", json!({"query": "capital of France"})),
+        reply(&["Paris."]),
+    ]));
+    // A 3 ms step makes the batch fall due at the live update after the search, with the search row held.
+    harness.clock = StepClock::new(3.0);
+    run_ok(
+        &mut harness,
+        &native_request(vec![user("capital of France?")]),
+    );
+
+    let finished_search = |event: &TurnEvent| {
+        matches!(event, TurnEvent::Steps(steps)
+            if steps.iter().any(|step| step.kind == "searching" && step.is_complete == Some(true)))
+    };
+    let delivered_in_order = harness.observer.batches.iter().any(|batch| {
+        let row = batch.iter().position(finished_search);
+        let live = batch
+            .iter()
+            .position(|event| matches!(event, TurnEvent::Live(_)));
+        matches!((row, live), (Some(row), Some(live)) if row < live)
+    });
+    assert!(
+        delivered_in_order,
+        "batches: {:?}",
+        harness.observer.batches
+    );
 }

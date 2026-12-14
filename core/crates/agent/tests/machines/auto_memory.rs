@@ -41,6 +41,7 @@ fn memory_list(value: &Value) -> Vec<Memory> {
                 body: format!("Body {index}"),
                 updated: index as i64,
                 topic: None,
+                extra: serde_json::Map::new(),
             })
             .collect(),
         None if value.is_null() => Vec::new(),

@@ -17,16 +17,26 @@ use draggy_agent_tools::{TextLookup, ToolGroup, ToolRegistry, ToolSpec, parse_sp
 use draggy_tools::files::FileOps;
 use draggy_tools::fs_guard::Guard;
 
+use super::super::hooks::TurnHooks;
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
 use super::super::tests::{
-    Answer, Gateway, MODEL, build, call_reply, child_parts_over, text_delta, text_reply,
+    Answer, Gateway, MODEL, build, call_reply, child_parts_over, registry, text_delta, text_reply,
     turn_request,
 };
 use super::super::tools::{ToolSetup, files_group};
 use super::super::{BrowserHooks, BuildParts, RunContext, events::KeptEvents};
 use super::*;
 use crate::ipc::files::{ChatFiles, Quiet, chat_dir, rooted};
+use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
 use crate::storage::checkpoints::{RecycleBin, Store};
+use draggy_agent::hook_runner::{HookRunner, HookSet};
+use draggy_agent::hooks::{HookEntry, HookEvent};
+use draggy_agent_tools::research::ResearchGroup;
+use draggy_research::normalize::read_plan;
+use draggy_research::ports::SystemClock;
+use draggy_research::session::ResearchSession;
+use draggy_research::store::SqliteResearchStore;
+use draggy_research::types::RunStatus;
 
 const WAIT: Duration = Duration::from_secs(10);
 const CHAT: &str = "chat-1";
@@ -142,6 +152,20 @@ struct TestLaunch {
     money: Arc<budget::TestMoney>,
     /// Gives the turn the app's file tools over this data folder, in the chat's own folder.
     files: Option<PathBuf>,
+    research: Option<TurnResearch>,
+    /// The user's hooks, run in the chat's own folder.
+    hooks: Option<Vec<HookEntry>>,
+}
+
+/// A research run the turn holds, as the app's registry gives it one.
+#[derive(Clone)]
+struct TurnResearch {
+    storage: Arc<Storage>,
+    slot: LiveSlot,
+    /// The run is a resumed one, which a turn that never starts lets go.
+    resumed: bool,
+    /// Holds the launch until set, as a slow tool listing does, once it has said so in `waiting`.
+    hold: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
 }
 
 /// The app's file tools for a chat without a project, as the window sends it, over the data folder `data`.
@@ -203,9 +227,30 @@ impl Launch for TestLaunch {
         let steering = start.steering;
         let spend = start.spend;
         let commands = self.commands.clone();
+        let research = self.research.clone();
+        if let Some((waiting, gate)) = research.as_ref().and_then(|research| research.hold.clone())
+        {
+            waiting.store(true, Ordering::SeqCst);
+            while !gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let resumed = research
+            .as_ref()
+            .filter(|research| research.resumed)
+            .map(|research| ResumedRun::new(Arc::clone(&research.slot)));
         let files = self.files.clone();
+        let hooks = self.hooks.clone();
+        let root = self.root.clone();
         let parts: BuildParts = Box::new(move |run| {
             let mut parts = inner(run);
+            if let Some(research) = research {
+                let slot = resumed.map_or(research.slot, ResumedRun::claim);
+                let group =
+                    ResearchGroup::new(SqliteResearchStore::new(research.storage), SystemClock)
+                        .with_session(slot);
+                parts.tools = Box::new(registry(Some(run), &root).with_group(group));
+            }
             if let Some(data) = &files {
                 parts.tools = Box::new(ToolRegistry::new().with_group(chat_files(data, run)));
             }
@@ -222,7 +267,28 @@ impl Launch for TestLaunch {
                 parts.tools =
                     Box::new(ToolRegistry::new().with_group(CountedCommands { specs, ran }));
             }
+            let hooks = hooks.map(|user| {
+                let folder = files.as_ref().map_or_else(
+                    || root.clone(),
+                    |data| data.join("chats").join(&run.chat_id),
+                );
+                TurnHooks {
+                    runner: HookRunner::new(HookSet {
+                        user,
+                        ..HookSet::default()
+                    }),
+                    root: Box::new(move || Ok(folder.clone())),
+                    chat_id: run.chat_id.clone(),
+                    cwd: String::new(),
+                    permission_mode: "auto".to_owned(),
+                    cancel: run.cancel.clone(),
+                    text: AppText::default(),
+                    events: run.events.clone(),
+                }
+            });
             parts.host = Box::new(AppTurnHost {
+                inbox: None,
+                hooks,
                 text: AppText::default(),
                 unattended: false,
                 prompts: Arc::clone(&run.prompts),
@@ -278,21 +344,34 @@ impl Harness {
 
     /// `ask` replaces the scripted window with the one that asks through the outbox.
     fn with_window(answers: Vec<Answer>, ask: Option<Duration>) -> Self {
-        Self::assemble(answers, ask, None, false)
+        Self::assemble(answers, ask, None, false, |_| None, None)
     }
 
     /// A harness whose turns have a `run_command` that counts its runs, and that count.
     fn with_commands(answers: Vec<Answer>) -> (Self, Arc<AtomicUsize>) {
         let ran = Arc::new(AtomicUsize::new(0));
         (
-            Self::assemble(answers, None, Some(Arc::clone(&ran)), false),
+            Self::assemble(answers, None, Some(Arc::clone(&ran)), false, |_| None, None),
             ran,
         )
     }
 
+    /// A harness whose turns hold the research run `research` makes over the harness's own database.
+    fn with_research(
+        answers: Vec<Answer>,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+    ) -> Self {
+        Self::assemble(answers, None, None, false, research, None)
+    }
+
     /// A harness whose turns have the app's own file tools, in the chat's folder under the data folder.
     fn with_files(answers: Vec<Answer>) -> Self {
-        Self::assemble(answers, None, None, true)
+        Self::assemble(answers, None, None, true, |_| None, None)
+    }
+
+    /// `with_files`, with the user's hooks run in the chat's folder.
+    fn with_files_and_hooks(answers: Vec<Answer>, hooks: Vec<HookEntry>) -> Self {
+        Self::assemble(answers, None, None, true, |_| None, Some(hooks))
     }
 
     fn assemble(
@@ -300,8 +379,18 @@ impl Harness {
         ask: Option<Duration>,
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+        hooks: Option<Vec<HookEntry>>,
     ) -> Self {
-        Self::assemble_with(answers, ask, commands, files, Arc::default())
+        Self::assemble_with(
+            answers,
+            ask,
+            commands,
+            files,
+            Arc::default(),
+            research,
+            hooks,
+        )
     }
 
     fn assemble_with(
@@ -310,9 +399,12 @@ impl Harness {
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
         money: Arc<budget::TestMoney>,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+        hooks: Option<Vec<HookEntry>>,
     ) -> Self {
         let folder = tempfile::tempdir().expect("temp folder");
         let storage = Arc::new(Storage::open(&folder.path().join("data")).expect("storage"));
+        let research = research(&storage);
         let kept = Arc::new(Kept::default());
         let window = Arc::new(Scripted::default());
         let runs = Arc::new(Runs::new(
@@ -331,6 +423,8 @@ impl Harness {
             commands,
             money,
             files: files.then(|| folder.path().join("data")),
+            research,
+            hooks,
         };
         let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
         let harness = Self {
@@ -362,6 +456,8 @@ impl Harness {
             commands: None,
             money: Arc::default(),
             files: None,
+            research: None,
+            hooks: None,
         };
         Self::open_with(storage, runs, kept, port, launch, &clock)
     }
@@ -2457,4 +2553,434 @@ fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
     );
 }
 
+#[test]
+fn a_turns_hook_notices_are_stored_and_a_once_a_chat_line_shows_once() {
+    let harness = Harness::new(vec![Answer::Hang(vec![text_delta("Working")])]);
+    harness.send("Hello");
+    harness.streaming();
+    let run_id = harness.kept.agent.lock().unwrap()[0].run_id.clone();
+    let notice = |content: &str, once_key: Option<&str>| AgentEvent {
+        run_id: run_id.clone(),
+        chat_id: CHAT.to_owned(),
+        body: EventBody::Notice {
+            notice: "hook_note".to_owned(),
+            content: content.to_owned(),
+            once_key: once_key.map(str::to_owned),
+        },
+        revision: None,
+        message_id: None,
+    };
+    for _ in 0..2 {
+        harness.turns.run_event(&notice(
+            "The hook timed out.",
+            Some("PreToolUse\n\n./slow.sh\ntimedOut"),
+        ));
+        harness.turns.run_event(&notice("A hook failed.", None));
+    }
+    let notes: Vec<(String, Value)> = harness
+        .stored()
+        .expect("stored")
+        .messages
+        .iter()
+        .filter_map(|message| {
+            Some((
+                message.content.clone(),
+                message.extra.get("notice")?.clone(),
+            ))
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("The hook timed out.".to_owned(), json!("hook_note")),
+            ("A hook failed.".to_owned(), json!("hook_note")),
+            ("A hook failed.".to_owned(), json!("hook_note")),
+        ]
+    );
+    assert!(
+        !harness
+            .kept
+            .agent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event.body, EventBody::Notice { .. })),
+        "the chat's state carries the notice, not a live event"
+    );
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.settled();
+    assert_eq!(harness.turns.lock().shown_once.len(), 1);
+    harness.turns.delete(|session| session.id == CHAT, || ());
+    assert!(
+        harness.turns.lock().shown_once.is_empty(),
+        "a deleted chat's lines are forgotten"
+    );
+}
+
+/// An approved run of this chat, gathering, held in a slot as a turn's research group holds it.
+fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
+    let plan = read_plan(&json!({ "question": "Q?", "subQuestions": "A | a?", "depth": "quick" }))
+        .expect("plan");
+    let mut session = ResearchSession::start(
+        SqliteResearchStore::new(Arc::clone(storage)),
+        SystemClock,
+        id,
+        plan,
+        None,
+        Some(CHAT.to_owned()),
+    )
+    .expect("started");
+    session.approve_plan(None).expect("approved");
+    Arc::new(Mutex::new(Some(session)))
+}
+
+/// How the run stands in its ledger, as the next launch reads it.
+fn ledger_status(storage: &Arc<Storage>, id: &str) -> RunStatus {
+    ResearchSession::resume(
+        SqliteResearchStore::new(Arc::clone(storage)),
+        SystemClock,
+        id,
+    )
+    .expect("ledger")
+    .run()
+    .status
+}
+
+fn slot_is_empty(slot: &LiveSlot) -> bool {
+    slot.lock().unwrap().is_none()
+}
+
+/// A turn holding a gathering run, streaming, with its slot in `sessions` as the registry's listener puts it.
+fn researching(sessions: &Sessions) -> (Harness, LiveSlot) {
+    let held = Mutex::new(None);
+    let harness =
+        Harness::with_research(vec![Answer::Hang(vec![text_delta("Reading")])], |storage| {
+            let slot = gathering_run(storage, "run-q");
+            sessions.adopt("run-q", &slot);
+            *held.lock().unwrap() = Some(slot.clone());
+            Some(TurnResearch {
+                storage: Arc::clone(storage),
+                slot,
+                resumed: false,
+                hold: None,
+            })
+        });
+    harness.send("Research it");
+    harness.streaming();
+    let slot = held.into_inner().unwrap().expect("slot");
+    (harness, slot)
+}
+
+#[test]
+fn a_quit_mid_run_leaves_the_research_run_to_resume() {
+    let sessions = Sessions::default();
+    let (harness, _slot) = researching(&sessions);
+    // `begin_quit`: once the window has saved, its step for turns runs with the database still open.
+    super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    // The stopped turn wakes and settles before the close, so whatever it writes reaches the ledger.
+    harness.settled();
+    harness.storage.close();
+    // `shutdown`, on the exit event that follows, runs the same step again.
+    super::super::stop_for_quit(Some(&harness.turns), &harness.runs, &sessions);
+    let reopened = Arc::new(Storage::open(&harness.folder.path().join("data")).expect("storage"));
+    assert_eq!(
+        ledger_status(&reopened, "run-q"),
+        RunStatus::Gathering,
+        "a quit leaves the run open"
+    );
+    let (_, prompt) = crate::ipc::research::resumed(&Sessions::default(), &reopened, "run-q")
+        .expect("carries on");
+    assert!(prompt.contains("Search and read"), "{prompt}");
+}
+
+#[test]
+fn the_persons_stop_cancels_the_research_run() {
+    let sessions = Sessions::default();
+    let (harness, slot) = researching(&sessions);
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    harness.settled();
+    assert_eq!(
+        ledger_status(&harness.storage, "run-q"),
+        RunStatus::Cancelled
+    );
+    assert!(!slot_is_empty(&slot));
+}
+
+#[test]
+fn a_resumed_run_whose_turn_is_stopped_before_it_starts_is_let_go() {
+    let waiting = Arc::new(AtomicBool::new(false));
+    let gate = Arc::new(AtomicBool::new(false));
+    let held = Mutex::new(None);
+    let harness = Harness::with_research(vec![text_reply("Never.")], |storage| {
+        let slot = gathering_run(storage, "run-r");
+        *held.lock().unwrap() = Some(slot.clone());
+        Some(TurnResearch {
+            storage: Arc::clone(storage),
+            slot,
+            resumed: true,
+            hold: Some((Arc::clone(&waiting), Arc::clone(&gate))),
+        })
+    });
+    harness.send("Resume the research");
+    harness.until("the tools are being listed", |_| {
+        waiting.load(Ordering::SeqCst)
+    });
+    harness.run(TaskCommand::Stop {
+        chat_id: CHAT.to_owned(),
+    });
+    gate.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    // The launch's unused build lets the run go as the launch returns, just after the turn ended.
+    harness.until("the run was let go", |_| {
+        slot_is_empty(held.lock().unwrap().as_ref().expect("slot"))
+    });
+    assert_eq!(
+        ledger_status(&harness.storage, "run-r"),
+        RunStatus::Gathering
+    );
+    assert!(harness.gateway.bodies().is_empty());
+}
+
+#[test]
+fn a_resumed_run_whose_turn_fails_to_start_is_let_go() {
+    let held = Mutex::new(None);
+    let harness = Harness::with_research(vec![Answer::Hang(vec![text_delta("Busy")])], |storage| {
+        let slot = gathering_run(storage, "run-f");
+        *held.lock().unwrap() = Some(slot.clone());
+        Some(TurnResearch {
+            storage: Arc::clone(storage),
+            slot,
+            resumed: true,
+            hold: None,
+        })
+    });
+    // Another run holds the chat and never lets go, so the turn cannot start.
+    let request = turn_request(harness.folder.path(), PermissionMode::Auto);
+    let other = build(&harness.gateway, harness.folder.path(), false);
+    harness
+        .runs
+        .start("other", CHAT, request, other)
+        .expect("started");
+    harness.send("Resume the research");
+    // The turn waits its full unwind time for the chat before it gives up.
+    let started = Instant::now();
+    while !harness
+        .tasks()
+        .iter()
+        .any(|event| matches!(event, TasksEvent::Ended { failed: true, .. }))
+    {
+        assert!(
+            started.elapsed() < WAIT * 3,
+            "the turn never gave up: {:?}",
+            harness.tasks()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The launch's unused build lets the run go as the launch returns, just after the turn ended.
+    harness.until("the run was let go", |_| {
+        slot_is_empty(held.lock().unwrap().as_ref().expect("slot"))
+    });
+    assert_eq!(
+        ledger_status(&harness.storage, "run-f"),
+        RunStatus::Gathering
+    );
+    harness.runs.abort("other");
+}
+
+fn write_hook(event: HookEvent, command: &str) -> HookEntry {
+    HookEntry {
+        event,
+        matcher: "write_file".to_owned(),
+        command: command.to_owned(),
+        timeout: 10,
+        enabled: true,
+    }
+}
+
+#[test]
+fn a_post_hook_that_answers_leaves_the_write_and_its_undo_as_they_are() {
+    let harness = Harness::with_files_and_hooks(
+        vec![
+            call_reply(
+                "c1",
+                "write_file",
+                &json!({"path": "notes.txt", "content": "new text"}),
+            ),
+            text_reply("Written."),
+        ],
+        vec![write_hook(HookEvent::PostToolUse, "echo formatted; exit 2")],
+    );
+    harness.send("Write notes.txt");
+    harness.ended(1);
+    let file = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("notes.txt");
+    assert_eq!(std::fs::read_to_string(&file).expect("written"), "new text");
+    let saved = steps_of(&harness.reply());
+    let writes: Vec<&SearchStep> = saved
+        .iter()
+        .filter(|step| step.kind == "edit_file")
+        .collect();
+    assert_eq!(writes.len(), 1, "{saved:?}");
+    let id = writes[0].extra["checkpointId"]
+        .as_i64()
+        .expect("the step names its checkpoint");
+    let workspace = format!("chat:{CHAT}");
+    let kept = harness
+        .storage
+        .list_checkpoints(&workspace, 0)
+        .expect("read");
+    assert_eq!(
+        kept.iter()
+            .map(|checkpoint| checkpoint.id)
+            .collect::<Vec<_>>(),
+        [id]
+    );
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[1]);
+    assert!(sent[0].ends_with("\n\nformatted"), "{sent:?}");
+}
+
+#[test]
+fn a_write_a_pre_hook_blocks_leaves_no_step_no_checkpoint_and_no_file() {
+    let harness = Harness::with_files_and_hooks(
+        vec![
+            call_reply(
+                "c1",
+                "write_file",
+                &json!({"path": "notes.txt", "content": "new text"}),
+            ),
+            text_reply("Not written."),
+        ],
+        vec![write_hook(HookEvent::PreToolUse, "exit 2")],
+    );
+    harness.send("Write notes.txt");
+    harness.ended(1);
+    let file = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("notes.txt");
+    assert!(!file.exists());
+    let saved = steps_of(&harness.reply());
+    assert!(
+        saved
+            .iter()
+            .all(|step| step.kind != "edit_file" && !step.extra.contains_key("checkpointId")),
+        "{saved:?}"
+    );
+    let workspace = format!("chat:{CHAT}");
+    assert!(
+        harness
+            .storage
+            .list_checkpoints(&workspace, 0)
+            .expect("read")
+            .is_empty()
+    );
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[1]);
+    assert_eq!(sent, ["Blocked by hook."]);
+}
+
+#[test]
+fn a_read_through_the_apps_files_brings_a_folders_rules_once() {
+    let harness = Harness::with_files(vec![
+        call_reply("c1", "read_file", &json!({"path": "sub/x.rs"})),
+        call_reply("c2", "read_file", &json!({"path": "sub/y.rs"})),
+        text_reply("Read them."),
+    ]);
+    let sub = harness
+        .folder
+        .path()
+        .join("data")
+        .join("chats")
+        .join(CHAT)
+        .join("sub");
+    std::fs::create_dir_all(&sub).expect("folder");
+    std::fs::write(sub.join("AGENTS.md"), "Use tabs in this folder.").expect("rules");
+    std::fs::write(sub.join("x.rs"), "fn main() {}").expect("file");
+    std::fs::write(sub.join("y.rs"), "fn other() {}").expect("file");
+    harness.send("Read the two files");
+    harness.ended(1);
+    let sent = super::super::tests::tool_messages(&harness.gateway.bodies()[2]);
+    let told: Vec<bool> = sent
+        .iter()
+        .map(|result| result.contains("Use tabs in this folder."))
+        .collect();
+    assert_eq!(told, [true, false], "{sent:?}");
+}
+
 mod budget;
+
+#[test]
+fn a_resumed_turn_shows_the_research_card_first_and_its_stop_acts_on_the_run() {
+    let go = Arc::new(AtomicBool::new(false));
+    let held = Mutex::new(None);
+    let sessions = Sessions::default();
+    let harness = Harness::with_research(
+        vec![Answer::After(
+            Arc::clone(&go),
+            Box::new(text_reply("Carrying on.")),
+        )],
+        |storage| {
+            let slot = gathering_run(storage, "run-c");
+            // As `resumed` lists it, so the card's channel finds the turn's own session.
+            sessions.adopt("run-c", &slot);
+            *held.lock().unwrap() = Some(slot.clone());
+            Some(TurnResearch {
+                storage: Arc::clone(storage),
+                slot,
+                resumed: true,
+                hold: None,
+            })
+        },
+    );
+    harness.send("Resume the research on: Q?");
+    harness.until("the turn wrote its steps", |harness| {
+        harness.kept.agent.lock().unwrap().iter().any(|event| {
+            matches!(&event.body, EventBody::Steps { steps } | EventBody::Patch { steps, .. } if !steps.is_empty())
+        })
+    });
+    let first = harness
+        .kept
+        .agent
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::Steps { steps } | EventBody::Patch { steps, .. } if !steps.is_empty() => {
+                Some(steps.clone())
+            }
+            _ => None,
+        })
+        .expect("steps");
+    assert_eq!(first[0].kind, "research_run", "{first:?}");
+    assert_eq!(first[0].id.as_deref(), Some("run-c"));
+
+    // The card's Stop, while the model is still answering, reaches the run the turn holds.
+    let slot = sessions
+        .get_or_resume(&harness.storage, "run-c")
+        .expect("live");
+    assert!(
+        slot.lock()
+            .unwrap()
+            .as_mut()
+            .expect("run")
+            .stop_gathering()
+            .expect("stopped")
+    );
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+    let saved = steps_of(&harness.reply());
+    assert_eq!(saved[0].kind, "research_run", "{saved:?}");
+    let shown = saved[0].extra["researchRun"]["gathering"].clone();
+    assert_eq!(shown, json!(false), "the card shows the Stop took");
+}

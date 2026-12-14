@@ -139,6 +139,17 @@ impl Launch for AppLaunch {
         let absence = tauri::async_runtime::block_on(turn_browser_absence(&installer, &data_dir));
         let mut turn = setup.into_turn(basis, absence)?;
         turn.options.steering = Some(start.steering);
+        let storage = self.0.state::<AppState>().storage.handle();
+        let resumed = start
+            .resume_research_run_id
+            .zip(storage)
+            .and_then(|(run_id, storage)| {
+                super::research::resumed(&super::research::SESSIONS, &storage, &run_id)
+            });
+        if let Some((slot, prompt)) = resumed {
+            turn.options.research = Some(super::research::ResumedRun::new(slot));
+            turn.request.resume_research_prompt = Some(prompt);
+        }
         turn.options.spend = Some(start.spend);
         offer_tools(
             &self.0,
@@ -146,6 +157,7 @@ impl Launch for AppLaunch {
             &turn.options,
             &turn.run_id,
             &turn.chat_id,
+            turn.memories.as_ref(),
         );
         Ok((turn.request, app_parts(&self.0, turn.options)))
     }

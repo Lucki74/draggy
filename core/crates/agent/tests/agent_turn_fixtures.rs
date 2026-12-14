@@ -16,6 +16,7 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
+use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule, ToolAnnotations};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
@@ -703,6 +704,8 @@ struct HostState {
     place_reads: u64,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
+    /// What the PreToolUse and PostToolUse hooks decide, by event, for a case that sets any.
+    tool_hooks: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -770,6 +773,24 @@ impl TurnHost for FakeHost {
     }
 
     fn on_plan(&mut self, _items: &[PlanItem]) {}
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        _input: &Value,
+        _response: Option<&str>,
+    ) -> HookDecision {
+        let Some(hooks) = self.state.borrow().tool_hooks.clone() else {
+            return HookDecision::Continue { context: None };
+        };
+        self.log
+            .borrow_mut()
+            .events
+            .push(json!({"type": "hook", "event": event.name(), "tool": tool}));
+        serde_json::from_value(hooks[event.name()].clone())
+            .unwrap_or(HookDecision::Continue { context: None })
+    }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         if self.state.borrow().places.is_some() {
@@ -1442,6 +1463,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                 .collect(),
             check_budget: budget("checkBudget"),
             pass_budget: budget("passBudget"),
+            tool_hooks: input.get("toolHooks").cloned(),
             places: input["commandPlaces"].as_array().map(|places| {
                 places
                     .iter()

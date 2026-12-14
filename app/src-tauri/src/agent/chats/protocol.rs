@@ -59,6 +59,8 @@ pub struct TurnStart {
     pub compaction: Option<CompactionState>,
     pub plan: Option<Vec<PlanItem>>,
     pub steering: Steering,
+    /// The research run the person asked to carry on, from the Resume banner.
+    pub resume_research_run_id: Option<String>,
     /// The turn's budget and prices, which its hosts check and price through.
     pub spend: Arc<TurnSpend>,
 }

@@ -146,6 +146,7 @@ export function memoryResearch() {
   let nextRun = 0;
 
   const session = {
+    ready: async () => ({ success: true }),
     start: async (options) => {
       const plan = readPlan(options?.plan);
       if (!plan) return fail("the research plan has no question");
