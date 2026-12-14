@@ -239,8 +239,8 @@ impl CommandBlocks for WindowBlocks {
     }
 }
 
-/// A `commands:run` result as the core reads it: a command moved to a task, or a finished one. Notes about the shell
-/// or a folder left outside the project come before the output, where the window's text has them.
+/// A `commands:run` result as the core reads it: a command moved to a task, or a finished one with the notes about
+/// its shell or a folder left outside the project.
 fn command_output(result: &Value) -> Result<Ran, ShellError> {
     if result["detached"] == true {
         return Ok(Ran::Moved {
@@ -259,27 +259,26 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
     {
         return Err(refusal(error, result));
     }
-    let outside = result["outside"].as_str().map(|folder| {
+    let present = |key: &str| result[key].as_str().filter(|text| !text.is_empty());
+    let outside = present("outside").map(|folder| {
         format!("It ended in {folder}, outside the project, so the next command starts in the project folder.")
     });
-    let output = result["output"].as_str().unwrap_or_default();
-    let output = [result["notice"].as_str().map(str::to_owned), outside]
+    let notes = [present("notice").map(str::to_owned), outside]
         .into_iter()
         .flatten()
-        .chain((!output.is_empty()).then(|| output.to_owned()))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Ok(Ran::Ended(CommandOutput {
+        .collect();
+    let output = CommandOutput {
         success: result["success"] == true,
         exit_code,
         signal: result["signal"].as_str().map(str::to_owned),
         timed_out: result["timedOut"] == true,
         cancelled,
-        output,
+        output: result["output"].as_str().unwrap_or_default().to_owned(),
         truncated: result["truncated"] == true,
         shell: result["shell"].as_str().unwrap_or_default().to_owned(),
         duration: Duration::from_millis(result["durationMs"].as_u64().unwrap_or_default()),
-    }))
+    };
+    Ok(Ran::Ended { output, notes })
 }
 
 /// The app's refusal in its own words, as the window hands it to the model. A sandbox that stopped answering is
@@ -751,22 +750,25 @@ pub(crate) mod tests {
         }
     }
 
-    /// A command that prints `chunks`, then answers `reply` once its row has shown them.
+    /// A command that keeps the limit it was given and prints `chunks`, then answers `reply` once its row has shown
+    /// them.
     struct Printing {
         chunks: Vec<String>,
         reply: Value,
         shown: Arc<tokio::sync::Notify>,
+        asked: Arc<std::sync::Mutex<Option<f64>>>,
     }
 
     impl CommandRunner for Printing {
-        fn run(&self, _root: &Path, _request: CommandRequest, live: Live) -> RunFuture<'_> {
+        fn run(&self, _root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_> {
+            *self.asked.lock().unwrap() = request.timeout_ms;
             Box::pin(async move {
                 for chunk in &self.chunks {
                     (live.output)(chunk);
                 }
                 // A meeting point, not a sleep; far past what a slow machine needs.
                 let wait = tokio::time::timeout(Duration::from_secs(60), self.shown.notified());
-                if wait.await.is_err() {
+                if !self.chunks.is_empty() && wait.await.is_err() {
                     return Err(ShellError::Refused(
                         "the row never showed the output".into(),
                     ));
@@ -961,17 +963,18 @@ pub(crate) mod tests {
             let chunks: Option<Vec<String>> = serde_json::from_value(input["chunks"].clone()).ok();
             let printed = chunks.as_ref().map(|chunks| chunks.concat());
             let shown = Arc::new(tokio::sync::Notify::new());
+            let asked = Arc::new(std::sync::Mutex::new(None));
             let mut group = command_group(
                 workspace,
                 commands,
                 Arc::new(Started(reply.clone())),
-                |_, _| match &chunks {
-                    Some(chunks) => Box::new(Printing {
-                        chunks: chunks.clone(),
+                |_, _| {
+                    Box::new(Printing {
+                        chunks: chunks.clone().unwrap_or_default(),
                         reply: reply.clone(),
                         shown: Arc::clone(&shown),
-                    }),
-                    None => Box::new(Replying(reply.clone())),
+                        asked: Arc::clone(&asked),
+                    })
                 },
             );
             let mut running = None;
@@ -1006,6 +1009,15 @@ pub(crate) mod tests {
                 json!({ "steps": steps.iter().map(shape).collect::<Vec<_>>(), "text": text });
             if let Some(running) = running {
                 seen["running"] = running;
+            }
+            if input["args"].get("timeout_seconds").is_some() {
+                // Whole milliseconds as JSON prints them in the window.
+                let ms = asked.lock().unwrap().expect("a limit");
+                seen["timeoutMs"] = if ms.fract() == 0.0 {
+                    json!(ms as i64)
+                } else {
+                    json!(ms)
+                };
             }
             assert_eq!(seen, case["expected"], "{}", case["name"]);
         }
@@ -1115,9 +1127,9 @@ pub(crate) mod tests {
         );
     }
 
-    fn ended(result: &Value) -> CommandOutput {
+    fn ended(result: &Value) -> (CommandOutput, Vec<String>) {
         match command_output(result) {
-            Ok(Ran::Ended(output)) => output,
+            Ok(Ran::Ended { output, notes }) => (output, notes),
             other => panic!("not a finished command: {other:?}"),
         }
     }
@@ -1261,18 +1273,22 @@ pub(crate) mod tests {
             "output": "boom", "truncated": true, "shell": "bash", "durationMs": 40,
             "notice": "bash was not found, so sh ran it.", "outside": "/tmp",
         });
-        let output = ended(&finished);
+        let (output, notes) = ended(&finished);
         assert_eq!(output.exit_code, Some(2));
         assert!(!output.success && output.truncated && !output.cancelled);
+        assert_eq!(output.output, "boom");
         assert_eq!(
-            output.output,
-            "bash was not found, so sh ran it.\n\nIt ended in /tmp, outside the project, so the next command starts in the project folder.\n\nboom"
+            notes,
+            [
+                "bash was not found, so sh ran it.",
+                "It ended in /tmp, outside the project, so the next command starts in the project folder."
+            ]
         );
         assert_eq!(output.duration, Duration::from_millis(40));
 
         let stopped =
             json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
-        assert!(ended(&stopped).cancelled);
+        assert!(ended(&stopped).0.cancelled);
         let moved = json!({ "success": true, "detached": true, "taskId": "t5", "output": "half", "truncated": false, "shell": "pwsh" });
         assert!(matches!(
             command_output(&moved),

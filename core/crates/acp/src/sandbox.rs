@@ -79,7 +79,7 @@ impl draggy_agent_tools::CommandRunner for Vm {
         Box::pin(async move {
             Vm::run(self, &root, request)
                 .await
-                .map(draggy_agent_tools::commands::Ran::Ended)
+                .map(draggy_agent_tools::commands::Ran::ended)
         })
     }
 }

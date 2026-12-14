@@ -17,11 +17,11 @@ use draggy_tools::shell::{
 use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
 
-use crate::patch_step;
 use crate::registry::{TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::tasks::TaskBackend;
 use crate::workspace::{WorkspaceContext, flag, text};
+use crate::{js, patch_step};
 
 /// A command in progress somewhere other than this process.
 pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<Ran, ShellError>> + Send + 'a>>;
@@ -32,12 +32,26 @@ pub type OutputSink = Arc<dyn Fn(&str) + Send + Sync>;
 /// How a command a runner took ended: it ran to an end, or it moved to a background task while still running.
 #[derive(Debug)]
 pub enum Ran {
-    Ended(CommandOutput),
+    /// `notes` are what the shell or the folder it ended in add to the result, each on its own line after the status.
+    Ended {
+        output: CommandOutput,
+        notes: Vec<String>,
+    },
     Moved {
         task_id: String,
         output: String,
         shell: String,
     },
+}
+
+impl Ran {
+    /// A command that ended with nothing to add to its output.
+    pub fn ended(output: CommandOutput) -> Self {
+        Self::Ended {
+            output,
+            notes: Vec::new(),
+        }
+    }
 }
 
 /// One command's link to its row: the id the row's "Send to background" names, and where its output goes meanwhile.
@@ -188,10 +202,8 @@ impl CommandsGroup {
     ) -> Result<String, String> {
         let command = text(args, "command").trim();
         let shell = Some(text(args, "shell")).filter(|shell| !shell.is_empty());
-        let asked = args
-            .get("timeout_seconds")
-            .and_then(Value::as_f64)
-            .map(|seconds| seconds * 1000.0);
+        let seconds = limit_seconds(args);
+        let asked = Some(seconds * 1000.0);
         let background = name != RUN_AS_ADMIN && flag(args, "background");
         let (runner, sandboxed) = match name {
             RUN_AS_ADMIN => (self.elevated.as_deref(), false),
@@ -279,14 +291,14 @@ impl CommandsGroup {
                 .map_err(|error| refusal_words(&error, lookup))
         } else if let Some(terminal) = &self.terminal {
             self.in_terminal(terminal.as_ref(), command, shell, asked, ctx.cancel)
-                .map(Ran::Ended)
+                .map(Ran::ended)
                 .map_err(|error| (error.clone(), error))
         } else {
             self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
-        let output = match result {
-            Ok(Ran::Ended(output)) => output,
+        let (output, notes) = match result {
+            Ok(Ran::Ended { output, notes }) => (output, notes),
             Ok(Ran::Moved {
                 task_id,
                 output,
@@ -303,7 +315,7 @@ impl CommandsGroup {
                     }
                     step.extra.insert("taskId".into(), json!(task_id));
                 });
-                return Ok(moved(&task_id, &output, asked, sandboxed));
+                return Ok(moved(&task_id, &output, seconds, sandboxed));
             }
             Err((why, error)) => return Err(refused(ctx, &why, &error)),
         };
@@ -343,7 +355,7 @@ impl CommandsGroup {
                 step.language = Some(output.shell.clone());
             }
         });
-        describe(&output, asked, sandboxed)
+        describe(&output, &notes, seconds, sandboxed)
     }
 
     /// Runs a command here, in `runner` when there is one, else on this computer. Output that arrives meanwhile
@@ -387,7 +399,7 @@ impl CommandsGroup {
         let running = async move {
             match runner {
                 Some(runner) => runner.run(root, request, live).await,
-                None => run_command(request).await.map(Ran::Ended),
+                None => run_command(request).await.map(Ran::ended),
             }
         };
         let cancel = ctx.cancel;
@@ -437,7 +449,7 @@ impl CommandsGroup {
 }
 
 /// What the model reads of a command that passed its time limit or that the user sent away: it keeps running as a task.
-fn moved(task_id: &str, output: &str, asked: Option<f64>, sandboxed: bool) -> String {
+fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
     let hint = if sandboxed {
         " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants."
     } else {
@@ -450,7 +462,7 @@ fn moved(task_id: &str, output: &str, asked: Option<f64>, sandboxed: bool) -> St
     };
     format!(
         "TOOL RESULT (run_command): The command is still running: it passed its {} second limit or the user sent it away. It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}",
-        timeout_for(asked).as_secs()
+        js::number_text(seconds)
     )
 }
 
@@ -493,8 +505,24 @@ impl LiveTail {
     }
 }
 
+/// `seconds` in commands.ts: `Math.min(Math.max(Number(timeout_seconds) || 120, 1), 600)`.
+fn limit_seconds(args: &Value) -> f64 {
+    let asked = js::number(args.get("timeout_seconds"));
+    let asked = if asked.is_nan() || asked == 0.0 {
+        120.0
+    } else {
+        asked
+    };
+    asked.clamp(1.0, 600.0)
+}
+
 /// What the model reads of a finished command. Anything but exit code 0 fails.
-fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Result<String, String> {
+fn describe(
+    output: &CommandOutput,
+    notes: &[String],
+    seconds: f64,
+    sandboxed: bool,
+) -> Result<String, String> {
     if output.cancelled {
         return Err("TOOL RESULT (run_command): The user stopped the command.".to_owned());
     }
@@ -506,7 +534,7 @@ fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Resu
         };
         format!(
             "The command was still running after {} seconds and was stopped.{hint}",
-            timeout_for(asked).as_secs()
+            js::number_text(seconds)
         )
     } else {
         match (output.exit_code, &output.signal) {
@@ -525,7 +553,8 @@ fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Resu
     } else {
         &output.output
     };
-    let shown = format!("TOOL RESULT (run_command): {status}{cut}\n\n{printed}");
+    let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
+    let shown = format!("TOOL RESULT (run_command): {status}{cut}{notes}\n\n{printed}");
     if output.exit_code == Some(0) && !output.timed_out {
         Ok(shown)
     } else {

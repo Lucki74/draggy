@@ -172,7 +172,7 @@ fn output_reaches_the_row_while_the_command_runs() {
     let ran = run(
         vec!["one\n".to_owned(), "two\n".to_owned()],
         |row| row.stdout.as_deref() == Some("one\ntwo\n"),
-        || Ran::Ended(ended("one\ntwo\nthree\n")),
+        || Ran::ended(ended("one\ntwo\nthree\n")),
         None,
     );
     let live = ran
@@ -203,7 +203,7 @@ fn a_flood_of_output_keeps_only_the_end_on_the_row() {
                 .as_deref()
                 .is_some_and(|out| out.ends_with("last line\n"))
         },
-        || Ran::Ended(ended("clipped")),
+        || Ran::ended(ended("clipped")),
         None,
     );
     let live: Vec<&str> = ran
@@ -261,7 +261,7 @@ fn the_terminal_pane_sees_a_command_start_print_and_end() {
     run(
         vec!["ok\n".to_owned()],
         |row| row.stdout.is_some(),
-        || Ran::Ended(ended("ok\n")),
+        || Ran::ended(ended("ok\n")),
         Some(Arc::clone(&blocks)),
     );
     assert_eq!(

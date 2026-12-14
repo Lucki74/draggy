@@ -240,7 +240,7 @@ impl CommandRunner for FakeVm {
     fn run(&self, root: &Path, request: CommandRequest, _live: Live) -> RunFuture<'_> {
         let answer = format!("vm ran {} in {}", request.command, root.display());
         self.0.lock().expect("calls").push(request);
-        Box::pin(async move { Ok::<_, ShellError>(Ran::Ended(finished(&answer, 0))) })
+        Box::pin(async move { Ok::<_, ShellError>(Ran::ended(finished(&answer, 0))) })
     }
 }
 

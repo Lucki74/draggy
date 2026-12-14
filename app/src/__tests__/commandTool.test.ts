@@ -261,7 +261,8 @@ export async function driveCommand(input: {
   });
   const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"] };
   const text = await runTool(input.tool, input.args, { ...context, permissionMode: input.mode as never, environment }, environment);
-  return { ...(running ? { running } : {}), steps: steps.map(shape), text: String(text) };
+  const limit = input.args.timeout_seconds !== undefined ? { timeoutMs: (calls[0].options as { timeoutMs: number }).timeoutMs } : {};
+  return { ...(running ? { running } : {}), steps: steps.map(shape), text: String(text), ...limit };
 }
 
 function shape(step: SearchStep) {
