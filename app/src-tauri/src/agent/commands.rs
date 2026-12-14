@@ -91,7 +91,8 @@ pub fn with_command_tools(
         let group = command_group(workspace, commands, Arc::clone(&backend), runner)
             .with_blocks(Arc::new(WindowBlocks(app.clone())));
         registry = registry.with_group(group);
-        // A chat without a project has no task tools, as in the window: its commands leave no task to read.
+        // A chat without a project has no task tools, as in the window, though a command on this computer still
+        // moves to a task at its limit.
         if tasks {
             registry = registry.with_group(TasksGroup::new(backend));
         }
@@ -1177,13 +1178,34 @@ pub(crate) mod tests {
         let ran = tokio::time::timeout(NEVER, ran)
             .await
             .expect("moved within a minute");
-        let Ran::Moved {
-            task_id, output, ..
-        } = ran
-        else {
+        let Ran::Moved { task_id, .. } = ran else {
             panic!("stopped instead of moved: {ran:?}");
         };
-        assert!(output.contains("started"), "{output}");
+        // The timer starts before the process does, so its first line may come before or after the move: the task
+        // holds it either way.
+        let everything = OutputOptions {
+            since: None,
+            tail: None,
+            grep: None,
+            max_chars: None,
+        };
+        let printed = async {
+            loop {
+                let read = tasks
+                    .output("host-chat", &task_id, &everything)
+                    .expect("the task");
+                if read["output"]
+                    .as_str()
+                    .is_some_and(|out| out.contains("started"))
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(NEVER, printed)
+            .await
+            .expect("the task kept the command's output");
         tasks.stop("host-chat", &task_id).expect("the task stops");
     }
 
