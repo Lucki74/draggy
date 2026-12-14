@@ -938,12 +938,12 @@ impl ChatTurns {
         // Retry on a reply the budget stopped is the person's "continue anyway", and holds for that one send.
         if turn.options.over_budget {
             tracing::info!(target: "agent.chats", chat_id = %turn.chat_id, model = %turn.model, "budget overridden");
-        } else if let Some(stop) = spend.check(&turn.model, &[]) {
+        } else if let Some(stop) = spend.stop(&turn.model) {
             // As on "web", a stop during the check wins over what it found.
             let outcome = if turn.signal.is_aborted() {
                 TurnOutcome::Aborted
             } else {
-                TurnOutcome::Failed(stop)
+                TurnOutcome::OverBudget(stop.shown(&|key| self.text(key)))
             };
             return self.end(&turn, outcome);
         }
@@ -1107,6 +1107,17 @@ impl ChatTurns {
         };
         let (turn, spend, cut) = cut;
         let grown = cut.and_then(|cut| self.window.next_window(&turn.model, &cut));
+        // The loop ended on a stop in English; the reply shows the person's words for it.
+        let ended = ended.map(|mut result| {
+            let shown = result
+                .budget_stop
+                .as_deref()
+                .and_then(|english| spend.shown(english, &|key| self.text(key)));
+            if let Some(shown) = shown {
+                result.budget_stop = Some(shown);
+            }
+            result
+        });
         let finished = Finished {
             message_id: None,
             spend: Some(spend),

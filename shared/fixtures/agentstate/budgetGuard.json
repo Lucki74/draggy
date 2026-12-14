@@ -1,5 +1,6 @@
 {
   "area": "budgetGuard",
+  "description": "The spend cap's rules. In a `budgetFailure` case the window draws the headline from the reply's kind in both runtimes, so only the TypeScript side checks it against the app's words; Rust hands back the case's own.",
   "cases": [
     {
       "name": "the warning share and the error prefix",
@@ -1748,110 +1749,6 @@
       "expected": "Budget reached: $10.00 of $10.00 daily limit spent."
     },
     {
-      "name": "en-US dollars: nothing spent",
-      "input": {
-        "op": "dollars",
-        "micros": 0
-      },
-      "expected": "$0.00"
-    },
-    {
-      "name": "en-US dollars: 0.004 dollars",
-      "input": {
-        "op": "dollars",
-        "micros": 4000
-      },
-      "expected": "$0.00"
-    },
-    {
-      "name": "en-US dollars: 0.005 dollars, a tie",
-      "input": {
-        "op": "dollars",
-        "micros": 5000
-      },
-      "expected": "$0.01"
-    },
-    {
-      "name": "en-US dollars: five cents",
-      "input": {
-        "op": "dollars",
-        "micros": 50000
-      },
-      "expected": "$0.05"
-    },
-    {
-      "name": "en-US dollars: 12.34 dollars",
-      "input": {
-        "op": "dollars",
-        "micros": 12340000
-      },
-      "expected": "$12.34"
-    },
-    {
-      "name": "en-US dollars: 999.995 dollars, a tie that carries into the thousands",
-      "input": {
-        "op": "dollars",
-        "micros": 999995000
-      },
-      "expected": "$1,000.00"
-    },
-    {
-      "name": "en-US dollars: 1234.5 dollars",
-      "input": {
-        "op": "dollars",
-        "micros": 1234500000
-      },
-      "expected": "$1,234.50"
-    },
-    {
-      "name": "en-US dollars: 1234567.891 dollars",
-      "input": {
-        "op": "dollars",
-        "micros": 1234567891000
-      },
-      "expected": "$1,234,567.89"
-    },
-    {
-      "name": "en-US dollars: 0.015 dollars, whose double lies below the tie",
-      "input": {
-        "op": "dollars",
-        "micros": 15000
-      },
-      "expected": "$0.02"
-    },
-    {
-      "name": "en-US dollars: 1.005 dollars, whose double lies below the tie",
-      "input": {
-        "op": "dollars",
-        "micros": 1005000
-      },
-      "expected": "$1.01"
-    },
-    {
-      "name": "en-US dollars: 2.675 dollars, whose double lies below the tie",
-      "input": {
-        "op": "dollars",
-        "micros": 2675000
-      },
-      "expected": "$2.68"
-    },
-    {
-      "name": "en-US dollars: a fraction of a micro-dollar under the tie",
-      "input": {
-        "op": "dollars",
-        "micros": 4999.5
-      },
-      "expected": "$0.00"
-    },
-    {
-      "name": "en-US dollars: a negative amount",
-      "input": {
-        "op": "dollars",
-        "micros": -5
-      },
-      "expected": "$0.00"
-    },
-    {
       "name": "the amounts are en-US dollars on a fr-FR system",
       "input": {
         "op": "budgetStop",
@@ -3319,6 +3216,936 @@
       "expected": {
         "daily": 1712496600000,
         "monthly": 1711890000000
+      }
+    },
+    {
+      "name": "en-US dollars: zero is $0.00",
+      "input": {
+        "op": "dollars",
+        "micros": 0
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.0001 is under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 100
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.0049 is under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 4900
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.005 is under a cent, decided before rounding",
+      "input": {
+        "op": "dollars",
+        "micros": 5000
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.009 is under a cent, not a rounded cent",
+      "input": {
+        "op": "dollars",
+        "micros": 9000
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.01 is one cent",
+      "input": {
+        "op": "dollars",
+        "micros": 10000
+      },
+      "expected": "$0.01"
+    },
+    {
+      "name": "en-US dollars: 0.015 rounds half up to two cents",
+      "input": {
+        "op": "dollars",
+        "micros": 15000
+      },
+      "expected": "$0.02"
+    },
+    {
+      "name": "en-US dollars: 1234.5",
+      "input": {
+        "op": "dollars",
+        "micros": 1234500000
+      },
+      "expected": "$1,234.50"
+    },
+    {
+      "name": "en-US dollars: a million dollars",
+      "input": {
+        "op": "dollars",
+        "micros": 1000000000000
+      },
+      "expected": "$1,000,000.00"
+    },
+    {
+      "name": "en-US dollars: a negative amount reads $0.00",
+      "input": {
+        "op": "dollars",
+        "micros": -5
+      },
+      "expected": "$0.00"
+    },
+    {
+      "name": "en-US dollars: 0.0000004 is above zero and under a cent",
+      "input": {
+        "op": "dollars",
+        "micros": 0.4
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "en-US dollars: 999.995 carries into the thousands",
+      "input": {
+        "op": "dollars",
+        "micros": 999995000
+      },
+      "expected": "$1,000.00"
+    },
+    {
+      "name": "en-US dollars: 1.005, whose double lies below the tie, rounds up",
+      "input": {
+        "op": "dollars",
+        "micros": 1005000
+      },
+      "expected": "$1.01"
+    },
+    {
+      "name": "en-US dollars: 1234567.891",
+      "input": {
+        "op": "dollars",
+        "micros": 1234567891000
+      },
+      "expected": "$1,234,567.89"
+    },
+    {
+      "name": "en-US dollars: the smallest positive amount a double holds is above zero",
+      "input": {
+        "op": "dollars",
+        "micros": 5e-324
+      },
+      "expected": "<$0.01"
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite quotidienne atteinte : $1,234.50 dépensés sur $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte : $1,234.50 dépensés sur $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite quotidienne atteinte pour OpenAI : <$0.01 dépensés sur <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in fr on a fr-FR system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte pour OpenAI : $2.00 dépensés sur $2.00."
+      }
+    },
+    {
+      "name": "a provider's name is filled in as written, slots and dollar signs and all",
+      "input": {
+        "op": "budgetFailure",
+        "language": "fr",
+        "systemLocale": "fr-FR",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "{limit} $& {spent}"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+          "budgetReachedDaily": "Limite quotidienne atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthly": "Limite mensuelle atteinte : {spent} dépensés sur {limit}.",
+          "budgetReachedDailyFor": "Limite quotidienne atteinte pour {provider} : {spent} dépensés sur {limit}.",
+          "budgetReachedMonthlyFor": "Limite mensuelle atteinte pour {provider} : {spent} dépensés sur {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Votre limite de dépense est atteinte, cette réponse n'a pas été envoyée.",
+        "sentence": "Limite mensuelle atteinte pour {limit} $& {spent} : $2.00 dépensés sur $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite diario: has gastado $1,234.50 de $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite mensual: has gastado $1,234.50 de $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite diario para OpenAI: has gastado <$0.01 de <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in es on a es-ES system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "es",
+        "systemLocale": "es-ES",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+          "budgetReachedDaily": "Se alcanzó tu límite diario: has gastado {spent} de {limit}.",
+          "budgetReachedMonthly": "Se alcanzó tu límite mensual: has gastado {spent} de {limit}.",
+          "budgetReachedDailyFor": "Se alcanzó tu límite diario para {provider}: has gastado {spent} de {limit}.",
+          "budgetReachedMonthlyFor": "Se alcanzó tu límite mensual para {provider}: has gastado {spent} de {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Se alcanzó tu límite de gasto, así que esta respuesta no se envió.",
+        "sentence": "Se alcanzó tu límite mensual para OpenAI: has gastado $2.00 de $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут дневной лимит: потрачено $1,234.50 из $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут месячный лимит: потрачено $1,234.50 из $0.05."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут дневной лимит для OpenAI: потрачено <$0.01 из <$0.01."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in ru on a ru-RU system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "ru",
+        "systemLocale": "ru-RU",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+          "budgetReachedDaily": "Достигнут дневной лимит: потрачено {spent} из {limit}.",
+          "budgetReachedMonthly": "Достигнут месячный лимит: потрачено {spent} из {limit}.",
+          "budgetReachedDailyFor": "Достигнут дневной лимит для {provider}: потрачено {spent} из {limit}.",
+          "budgetReachedMonthlyFor": "Достигнут месячный лимит для {provider}: потрачено {spent} из {limit}."
+        }
+      },
+      "expected": {
+        "headline": "Достигнут лимит расходов, поэтому ответ не отправлен.",
+        "sentence": "Достигнут месячный лимит для OpenAI: потрачено $2.00 из $2.00."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: daily",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 50000,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached: $1,234.50 of $0.05 daily limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: monthly",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": 50000
+          },
+          "providers": {}
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1234500000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached: $1,234.50 of $0.05 monthly limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: daily for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": 400,
+              "monthlyMicros": null
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 1000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached for OpenAI: <$0.01 of <$0.01 daily limit spent."
+      }
+    },
+    {
+      "name": "a failed reply's two lines in en on a en-US system: monthly for a provider",
+      "input": {
+        "op": "budgetFailure",
+        "language": "en",
+        "systemLocale": "en-US",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": null,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 2000000
+            }
+          }
+        },
+        "rows": [
+          {
+            "recordedAt": 1773543600000,
+            "model": "@openai/m",
+            "providerId": "openai",
+            "kind": "billed",
+            "costMicros": 2000000
+          }
+        ],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          }
+        ],
+        "now": 1773543600000,
+        "strings": {
+          "errorKindBudget": "Your spending limit is reached, so this reply was not sent.",
+          "budgetReachedDaily": "Budget reached: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthly": "Budget reached: {spent} of {limit} monthly limit spent.",
+          "budgetReachedDailyFor": "Budget reached for {provider}: {spent} of {limit} daily limit spent.",
+          "budgetReachedMonthlyFor": "Budget reached for {provider}: {spent} of {limit} monthly limit spent."
+        }
+      },
+      "expected": {
+        "headline": "Your spending limit is reached, so this reply was not sent.",
+        "sentence": "Budget reached for OpenAI: $2.00 of $2.00 monthly limit spent."
       }
     }
   ]

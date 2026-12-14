@@ -68,11 +68,16 @@ fn harness_with(answers: Vec<Answer>, money: TestMoney) -> Harness {
 impl Harness {
     /// The window's view with a daily cap over every provider.
     fn cap(&self, daily_micros: f64) {
+        self.cap_in(daily_micros, strings());
+    }
+
+    /// The window's view with a daily cap, in the words of the window's language.
+    fn cap_in(&self, daily_micros: f64, strings: BTreeMap<String, String>) {
         let view = HostView {
             model: Some(MODEL.to_owned()),
             workspace_id: "ws".to_owned(),
             cloud_models: [MODEL.to_owned()].into(),
-            strings: strings(),
+            strings,
             budgets: Some(BudgetSettings {
                 enabled: true,
                 global: Some(BudgetLimits {
@@ -484,6 +489,43 @@ fn the_budgets_are_read_from_the_view_as_the_window_sends_it() {
     assert_eq!(
         budgets.global.and_then(|limits| limits.daily_micros),
         Some(1_000_000.0)
+    );
+}
+
+/// The window's words in French, as it sends them with its view before any turn starts.
+fn french() -> BTreeMap<String, String> {
+    let mut words = strings();
+    words.insert(
+        "budgetReachedDaily".to_owned(),
+        "Limite quotidienne atteinte : {spent} dépensés sur {limit}.".to_owned(),
+    );
+    words
+}
+
+#[test]
+fn a_send_refused_before_the_window_is_asked_reads_in_the_window_s_language() {
+    let harness = harness_with(Vec::new(), TestMoney::default());
+    harness.cap_in(20_000.0, french());
+    harness.spent_before(20_000);
+    harness.send("Hello");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Limite quotidienne atteinte : $0.02 dépensés sur $0.02.",
+    );
+    assert!(harness.window.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_pass_stop_reads_in_the_window_s_language_and_a_tiny_amount_reads_under_a_cent() {
+    let harness = harness_with(vec![read_call()], TestMoney::default());
+    // A cap of $0.009 and 15000 spent: the limit itself is under a cent.
+    harness.cap_in(9_000.0, french());
+    harness.send("Build it");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Limite quotidienne atteinte : $0.02 dépensés sur <$0.01.",
     );
 }
 

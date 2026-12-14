@@ -315,6 +315,10 @@ fn strings() -> BTreeMap<String, String> {
             "Agents run in the web runtime for now.",
         ),
         ("errorFallback", "Something went wrong."),
+        (
+            "budgetReachedDaily",
+            "Budget reached: {spent} of {limit} daily limit spent.",
+        ),
     ]
     .into_iter()
     .map(|(key, text)| (key.to_owned(), text.to_owned()))
@@ -2374,6 +2378,48 @@ fn an_end_hook_that_panics_still_lets_the_window_hear_the_end() {
         ended
             .iter()
             .any(|event| matches!(event.body, EventBody::Done { .. }))
+    );
+}
+
+#[test]
+fn every_word_rust_reads_from_the_view_is_in_the_shared_list() {
+    let list: Value = serde_json::from_str(include_str!("../../../../../shared/strings/view.json"))
+        .expect("list");
+    let listed: Vec<&str> = list["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = root.join("../../core/crates/agent/src");
+    let mut files = vec![core.join("task_manager.rs")];
+    for folder in [root.join("src/agent/chats"), core.join("task_manager")] {
+        let entries = std::fs::read_dir(folder).expect("folder");
+        files.extend(entries.flatten().map(|entry| entry.path()));
+    }
+    let mut read = BTreeSet::new();
+    for file in files.iter().filter(|file| !file.ends_with("tests.rs")) {
+        let source = std::fs::read_to_string(file).unwrap_or_default();
+        for call in ["self.text(\"", "view.text(\"", "view().strings, \""] {
+            for (at, _) in source.match_indices(call) {
+                let rest = &source[at + call.len()..];
+                read.insert(rest[..rest.find('"').unwrap_or(0)].to_owned());
+            }
+        }
+    }
+    read.extend(draggy_agent::budget::BUDGET_WORDS.map(str::to_owned));
+    let unlisted: Vec<&String> = read
+        .iter()
+        .filter(|key| !listed.contains(&key.as_str()))
+        .collect();
+    assert!(
+        read.contains("windowDidNotAnswer") && read.contains("messageQueued"),
+        "{read:?}"
+    );
+    assert!(
+        unlisted.is_empty(),
+        "read from the view but not in shared/strings/view.json: {unlisted:?}"
     );
 }
 
