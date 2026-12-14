@@ -204,6 +204,9 @@ pub fn plan_compaction(
 pub fn render_transcript(messages: &[Message]) -> String {
     messages
         .iter()
+        .filter(|message| {
+            message.extra.get("notice").and_then(Value::as_str) != Some("skill_draft")
+        })
         .map(|message| {
             let who = if message.role == "user" {
                 "User"
