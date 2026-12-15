@@ -73,9 +73,14 @@ impl draggy_agent_tools::CommandRunner for Vm {
         &self,
         root: &Path,
         request: CommandRequest,
+        _live: draggy_agent_tools::commands::Live,
     ) -> draggy_agent_tools::commands::RunFuture<'_> {
         let root = root.to_path_buf();
-        Box::pin(async move { Vm::run(self, &root, request).await })
+        Box::pin(async move {
+            Vm::run(self, &root, request)
+                .await
+                .map(draggy_agent_tools::commands::Ran::ended)
+        })
     }
 }
 

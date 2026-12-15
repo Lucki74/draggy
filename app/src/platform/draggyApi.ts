@@ -353,6 +353,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       detach: (runId) => ipc.invoke("commands:detach", runId),
       resetState: (chatId) => ipc.invoke("commands:resetState", chatId),
       onOutput: (callback) => subscribe("commands:output", callback),
+      onBlockStart: (callback) => subscribe("commands:blockStart", callback),
+      onBlockEnd: (callback) => subscribe("commands:blockEnd", callback),
     },
 
     tasks: {
