@@ -2535,8 +2535,9 @@ async function runTurn(
       emitLive(0, null);
     } catch (error) {
       if (!(error instanceof ContextOverflowError) || !autoWindow || fitRetries >= MAX_FIT_RETRIES || signal.aborted) {
-        // A failed turn keeps the tool output it gathered, so Retry carries on from it instead of starting over.
-        if (error instanceof Error) Object.assign(error, { toolResults: keepToolResults(turnResults) });
+        // A failed turn keeps the tool output it gathered, so Retry carries on from it instead of starting over,
+        // and says whether a tool ran, so the quiet retry does not run it again.
+        if (error instanceof Error) Object.assign(error, { toolResults: keepToolResults(turnResults), toolsRan });
         throw error;
       }
       fitRetries += 1;

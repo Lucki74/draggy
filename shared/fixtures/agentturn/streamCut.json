@@ -1,6 +1,6 @@
 {
   "area": "agentturn",
-  "description": "Whole turns under the quiet retry whose model stream is cut: before, inside and past the 50 ms text throttle, during a tool call's arguments and after a tool ran",
+  "description": "Whole turns under the quiet retry whose model stream is cut: before, inside and past the 50 ms text throttle, during a tool call's arguments and after a tool ran, with or without a row of its own",
   "cases": [
     {
       "name": "a stream that closes before its first chunk is tried again and the retry's reply stands",
@@ -519,6 +519,160 @@
               "content": "search_web",
               "isComplete": true
             },
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": false
+            }
+          ]
+        },
+        "errorContains": "error#provider-unreachable"
+      }
+    },
+    {
+      "name": "a cut after a tool that shows no row ran is not tried again, so the tool runs once",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Stage notes.md."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "quietRetry": true,
+        "tools": [
+          {
+            "name": "stage_file",
+            "description": "Stage a file for the next commit.",
+            "usage": "{\"path\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "The file to stage."
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "annotations": {},
+            "outputs": [
+              "TOOL RESULT (stage_file): Staged notes.md.",
+              "TOOL RESULT (stage_file): Staged notes.md."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "stage_file",
+                "arguments": {
+                  "path": "notes.md"
+                }
+              }
+            ]
+          },
+          {
+            "error": {
+              "kind": "provider-unreachable",
+              "message": "The stream closed before the reply finished."
+            }
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "stage_file",
+                "arguments": {
+                  "path": "notes.md"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Staged."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "stage_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Stage notes.md.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "stage_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Stage notes.md.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "stage_file",
+                    "arguments": {
+                      "path": "notes.md"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (stage_file): Staged notes.md.",
+                "toolCallId": "call_0",
+                "toolName": "stage_file"
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "stage_file",
+            "args": {
+              "path": "notes.md"
+            }
+          }
+        ],
+        "shown": {
+          "textContent": "",
+          "steps": [
             {
               "type": "thinking",
               "content": "",
