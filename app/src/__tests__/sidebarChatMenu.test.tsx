@@ -8,6 +8,7 @@ import { placeInWindow } from "../ui/float";
 import { translations } from "../translations";
 import type { ChatSession } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
+import { FIRST_LOAD } from "./helpers/waits";
 
 afterEach(() => {
   cleanup();
@@ -281,7 +282,7 @@ describe("copying an export from the chat menu in the app", () => {
 
   async function rowOf(name: string) {
     render(<App />);
-    fireEvent.contextMenu(await screen.findByText("Refactor"));
+    fireEvent.contextMenu(await screen.findByText("Refactor", {}, FIRST_LOAD));
     return within(screen.getByRole("menu")).getByRole("menuitem", { name });
   }
 

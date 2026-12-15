@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { CodeBlock } from "../chat/CodeBlock";
 import { onPrefill, resetTerminalBus, shellForLanguage } from "../terminal/terminalBus";
 
@@ -9,6 +9,21 @@ import { onPrefill, resetTerminalBus, shellForLanguage } from "../terminal/termi
 afterEach(() => {
   cleanup();
   resetTerminalBus();
+  vi.useRealTimers();
+  Reflect.deleteProperty(navigator, "clipboard");
+});
+
+describe("Copy", () => {
+  it("leaves no reset timer behind when the block goes before the label resets", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => undefined) }, configurable: true });
+    const { unmount } = render(<CodeBlock language="text" value="npm ci" />);
+
+    await act(async () => fireEvent.click(screen.getByText("Copy")));
+    expect(screen.getByText("Copied!")).toBeTruthy();
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe("Run in terminal", () => {

@@ -1,4 +1,4 @@
-import { isValidElement, useState } from "react";
+import { isValidElement, useEffect, useState } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { SYNTAX_THEME } from "./syntaxTheme";
@@ -20,10 +20,14 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
   const lang = typeof document !== "undefined" ? document.documentElement.lang || "en" : "en";
   const t = (key: string) => translate(lang, key);
 
+  useEffect(() => {
+    if (!isCopied) return;
+    const reset = setTimeout(() => setIsCopied(false), 2000);
+    return () => clearTimeout(reset);
+  }, [isCopied]);
+
   const copyCode = async () => {
-    if (!(await copyText(value))) return;
-    setIsCopied(true);
-    setTimeout(() => setIsCopied(false), 2000);
+    if (await copyText(value)) setIsCopied(true);
   };
 
   const runShell = shellForLanguage(language);
