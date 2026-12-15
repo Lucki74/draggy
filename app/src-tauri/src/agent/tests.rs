@@ -1446,6 +1446,8 @@ fn a_subagent_s_write_reads_as_the_window_expects() {
                 text_reply("Child: wrote it."),
             ],
         );
+    // Made before the run, since a new database's thirty disk syncs can take seconds on a busy disk.
+    drop(ChatFiles::at(&data, "ws", "chat-1", Box::new(Quiet)));
     let files_data = data.clone();
     let children = child_parts_over(&gateway, move |run| {
         // A chat without a project, as the window sends it, writing through the app's file channels.
