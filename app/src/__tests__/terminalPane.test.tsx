@@ -232,6 +232,7 @@ describe("shell tabs", () => {
 
     act(() => requestPrefill({ command: "Get-Date", shell: "pwsh" }));
     await waitFor(() => expect(shell.open).toHaveBeenCalledWith("w1", { shell: "pwsh", defaultShell: undefined }));
+    await waitFor(() => expect(shell.write).toHaveBeenCalledWith("pty-2", "Get-Date"));
   });
 
   it("shows the agent's commands as read-only blocks", async () => {
