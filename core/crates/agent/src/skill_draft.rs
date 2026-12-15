@@ -113,7 +113,8 @@ pub fn tool_sequence(steps: Option<&[SearchStep]>) -> Vec<String> {
     let mut lines = Vec::new();
     for step in steps.unwrap_or_default() {
         let tool = step.extra.get("tool").and_then(Value::as_str).unwrap_or("");
-        if tool.is_empty() || step.kind == "tool_call" {
+        // A research card's searches and reads have lines of their own, and only one runtime names the card's tool.
+        if tool.is_empty() || step.kind == "tool_call" || step.kind == "research_run" {
             continue;
         }
         let collapsed = collapse_space(step.content.as_deref().unwrap_or(""));
