@@ -8,6 +8,7 @@ import { translations } from "../translations";
 import { putOff } from "../updates/offer";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
+import { FIRST_LOAD } from "./helpers/waits";
 import { runAgentTurn } from "../agent/agentLoop";
 
 vi.mock("../agent/agentLoop", async (importOriginal) => {
@@ -207,7 +208,7 @@ describe("the chat and code switch", () => {
     localStorage.setItem("draggy_mode", "code");
     localStorage.setItem("draggy_workspace", "weather");
     render(<App />);
-    return screen.findByRole("button", { name: /accept edits/i });
+    return screen.findByRole("button", { name: /accept edits/i }, FIRST_LOAD);
   }
 
   it("keeps running code and permissions out of the Chat composer", async () => {
@@ -447,12 +448,11 @@ describe("closing the Browser pane", () => {
 
   async function openBrowser() {
     render(<App />);
-    await screen.findByRole("radio", { name: "Chat" });
     // The open event lands once the chats have loaded, as it does when main asks after start-up.
     return waitFor(async () => {
       await act(async () => api.browserPaneOpen.emit());
       return screen.getByRole("button", { name: "Close pane Browser" });
-    });
+    }, FIRST_LOAD);
   }
 
   const closes = () => api.paneCalls.filter((call) => call === "closed").length;

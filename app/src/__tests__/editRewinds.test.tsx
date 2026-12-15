@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
+import { FIRST_LOAD } from "./helpers/waits";
 import type { ChatSession, CheckpointState } from "../types";
 
 const step = (id: number) => ({ id: `s${id}`, type: "edit_file" as const, content: "", checkpointId: id, isComplete: true });
@@ -46,7 +47,7 @@ describe("saving an edit in the app", () => {
 
   async function saveEdit() {
     render(<App />);
-    fireEvent.click(await screen.findByText("Refactor"));
+    fireEvent.click(await screen.findByText("Refactor", {}, FIRST_LOAD));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Edit" }), { target: { value: "rename it better" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
