@@ -23,13 +23,19 @@ impl TaskManager {
     ) {
         let chat_id = turn.chat_id.as_str();
         let seed = self.seed_results(turn);
+        // A budget stop says what it is, since its words are in the person's language.
         let failure = match outcome {
-            TurnOutcome::Finished(result) => self.write_result(turn, *result, &seed, now),
-            TurnOutcome::Failed(message) => Some((message, Vec::new())),
+            TurnOutcome::Finished(result) => self
+                .write_result(turn, *result, &seed, now)
+                .map(|(stop, gathered)| (stop, gathered, Some(TurnErrorKind::Budget))),
+            TurnOutcome::Failed(message) => Some((message, Vec::new(), None)),
+            TurnOutcome::OverBudget(message) => {
+                Some((message, Vec::new(), Some(TurnErrorKind::Budget)))
+            }
             TurnOutcome::Aborted => None,
         };
-        let failed_kind = failure.map(|(message, gathered)| {
-            self.write_failure(turn, message, [seed, gathered].concat())
+        let failed_kind = failure.map(|(message, gathered, kind)| {
+            self.write_failure(turn, message, [seed, gathered].concat(), kind)
         });
         let failed = failed_kind.is_some();
 
@@ -157,13 +163,14 @@ impl TaskManager {
         turn: &Turn,
         message: String,
         gathered: Vec<String>,
+        kind: Option<TurnErrorKind>,
     ) -> TurnErrorKind {
         let error = if message.is_empty() {
             self.view.text("errorFallback")
         } else {
             message
         };
-        let kind = classify_turn_error(&error);
+        let kind = kind.unwrap_or_else(|| classify_turn_error(&error));
         tracing::warn!(target: "agent.task", chat_id = %turn.chat_id, kind = kind.name(), "turn failed");
         if !self.is_latest(turn) {
             return kind;

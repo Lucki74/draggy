@@ -452,6 +452,7 @@ impl AppMcpGroup {
             is_complete: Some(false),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         let Some(outcome) = self.wait(tool, args, ctx.cancel) else {
             settle(ctx.steps, &step, None);
             return Err(CANCELLED.to_owned());
@@ -804,6 +805,7 @@ pub(crate) mod tests {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let args = json!({ "command": "ls", "reason": "why" });
         let text = group.run_outcome(name, &args, &mut ctx, &Keys).text;
@@ -895,6 +897,7 @@ pub(crate) mod tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
+                show: None,
             };
             let name = input["tool"].as_str().unwrap();
             let text = group

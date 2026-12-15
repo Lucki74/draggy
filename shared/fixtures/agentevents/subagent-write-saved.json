@@ -1,0 +1,48 @@
+{
+  "area": "agentEvents",
+  "description": "The reply as the owner saves it after a subagent wrote a file in the chat's folder. Written by `a_subagent_s_write_is_saved_with_its_checkpoint` with DRAGGY_WRITE_FIXTURES=1.",
+  "cases": [
+    {
+      "name": "a child's write is saved with its checkpoint",
+      "expected": {
+        "id": "r1",
+        "role": "assistant",
+        "content": "\nParent done.",
+        "steps": [
+          {
+            "id": "run-1-3",
+            "type": "subagent",
+            "content": "Write the notes",
+            "isComplete": true,
+            "subagent": {
+              "task": "Write the notes",
+              "label": "Write the notes",
+              "status": "done",
+              "readOnly": false,
+              "toolCount": 1,
+              "steps": [
+                {
+                  "id": "run-1-sub-run-1-3-4",
+                  "type": "edit_file",
+                  "content": "Created **notes.md**",
+                  "isComplete": true,
+                  "filepath": "{root}/notes.md",
+                  "filename": "notes.md",
+                  "fileContent": "notes\n",
+                  "tool": "write_file",
+                  "checkpointId": 1,
+                  "change": "created"
+                }
+              ],
+              "summary": "Child: wrote it."
+            }
+          }
+        ],
+        "textContent": "Parent done.",
+        "toolResults": [
+          "TOOL RESULT (run_subagent): Subagent done after 1 tool call.\nChild: wrote it."
+        ]
+      }
+    }
+  ]
+}

@@ -156,6 +156,7 @@ impl CommandsGroup {
             language: shell.map(str::to_owned),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         let refused = |ctx: &mut ToolContext<'_>, why: &str, error: &str| {
             patch_step(ctx.steps, &id, |step| {
                 step.kind = "error".to_owned();

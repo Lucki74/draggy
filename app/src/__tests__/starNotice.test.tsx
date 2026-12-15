@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const invoke = vi.hoisted(() => vi.fn(async (_command: string, _args?: unknown) => undefined));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
 import StarNotice, { STAR_AFTER } from "../chat/StarNotice";
 import { translations } from "../translations";
 
@@ -37,6 +41,13 @@ describe("the GitHub star card", () => {
     finish(STAR_AFTER);
     const link = screen.getByRole("link", { name: "Star on GitHub" });
     expect(link.getAttribute("href")).toBe("https://github.com/Lucki74/draggy");
+  });
+
+  it("opens the repository in the system browser and goes away", () => {
+    finish(STAR_AFTER);
+    fireEvent.click(screen.getByRole("link", { name: "Star on GitHub" }));
+    expect(invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://github.com/Lucki74/draggy" });
+    expect(card()).toBeNull();
   });
 
   it("is shown once: dismissed or clicked, it never comes back", () => {

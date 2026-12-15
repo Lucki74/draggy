@@ -6,6 +6,7 @@ import { languages, translations } from "../translations";
 const REFERENCE = "en";
 const SOURCE_DIR = path.resolve(__dirname, "..");
 const ERROR_TABLE = path.resolve(SOURCE_DIR, "../../shared/errors/engine.json");
+const VIEW_TABLE = path.resolve(SOURCE_DIR, "../../shared/strings/view.json");
 
 const codes = languages.map((entry) => entry.code);
 const referenceKeys = Object.keys(translations[REFERENCE]);
@@ -45,8 +46,8 @@ function referencedWords(): Set<string> {
   const words = new Set<string>();
   const pattern = /["'`]([A-Za-z_][A-Za-z0-9_.]*)["'`]/g;
 
-  // engineErrors.ts reads its keys from the error table the Rust core shares.
-  for (const file of [...sourceFiles(SOURCE_DIR), ERROR_TABLE]) {
+  // engineErrors.ts reads its keys from the error table the Rust core shares, coreTaskManager.ts from the view's list.
+  for (const file of [...sourceFiles(SOURCE_DIR), ERROR_TABLE, VIEW_TABLE]) {
     const source = fs.readFileSync(file, "utf8");
     let match;
     while ((match = pattern.exec(source)) !== null) words.add(match[1]);
@@ -154,6 +155,14 @@ describe("every key the interface asks for exists", () => {
       .map(([key, file]) => `${key} (used in ${file})`);
 
     expect(missing, `add these to translations.ts: ${missing.join(", ")}`).toEqual([]);
+  });
+});
+
+describe("the words the window sends Rust", () => {
+  it("has a string in every language for each key Rust reads", () => {
+    const listed = (JSON.parse(fs.readFileSync(VIEW_TABLE, "utf8")) as { keys: string[] }).keys;
+    const missing = codes.flatMap((code) => listed.filter((key) => !(key in translations[code])).map((key) => `${code}.${key}`));
+    expect(missing).toEqual([]);
   });
 });
 

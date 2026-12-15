@@ -774,6 +774,12 @@ impl ChatFiles {
         }
     }
 
+    /// The folder the channels reach for their workspace, made when missing.
+    pub(crate) fn folder(&self) -> Option<PathBuf> {
+        let services = self.services.as_ref().ok()?;
+        services.folders(&self.workspace).into_iter().next()
+    }
+
     /// Over a data folder of its own, telling `news`.
     #[cfg(test)]
     pub(crate) fn at(data: &Path, workspace: &str, chat: &str, news: Box<dyn FileNews>) -> Self {
@@ -2009,6 +2015,7 @@ mod tool_files_tests {
                 cancel: &cancel,
                 plan: None,
                 images: Vec::new(),
+                show: None,
             };
             let said = group.run_outcome(tool, args, &mut ctx, &Keys).text;
             let disk = (tool != "read_file")

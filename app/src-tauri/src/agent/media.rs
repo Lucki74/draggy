@@ -23,7 +23,6 @@ use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Listener, Manager};
 
 use super::RunContext;
-use super::events::{EventBody, EventEmitter};
 use crate::AppState;
 
 /// How often a running image job looks for a stop, and an index build for its end.
@@ -564,8 +563,14 @@ fn image_step(id: &str, info: &Map<String, Value>) -> SearchStep {
 }
 
 /// Swaps in a new version of the step `id`. A step that has gone missing is left alone.
-fn replace_step(steps: &mut [SearchStep], id: &str, step: SearchStep) {
+fn replace_step(steps: &mut [SearchStep], id: &str, mut step: SearchStep) {
     if let Some(slot) = steps.iter_mut().find(|step| step.id.as_deref() == Some(id)) {
+        // As `patchStep` keeps the fields a patch leaves out: the loop's start for the row.
+        if let Some(started) = slot.extra.get("startedAt") {
+            step.extra
+                .entry("startedAt".to_owned())
+                .or_insert_with(|| started.clone());
+        }
         *slot = step;
     }
 }
@@ -574,7 +579,6 @@ fn replace_step(steps: &mut [SearchStep], id: &str, step: SearchStep) {
 pub struct ImageGroup {
     specs: Vec<ToolSpec>,
     app: AppHandle,
-    events: EventEmitter,
     chat_id: String,
     output: Output,
     /// The chat's pictures; one drawn in this turn joins them.
@@ -598,17 +602,10 @@ impl ImageGroup {
         Self {
             specs,
             app: app.clone(),
-            events: run.events.clone(),
             chat_id: run.chat_id.clone(),
             output,
             images,
         }
-    }
-
-    fn sync(&self, steps: &[SearchStep]) {
-        self.events.emit(EventBody::Steps {
-            steps: steps.to_vec(),
-        });
     }
 
     fn generate(
@@ -637,12 +634,13 @@ impl ImageGroup {
         } = job;
         let step_id = ctx.new_id();
         ctx.steps.push(image_step(&step_id, &info));
-        self.sync(ctx.steps);
+        ctx.show_steps();
 
-        let result = self.run_job(request, &request_id, ctx.cancel, |progress| {
+        let cancel = ctx.cancel;
+        let result = self.run_job(request, &request_id, cancel, |progress| {
             apply_progress(&mut info, progress);
             replace_step(ctx.steps, &step_id, image_step(&step_id, &info));
-            self.sync(ctx.steps);
+            ctx.show_steps();
         });
 
         let location = if target.is_some() {
@@ -954,6 +952,7 @@ impl ToolGroup for LibraryGroup {
             is_complete: Some(false),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         let mut options = Map::new();
         set(&mut options, "source", source.clone().map(Value::from));
         set(
@@ -1119,6 +1118,20 @@ mod tests {
     use draggy_agent_tools::EnglishText;
 
     use super::*;
+
+    /// `patchStep` in image.ts keeps the row's own fields, so the start the loop gave it survives each progress report.
+    #[test]
+    fn a_progress_report_keeps_when_the_picture_s_row_started() {
+        let info = json!({ "prompt": "a fox", "status": "loading-model" })
+            .as_object()
+            .cloned()
+            .expect("an object");
+        let mut shown = image_step("s1", &info);
+        shown.extra.insert("startedAt".to_owned(), json!(1_000.0));
+        let mut steps = vec![shown];
+        replace_step(&mut steps, "s1", image_step("s1", &info));
+        assert_eq!(steps[0].extra.get("startedAt"), Some(&json!(1_000.0)));
+    }
 
     fn picture(id: &str, source: ImageSource) -> ChatImage {
         ChatImage {

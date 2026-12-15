@@ -310,6 +310,7 @@ fn push_step(
         step.extra.insert("taskId".to_owned(), json!(task));
     }
     ctx.steps.push(step);
+    ctx.show_steps();
     id
 }
 

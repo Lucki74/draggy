@@ -1,7 +1,7 @@
 //! The agent turn loop: a port of `src/agent/agentLoop.ts`. The model, engine, tools, host and observer are traits, so a
 //! turn runs the same way against a scripted fake in a test as against a real engine. Clock and ids come in as values.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use draggy_providers::types::TokenUsage;
@@ -77,6 +77,7 @@ const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"]
 const FILE_TOOL: &str = "create_file";
 /// Step kinds that clear every live call row when they arrive.
 const CLEARS_ALL_LIVE: [&str; 5] = ["text", "thinking", "loading", "steer", "tool_call"];
+const STARTED_AT: &str = "startedAt";
 const MAX_IMAGE_CHARS: i64 = 4000;
 /// The workspace a conversation without one reads its skills from.
 const DEFAULT_WORKSPACE: &str = "default";
@@ -721,9 +722,13 @@ pub enum TurnError {
     GrammarRefused(String),
 }
 
-/// Millisecond time as the turn needs it: for durations, the throttles and the countdown of a retry.
+/// Millisecond time as the turn needs it, read as the web loop reads it.
 pub trait Clock {
+    /// A steady clock, as `performance.now()`: the throttles and every duration the turn measures.
     fn now_ms(&self) -> f64;
+    /// Milliseconds since 1970, as `Date.now()`, read again each time: when a step started, how long it took and when a
+    /// retry is due, which the window compares with its own `Date.now()`.
+    fn wall_ms(&self) -> f64;
 }
 
 /// Source of step ids. Injected so a test sees the same ids every run.
@@ -843,12 +848,24 @@ pub struct ToolContext<'a> {
     pub plan: Option<Vec<PlanItem>>,
     /// Base64 JPEGs a tool wants the model to see; they follow the tool results as one user message.
     pub images: Vec<String>,
+    /// Puts the steps on screen now. The loop sets it; where nobody watches the steps it is unset.
+    pub show: Option<&'a mut ShowSteps<'a>>,
 }
+
+/// What puts a tool's steps on screen while it runs.
+pub type ShowSteps<'a> = dyn FnMut(&mut Vec<SearchStep>) + 'a;
 
 impl ToolContext<'_> {
     /// A fresh id for a step the tool is about to push.
     pub fn new_id(&mut self) -> String {
         self.ids.next_id()
+    }
+
+    /// `syncSteps` in the web loop's tools: a row pushed before slow work is on screen while the work runs.
+    pub fn show_steps(&mut self) {
+        if let Some(show) = self.show.as_mut() {
+            show(self.steps);
+        }
     }
 
     /// Queues a picture for the model. False once the turn holds `MAX_TURN_IMAGES`, so the tool can say so.
@@ -2292,7 +2309,7 @@ impl<'a> Turn<'a> {
                     .insert("model".into(), json!(self.model.clone()));
                 loading
                     .extra
-                    .insert("startedAt".into(), json!(self.ports.clock.now_ms()));
+                    .insert("startedAt".into(), json!(self.ports.clock.wall_ms()));
                 self.push_step(loading);
                 pass.load_step_id = Some(load_id);
                 pass.loading = true;
@@ -3257,25 +3274,8 @@ impl<'a> Turn<'a> {
             .iter()
             .map(|(call, _)| (call.name.as_str(), &call.arguments))
             .collect();
-        let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
-        let mut ctx = ToolContext {
-            steps: &mut self.steps,
-            ids: &mut *self.ports.ids,
-            cancel: self.ports.cancel,
-            plan: None,
-            images: Vec::with_capacity(room),
-        };
-        let before = ctx.steps.len();
-        let results = self
-            .ports
-            .tools
-            .run_parallel(&pairs, MAX_PARALLEL_TOOLS, &mut ctx);
-        let images = std::mem::take(&mut ctx.images);
-        let plan = ctx.plan.take();
-        self.take_plan(plan);
-        self.replace_live_rows(before);
-        self.sync_steps();
-        self.tool_images.extend(images.into_iter().take(room));
+        let results =
+            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx));
         for ((call, _), result) in batch.iter().zip(&results) {
             if result.is_some() {
                 self.count_call(&call.name);
@@ -3688,20 +3688,39 @@ impl<'a> Turn<'a> {
             self.ports.subagents = host;
             return result;
         }
+        self.with_tools(|tools, ctx| tools.run(name, args, ctx))
+    }
+
+    /// Runs `work` over the turn's tools. The rows they push reach the screen when a tool shows them and get the times
+    /// the web loop gives them; their pictures and any plan they wrote are taken afterwards.
+    fn with_tools<R>(
+        &mut self,
+        work: impl FnOnce(&mut dyn ToolRuntime, &mut ToolContext<'_>) -> R,
+    ) -> R {
         let room = MAX_TURN_IMAGES.saturating_sub(self.tool_images.len());
+        let clock = self.ports.clock;
+        let mut timing = ToolSteps::new(&self.steps, clock.wall_ms());
+        let mut shown = Shown {
+            timing: &mut timing,
+            live_ids: &mut self.live_ids,
+            events: &mut self.events,
+            observer: &mut *self.ports.observer,
+            clock,
+        };
+        let mut show = |steps: &mut Vec<SearchStep>| shown.show(steps);
         let mut ctx = ToolContext {
             steps: &mut self.steps,
             ids: &mut *self.ports.ids,
             cancel: self.ports.cancel,
             plan: None,
             images: Vec::with_capacity(room),
+            show: Some(&mut show),
         };
-        let before = ctx.steps.len();
-        let output = self.ports.tools.run(name, args, &mut ctx);
+        let output = work(&mut *self.ports.tools, &mut ctx);
         let images = std::mem::take(&mut ctx.images);
         let plan = ctx.plan.take();
         self.take_plan(plan);
-        self.replace_live_rows(before);
+        timing.settle(&mut self.steps, &mut self.live_ids, None, clock.wall_ms());
         self.sync_steps();
         self.tool_images.extend(images.into_iter().take(room));
         output
@@ -3926,7 +3945,7 @@ impl<'a> Turn<'a> {
     }
 
     fn show_retry(&mut self, pass: &mut Pass, retry: Retry) {
-        let until = self.ports.clock.now_ms() + retry.retry_after_ms;
+        let until = self.ports.clock.wall_ms() + retry.retry_after_ms;
         let info = json!({"attempt": retry.attempt, "of": retry.of, "until": until});
         match pass.retry_step_id.clone() {
             Some(id) => {
@@ -4087,47 +4106,19 @@ impl<'a> Turn<'a> {
         self.ports.ids.next_id()
     }
 
-    fn push_step(&mut self, step: SearchStep) {
-        // A real step replaces the oldest live row, so a call never shows two rows. Prose and reasoning clear all.
-        if CLEARS_ALL_LIVE.contains(&step.kind.as_str()) {
-            self.drop_live();
-        } else if !self.live_ids.is_empty() {
-            let id = self.live_ids.remove(0);
-            self.drop_step(&id);
+    fn push_step(&mut self, mut step: SearchStep) {
+        replace_live(&mut self.steps, &mut self.live_ids, &step.kind);
+        if !step.extra.contains_key(STARTED_AT) {
+            step.extra
+                .insert(STARTED_AT.into(), json!(self.ports.clock.wall_ms()));
         }
         self.steps.push(step);
         self.sync_steps();
     }
 
-    /// A tool pushes its steps straight into the list, so each one from `from` on replaces a live row as `push_step` does.
-    fn replace_live_rows(&mut self, from: usize) {
-        let kinds: Vec<String> = self.steps[from.min(self.steps.len())..]
-            .iter()
-            .map(|step| step.kind.clone())
-            .collect();
-        for kind in kinds {
-            if CLEARS_ALL_LIVE.contains(&kind.as_str()) {
-                self.drop_live();
-            } else if !self.live_ids.is_empty() {
-                let id = self.live_ids.remove(0);
-                self.drop_step(&id);
-            }
-        }
-    }
-
     /// Removes every live call row. True when there was one.
     fn drop_live(&mut self) -> bool {
-        if self.live_ids.is_empty() {
-            return false;
-        }
-        let ids = std::mem::take(&mut self.live_ids);
-        self.steps.retain(|entry| {
-            !entry
-                .id
-                .as_deref()
-                .is_some_and(|id| ids.iter().any(|live| live == id))
-        });
-        true
+        drop_live(&mut self.steps, &mut self.live_ids)
     }
 
     /// Shows the calls the model is still writing as rows with their arguments so far. Display only.
@@ -4187,12 +4178,20 @@ impl<'a> Turn<'a> {
 
     /// Settles a step by id. `fields` names what the patch sets, for the log, as the reference logs the keys it patches.
     fn patch_step(&mut self, id: &str, fields: &str, patch: impl FnOnce(&mut SearchStep)) {
+        let clock = self.ports.clock;
         match self
             .steps
             .iter_mut()
             .find(|entry| entry.id.as_deref() == Some(id))
         {
-            Some(entry) => patch(entry),
+            Some(entry) => {
+                let running = entry.is_complete != Some(true);
+                patch(entry);
+                // The verbose view shows how long each step took.
+                if running && entry.is_complete == Some(true) {
+                    stamp_took(entry, clock.wall_ms());
+                }
+            }
             None if !self.patch_miss_logged => {
                 // Logged once per turn, as the reference logs it once per app.
                 self.patch_miss_logged = true;
@@ -4238,6 +4237,121 @@ impl<'a> Turn<'a> {
             tool_results: keep_tool_results(&self.tool_results),
             out_of_context_info: self.out_of_context_info,
             budget_stop: self.budget_stop.clone(),
+        }
+    }
+}
+
+/// Removes every live call row. True when there was one.
+fn drop_live(steps: &mut Vec<SearchStep>, live_ids: &mut Vec<String>) -> bool {
+    if live_ids.is_empty() {
+        return false;
+    }
+    let ids = std::mem::take(live_ids);
+    steps.retain(|entry| {
+        !entry
+            .id
+            .as_deref()
+            .is_some_and(|id| ids.iter().any(|live| live == id))
+    });
+    true
+}
+
+/// A real step of `kind` replaces the oldest live row, so a call never shows two rows. Prose and reasoning clear all.
+fn replace_live(steps: &mut Vec<SearchStep>, live_ids: &mut Vec<String>, kind: &str) {
+    if CLEARS_ALL_LIVE.contains(&kind) {
+        drop_live(steps, live_ids);
+    } else if !live_ids.is_empty() {
+        let id = live_ids.remove(0);
+        steps.retain(|entry| entry.id.as_deref() != Some(id.as_str()));
+    }
+}
+
+/// `patchStep` in the web loop: a step that completes took the time since it started.
+fn stamp_took(step: &mut SearchStep, now: f64) {
+    if let Some(started) = step.extra.get(STARTED_AT).and_then(Value::as_f64) {
+        step.extra.insert("tookMs".into(), json!(now - started));
+    }
+}
+
+/// The steps as the loop last saw them while a tool runs. A tool pushes and patches its rows straight into the list, so
+/// the loop gives them what `pushStep` and `patchStep` give in the web loop each time it looks.
+struct ToolSteps {
+    /// Ids from before the tool ran; only newer steps get a start.
+    known: HashSet<String>,
+    /// Ids last seen incomplete.
+    running: HashSet<String>,
+    /// Where the steps not yet put in place of live rows begin.
+    from: usize,
+    started: f64,
+}
+
+impl ToolSteps {
+    fn new(steps: &[SearchStep], now: f64) -> Self {
+        let ids = |done: bool| {
+            steps
+                .iter()
+                .filter(move |step| done || step.is_complete != Some(true))
+                .filter_map(|step| step.id.clone())
+                .collect()
+        };
+        Self {
+            known: ids(true),
+            running: ids(false),
+            from: steps.len(),
+            started: now,
+        }
+    }
+
+    /// New steps start at `at`, or when the tool started; a step seen running and now complete took until `now`. Each
+    /// new step then replaces a live row, as it would have when pushed.
+    fn settle(
+        &mut self,
+        steps: &mut Vec<SearchStep>,
+        live_ids: &mut Vec<String>,
+        at: Option<f64>,
+        now: f64,
+    ) {
+        for step in steps.iter_mut() {
+            let Some(id) = step.id.clone() else { continue };
+            if !self.known.contains(&id) && !step.extra.contains_key(STARTED_AT) {
+                step.extra
+                    .insert(STARTED_AT.into(), json!(at.unwrap_or(self.started)));
+            }
+            if step.is_complete != Some(true) {
+                self.running.insert(id);
+            } else if self.running.remove(&id) {
+                stamp_took(step, now);
+            }
+        }
+        let kinds: Vec<String> = steps[self.from.min(steps.len())..]
+            .iter()
+            .map(|step| step.kind.clone())
+            .collect();
+        for kind in kinds {
+            replace_live(steps, live_ids, &kind);
+        }
+        self.from = steps.len();
+    }
+}
+
+/// What a tool's `show_steps` reaches: the turn's live rows and the observer, past the batch interval.
+struct Shown<'s> {
+    timing: &'s mut ToolSteps,
+    live_ids: &'s mut Vec<String>,
+    events: &'s mut Batcher,
+    observer: &'s mut dyn TurnObserver,
+    clock: &'s dyn Clock,
+}
+
+impl Shown<'_> {
+    /// As a card the turn waits on: settled, synced and handed over at once.
+    fn show(&mut self, steps: &mut Vec<SearchStep>) {
+        let wall = self.clock.wall_ms();
+        self.timing.settle(steps, self.live_ids, Some(wall), wall);
+        let now = self.clock.now_ms();
+        let due = self.events.push(TurnEvent::Steps(steps.clone()), now);
+        if let Some(batch) = due.or_else(|| self.events.flush(now)) {
+            self.observer.on_events(&batch);
         }
     }
 }

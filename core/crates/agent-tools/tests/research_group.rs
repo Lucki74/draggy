@@ -54,6 +54,7 @@ impl Turn {
             cancel: &self.cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         registry.run(name, &args, &mut ctx)
     }

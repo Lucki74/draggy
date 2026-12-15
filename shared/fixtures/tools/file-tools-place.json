@@ -1,0 +1,42 @@
+{
+  "area": "tools",
+  "description": "Which file tools a turn is offered and the workspace they act for, as files.ts decides from the tool environment the window sends: a project's own workspace, or for a chat without a project its own folder, chat:<chatId>. Input: environment (as the window sends it), workspaceId and chatId. Expected: the file tools both runtimes offer, the ones only the web loop offers (webOnly: repo_map, which the core runtime does not have) and the workspace a read goes to, null when none is offered.",
+  "cases": [
+    {
+      "name": "a project's file tools act in its workspace",
+      "input": {
+        "environment": { "webMode": "on", "codeExecution": false, "libraryReady": false, "hasFolder": true, "projectRoot": "/work/app", "canRunCommands": true, "chatFolder": false },
+        "workspaceId": "w1",
+        "chatId": "c1"
+      },
+      "expected": { "tools": ["edit_file", "read_file", "write_file"], "webOnly": ["repo_map"], "workspace": "w1" }
+    },
+    {
+      "name": "a chat with a folder of its own gets the file tools in that folder",
+      "input": {
+        "environment": { "webMode": "on", "codeExecution": false, "libraryReady": false, "hasFolder": false, "canRunCommands": false, "chatFolder": true },
+        "workspaceId": "w1",
+        "chatId": "c1"
+      },
+      "expected": { "tools": ["edit_file", "read_file", "write_file"], "webOnly": ["repo_map"], "workspace": "chat:c1" }
+    },
+    {
+      "name": "a chat folder wins over a project, as workspaceOf checks it first",
+      "input": {
+        "environment": { "webMode": "on", "codeExecution": false, "libraryReady": false, "hasFolder": true, "projectRoot": "/work/app", "canRunCommands": true, "chatFolder": true },
+        "workspaceId": "w1",
+        "chatId": "c1"
+      },
+      "expected": { "tools": ["edit_file", "read_file", "write_file"], "webOnly": ["repo_map"], "workspace": "chat:c1" }
+    },
+    {
+      "name": "a chat without a folder gets no file tools",
+      "input": {
+        "environment": { "webMode": "on", "codeExecution": false, "libraryReady": false, "hasFolder": false, "canRunCommands": false, "chatFolder": false },
+        "workspaceId": "w1",
+        "chatId": "c1"
+      },
+      "expected": { "tools": [], "webOnly": [], "workspace": null }
+    }
+  ]
+}
