@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { llamaIsBusy } from "../llama";
 import { buildResumeMessage } from "../agent/resume";
 import { resetTailNotesForTests, runAgentTurn, toWireMessage } from "../agent/agentLoop";
+import { runWithQuietRetry } from "../agent/retry";
 import { draggyRef } from "../ai/providers";
 import type { AgentHost, ApprovalRequest, OutOfContextInfo } from "../agent/agentLoop";
 import type { Grant } from "../agent/permissions";
@@ -2898,6 +2899,49 @@ describe("a provider that fails once its stream is open", () => {
       makeHost().host,
     );
     await expect(turn).rejects.toThrow("upstream fell over");
+  });
+});
+
+describe("the quiet retry after a call started", () => {
+  it("does not try the turn again when a later call of the reply fails after the first ran", async () => {
+    let runs = 0;
+    registerTool({
+      name: "stage_file",
+      group: "git",
+      description: "Stage a file.",
+      parameters: { path: { type: "string", description: "The file." } },
+      required: ["path"],
+      usage: '{"path": "a.md"} → stages it',
+      annotations: {},
+      run: async () => {
+        runs++;
+        return "TOOL RESULT (stage_file): Staged.";
+      },
+    });
+    const call = { function: { name: "stage_file", arguments: { path: "a.md" } } };
+    const { requests } = installFetch([{ toolCalls: [call, call] }, { content: ["Staged."] }], ["tools"]);
+    const host = makeHost();
+    let checks = 0;
+    // The second call's check fails with words that read as a dropped connection.
+    host.host.runHooks = async (event) => {
+      if (event === "PreToolUse" && ++checks % 2 === 0) throw new Error("network error while checking the call");
+      return { action: "continue" };
+    };
+    const signal = new AbortController().signal;
+    const turn = () =>
+      runAgentTurn({ model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("q")], permission: { mode: "auto", grants: [] }, signal }, host.host);
+
+    const retried = runWithQuietRetry(turn, {
+      signal,
+      wroteAnything: () => host.steps.some((step) => step.type !== "loading" && step.type !== "thinking"),
+      showSteps: () => {},
+      text: (key) => key,
+      wait: async () => {},
+    });
+
+    await expect(retried).rejects.toThrow("network error while checking the call");
+    expect(runs).toBe(1);
+    expect(requests).toHaveLength(1);
   });
 });
 
