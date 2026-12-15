@@ -268,3 +268,313 @@ fn quarantined(dir: &Path) -> Vec<String> {
         .filter(|name| name.contains(".corrupt-"))
         .collect()
 }
+
+/// Settings rows that record a one-off pass over another table; the rebuild does not carry them.
+const UNCOPIED_KEYS: [&str; 2] = ["metrics_backfilled", "research_library_migrated_v1"];
+
+/// A database with one of everything the app stores: a project with a grant and a chat in it, a message with an
+/// attachment, settings, a provider, a memory, a finished and an interrupted research run, a video, a queue, a
+/// statistics row and a checkpoint.
+fn filled(dir: &Path) -> Storage {
+    let store = Storage::open(dir).expect("open");
+    let project: draggy_storage::Workspace = serde_json::from_value(json!({
+        "id": "proj", "name": "Project", "kind": "project", "rootPath": "/p",
+        "permissionMode": "ask", "grants": [{"tool": "run_command", "scope": "always"}]
+    }))
+    .expect("a workspace");
+    store.save_workspace(&project).expect("project");
+    let chat: Chat = serde_json::from_value(json!({
+        "id": "keep", "title": "Chat keep", "updatedAt": 1000, "workspaceId": "proj", "pinned": true,
+        "plan": {"items": ["one"]}, "generation": {"model": "m"},
+        "messages": [
+            {"id": "m1", "role": "user", "content": "important message",
+             "attachments": [{"name": "a.txt", "type": "text/plain", "content": "data:text/plain;base64,aGk="}]},
+            {"id": "m2", "role": "assistant", "content": "a reply"}
+        ]
+    }))
+    .expect("a chat");
+    store.save_chat(&chat).expect("chat");
+    for (key, value) in [
+        ("draggy_settings", r#"{"theme":"dark"}"#),
+        ("providers", r#"[{"id":"p1","type":"openai"}]"#),
+        ("memory.user", r#"[{"text":"likes tea"}]"#),
+        ("onboarding", r#"{"done":true}"#),
+        ("metrics_backfilled", "done"),
+        ("research_library_migrated_v1", "1"),
+    ] {
+        store.set_value(key, value).expect("a setting");
+    }
+    for (id, status) in [("done-run", "done"), ("open-run", "gathering")] {
+        store
+            .save_research_run(&draggy_storage::RunSave {
+                id: id.to_owned(),
+                chat_id: Some("keep".to_owned()),
+                workspace_id: Some("proj".to_owned()),
+                question: format!("question of {id}"),
+                depth: "standard".to_owned(),
+                status: status.to_owned(),
+                plan_json: "{}".to_owned(),
+                started_at: 1000,
+                hosts_json: "[]".to_owned(),
+                sources: vec![draggy_storage::SourceSave {
+                    id: "s1".to_owned(),
+                    url: "https://example.com".to_owned(),
+                    canonical_url: "https://example.com".to_owned(),
+                    status: "read".to_owned(),
+                    text: Some("page text".to_owned()),
+                    ..Default::default()
+                }],
+                notes: vec![draggy_storage::NoteSave {
+                    id: "n1".to_owned(),
+                    claim: "a claim".to_owned(),
+                    quote: "a quote".to_owned(),
+                    source_id: "s1".to_owned(),
+                    confidence: "high".to_owned(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .expect("a research run");
+        store
+            .append_research_event(id, 1001, "note", "{}", Some(("event page", "{}")), None)
+            .expect("a research event");
+    }
+    let (video, _) = store.import_video_bytes(b"video bytes").expect("a video");
+    store
+        .put_video_index(&video, 1, r#"{"frames":1}"#)
+        .expect("its index");
+    store
+        .save_queue(
+            "keep",
+            &[draggy_storage::StoredQueueItem {
+                id: "q1".to_owned(),
+                content: "send later".to_owned(),
+                typed_text: None,
+                agent: None,
+            }],
+        )
+        .expect("a queue");
+    let metric: draggy_storage::MetricInput = serde_json::from_value(
+        json!({"recordedAt": 1000, "chatId": "keep", "model": "m", "responseTokens": 5}),
+    )
+    .expect("a metric");
+    store.record_metric(&metric).expect("statistics");
+    store
+        .add_checkpoint(&draggy_storage::CheckpointInput {
+            workspace_id: Some("proj".to_owned()),
+            path: "/p/a.txt".to_owned(),
+            action: Some("write".to_owned()),
+            created_at: 1000.0,
+            ..Default::default()
+        })
+        .expect("a checkpoint");
+    store
+}
+
+/// Fills a database, damages its search index and opens it again, which rebuilds it.
+fn rebuilt(dir: &Path) -> Storage {
+    drop(filled(dir));
+    damage(dir, "DROP TABLE message_search_data");
+    let store = Storage::open(dir).expect("open rebuilds");
+    assert_eq!(quarantined(dir).len(), 1, "it was rebuilt");
+    store
+}
+
+fn damage(dir: &Path, sql: &str) {
+    rusqlite::Connection::open(dir.join("draggy.db"))
+        .expect("open file")
+        .execute_batch(sql)
+        .expect("damage");
+}
+
+/// Every row of every table a person's data lives in, as text, by table. A search index's inner tables are left out.
+fn rows(file: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
+    let conn = rusqlite::Connection::open(file).expect("open file");
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master t WHERE type = 'table' AND NOT EXISTS (
+               SELECT 1 FROM sqlite_master v WHERE v.sql LIKE 'CREATE VIRTUAL TABLE%' AND t.name LIKE v.name || '\\_%' ESCAPE '\\')",
+        )
+        .expect("tables")
+        .query_map([], |row| row.get(0))
+        .expect("tables")
+        .collect::<rusqlite::Result<_>>()
+        .expect("tables");
+    tables
+        .into_iter()
+        .map(|table| {
+            let mut statement = conn
+                .prepare(&format!("SELECT * FROM \"{table}\""))
+                .expect("read");
+            let width = statement.column_count();
+            let mut found: Vec<String> = statement
+                .query_map([], |row| {
+                    (0..width)
+                        .map(|i| row.get_ref(i).map(shown))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map(|values| values.join(" | "))
+                })
+                .expect("rows")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows");
+            if table == "kv" {
+                found.retain(|row| {
+                    !UNCOPIED_KEYS
+                        .iter()
+                        .any(|key| row.contains(&format!("\"{key}\"")))
+                });
+            }
+            found.sort();
+            (table, found)
+        })
+        .collect()
+}
+
+/// A stored value as readable text, so a row can be told apart by its key.
+fn shown(value: rusqlite::types::ValueRef<'_>) -> String {
+    match value {
+        rusqlite::types::ValueRef::Text(text) => format!("{:?}", String::from_utf8_lossy(text)),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_rebuild_keeps_one_of_everything() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    let before = rows(&dir.path().join("draggy.db"));
+    for (table, found) in &before {
+        assert!(
+            !found.is_empty(),
+            "fill {table} in `filled` so the rebuild is checked for it"
+        );
+    }
+    damage(dir.path(), "DROP TABLE message_search_data");
+    drop(Storage::open(dir.path()).expect("open rebuilds"));
+
+    assert_eq!(quarantined(dir.path()).len(), 1, "it was rebuilt");
+    let after = rows(&dir.path().join("draggy.db"));
+    for (table, found) in &before {
+        assert_eq!(after.get(table), Some(found), "{table}");
+    }
+    assert_eq!(
+        after.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_rebuilt_chat_stays_in_its_project_with_its_grants() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = rebuilt(dir.path());
+
+    let chat = store.load_chat("keep").expect("read").expect("the chat");
+    assert_eq!(chat.workspace_id, "proj");
+    assert!(chat.pinned);
+    let project = store
+        .get_workspace("proj")
+        .expect("read")
+        .expect("the project");
+    assert_eq!(project.grants.len(), 1);
+    assert_eq!(store.search_chats("important").len(), 1, "found by search");
+}
+
+#[test]
+fn a_rebuild_keeps_settings_providers_and_memories() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = rebuilt(dir.path());
+
+    for key in ["draggy_settings", "providers", "memory.user", "onboarding"] {
+        assert!(store.get_value(key).expect("read").is_some(), "{key}");
+    }
+    assert_eq!(
+        store.get_value("schema_version").expect("read").as_deref(),
+        Some(SCHEMA_VERSION.to_string().as_str())
+    );
+}
+
+#[test]
+fn a_rebuild_keeps_research_runs_listed_and_resumable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = rebuilt(dir.path());
+
+    assert_eq!(store.list_research_runs(None, 10).expect("list").len(), 2);
+    let resumable = store
+        .list_resumable_research_runs(None, 10)
+        .expect("resumable");
+    assert_eq!(
+        resumable
+            .iter()
+            .map(|run| run.id.as_str())
+            .collect::<Vec<_>>(),
+        ["open-run"]
+    );
+    let run = store
+        .get_research_run("done-run")
+        .expect("read")
+        .expect("the run");
+    assert_eq!((run.sources.len(), run.notes.len()), (1, 1));
+    assert_eq!(
+        store
+            .load_research_events("open-run", None)
+            .expect("events")
+            .len(),
+        1
+    );
+    let next = store
+        .append_research_event("open-run", 1002, "note", "{}", None, None)
+        .expect("the run goes on");
+    assert!(next > 2, "event {next} reuses an old number");
+}
+
+#[test]
+fn a_rebuild_keeps_the_video_index_queues_and_statistics() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = rebuilt(dir.path());
+
+    let (video, _) = store
+        .import_video_bytes(b"video bytes")
+        .expect("the same video");
+    assert!(store.get_video_index(&video).expect("read").is_some());
+    assert!(
+        store.video_path(&video).expect("read").is_some(),
+        "the video opens"
+    );
+    assert_eq!(store.load_queues().expect("queues")["keep"].len(), 1);
+    assert_eq!(store.list_metrics(0.0).expect("statistics").len(), 1);
+}
+
+#[test]
+fn a_table_that_cannot_be_read_is_dropped_and_the_rest_kept() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    let file = dir.path().join("draggy.db");
+    let (root, page) = {
+        let conn = rusqlite::Connection::open(&file).expect("open file");
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .expect("checkpoint");
+        let root: i64 = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = 'metrics'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("root page");
+        let page: i64 = conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .expect("page size");
+        (root, page)
+    };
+    let mut bytes = fs::read(&file).expect("read file");
+    let start = usize::try_from((root - 1) * page).expect("offset");
+    bytes[start..start + 100].fill(0xEE);
+    fs::write(&file, bytes).expect("scribble the statistics table");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(quarantined(dir.path()).len(), 1, "it was rebuilt");
+    assert!(store.list_metrics(0.0).expect("statistics").is_empty());
+    assert!(store.load_chat("keep").expect("read").is_some());
+    assert!(store.get_value("providers").expect("read").is_some());
+    assert_eq!(store.list_research_runs(None, 10).expect("list").len(), 2);
+}

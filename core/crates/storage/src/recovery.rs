@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::js::{iso_timestamp, now_millis, utf16_prefix};
-use crate::{SCHEMA_VERSION, StorageError, migrate, schema};
+use crate::{SCHEMA_VERSION, StorageError, chats, migrate, queues, research, schema};
 
 /// A quick integrity walk, then the three reads that fail on a damaged index or key-value table.
 /// Without these every save would fail for good, with nothing shown to the user. False only for damage
@@ -46,67 +46,120 @@ fn damaged(error: StorageError) -> Result<bool, StorageError> {
     Ok(false)
 }
 
-/// The tables a rescue copies, with the columns it copies. Chats skip the workspace column, which a
-/// damaged database may predate, so every rescued chat lands in the default workspace.
-const RESCUED: [(&str, &str); 6] = [
-    (
-        "workspaces",
-        "id, name, kind, root_path, permission_mode, settings, created_at, updated_at",
-    ),
-    ("chats", "id, title, updated_at, is_out_of_context"),
-    // TS quirk: attachments keep their old message_row_id, which only matches when no message row was skipped.
-    ("messages", "id, chat_id, position, role, payload"),
-    (
-        "attachments",
-        "message_row_id, position, name, type, blob_hash",
-    ),
-    ("blobs", "hash, bytes"),
-    (
-        "checkpoints",
-        "id, workspace_id, chat_id, path, action, detail, before_hash, after_hash, created_at",
-    ),
-];
+/// Settings keys that record a one-off pass over another table. Not copied: see `salvage`.
+const UNCOPIED_KEYS: [&str; 2] = ["metrics_backfilled", "research_library_migrated_v1"];
 
-/// Copies what the damaged file still holds into `conn`. Returns the row count across the copied tables.
-// TS quirk: the search index is not copied or rebuilt, so rescued chats stay unsearchable until saved again.
+/// Copies what the damaged file still holds into `conn`: every table, by the columns both files have, and the id
+/// counters. A table that cannot be read is left empty with a warning. Returns the row count across the tables.
 pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
     let path = damaged.to_string_lossy();
     if let Err(error) = conn.execute("ATTACH DATABASE ?1 AS damaged", [path.as_ref()]) {
         tracing::warn!(target: "storage.recover", error = %error, "could not attach the damaged database");
         return 0;
     }
+    // Research and queue tables are made on first use, so only a file that had them gets them back.
+    for (table, schema) in [
+        ("research_runs", research::RESEARCH_SCHEMA),
+        ("chat_queues", queues::QUEUE_SCHEMA),
+    ] {
+        let made = had(conn, table).and_then(|had| match had {
+            true => conn.execute_batch(schema),
+            false => Ok(()),
+        });
+        if let Err(error) = made {
+            tracing::warn!(target: "storage.recover", table, error = %error, "could not prepare a table");
+        }
+    }
 
     let mut rescued = 0;
-    for (table, columns) in RESCUED {
-        let copy = format!(
-            "INSERT OR IGNORE INTO {table} ({columns}) SELECT {columns} FROM damaged.{table}"
-        );
-        let count = conn.execute_batch(&copy).and_then(|()| {
-            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                row.get::<_, i64>(0)
-            })
-        });
-        match count {
-            Ok(total) => rescued += usize::try_from(total).unwrap_or(0),
+    for table in copied_tables(conn) {
+        match copy_table(conn, &table) {
+            Ok(total) => rescued += total,
             Err(error) => {
                 tracing::warn!(target: "storage.recover", table, error = %error, "could not rescue a table")
             }
         }
     }
-
-    // A saved step keeps an undone change's id, so new checkpoints count on from the old file's counter.
-    let counter = "DELETE FROM main.sqlite_sequence WHERE name = 'checkpoints'
-          AND EXISTS (SELECT 1 FROM damaged.sqlite_sequence WHERE name = 'checkpoints');
-        INSERT INTO main.sqlite_sequence (name, seq)
-          SELECT name, seq FROM damaged.sqlite_sequence WHERE name = 'checkpoints'";
-    if let Err(error) = conn.execute_batch(counter) {
-        tracing::warn!(target: "storage.recover", error = %error, "could not carry the checkpoint counter");
+    // Saved chats and other tables name rows by id, so new rows count on from the old file's counters.
+    let counters = "DELETE FROM main.sqlite_sequence WHERE name IN (SELECT name FROM damaged.sqlite_sequence);
+        INSERT INTO main.sqlite_sequence (name, seq) SELECT name, MAX(seq) FROM damaged.sqlite_sequence
+          WHERE name IN (SELECT name FROM main.sqlite_master WHERE type = 'table') GROUP BY name";
+    if let Err(error) = conn.execute_batch(counters) {
+        tracing::warn!(target: "storage.recover", error = %error, "could not carry the id counters");
+    }
+    if let Err(error) = chats::reindex(conn) {
+        tracing::warn!(target: "storage.recover", error = %error, "could not rebuild the search index");
     }
 
     if let Err(error) = conn.execute_batch("DETACH DATABASE damaged") {
         tracing::debug!(target: "storage.recover", error = %error, "detach after rescue failed");
     }
     rescued
+}
+
+fn had(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM damaged.sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )
+}
+
+/// The fresh file's tables in the order they were made, so a parent is filled before rows that point at it.
+/// SQLite's own tables and a search index's inner tables are left out; the message index is rebuilt instead.
+fn copied_tables(conn: &Connection) -> Vec<String> {
+    let listed = conn
+        .prepare(
+            "SELECT name FROM main.sqlite_master t WHERE type = 'table'
+               AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name <> 'message_search'
+               AND NOT EXISTS (SELECT 1 FROM main.sqlite_master v WHERE v.type = 'table'
+                 AND v.sql LIKE 'CREATE VIRTUAL TABLE%' AND t.name LIKE v.name || '\\_%' ESCAPE '\\')
+             ORDER BY rowid",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+        });
+    listed.unwrap_or_else(|error| {
+        tracing::warn!(target: "storage.recover", error = %error, "could not list the tables");
+        Vec::new()
+    })
+}
+
+/// Copies the columns both files have. Returns the rows the table holds after the copy.
+fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
+    let columns = |schema: &str| -> rusqlite::Result<Vec<String>> {
+        let mut statement = conn.prepare(&format!(
+            "SELECT name FROM pragma_table_info('{table}', '{schema}')"
+        ))?;
+        statement.query_map([], |row| row.get(0))?.collect()
+    };
+    let old = columns("damaged")?;
+    if old.is_empty() {
+        return Ok(0);
+    }
+    let shared = columns("main")?
+        .into_iter()
+        .filter(|column| old.contains(column))
+        .map(|column| format!("\"{column}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // A pass a settings key records is run again rather than trusted, since its table may not have come back.
+    let skipped = if table == "kv" {
+        format!(" WHERE key NOT IN ('{}')", UNCOPIED_KEYS.join("', '"))
+    } else {
+        String::new()
+    };
+    conn.execute_batch(&format!(
+        "INSERT OR IGNORE INTO main.\"{table}\" ({shared}) SELECT {shared} FROM damaged.\"{table}\"{skipped}"
+    ))?;
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM main.\"{table}\""),
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|total| usize::try_from(total).unwrap_or(0))
 }
 
 /// Moves the damaged file and its journal aside, starts a fresh database, and copies in what it can rescue.

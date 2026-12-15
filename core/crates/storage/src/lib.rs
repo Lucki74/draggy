@@ -136,7 +136,7 @@ impl Storage {
 
         let migrated = set_aside.is_none()
             && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
-        // After either path: a rebuilt database has the tables but no rows, and a rescued chat has no workspace.
+        // After either path: a new file has no rows, and a rebuilt one lacks the default workspace if its table was lost.
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
         }
