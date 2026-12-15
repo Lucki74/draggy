@@ -58,6 +58,18 @@ async fn cancel_run(run_id: &str) -> bool {
     }
 }
 
+/// Ends every hook still running, with its whole tree, and keeps any not yet started from starting. For the quit: the
+/// window's hooks have no turn whose stop would end them.
+pub(crate) async fn stop_all() {
+    let runs: Vec<Option<u32>> = RUNNING
+        .lock()
+        .map(|mut running| running.drain().map(|(_, pid)| pid).collect())
+        .unwrap_or_default();
+    for pid in runs.into_iter().flatten() {
+        kill_tree(pid, false).await;
+    }
+}
+
 async fn hooks_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let run_id = text(args.first());
     Ok(json!({ "cancelled": cancel_run(&run_id).await }))
@@ -535,6 +547,61 @@ mod tests {
         assert!(
             result.get("error").is_none(),
             "a killed hook did start: {result}"
+        );
+    }
+
+    /// A hook that starts a child of its own and is still running when the app quits.
+    #[tokio::test]
+    async fn quitting_ends_every_running_hook_and_its_children() {
+        const NAME: &str = "ipc::hooks::tests::quitting_ends_every_running_hook_and_its_children";
+        // The quit ends every hook in the process, so the test runs again as its own process, alone.
+        let Some(folder) = std::env::var_os("DRAGGY_TEST_HOOKS_QUIT") else {
+            let exe = std::env::current_exe().expect("test binary");
+            let dir = tempfile::tempdir().expect("folder");
+            let args = ["--exact", NAME, "--test-threads=1", "--nocapture"];
+            let alone = draggy_tools::spawn::spawn_hidden(&exe, &args, |command| {
+                command.env("DRAGGY_TEST_HOOKS_QUIT", dir.path());
+            })
+            .expect("the test starts again")
+            .wait_with_output()
+            .await
+            .expect("the test ends");
+            let said = [alone.stdout, alone.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(alone.status.success(), "{said}");
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        };
+        let folder = PathBuf::from(folder);
+        let started = folder.join("started");
+        let child = folder.join("child-ran");
+        let (started_text, child_text) = (started.display(), child.display());
+        let launch = if cfg!(windows) {
+            let script = format!(
+                "echo x > {started_text} & start /b cmd /d /c \"ping -n 3 127.0.0.1 >nul && echo x > {child_text}\" & ping -n 30 127.0.0.1 >nul"
+            );
+            direct("cmd", &["/D", "/S", "/C", &script], true)
+        } else {
+            let script =
+                format!("echo x > '{started_text}'; (sleep 2; echo x > '{child_text}') & sleep 30");
+            direct("sh", &["-c", &script], false)
+        };
+        expect_run("quit-test");
+        let hook = run_hook_for("quit-test", &launch, "", "{}", LIMIT);
+        let quit = async {
+            let begun = std::time::Instant::now();
+            while !started.exists() {
+                assert!(begun.elapsed() < LIMIT, "the hook never started");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop_all().await;
+        };
+        let (result, ()) = tokio::join!(hook, quit);
+        assert_eq!(result["timedOut"], json!(false));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(
+            !child.exists(),
+            "the hook's child outlived the quit: {result}"
         );
     }
 
