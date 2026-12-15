@@ -141,13 +141,13 @@ pub(crate) fn run_hook_blocking(
         let run = run_in(&env, &run_id, &hook, payload, limit);
         tokio::pin!(run);
         loop {
+            // Looked at before the run is first polled, since that poll starts the process.
+            if cancel.is_aborted() && cancel_run(&run_id).await {
+                break run.await;
+            }
             tokio::select! {
                 result = &mut run => break result,
-                () = tokio::time::sleep(STOP_POLL) => {
-                    if cancel.is_aborted() && cancel_run(&run_id).await {
-                        break run.await;
-                    }
-                }
+                () = tokio::time::sleep(STOP_POLL) => {}
             }
         }
     });
@@ -275,7 +275,8 @@ async fn run_hook(launch: &Launch, payload: &str, limit: Duration) -> Value {
     run_hook_for("", launch, "", payload, limit).await
 }
 
-/// As `run_hook`, and while it runs the child is listed under `run_id` so `hooks:cancel` can end it.
+/// As `run_hook`, for a run `expect_run` listed first: `hooks:cancel` can then end it, and a run no longer listed never
+/// starts.
 pub(crate) async fn run_hook_for(
     run_id: &str,
     launch: &Launch,
@@ -555,6 +556,21 @@ mod tests {
         assert!(stopped);
         assert_eq!(result["timedOut"], json!(false));
         assert!(result.get("error").is_none(), "{result}");
+    }
+
+    /// A turn stopped while its hook's folder was looked up: the stop is already set when the hook is called.
+    #[test]
+    fn a_turns_hook_stopped_before_it_is_called_never_runs() {
+        let root = tempfile::tempdir().expect("folder");
+        let cancel = CancelSignal::new();
+        cancel.abort();
+        let turn = run_hook_blocking(root.path(), "echo ran > ran", "{}", 60, &cancel);
+        assert!(
+            !root.path().join("ran").exists(),
+            "the hook ran after its stop: {turn}"
+        );
+        let killed = json!({ "success": false, "exitCode": null, "stdout": "", "stderr": "", "timedOut": false });
+        assert_eq!(turn, killed);
     }
 
     #[test]
