@@ -1,6 +1,6 @@
 {
   "area": "agentturn",
-  "description": "Whole turns under the quiet retry whose model stream is cut: before, inside and past the 50 ms text throttle, during a tool call's arguments and after a tool ran, with or without a row of its own",
+  "description": "Whole turns under the quiet retry whose model stream is cut: before, inside and past the 50 ms text throttle, during a tool call's arguments and after a tool ran, with or without a row of its own. A rate limit or overload reported inside an open stream takes the same path as a cut; one refused before the stream opens is retried by the gateway",
   "cases": [
     {
       "name": "a stream that closes before its first chunk is tried again and the retry's reply stands",
