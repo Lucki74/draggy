@@ -38,6 +38,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "checkpoint:list" => checkpoint_list);
     register!(registry, "checkpoint:revert" => checkpoint_revert);
     register!(registry, "checkpoint:status" => checkpoint_status);
+    register!(registry, "checkpoint:held" => checkpoint_held);
     register!(registry, "metrics:list" => metrics_list);
     register!(registry, "metrics:summary" => metrics_summary);
     register!(registry, "metrics:record" => metrics_record);
@@ -423,6 +424,28 @@ fn checkpoint_id(value: Option<&Value>) -> Option<i64> {
     Some(number as i64)
 }
 
+/// The whole-number ids in the first argument's list.
+fn checkpoint_ids(args: &[Value]) -> Vec<i64> {
+    args.first()
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| checkpoint_id(Some(item)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Which of these changes still have a checkpoint, from the database alone, for a reply's Undo rows.
+async fn checkpoint_held(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let ids = checkpoint_ids(&args);
+    with_storage(&app, "fs", closed(), move |storage| {
+        Ok(json!({ "success": true, "held": storage.held_checkpoints(&ids)? }))
+    })
+    .await
+}
+
 async fn checkpoint_revert(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let (db, diag) = {
         let state = app.state::<AppState>();
@@ -434,21 +457,7 @@ async fn checkpoint_revert(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let Some(id) = checkpoint_id(args.first()) else {
         return Ok(refused("That checkpoint does not exist."));
     };
-    let outcome = blocking(move || {
-        let data_dir = db.data_dir().to_path_buf();
-        let roots = {
-            let (storage, db) = (Arc::clone(&storage), Arc::clone(&db));
-            move |workspace: &str| roots_for(&storage, &db, workspace)
-        };
-        let ops = FileOps::new(
-            Guard::new([data_dir.clone()]),
-            Store::new(Arc::clone(&storage), &data_dir),
-            RecycleBin,
-            roots,
-        );
-        ops.revert(id)
-    })
-    .await?;
+    let outcome = blocking(move || file_ops(&db, &storage).revert(id)).await?;
     match outcome {
         Ok(done) => {
             let path = done.path.to_string_lossy().into_owned();
@@ -476,31 +485,8 @@ async fn checkpoint_status(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let Some(storage) = db.handle() else {
         return Ok(closed());
     };
-    let ids: Vec<i64> = args
-        .first()
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| checkpoint_id(Some(item)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let outcome = blocking(move || {
-        let data_dir = db.data_dir().to_path_buf();
-        let roots = {
-            let (storage, db) = (Arc::clone(&storage), Arc::clone(&db));
-            move |workspace: &str| roots_for(&storage, &db, workspace)
-        };
-        let ops = FileOps::new(
-            Guard::new([data_dir.clone()]),
-            Store::new(Arc::clone(&storage), &data_dir),
-            RecycleBin,
-            roots,
-        );
-        ops.status(&ids)
-    })
-    .await?;
+    let ids = checkpoint_ids(&args);
+    let outcome = blocking(move || file_ops(&db, &storage).status(&ids)).await?;
     Ok(match outcome {
         Ok(states) => {
             let states: Vec<Value> = states
@@ -543,6 +529,21 @@ pub(crate) async fn workspace_root(app: &AppHandle, workspace: &str) -> Option<P
         .await
         .ok()
         .flatten()
+}
+
+/// The file tools as an undo and the rewind preview use them, over the app's data folder and the user's projects.
+fn file_ops(
+    db: &Arc<crate::storage::Db>,
+    storage: &Arc<Storage>,
+) -> FileOps<Store, RecycleBin, impl Fn(&str) -> Vec<PathBuf>> {
+    let data_dir = db.data_dir().to_path_buf();
+    let (roots_storage, roots_db) = (Arc::clone(storage), Arc::clone(db));
+    FileOps::new(
+        Guard::new([data_dir.clone()]),
+        Store::new(Arc::clone(storage), &data_dir),
+        RecycleBin,
+        move |workspace: &str| roots_for(&roots_storage, &roots_db, workspace),
+    )
 }
 
 /// The folders a workspace may reach: `chat:<id>` is that chat's folder, made on first need.
@@ -775,6 +776,48 @@ mod tests {
         assert_eq!(checkpoint_id(Some(&json!(4.5))), None);
         assert_eq!(checkpoint_id(Some(&json!("4"))), None);
         assert_eq!(checkpoint_id(None), None);
+    }
+
+    #[test]
+    fn the_held_answer_matches_status_and_makes_no_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = crate::storage::test_diag(dir.path());
+        let db = Arc::new(crate::storage::Db::open(dir.path(), &diag));
+        let storage = db.handle().expect("open");
+        let change = |workspace: &str, path: PathBuf| {
+            let entry = draggy_storage::CheckpointInput {
+                workspace_id: Some(workspace.to_owned()),
+                path: path.to_string_lossy().into_owned(),
+                action: Some("write".to_owned()),
+                after_hash: Some("a".repeat(64)),
+                created_at: 1.0,
+                ..Default::default()
+            };
+            storage.add_checkpoint(&entry).expect("add")
+        };
+        // The chat's own folder was deleted after its turn; another project is out of this chat's reach.
+        let folder = dir.path().join("chats").join("gone");
+        let in_chat = change("chat:gone", folder.join("a.txt"));
+        let elsewhere = change("another-project", dir.path().join("x.txt"));
+        let undone = change("chat:gone", folder.join("b.txt"));
+        storage.drop_checkpoint(undone).expect("undone");
+        let ids = [undone, elsewhere, in_chat, 999];
+
+        let held = storage.held_checkpoints(&ids).expect("held");
+        assert!(!folder.exists(), "the held answer made the chat's folder");
+        let mut stated: Vec<i64> = file_ops(&db, &storage)
+            .status(&ids)
+            .expect("status")
+            .iter()
+            .map(|state| state.id)
+            .collect();
+        stated.sort_unstable();
+        assert_eq!(held, stated);
+        assert_eq!(held, [in_chat, elsewhere]);
+        assert!(
+            folder.is_dir(),
+            "status resolves the chat's folder and makes it"
+        );
     }
 
     #[test]

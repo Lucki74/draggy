@@ -1,6 +1,6 @@
 //! Checkpoints: a record of each file Draggy changed, with the hashes of its content before and after.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -114,6 +114,22 @@ impl Storage {
             .query_map(params![workspace_id, limit], checkpoint_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// The ids among `ids` that still have a row, in id order. An undo deletes its row; no file is read.
+    pub fn held_checkpoints(&self, ids: &[i64]) -> Result<Vec<i64>, StorageError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock()?;
+        let marks = vec!["?"; ids.len()].join(", ");
+        let mut statement = conn.prepare(&format!(
+            "SELECT id FROM checkpoints WHERE id IN ({marks}) ORDER BY id"
+        ))?;
+        let held = statement
+            .query_map(params_from_iter(ids), |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(held)
     }
 
     pub fn drop_checkpoint(&self, id: i64) -> Result<(), StorageError> {

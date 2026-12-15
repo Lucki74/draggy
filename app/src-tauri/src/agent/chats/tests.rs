@@ -39,6 +39,9 @@ use draggy_research::store::SqliteResearchStore;
 use draggy_research::types::RunStatus;
 
 const WAIT: Duration = Duration::from_secs(10);
+/// Turns that start real hooks wait out the hooks' 60 s timeout, since a loaded Windows runner has taken over ten
+/// seconds to start a shell.
+const HOOK_WAIT: Duration = Duration::from_secs(60);
 const CHAT: &str = "chat-1";
 
 struct NoBrowser;
@@ -321,6 +324,7 @@ struct Harness {
     window: Arc<Scripted>,
     gateway: Gateway,
     folder: tempfile::TempDir,
+    wait: Duration,
 }
 
 fn strings() -> BTreeMap<String, String> {
@@ -421,6 +425,7 @@ impl Harness {
         };
         let gateway = Gateway::new(answers);
         let clock = Arc::new(HandClock(Mutex::new(Instant::now())));
+        let wait = if hooks.is_some() { HOOK_WAIT } else { WAIT };
         let launch = TestLaunch {
             gateway: gateway.clone(),
             root: folder.path().to_path_buf(),
@@ -440,6 +445,7 @@ impl Harness {
             window,
             gateway,
             folder,
+            wait,
         };
         harness.configure();
         harness
@@ -554,7 +560,7 @@ impl Harness {
         let started = Instant::now();
         while !holds(self) {
             assert!(
-                started.elapsed() < WAIT,
+                started.elapsed() < self.wait,
                 "never: {what}; tasks {:?}; agent {:?}; running {}",
                 self.tasks(),
                 self.kept
@@ -2971,7 +2977,7 @@ fn write_hook(event: HookEvent, command: &str) -> HookEntry {
         event,
         matcher: "write_file".to_owned(),
         command: command.to_owned(),
-        timeout: 10,
+        timeout: 60,
         enabled: true,
     }
 }
@@ -3030,7 +3036,7 @@ fn a_command_a_pre_hook_blocks_never_starts_and_asks_nothing() {
         event: HookEvent::PreToolUse,
         matcher: "run_command".to_owned(),
         command: "exit 2".to_owned(),
-        timeout: 10,
+        timeout: 60,
         enabled: true,
     };
     let harness = Harness::assemble(
