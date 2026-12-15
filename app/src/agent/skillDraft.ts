@@ -54,7 +54,8 @@ export function lastAsk(messages: Message[]): string {
 export function toolSequence(steps: SearchStep[] | undefined): string[] {
   const lines: string[] = [];
   for (const step of steps ?? []) {
-    if (!step.tool || step.type === "tool_call") continue;
+    // A research card's searches and reads have lines of their own, and only one runtime names the card's tool.
+    if (!step.tool || step.type === "tool_call" || step.type === "research_run") continue;
     const detail = (step.content ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
     lines.push(detail ? `${step.tool}: ${detail}` : step.tool);
     if (lines.length >= MAX_TOOL_LINES) break;
