@@ -352,6 +352,12 @@ pub(crate) async fn run_hook_for(
         };
         let read = async { tokio::join!(read_capped(stdout), read_capped(stderr)) };
         let ((), (out, err), status) = tokio::join!(feed, read, reap);
+        // The process is gone and its id may be reused, so a later stop must not signal it.
+        if let Ok(mut running) = RUNNING.lock()
+            && let Some(slot) = running.get_mut(run_id)
+        {
+            *slot = None;
+        }
         (out, err, status)
     };
 
