@@ -2,7 +2,7 @@
 //! Each group owns its specs and handlers; the registry checks names, filters and required arguments first.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -433,6 +433,7 @@ impl Job<'_> {
             cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let outcome = group.run_concurrent(name, args, &mut ctx, text);
         let images = ctx.images;
@@ -498,10 +499,17 @@ impl ToolRuntime for ToolRegistry {
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
-        let before = ctx.steps.len();
+        // By id: a row the tool shows mid-call takes the place of a live row above it, so positions move.
+        let before: HashSet<String> = ctx
+            .steps
+            .iter()
+            .filter_map(|step| step.id.clone())
+            .collect();
         let outcome = self.dispatch(name, args, ctx);
-        if let Some(pushed) = ctx.steps.get_mut(before..) {
-            stamp(pushed, name);
+        for step in ctx.steps.iter_mut() {
+            if step.id.as_ref().is_some_and(|id| !before.contains(id)) {
+                stamp(std::slice::from_mut(step), name);
+            }
         }
         self.sync_steps(ctx.steps);
         self.settle(name, outcome)
@@ -654,6 +662,7 @@ mod tests {
             step.extra.insert("tool".into(), json!("search_web"));
         }
         ctx.steps.push(step);
+        ctx.show_steps();
         format!("ran {name}")
     }
 
@@ -714,6 +723,7 @@ mod tests {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         let args = json!({});
         registry.run("read_it", &args, &mut ctx);
@@ -730,6 +740,37 @@ mod tests {
             steps[0].extra.get("tool"),
             None,
             "an earlier step is not the call's"
+        );
+    }
+
+    /// Showing a row puts it in place of the live row above it, as the loop does, so the call's rows move up a place.
+    #[test]
+    fn a_row_shown_in_place_of_a_live_row_still_names_its_tool() {
+        let mut registry = ToolRegistry::new().with_group(Shows(vec![spec("read_it", true)]));
+        let mut steps = vec![SearchStep {
+            id: Some("live".to_string()),
+            kind: "tool_call".to_string(),
+            ..SearchStep::default()
+        }];
+        let mut ids = LocalIds(0);
+        let cancel = CancelSignal::new();
+        let mut show =
+            |steps: &mut Vec<SearchStep>| steps.retain(|step| step.id.as_deref() != Some("live"));
+        let mut ctx = ToolContext {
+            steps: &mut steps,
+            ids: &mut ids,
+            cancel: &cancel,
+            plan: None,
+            images: Vec::new(),
+            show: Some(&mut show),
+        };
+        registry.run("read_it", &json!({}), &mut ctx);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].extra.get("tool"), Some(&json!("read_it")));
+        assert_eq!(
+            tool_sequence(Some(&steps)),
+            ["read_it: Did read_it"],
+            "the skill draft reads the tool from the row"
         );
     }
 
@@ -763,6 +804,7 @@ mod tests {
             cancel: &cancel,
             plan: None,
             images: Vec::new(),
+            show: None,
         };
         registry.run(name, &json!({}), &mut ctx)
     }

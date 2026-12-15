@@ -5,13 +5,14 @@ use draggy_agent::agent_loop::GenerationMetrics;
 use draggy_agent::budget::ProviderInstance;
 use draggy_agent::budget::{
     BUDGET_ERROR_PREFIX, BUDGET_WARN_RATIO, BudgetPeriod, BudgetSettings, BudgetSources,
-    BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop, check_budget,
-    dollars, spend_since,
+    BudgetStatus, PeriodStarts, RunningSpend, SpendRow, budget_message, budget_stop,
+    budget_verdict, check_budget, dollars, spend_since,
 };
 use draggy_agent::pricing::running_spend;
 use draggy_providers::cost::PriceTable;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn field<T: DeserializeOwned + Default>(input: &Value, name: &str) -> T {
     match input.get(name) {
@@ -72,6 +73,28 @@ pub fn drive(input: &Value) -> Value {
         // The writer takes no locale, so a case's `systemLocale` has nothing to reach on this side.
         "dollars" => json!(dollars(input["micros"].as_f64().unwrap_or(f64::NAN))),
         // The per-pass check as the host composes it: the turn's spend priced, then the budget with that counted.
+        // The failed reply's two lines: the headline the window shows for the kind, and the sentence in the case's
+        // words, as the window sends them with its view.
+        "budgetFailure" => {
+            let words: BTreeMap<String, String> = field(input, "strings");
+            let text = |key: &str| {
+                words
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no words for {key}"))
+            };
+            let instances = field::<Vec<_>>(input, "instances");
+            let sources = BudgetSources {
+                rows: &rows,
+                instances: &instances,
+                now,
+                starts,
+            };
+            let model = input["model"].as_str().unwrap_or_default();
+            let stop = budget_verdict(model, budgets.as_ref(), &[], &sources)
+                .expect("the case stops the send");
+            json!({ "headline": text("errorKindBudget"), "sentence": stop.shown(&text) })
+        }
         "passStop" => {
             let instances: Vec<ProviderInstance> = field(input, "instances");
             let table: Option<PriceTable> = field(input, "table");

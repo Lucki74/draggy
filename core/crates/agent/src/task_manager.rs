@@ -340,6 +340,8 @@ pub enum TurnOutcome {
     Finished(Box<TurnResult>),
     /// A failure with the message the user sees. An empty message reads as the generic failure.
     Failed(String),
+    /// The budget refused the send before the model was asked, with the words the person reads.
+    OverBudget(String),
     /// The turn was stopped, which writes nothing.
     Aborted,
 }

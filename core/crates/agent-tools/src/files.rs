@@ -51,6 +51,8 @@ pub struct FilesGroup {
     channels: Option<Box<dyn FileChannels>>,
     /// Folders whose rules were given, lowercased. A registry is built per turn, so this is once per turn.
     ruled: Mutex<HashSet<String>>,
+    /// Whether a folder's rules come with the files in it; a chat's own folder has none.
+    rules: bool,
 }
 
 impl FilesGroup {
@@ -68,6 +70,7 @@ impl FilesGroup {
             editor: None,
             channels: None,
             ruled: Mutex::default(),
+            rules: true,
         }
     }
 
@@ -81,9 +84,18 @@ impl FilesGroup {
         self
     }
 
+    /// `folderRules` gives none without a project root.
+    pub fn without_folder_rules(mut self) -> Self {
+        self.rules = false;
+        self
+    }
+
     /// `folderRules` in `files.ts`: the closest `AGENTS.md` or `DRAGGY.md` below the root, the first time a file in its
     /// folder is touched. The root file is already in the prompt, so it is never given here.
     fn folder_rules(&self, path: &Path) -> String {
+        if !self.rules {
+            return String::new();
+        }
         let path = strip_verbatim(path.to_path_buf());
         let folder = path
             .parent()
@@ -133,6 +145,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.read_text(&target) {
             Ok((path, contents)) => {
                 patch_step(ctx.steps, &id, |step| {
@@ -142,6 +155,7 @@ impl FilesGroup {
                     step.extra
                         .insert("lines".to_owned(), json!(contents.split('\n').count()));
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (read_file) {}:\n{contents}{}",
                     path.display(),
@@ -150,6 +164,7 @@ impl FilesGroup {
             }
             Err(error) => {
                 failed_step(ctx.steps, &id, &error, None);
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (read_file): {error}"))
             }
         }
@@ -193,6 +208,7 @@ impl FilesGroup {
             file_content: Some(contents.clone()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.write_text(&target, &contents) {
             Ok(saved) => {
                 let said = if saved.created {
@@ -212,6 +228,7 @@ impl FilesGroup {
                         step.extra.insert("change".to_owned(), json!("created"));
                     }
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (write_file): {} {}.{}",
                     if saved.created { "Created" } else { "Replaced" },
@@ -221,6 +238,7 @@ impl FilesGroup {
             }
             Err(error) => {
                 failed_step(ctx.steps, &id, &error, None);
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (write_file): {error}"))
             }
         }
@@ -273,6 +291,7 @@ impl FilesGroup {
             filename: Some(name.to_owned()),
             ..SearchStep::default()
         });
+        ctx.show_steps();
         match self.edit_text(&target, args) {
             Ok(changed) => {
                 patch_step(ctx.steps, &id, |step| {
@@ -287,6 +306,7 @@ impl FilesGroup {
                         .insert("before".to_owned(), json!(changed.before));
                     step.extra.insert("after".to_owned(), json!(changed.after));
                 });
+                ctx.show_steps();
                 Ok(format!(
                     "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
                     changed.replaced,
@@ -297,6 +317,7 @@ impl FilesGroup {
             Err(error) => {
                 let content = format!("{} **{name}**", lookup.text("savingFile"));
                 failed_step(ctx.steps, &id, &error, Some(content));
+                ctx.show_steps();
                 Err(format!("TOOL RESULT (edit_file): {error}"))
             }
         }

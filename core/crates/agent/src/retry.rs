@@ -13,9 +13,6 @@ use crate::subagent::SubagentHost;
 pub const QUIET_RETRIES: u32 = 2;
 pub const RETRY_BACKOFF_MS: u64 = 1500;
 
-/// How a failure that the budget stopped starts, so it is never mistaken for another kind.
-pub const BUDGET_ERROR_PREFIX: &str = "Budget reached";
-
 /// What can be done about a turn's failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -106,9 +103,6 @@ fn says_rate_limit(text: &str) -> bool {
 
 /// Sorts a turn's error into what can be done about it.
 pub fn classify_turn_error(text: &str) -> TurnErrorKind {
-    if text.starts_with(BUDGET_ERROR_PREFIX) {
-        return TurnErrorKind::Budget;
-    }
     // JavaScript's `i` flag without `u` folds ASCII letters only.
     let lower = text.to_ascii_lowercase();
     let says = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));

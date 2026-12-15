@@ -28,6 +28,8 @@ interface FixtureTool {
   hiddenWithoutSandbox?: boolean;
   /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
   step?: string;
+  /** How long the tool works under its row, which it shows first and completes after. */
+  runMs?: number;
 }
 
 interface FixtureCall {
@@ -234,6 +236,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const served = () => {
     if (streamMs !== undefined) clock += streamMs;
   };
+  // A case that compares `timings` reads the steps' wall clock from the same time.
+  if (input.timings) vi.spyOn(Date, "now").mockImplementation(() => clock);
 
   const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
   vi.stubGlobal("window", {
@@ -305,7 +309,13 @@ export async function driveTurn(input: Json): Promise<Json> {
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
-        if (tool.step) context.pushStep({ id: `${tool.name}-step`, type: tool.step as SearchStep["type"], content: tool.name, isComplete: true });
+        const stepId = `${tool.name}-step`;
+        if (tool.step) context.pushStep({ id: stepId, type: tool.step as SearchStep["type"], content: tool.name, isComplete: tool.runMs === undefined });
+        if (tool.step && tool.runMs !== undefined) {
+          clock += tool.runMs;
+          events.push({ type: "toolDone", name: tool.name });
+          context.patchStep(stepId, { isComplete: true });
+        }
         if (tool.abortOnCall) controller.abort();
         const output = outputs.shift();
         if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);
@@ -433,7 +443,10 @@ export async function driveTurn(input: Json): Promise<Json> {
         aborted: result.aborted,
         outOfContext: result.outOfContext,
         toolCalls: result.toolCalls,
-        steps: result.steps.map(stepShape),
+        steps: result.steps.map((step) => ({
+          ...stepShape(step),
+          ...(input.timings ? { startedAt: step.startedAt ?? null, tookMs: step.tookMs ?? null } : {}),
+        })),
         toolRuns,
         approvals,
         grants,
@@ -441,7 +454,8 @@ export async function driveTurn(input: Json): Promise<Json> {
         // What the turn spent, which its statistics row and the budget count.
         ...(spentDetails ? { spent: result.metrics ? { promptTokens: result.metrics.promptTokens, responseTokens: result.metrics.responseTokens } : null } : {}),
       }),
-      events,
+      // With time standing still the Rust loop holds a pass's last events back, so a `timings` case keeps the tools' own.
+      events: input.timings ? events.filter((event) => ["tool", "toolDone", "steps"].includes(String(event.type))) : events,
       ...shownShape(),
     };
   } catch (error) {

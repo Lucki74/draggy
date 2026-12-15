@@ -58,7 +58,8 @@ impl Default for HostView {
 }
 
 impl HostView {
-    pub(super) fn text(&self, key: &str) -> String {
+    /// The window's words for `key`, or the key itself when the window sent none, so a missing one shows.
+    pub fn text(&self, key: &str) -> String {
         self.strings
             .get(key)
             .cloned()

@@ -30,6 +30,7 @@ fn call(registry: &mut ToolRegistry, name: &str, args: Value) -> String {
         cancel: &cancel,
         plan: None,
         images: Vec::new(),
+        show: None,
     };
     registry.run(name, &args, &mut ctx)
 }

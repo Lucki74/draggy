@@ -46,6 +46,10 @@ impl Clock for ChunkClock {
     fn now_ms(&self) -> f64 {
         self.0.get()
     }
+
+    fn wall_ms(&self) -> f64 {
+        self.0.get()
+    }
 }
 
 impl Clock for StepClock {
@@ -53,6 +57,11 @@ impl Clock for StepClock {
         let now = self.0.get() + 60.0;
         self.0.set(now);
         now
+    }
+
+    /// The TypeScript driver's `Date.now()` is not its stepping clock, so reading it moves nothing.
+    fn wall_ms(&self) -> f64 {
+        self.0.get()
     }
 }
 
@@ -575,12 +584,16 @@ struct FixtureTool {
     abort_on_call: bool,
     /// The type of the step the tool shows as it runs, as a real tool's own row.
     step: Option<String>,
+    /// How long the tool works under its row, which it shows first and completes after.
+    run_ms: Option<f64>,
 }
 
 struct FakeTools {
     tools: BTreeMap<String, FixtureTool>,
     names: Vec<String>,
     log: Log,
+    /// The time that stands still between chunks, which a tool with `runMs` moves on.
+    time: Rc<Cell<f64>>,
 }
 
 /// The fixture's tools as one turn sees them: all of them for the parent, a child's groups for a child.
@@ -638,21 +651,38 @@ impl FakeTools {
                 listed.join(", ")
             );
         };
-        let mut log = self.log.borrow_mut();
-        log.tool_runs.push(json!({"name": name, "args": args}));
-        log.events
-            .push(json!({"type": "tool", "name": name, "args": args}));
+        {
+            let mut log = self.log.borrow_mut();
+            log.tool_runs.push(json!({"name": name, "args": args}));
+            log.events
+                .push(json!({"type": "tool", "name": name, "args": args}));
+        }
         if tool.abort_on_call {
             ctx.cancel.abort();
         }
         if let Some(kind) = &tool.step {
+            let id = format!("{name}-step");
             ctx.steps.push(SearchStep {
-                id: Some(format!("{name}-step")),
+                id: Some(id.clone()),
                 kind: kind.clone(),
                 content: Some(name.to_string()),
-                is_complete: Some(true),
+                is_complete: Some(tool.run_ms.is_none()),
                 ..SearchStep::default()
             });
+            // As `pushStep` in the TypeScript driver's tools, which syncs the list.
+            ctx.show_steps();
+            if let Some(ms) = tool.run_ms {
+                self.time.set(self.time.get() + ms);
+                self.log
+                    .borrow_mut()
+                    .events
+                    .push(json!({"type": "toolDone", "name": name}));
+                for step in ctx.steps.iter_mut() {
+                    if step.id.as_deref() == Some(id.as_str()) {
+                        step.is_complete = Some(true);
+                    }
+                }
+            }
         }
         tool.outputs
             .pop_front()
@@ -1089,6 +1119,33 @@ fn count(value: f64) -> Value {
     }
 }
 
+/// With time standing still the loop holds a pass's last events back, so a `timings` case keeps the tools' own.
+fn timed_events(events: &[Value], timings: bool) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|event| {
+            !timings
+                || ["tool", "toolDone", "steps"].contains(&event["type"].as_str().unwrap_or(""))
+        })
+        .cloned()
+        .collect()
+}
+
+/// A step's shape, with when it started and how long it took for a case that sets `timings`.
+fn timed_shape(step: &SearchStep, timings: bool) -> Value {
+    let mut shape = step_shape(step);
+    if timings {
+        for key in ["startedAt", "tookMs"] {
+            shape[key] = step
+                .extra
+                .get(key)
+                .and_then(Value::as_f64)
+                .map_or(Value::Null, count);
+        }
+    }
+    shape
+}
+
 /// A step without the ids and timings that change from run to run.
 fn step_shape(step: &SearchStep) -> Value {
     let full = serde_json::to_value(step).expect("a step serializes");
@@ -1307,12 +1364,7 @@ fn turn_request(input: &Value) -> TurnRequest {
     }
 }
 
-fn result_shape(
-    result: &AgentResult,
-    log: &EventLog,
-    window_details: bool,
-    spent_details: bool,
-) -> Value {
+fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {
     let mut shape = json!({
         "content": result.content,
         "textContent": result.text_content,
@@ -1321,12 +1373,12 @@ fn result_shape(
         "aborted": result.aborted,
         "outOfContext": result.out_of_context,
         "toolCalls": result.tool_calls,
-        "steps": result.steps.iter().map(step_shape).collect::<Vec<_>>(),
+        "steps": result.steps.iter().map(|step| timed_shape(step, flag(input, "timings"))).collect::<Vec<_>>(),
         "toolRuns": log.tool_runs,
         "approvals": log.approvals,
         "grants": log.grants,
     });
-    if window_details {
+    if flag(input, "windowDetails") {
         shape["toolResults"] = json!(result.tool_results);
         shape["outOfContextInfo"] = json!(result.out_of_context_info);
     }
@@ -1334,7 +1386,7 @@ fn result_shape(
         shape["budgetStop"] = json!(stop);
     }
     // What the turn spent, which its statistics row and the budget count.
-    if spent_details {
+    if flag(input, "spentDetails") {
         shape["spent"] = result.metrics.as_ref().map_or(Value::Null, |metrics| {
             json!({ "promptTokens": count(metrics.prompt_tokens), "responseTokens": count(metrics.response_tokens) })
         });
@@ -1383,11 +1435,13 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         outputs: strings(&tool["outputs"]).into(),
                         abort_on_call: flag(tool, "abortOnCall"),
                         step: tool["step"].as_str().map(str::to_string),
+                        run_ms: tool["runMs"].as_f64(),
                     },
                 )
             })
             .collect(),
         log: log.clone(),
+        time: chunk_time.clone(),
     }));
     let budget = |key: &str| -> VecDeque<Option<String>> {
         input[key]
@@ -1486,8 +1540,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             json!({
                 "outcome": "ok",
                 "requests": requests,
-                "result": result_shape(&result, &log, flag(input, "windowDetails"), flag(input, "spentDetails")),
-                "events": log.events,
+                "result": result_shape(&result, &log, input),
+                "events": timed_events(&log.events, flag(input, "timings")),
             }),
             None,
         ),

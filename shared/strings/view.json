@@ -1,0 +1,14 @@
+{
+  "description": "The window's words Rust writes into a chat under the core runtime. app/src/agent/coreTaskManager.ts sends each key's text in the app's language with its view, before any turn starts; Rust reads them by these keys. A test scans the Rust code that reads the view for the keys it names and fails on one not listed here; another checks every key exists in every app language.",
+  "keys": [
+    "messageQueued",
+    "errorFallback",
+    "compactingConversation",
+    "windowDidNotAnswer",
+    "agentNeedsWebRuntime",
+    "budgetReachedDaily",
+    "budgetReachedMonthly",
+    "budgetReachedDailyFor",
+    "budgetReachedMonthlyFor"
+  ]
+}
