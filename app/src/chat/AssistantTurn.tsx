@@ -148,15 +148,15 @@ export function AssistantTurn({
   const checkpoints = steps.flatMap((step) => (step.checkpointId === undefined ? [] : [step.checkpointId])).join(",");
   // Only an undo deletes a change's checkpoint, so one the store no longer holds was undone before, in an earlier run too.
   useEffect(() => {
-    const status = window.draggy?.files?.checkpointStatus;
-    if (isGenerating || !canUndo || !checkpoints || !status) return;
+    const held = window.draggy?.files?.checkpointsHeld;
+    if (isGenerating || !canUndo || !checkpoints || !held) return;
     const ids = checkpoints.split(",").map(Number);
     let current = true;
-    status(ids)
+    held(ids)
       .then((result) => {
-        if (!current || !result?.success || !result.states) return;
-        const held = new Set(result.states.map((state) => state.id));
-        const undone = ids.filter((id) => !held.has(id));
+        if (!current || !result?.success || !result.held) return;
+        const kept = new Set(result.held);
+        const undone = ids.filter((id) => !kept.has(id));
         if (undone.length) setReverted((prev) => new Set([...prev, ...undone]));
       })
       .catch((error: unknown) => logSwallow("chat", error, "the rows keep offering Undo"));

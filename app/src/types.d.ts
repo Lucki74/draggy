@@ -2269,6 +2269,8 @@ declare global {
         ) => Promise<{ success: boolean; path?: string; error?: string }>;
         /** Each change's hashes beside what its paths hold now. Rows already undone are missing. */
         checkpointStatus: (ids: number[]) => Promise<{ success: boolean; states?: CheckpointState[]; error?: string }>;
+        /** The ids among these whose change can still be undone, read from the database alone. */
+        checkpointsHeld: (ids: number[]) => Promise<{ success: boolean; held?: number[]; error?: string }>;
         /** Something wrote, moved, removed or restored a file in a workspace. */
         onChanged: (
           callback: (change: { workspaceId: string; path: string; from?: string }) => void,

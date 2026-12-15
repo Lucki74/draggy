@@ -245,7 +245,7 @@ describe("undo on a file write", () => {
 
   it("shows a subagent's write as undone in the child's own view once its checkpoint is gone", async () => {
     const draggy = (window as unknown as { draggy: Record<string, Record<string, unknown>> }).draggy;
-    draggy.files.checkpointStatus = async () => ({ success: true, states: [] });
+    draggy.files.checkpointsHeld = async () => ({ success: true, held: [] });
     startChat("core");
     await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
     const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
