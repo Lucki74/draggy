@@ -1376,7 +1376,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A failed reply keeps what it produced and resumes from there, so Retry never throws work away.
     const failedIdx = typeof index === "number" ? index : session.messages.length - 1;
     const failed = session.messages[failedIdx];
-    const partial = failed ? Boolean(failed.textContent?.trim() || failed.steps?.length || (failed.content && failed.content !== failed.error)) : false;
+    // Tool output counts too: a tool that showed no row leaves nothing else, and starting over would run it again.
+    const partial = failed
+      ? Boolean(failed.textContent?.trim() || failed.steps?.length || (failed.content && failed.content !== failed.error) || failed.toolResults?.length)
+      : false;
     // Every failed reply, a context one too, carries on in place with its steps and tool output kept.
     if (failed?.failed && failed.error && partial && failedIdx === session.messages.length - 1) {
       const resumed = { ...failed };

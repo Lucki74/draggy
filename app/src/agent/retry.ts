@@ -95,7 +95,9 @@ export async function runWithQuietRetry<T>(run: () => Promise<T>, hooks: QuietRe
       return await run();
     } catch (error: unknown) {
       const kind = error instanceof Error && error.name !== "AbortError" ? classifyTurnError(error.message) : null;
-      if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || hooks.signal.aborted || hooks.wroteAnything()) throw error;
+      // A tool that ran counts as written even when it showed nothing: trying again would run it twice.
+      const toolsRan = (error as { toolsRan?: boolean } | null)?.toolsRan === true;
+      if (!kind || !isTransient(kind) || attempt > QUIET_RETRIES || hooks.signal.aborted || hooks.wroteAnything() || toolsRan) throw error;
 
       hooks.onRetry?.(kind, attempt);
       hooks.showSteps([
