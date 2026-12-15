@@ -691,6 +691,95 @@
       }
     },
     {
+      "name": "a turn of five file reads lists each read, from the steps the loop wrote",
+      "input": {
+        "op": "buildDraftSource",
+        "chatId": "chat-1",
+        "model": "@custom/hunt-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "read the five files"
+          }
+        ],
+        "steps": [
+          {
+            "tool": "read_file",
+            "id": "caf54d18-6240-4e14-a33c-7188a7acd1b2",
+            "type": "reading",
+            "content": "readFile **a.ts**",
+            "isComplete": true,
+            "filename": "a.ts",
+            "startedAt": 1797296829212,
+            "filepath": "a.ts",
+            "lines": 1,
+            "tookMs": 0
+          },
+          {
+            "tool": "read_file",
+            "id": "7c8577d5-6dd4-4bcb-8330-094e0cdfcb8b",
+            "type": "reading",
+            "content": "readFile **b.ts**",
+            "isComplete": true,
+            "filename": "b.ts",
+            "startedAt": 1797296829213,
+            "filepath": "b.ts",
+            "lines": 1,
+            "tookMs": 0
+          },
+          {
+            "tool": "read_file",
+            "id": "085226b5-df65-454d-9165-3f58389dbe3f",
+            "type": "reading",
+            "content": "readFile **c.ts**",
+            "isComplete": true,
+            "filename": "c.ts",
+            "startedAt": 1797296829214,
+            "filepath": "c.ts",
+            "lines": 1,
+            "tookMs": 0
+          },
+          {
+            "tool": "read_file",
+            "id": "214d92d5-901d-4622-9c76-a3c038c069f8",
+            "type": "reading",
+            "content": "readFile **d.ts**",
+            "isComplete": true,
+            "filename": "d.ts",
+            "startedAt": 1797296829214,
+            "filepath": "d.ts",
+            "lines": 1,
+            "tookMs": 0
+          },
+          {
+            "tool": "read_file",
+            "id": "5ccf176e-abfa-4e0d-adf5-132adf629851",
+            "type": "reading",
+            "content": "readFile **e.ts**",
+            "isComplete": true,
+            "filename": "e.ts",
+            "startedAt": 1797296829215,
+            "filepath": "e.ts",
+            "lines": 1,
+            "tookMs": 0
+          }
+        ]
+      },
+      "expected": {
+        "chatId": "chat-1",
+        "model": "@custom/hunt-model",
+        "ask": "read the five files",
+        "tools": [
+          "read_file: readFile **a.ts**",
+          "read_file: readFile **b.ts**",
+          "read_file: readFile **c.ts**",
+          "read_file: readFile **d.ts**",
+          "read_file: readFile **e.ts**"
+        ]
+      }
+    },
+    {
       "name": "draft messages name the ask and tools",
       "input": {
         "op": "draftMessages",
