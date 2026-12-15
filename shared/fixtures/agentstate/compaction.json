@@ -2005,6 +2005,48 @@
       "expected": "Assistant: padded"
     },
     {
+      "name": "transcript leaves out a skill offer",
+      "input": {
+        "op": "renderTranscript",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Rename loadConfig to readConfig everywhere."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Renamed it in five files."
+          },
+          {
+            "id": "m4k2x9q7",
+            "role": "user",
+            "content": "",
+            "notice": "skill_draft",
+            "skillDraft": {
+              "chatId": "chat-1",
+              "model": "qwen3-8b",
+              "ask": "Rename loadConfig to readConfig everywhere.",
+              "tools": [
+                "search_files: loadConfig",
+                "read_file: src/config.ts",
+                "edit_file: src/config.ts",
+                "edit_file: src/main.ts",
+                "run_command: npm test"
+              ]
+            }
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "Now add a test for it."
+          }
+        ]
+      },
+      "expected": "User: Rename loadConfig to readConfig everywhere.\n\nAssistant: Renamed it in five files.\n\nUser: Now add a test for it."
+    },
+    {
       "name": "summary request asks for notes when there are none",
       "input": {
         "op": "buildSummaryMessages",

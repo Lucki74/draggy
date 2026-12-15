@@ -2489,6 +2489,113 @@
           }
         ]
       }
+    },
+    {
+      "name": "a skill offer in the chat is not sent to the model",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Rename loadConfig to readConfig everywhere."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Renamed it in five files.",
+            "textContent": "Renamed it in five files."
+          },
+          {
+            "id": "m4k2x9q7",
+            "role": "user",
+            "content": "",
+            "notice": "skill_draft",
+            "skillDraft": {
+              "chatId": "chat-1",
+              "model": "qwen3-8b",
+              "ask": "Rename loadConfig to readConfig everywhere.",
+              "tools": [
+                "search_files: loadConfig",
+                "read_file: src/config.ts",
+                "edit_file: src/config.ts",
+                "edit_file: src/main.ts",
+                "run_command: npm test"
+              ]
+            }
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "Now add a test for it."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "passes": [
+          {
+            "content": [
+              "Added one."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Rename loadConfig to readConfig everywhere."
+              },
+              {
+                "role": "assistant",
+                "content": "Renamed it in five files."
+              },
+              {
+                "role": "user",
+                "content": "Now add a test for it.\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Added one.",
+          "textContent": "Added one.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Added one.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
     }
   ]
 }
