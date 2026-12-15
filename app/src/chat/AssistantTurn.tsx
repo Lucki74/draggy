@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
 import StreamingMarkdown from "./StreamingMarkdown";
@@ -22,6 +22,7 @@ import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { normalizeMath, sanitizeContent } from "../utils";
 import { continuesBody } from "./continuation";
+import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
   REHYPE_PLUGINS,
@@ -141,8 +142,27 @@ export function AssistantTurn({
       ? t(ERROR_KIND_KEYS[displayMsg.errorKind])
       : null;
   const view = useTranscriptView();
-  // Changes put back this session, leaving message text as the historical record.
+  // Changes put back, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
+  const checkpoints = steps.flatMap((step) => (step.checkpointId === undefined ? [] : [step.checkpointId])).join(",");
+  // Only an undo deletes a change's checkpoint, so one the store no longer holds was undone before, in an earlier run too.
+  useEffect(() => {
+    const status = window.draggy?.files?.checkpointStatus;
+    if (isGenerating || !onRevert || !checkpoints || !status) return;
+    const ids = checkpoints.split(",").map(Number);
+    let current = true;
+    status(ids)
+      .then((result) => {
+        if (!current || !result?.success || !result.states) return;
+        const held = new Set(result.states.map((state) => state.id));
+        const undone = ids.filter((id) => !held.has(id));
+        if (undone.length) setReverted((prev) => new Set([...prev, ...undone]));
+      })
+      .catch((error: unknown) => logSwallow("chat", error, "the rows keep offering Undo"));
+    return () => {
+      current = false;
+    };
+  }, [isGenerating, onRevert, checkpoints]);
 
   const revert = async (checkpointId: number) => {
     if (!onRevert || reverted.has(checkpointId)) return;
