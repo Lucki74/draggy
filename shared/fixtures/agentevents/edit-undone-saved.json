@@ -1,0 +1,32 @@
+{
+  "area": "agentEvents",
+  "description": "The reply as the owner saves it after an edit, read back once the edit was undone and the app restarted; the store holds none of its checkpoints. Written by `an_undone_edit_stays_undone_after_a_restart_and_a_second_undo_changes_nothing` with DRAGGY_WRITE_FIXTURES=1.",
+  "cases": [
+    {
+      "name": "an undone edit after a restart",
+      "expected": {
+        "id": "r1",
+        "role": "assistant",
+        "content": "\nEdited.",
+        "steps": [
+          {
+            "id": "run-1-3",
+            "type": "edit_file",
+            "content": "Wrote **a.txt**",
+            "isComplete": true,
+            "filepath": "{root}/a.txt",
+            "filename": "a.txt",
+            "tool": "edit_file",
+            "checkpointId": 1,
+            "before": "one\n",
+            "after": "two\n"
+          }
+        ],
+        "textContent": "Edited.",
+        "toolResults": [
+          "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/a.txt."
+        ]
+      }
+    }
+  ]
+}
