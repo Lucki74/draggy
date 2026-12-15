@@ -1,3 +1,5 @@
+import { afterAll } from "vitest";
+
 /** Node 25 exposes its own `localStorage` global, unusable without a file, and it shadows the one
  * jsdom installs. Component tests get a working one here. */
 class MemoryStorage implements Storage {
@@ -64,4 +66,7 @@ if (typeof window !== "undefined") {
     unobserve() {}
     disconnect() {}
   };
+
+  // A chat save waits 700 ms. One still queued when a file ends would fire after jsdom is gone.
+  afterAll(async () => (await import("../../storage")).flushSessionSaves());
 }
