@@ -8,7 +8,7 @@ import { defaultSettings } from "../app/settings";
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
-import type { ChatSession, CheckpointState, Message, SearchStep } from "../types";
+import type { ChatSession, Message, SearchStep } from "../types";
 
 /** Written by `an_undone_edit_stays_undone_after_a_restart_and_a_second_undo_changes_nothing` in `src-tauri/src/agent/chats/tests.rs`. */
 const SAVED = path.resolve(import.meta.dirname, "../../../shared/fixtures/agentevents/edit-undone-saved.json");
@@ -24,6 +24,7 @@ const chat: ChatSession = {
 
 describe("an edit's row after the app restarts", () => {
   let revert: ReturnType<typeof vi.fn>;
+  let checkpointStatus: ReturnType<typeof vi.fn>;
   /** The checkpoints the store still holds. An undo deletes its checkpoint. */
   let held: number[];
 
@@ -32,11 +33,12 @@ describe("an edit's row after the app restarts", () => {
     installFakeDraggyApi();
     const bridge = window.draggy as unknown as Record<string, Record<string, unknown>>;
     revert = vi.fn(async () => ({ success: false, error: "There is no such change to undo." }));
-    const checkpointStatus = async (ids: number[]) => ({
-      success: true,
-      states: ids.filter((id) => held.includes(id)).map((id) => ({ id }) as CheckpointState),
+    const checkpointsHeld = async (ids: number[]) => ({ success: true, held: ids.filter((id) => held.includes(id)) });
+    // The rewind preview's call reads every changed file, so a reply must never make it.
+    checkpointStatus = vi.fn(async () => {
+      throw new Error("a reply asked for the hashes");
     });
-    Object.assign(bridge.files, { revert, checkpointStatus });
+    Object.assign(bridge.files, { revert, checkpointsHeld, checkpointStatus });
     Object.assign(bridge.db, { loadChats: async () => ({ success: true, chats: [chat] }), saveChat: async () => ({ success: true }) });
   });
 
@@ -62,6 +64,7 @@ describe("an edit's row after the app restarts", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     fireEvent.click(row);
     expect(revert).not.toHaveBeenCalled();
+    expect(checkpointStatus).not.toHaveBeenCalled();
   });
 
   it("still offers Undo when the store holds the change", async () => {
@@ -80,11 +83,11 @@ describe("how often a reply asks the store", () => {
     installFakeDraggyApi();
     asked = [];
     const bridge = window.draggy as unknown as Record<string, Record<string, unknown>>;
-    const checkpointStatus = async (ids: number[]) => {
+    const checkpointsHeld = async (ids: number[]) => {
       asked.push(ids);
-      return { success: true, states: ids.map((id) => ({ id }) as CheckpointState) };
+      return { success: true, held: ids };
     };
-    Object.assign(bridge.files, { checkpointStatus, revert: async () => ({ success: false, error: "denied" }) });
+    Object.assign(bridge.files, { checkpointsHeld, revert: async () => ({ success: false, error: "denied" }) });
   });
 
   afterEach(() => {
