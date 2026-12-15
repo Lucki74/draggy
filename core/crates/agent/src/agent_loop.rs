@@ -2216,6 +2216,8 @@ impl<'a> Turn<'a> {
     /// PreToolUse hooks, before the call is checked or run. A deny, or a hook that never answered, keeps the call from
     /// running; a hook that failed lets it run and says so.
     fn pre_tool_hook(&mut self, name: &str, args: &Value) -> PreTool {
+        // Every call starts here, so what is queued shows before the hook and the call are waited on.
+        self.flush_events();
         // A call with no readable name matches no tool, so tool hooks skip it.
         if !self.hooks_on() || name.is_empty() {
             return PreTool::Run(None);
@@ -2311,6 +2313,8 @@ impl<'a> Turn<'a> {
                     .extra
                     .insert("startedAt".into(), json!(self.ports.clock.wall_ms()));
                 self.push_step(loading);
+                // The row has to be on screen before the load is awaited.
+                self.flush_events();
                 pass.load_step_id = Some(load_id);
                 pass.loading = true;
             }
@@ -3962,6 +3966,7 @@ impl<'a> Turn<'a> {
             }
         }
         self.sync_steps();
+        self.flush_events();
     }
 
     /// Ends the load and retry waits, which last only until the first real output.
