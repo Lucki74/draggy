@@ -912,6 +912,134 @@ fn a_write_the_model_makes_is_undone_by_the_checkpoint_on_its_step() {
     }
 }
 
+/// What changed a file between its Undo and the Undo pressed again after the app restarts.
+#[derive(Clone, Copy, Debug)]
+enum Between {
+    Nothing,
+    ThePerson,
+    ALaterTurn,
+}
+
+/// The reply as the owner saves it once an edit was undone, which `undoneAfterRestart.test.tsx` opens after a restart.
+const UNDONE_RECORDING: &str = "../../shared/fixtures/agentevents/edit-undone-saved.json";
+
+#[test]
+fn an_undone_edit_stays_undone_after_a_restart_and_a_second_undo_changes_nothing() {
+    for between in [Between::Nothing, Between::ThePerson, Between::ALaterTurn] {
+        let edit = |id: &str, replace: &str| {
+            call_reply(
+                id,
+                "edit_file",
+                &json!({"path": "a.txt", "find": "one", "replace": replace}),
+            )
+        };
+        let harness = Harness::with_files(vec![
+            edit("c1", "two"),
+            text_reply("Edited."),
+            edit("c2", "three"),
+            text_reply("Edited again."),
+        ]);
+        let data = harness.folder.path().join("data");
+        let folder = data.join("chats").join(CHAT);
+        let file = folder.join("a.txt");
+        std::fs::create_dir_all(&folder).expect("the folder");
+        std::fs::write(&file, "one\n").expect("the file");
+        harness.send("Change a.txt");
+        harness.ended(1);
+        assert_eq!(std::fs::read_to_string(&file).expect("edited"), "two\n");
+        let reply = harness.reply();
+        let id = steps_of(&reply)
+            .iter()
+            .find_map(|step| step.extra["checkpointId"].as_i64())
+            .unwrap_or_else(|| panic!("no checkpoint in {reply:?}"));
+
+        let undo = |storage: &Arc<Storage>| {
+            let chats = data.join("chats");
+            let roots = move |workspace: &str| {
+                workspace
+                    .strip_prefix("chat:")
+                    .and_then(|chat| chat_dir(&chats, chat))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            };
+            FileOps::new(
+                Guard::new([data.clone()]),
+                Store::new(Arc::clone(storage), &data),
+                RecycleBin,
+                roots,
+            )
+        };
+        undo(&harness.storage).revert(id).expect("undone");
+        assert_eq!(std::fs::read_to_string(&file).expect("put back"), "one\n");
+        let later = match between {
+            Between::Nothing => None,
+            Between::ThePerson => {
+                std::fs::write(&file, "mine\n").expect("the person's edit");
+                None
+            }
+            Between::ALaterTurn => {
+                harness.send("Change it again");
+                harness.ended(2);
+                steps_of(&harness.reply())
+                    .iter()
+                    .find_map(|step| step.extra["checkpointId"].as_i64())
+            }
+        };
+        let now = std::fs::read_to_string(&file).expect("the file");
+
+        // The restart: the chat and the checkpoints read back from the database file.
+        let reopened = Arc::new(Storage::open(&data).expect("reopened"));
+        let session = session_of(&reopened.load_chat(CHAT).expect("read").expect("the chat"))
+            .expect("session");
+        let saved = session
+            .messages
+            .iter()
+            .find(|message| message.id == reply.id)
+            .expect("the edit's reply");
+        assert_eq!(saved, &reply, "{between:?}");
+        let ops = undo(&reopened);
+        assert!(ops.status(&[id]).expect("status").is_empty(), "{between:?}");
+        let again = ops.revert(id).expect_err("nothing to undo");
+        assert_eq!(again.to_string(), "There is no such change to undo.");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("the file"),
+            now,
+            "{between:?}"
+        );
+        if let Some(later) = later {
+            ops.revert(later).expect("the later edit undone");
+            assert_eq!(std::fs::read_to_string(&file).expect("put back"), "one\n");
+        }
+        if !matches!(between, Between::Nothing) {
+            continue;
+        }
+
+        // Ids and times differ from run to run; the recording names the run as the subagent one does.
+        let run = harness.kept.agent.lock().unwrap()[0].run_id.clone();
+        let text = serde_json::to_string(&reply)
+            .expect("json")
+            .replace(&run, "run-1");
+        let mut saved: Value = serde_json::from_str(&text).expect("json");
+        saved["id"] = json!("r1");
+        strip_times(&mut saved);
+        let folder = std::fs::canonicalize(&folder).expect("the folder");
+        let saved = rooted(&saved, &[folder.clone(), strip_verbatim(folder)]);
+        let recording = json!({
+            "area": "agentEvents",
+            "description": "The reply as the owner saves it after an edit, read back once the edit was undone and the app restarted; the store holds none of its checkpoints. Written by `an_undone_edit_stays_undone_after_a_restart_and_a_second_undo_changes_nothing` with DRAGGY_WRITE_FIXTURES=1.",
+            "cases": [{"name": "an undone edit after a restart", "expected": saved}],
+        });
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(UNDONE_RECORDING);
+        if std::env::var_os("DRAGGY_WRITE_FIXTURES").is_some() {
+            let text = serde_json::to_string_pretty(&recording).expect("json") + "\n";
+            std::fs::write(&path, text).expect("fixture written");
+        }
+        let kept: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("json");
+        assert_eq!(kept, recording);
+    }
+}
+
 #[test]
 fn a_rename_during_a_turn_survives_its_save() {
     let go = Arc::new(AtomicBool::new(false));
