@@ -48,7 +48,7 @@ fn damaged(error: StorageError) -> Result<bool, StorageError> {
 
 /// The tables a rescue copies, with the columns it copies. Chats skip the workspace column, which a
 /// damaged database may predate, so every rescued chat lands in the default workspace.
-const RESCUED: [(&str, &str); 5] = [
+const RESCUED: [(&str, &str); 6] = [
     (
         "workspaces",
         "id, name, kind, root_path, permission_mode, settings, created_at, updated_at",
@@ -61,6 +61,10 @@ const RESCUED: [(&str, &str); 5] = [
         "message_row_id, position, name, type, blob_hash",
     ),
     ("blobs", "hash, bytes"),
+    (
+        "checkpoints",
+        "id, workspace_id, chat_id, path, action, detail, before_hash, after_hash, created_at",
+    ),
 ];
 
 /// Copies what the damaged file still holds into `conn`. Returns the row count across the copied tables.
@@ -88,6 +92,15 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
                 tracing::warn!(target: "storage.recover", table, error = %error, "could not rescue a table")
             }
         }
+    }
+
+    // A saved step keeps an undone change's id, so new checkpoints count on from the old file's counter.
+    let counter = "DELETE FROM main.sqlite_sequence WHERE name = 'checkpoints'
+          AND EXISTS (SELECT 1 FROM damaged.sqlite_sequence WHERE name = 'checkpoints');
+        INSERT INTO main.sqlite_sequence (name, seq)
+          SELECT name, seq FROM damaged.sqlite_sequence WHERE name = 'checkpoints'";
+    if let Err(error) = conn.execute_batch(counter) {
+        tracing::warn!(target: "storage.recover", error = %error, "could not carry the checkpoint counter");
     }
 
     if let Err(error) = conn.execute_batch("DETACH DATABASE damaged") {

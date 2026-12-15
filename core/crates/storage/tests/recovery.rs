@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use draggy_storage::{Chat, SCHEMA_VERSION, Storage, StorageError};
+use draggy_storage::{Chat, CheckpointInput, SCHEMA_VERSION, Storage, StorageError};
 use serde_json::json;
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -78,6 +78,45 @@ fn a_rebuild_keeps_the_damaged_file_and_rescues_its_chats() {
         chats[0].workspace_id, "default",
         "a rescued chat lands in the default workspace"
     );
+}
+
+#[test]
+fn a_rebuild_keeps_the_checkpoints_and_never_hands_out_their_ids_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let change = |path: &str| CheckpointInput {
+        workspace_id: Some("ws".to_owned()),
+        chat_id: Some("keep".to_owned()),
+        path: path.to_owned(),
+        action: Some("write".to_owned()),
+        before_hash: Some("b".repeat(64)),
+        after_hash: Some("a".repeat(64)),
+        created_at: 1000.0,
+        ..CheckpointInput::default()
+    };
+    let (kept, undone) = {
+        let store = saved(dir.path());
+        let kept = store.add_checkpoint(&change("/p/a.txt")).expect("add");
+        let undone = store.add_checkpoint(&change("/p/b.txt")).expect("add");
+        store
+            .drop_checkpoint(undone)
+            .expect("the newest change undone");
+        (
+            store.get_checkpoint(kept).expect("read").expect("a row"),
+            undone,
+        )
+    };
+    rusqlite::Connection::open(dir.path().join("draggy.db"))
+        .expect("open file")
+        .execute_batch("DROP TABLE message_search_data")
+        .expect("break the search index");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(quarantined(dir.path()).len(), 1, "it was rebuilt");
+    assert_eq!(store.get_checkpoint(kept.id).expect("read"), Some(kept));
+    // A saved step still names the undone change's id, so a new change must not get it.
+    let next = store.add_checkpoint(&change("/p/c.txt")).expect("add");
+    assert!(next > undone, "new id {next}, undone id {undone}");
 }
 
 #[test]

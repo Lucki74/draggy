@@ -181,6 +181,38 @@ mod tests {
     }
 
     #[test]
+    fn a_change_made_before_the_database_was_rebuilt_can_still_be_undone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (data, project) = (dir.path().join("data"), dir.path().join("project"));
+        fs::create_dir_all(&project).expect("project");
+        let file = project.join("a.txt");
+        fs::write(&file, "one\n").expect("file");
+        let ops = |storage: Arc<Storage>| {
+            let project = project.clone();
+            draggy_tools::files::FileOps::new(
+                draggy_tools::fs_guard::Guard::new([data.clone()]),
+                Store::new(storage, &data),
+                RecycleBin,
+                move |_: &str| vec![project.clone()],
+            )
+        };
+        let storage = Arc::new(Storage::open(&data).expect("open"));
+        let id = ops(storage)
+            .edit("ws", "a.txt", "one", "two", 1, None)
+            .expect("edited")
+            .checkpoint_id;
+        rusqlite::Connection::open(data.join("draggy.db"))
+            .expect("open file")
+            .execute_batch("DROP TABLE message_search_data")
+            .expect("break the search index");
+
+        let rebuilt = Arc::new(Storage::open(&data).expect("open rebuilds"));
+        assert!(rebuilt.set_aside().is_some(), "it was rebuilt");
+        ops(rebuilt).revert(id).expect("undone after the rebuild");
+        assert_eq!(fs::read_to_string(&file).expect("put back"), "one\n");
+    }
+
+    #[test]
     fn keeps_content_and_reads_it_back_exactly() {
         let (_dir, blobs) = store();
         let bytes = [0u8, 255, 10, 13, 128];
