@@ -386,6 +386,9 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// What a hook that must answer gets: a loaded Windows runner has taken over ten seconds to start a shell.
+    const LIMIT: Duration = Duration::from_secs(60);
+
     fn direct(file: &str, args: &[&str], verbatim: bool) -> Launch {
         Launch {
             file: PathBuf::from(file),
@@ -408,12 +411,7 @@ mod tests {
 
     #[tokio::test]
     async fn hook_reads_the_payload_from_stdin() {
-        let result = run_hook(
-            &echo_stdin(),
-            "{\"hook_event_name\":\"Stop\"}",
-            Duration::from_secs(20),
-        )
-        .await;
+        let result = run_hook(&echo_stdin(), "{\"hook_event_name\":\"Stop\"}", LIMIT).await;
         assert_eq!(result["success"], json!(true));
         assert!(
             result["stdout"]
@@ -427,7 +425,7 @@ mod tests {
     #[tokio::test]
     async fn exit_two_maps_to_exit_code_two() {
         let launch = direct("cmd", &["/D", "/S", "/C", "exit 2"], true);
-        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        let result = run_hook(&launch, "{}", LIMIT).await;
         assert_eq!(result["exitCode"], json!(2));
         assert_eq!(result["success"], json!(false));
     }
@@ -456,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn a_hook_killed_by_a_signal_has_no_exit_code() {
         let launch = direct("sh", &["-c", "kill -KILL $$"], false);
-        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        let result = run_hook(&launch, "{}", LIMIT).await;
         assert_eq!(result["exitCode"], json!(null), "{result}");
         assert_eq!(result["timedOut"], json!(false), "{result}");
         assert!(result.get("error").is_none(), "{result}");
@@ -474,7 +472,7 @@ mod tests {
         );
         let launch = direct("cmd", &["/D", "/S", "/C", script.as_str()], true);
         let started = std::time::Instant::now();
-        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        let result = run_hook(&launch, "{}", LIMIT).await;
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "hook waited for the grandchild"
@@ -520,10 +518,9 @@ mod tests {
             default_shell: None,
             root: root.path(),
         };
-        let limit = Duration::from_secs(20);
         let channel =
-            tauri::async_runtime::block_on(run_in(&Env::system(), "same", &hook, "{}", limit));
-        let turn = run_hook_blocking(root.path(), command, "{}", 20, &CancelSignal::new());
+            tauri::async_runtime::block_on(run_in(&Env::system(), "same", &hook, "{}", LIMIT));
+        let turn = run_hook_blocking(root.path(), command, "{}", 60, &CancelSignal::new());
         assert_eq!(turn, channel);
         assert_eq!(turn["exitCode"], json!(3), "{turn}");
     }
@@ -567,7 +564,7 @@ mod tests {
         };
         let (launch, _) =
             host_launch(&Env::system(), &command, Some(shell), None, &project).unwrap();
-        let result = run_hook(&launch, "{}", Duration::from_secs(20)).await;
+        let result = run_hook(&launch, "{}", LIMIT).await;
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(result["exitCode"], json!(2), "{result}");
         assert!(
