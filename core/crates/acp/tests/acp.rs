@@ -2346,7 +2346,14 @@ fn every_tool_draggy_acp_offers_reaches_the_model_and_chat_search_never_does() {
     let appdata = data.path().to_str().expect("utf-8");
     let dir = project();
     let provider = MockProvider::start(vec![Reply::text("Hello.")]);
-    let mut editor = Editor::with_env(&provider, dir.path(), &[], &[("APPDATA", appdata)]);
+    // On Windows session/new asks WSL about the sandbox, which can take over 30 s; with no WSL here it answers at once.
+    // Windows resets a 64-bit child's ProgramFiles from ProgramW6432, so both point here.
+    let env = [
+        ("APPDATA", appdata),
+        ("ProgramFiles", appdata),
+        ("ProgramW6432", appdata),
+    ];
+    let mut editor = Editor::with_env(&provider, dir.path(), &[], &env);
     editor.init(false);
     let session = editor.session(dir.path());
     let prompt = editor.prompt(&session, "Hi");
