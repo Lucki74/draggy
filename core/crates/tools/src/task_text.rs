@@ -266,6 +266,8 @@ pub struct StateFilter {
     tag: String,
     held: String,
     hidden: bool,
+    /// Some output has gone out, so held text is not at the start of the stream.
+    passed: bool,
 }
 
 impl StateFilter {
@@ -274,6 +276,7 @@ impl StateFilter {
             tag: format!("{marker}:cwd:"),
             held: String::new(),
             hidden: false,
+            passed: false,
         }
     }
 
@@ -294,19 +297,42 @@ impl StateFilter {
             self.held.clear();
             return shown;
         }
-        let keep = self.tag.chars().count() - 1;
-        let total = self.held.chars().count();
-        let split = if total > keep {
-            self.held
-                .char_indices()
-                .nth(total - keep)
-                .map_or(self.held.len(), |(i, _)| i)
-        } else {
-            0
-        };
+        let split = self.report_start();
         let shown = self.held[..split].to_string();
         self.held.drain(..split);
+        self.passed |= !shown.is_empty();
         shown
+    }
+
+    /// Where a tail of the held text that may still grow into the report begins, the line break before it included.
+    fn report_start(&self) -> usize {
+        let from = self.held.len().saturating_sub(self.tag.len() + 2);
+        (from..self.held.len())
+            .filter(|at| self.held.is_char_boundary(*at))
+            .find(|at| {
+                let rest = &self.held[*at..];
+                let rest = rest
+                    .strip_prefix("\r\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                    .unwrap_or(rest);
+                self.tag.starts_with(rest)
+            })
+            .unwrap_or(self.held.len())
+    }
+
+    /// For a stream that ends, or moves on to a task, before any report: what is held. At an end all of it, since a
+    /// report line is written whole and read to the end. On a move the rest goes elsewhere, so text starting a new line
+    /// may be a report's first line cut between two reads, and stays back.
+    pub fn release(&mut self, moved: bool) -> String {
+        let held = std::mem::take(&mut self.held);
+        let after_break = held
+            .strip_prefix("\r\n")
+            .or_else(|| held.strip_prefix('\n'));
+        let starts_line = after_break.map_or(!self.passed, |line| !line.is_empty());
+        if self.hidden || (moved && starts_line) {
+            return String::new();
+        }
+        held
     }
 
     pub fn end(&mut self) -> String {
@@ -356,4 +382,24 @@ pub fn apply_env_diff(base: &BTreeMap<String, String>, diff: &EnvDiff) -> BTreeM
         env.remove(key);
     }
     env
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_shown_at_once_and_only_a_possible_report_waits() {
+        let mut filter = StateFilter::new("DG01");
+        assert_eq!(filter.push("first\n"), "first");
+        assert_eq!(filter.push("second\nD"), "\nsecond");
+        assert_eq!(filter.push("G01:cwd:/x\nDG01:env:A=b\n"), "");
+        assert_eq!(filter.end(), "");
+        let mut ended = StateFilter::new("DG01");
+        assert_eq!(ended.push("last\nDG"), "last");
+        assert_eq!(ended.release(false), "\nDG");
+        let mut moved = StateFilter::new("DG01");
+        assert_eq!(moved.push("last\nDG"), "last");
+        assert_eq!(moved.release(true), "");
+    }
 }

@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
@@ -17,20 +17,84 @@ use draggy_tools::shell::{
 use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
 
-use crate::patch_step;
 use crate::registry::{TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::tasks::TaskBackend;
 use crate::workspace::{WorkspaceContext, flag, text};
+use crate::{js, patch_step};
 
 /// A command in progress somewhere other than this process.
-pub type RunFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<CommandOutput, ShellError>> + Send + 'a>>;
+pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<Ran, ShellError>> + Send + 'a>>;
 
-/// The sandbox VM: runs a command with `root` as its project folder and stops it when `request.cancel` fires.
-pub trait CommandRunner: Send + Sync {
-    fn run(&self, root: &Path, request: CommandRequest) -> RunFuture<'_>;
+/// Where a running command's output goes as it arrives.
+pub type OutputSink = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// How a command a runner took ended: it ran to an end, or it moved to a background task while still running.
+#[derive(Debug)]
+pub enum Ran {
+    /// `notes` are what the shell or the folder it ended in add to the result, each on its own line after the status.
+    Ended {
+        output: CommandOutput,
+        notes: Vec<String>,
+    },
+    Moved {
+        task_id: String,
+        output: String,
+        shell: String,
+    },
 }
+
+impl Ran {
+    /// A command that ended with nothing to add to its output.
+    pub fn ended(output: CommandOutput) -> Self {
+        Self::Ended {
+            output,
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// One command's link to its row: the id the row's "Send to background" names, and where its output goes meanwhile.
+pub struct Live {
+    pub run_id: String,
+    pub output: OutputSink,
+}
+
+/// The sandbox VM or this computer: runs a command with `root` as its project folder and stops it when
+/// `request.cancel` fires.
+pub trait CommandRunner: Send + Sync {
+    fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_>;
+}
+
+/// The terminal pane's copy of each command, as commands.ts feeds `startAgentBlock`, `appendAgentBlock` and
+/// `finishAgentBlock`. While a block runs, the command is the one the send-to-background shortcut reaches.
+pub trait CommandBlocks: Send + Sync {
+    fn start(&self, run_id: &str, command: &str, shell: Option<&str>);
+    fn output(&self, run_id: &str, chunk: &str);
+    fn finish(&self, run_id: &str, end: BlockEnd);
+}
+
+/// How a block ended, as `finishAgentBlock` takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockEnd {
+    pub status: BlockStatus,
+    pub exit_code: Option<i32>,
+    pub shell: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockStatus {
+    Done,
+    Failed,
+    Stopped,
+}
+
+/// How much of a running command's output its row holds before it ends, as `LIVE_OUTPUT_CHARS` in commands.ts.
+const LIVE_OUTPUT_CHARS: usize = 20_000;
+/// How much of a block the terminal pane keeps, as `MAX_BLOCK_CHARS` in terminalBus.ts.
+const PANE_CHARS: usize = 40_000;
+/// The row and the pane are brought up to date a few times a second while output arrives, not on every chunk.
+const REDRAW: Duration = Duration::from_millis(150);
 
 /// The editor's own terminal, where the user watches a command that runs on this computer.
 pub trait EditorTerminal: Send + Sync {
@@ -61,6 +125,7 @@ pub struct CommandsGroup {
     elevated: Option<Box<dyn CommandRunner>>,
     terminal: Option<Box<dyn EditorTerminal>>,
     tasks: Option<Arc<dyn TaskBackend>>,
+    blocks: Option<Arc<dyn CommandBlocks>>,
 }
 
 fn spec(name: &str) -> ToolSpec {
@@ -81,6 +146,7 @@ impl CommandsGroup {
             elevated: None,
             terminal: None,
             tasks: None,
+            blocks: None,
         }
     }
 
@@ -122,6 +188,12 @@ impl CommandsGroup {
         self
     }
 
+    /// The terminal pane, which gets every command this group runs.
+    pub fn with_blocks(mut self, blocks: Arc<dyn CommandBlocks>) -> Self {
+        self.blocks = Some(blocks);
+        self
+    }
+
     /// `runInBox` in commands.ts: runs the call where it belongs and keeps a step that says what happened.
     fn command(
         &self,
@@ -132,10 +204,8 @@ impl CommandsGroup {
     ) -> Result<String, String> {
         let command = text(args, "command").trim();
         let shell = Some(text(args, "shell")).filter(|shell| !shell.is_empty());
-        let asked = args
-            .get("timeout_seconds")
-            .and_then(Value::as_f64)
-            .map(|seconds| seconds * 1000.0);
+        let seconds = limit_seconds(args);
+        let asked = Some(seconds * 1000.0);
         let background = name != RUN_AS_ADMIN && flag(args, "background");
         let (runner, sandboxed) = match name {
             RUN_AS_ADMIN => (self.elevated.as_deref(), false),
@@ -147,7 +217,7 @@ impl CommandsGroup {
         };
 
         let id = ctx.new_id();
-        ctx.steps.push(SearchStep {
+        let mut step = SearchStep {
             id: Some(id.clone()),
             kind: "command".to_owned(),
             content: Some(format!("{} `{command}`", lookup.text("runningCommand"))),
@@ -155,9 +225,26 @@ impl CommandsGroup {
             file_content: Some(command.to_owned()),
             language: shell.map(str::to_owned),
             ..SearchStep::default()
-        });
+        };
+        step.extra.insert("runId".into(), json!(id));
+        ctx.steps.push(step);
         ctx.show_steps();
+        if let Some(blocks) = &self.blocks {
+            blocks.start(&id, command, shell);
+        }
+        let finish = |status: BlockStatus, exit_code: Option<i32>, ran_in: Option<&str>| {
+            if let Some(blocks) = &self.blocks {
+                let shell = ran_in.filter(|ran_in| !ran_in.is_empty()).or(shell);
+                let end = BlockEnd {
+                    status,
+                    exit_code,
+                    shell: shell.map(str::to_owned),
+                };
+                blocks.finish(&id, end);
+            }
+        };
         let refused = |ctx: &mut ToolContext<'_>, why: &str, error: &str| {
+            finish(BlockStatus::Failed, None, None);
             patch_step(ctx.steps, &id, |step| {
                 step.kind = "error".to_owned();
                 step.is_complete = Some(true);
@@ -174,6 +261,7 @@ impl CommandsGroup {
                 return Err(refused(ctx, VM_BACKGROUND, VM_BACKGROUND));
             }
             let Some(tasks) = &self.tasks else {
+                finish(BlockStatus::Failed, None, None);
                 patch_step(ctx.steps, &id, |step| {
                     step.kind = "error".to_owned();
                     step.is_complete = Some(true);
@@ -187,6 +275,7 @@ impl CommandsGroup {
                     return Err(refused(ctx, &error, &error));
                 }
             };
+            finish(BlockStatus::Stopped, None, Some(&info.shell));
             patch_step(ctx.steps, &id, |step| {
                 step.is_complete = Some(true);
                 step.content = Some(format!("{} `{command}`", lookup.text("commandBackground")));
@@ -200,17 +289,36 @@ impl CommandsGroup {
         }
 
         let result = if let Some(runner) = runner {
-            self.in_process(Some(runner), command, shell, asked, ctx.cancel)
+            self.in_process(Some(runner), command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         } else if let Some(terminal) = &self.terminal {
             self.in_terminal(terminal.as_ref(), command, shell, asked, ctx.cancel)
+                .map(Ran::ended)
                 .map_err(|error| (error.clone(), error))
         } else {
-            self.in_process(None, command, shell, asked, ctx.cancel)
+            self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
-        let output = match result {
-            Ok(output) => output,
+        let (output, notes) = match result {
+            Ok(Ran::Ended { output, notes }) => (output, notes),
+            Ok(Ran::Moved {
+                task_id,
+                output,
+                shell: ran_in,
+            }) => {
+                finish(BlockStatus::Stopped, None, Some(&ran_in));
+                patch_step(ctx.steps, &id, |step| {
+                    step.is_complete = Some(true);
+                    step.content =
+                        Some(format!("{} `{command}`", lookup.text("commandBackground")));
+                    step.stdout = Some(output.clone());
+                    if !ran_in.is_empty() {
+                        step.language = Some(ran_in.clone());
+                    }
+                    step.extra.insert("taskId".into(), json!(task_id));
+                });
+                return Ok(moved(&task_id, &output, seconds, sandboxed));
+            }
             Err((why, error)) => return Err(refused(ctx, &why, &error)),
         };
         let verb = if output.cancelled {
@@ -222,6 +330,14 @@ impl CommandsGroup {
         } else {
             "commandFailed"
         };
+        let status = if output.cancelled || output.timed_out {
+            BlockStatus::Stopped
+        } else if output.success {
+            BlockStatus::Done
+        } else {
+            BlockStatus::Failed
+        };
+        finish(status, output.exit_code, Some(&output.shell));
         let settled = output.success || output.cancelled;
         let exit = output
             .exit_code
@@ -241,17 +357,20 @@ impl CommandsGroup {
                 step.language = Some(output.shell.clone());
             }
         });
-        describe(&output, asked, sandboxed)
+        describe(&output, &notes, seconds, sandboxed)
     }
-    /// Runs a command here, in `vm` when there is one, else on this computer.
+
+    /// Runs a command here, in `runner` when there is one, else on this computer. Output that arrives meanwhile
+    /// reaches the row `id` a few times a second and the terminal pane at once.
     fn in_process(
         &self,
-        vm: Option<&dyn CommandRunner>,
+        runner: Option<&dyn CommandRunner>,
         command: &str,
         shell: Option<&str>,
         asked: Option<f64>,
-        cancel: &CancelSignal,
-    ) -> Result<CommandOutput, ShellError> {
+        id: &str,
+        ctx: &mut ToolContext<'_>,
+    ) -> Result<Ran, ShellError> {
         let token = CancelToken::new();
         let request = CommandRequest {
             cwd: self.workspace.root.clone(),
@@ -262,12 +381,55 @@ impl CommandsGroup {
             cancel: token.clone(),
             sandbox: None,
         };
+        let recent = Arc::new(Mutex::new(Recent::default()));
+        let output: OutputSink = {
+            let recent = Arc::clone(&recent);
+            Arc::new(move |chunk: &str| {
+                recent
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(chunk);
+            })
+        };
+        let take = || recent.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let blocks = self.blocks.as_deref();
+        let live = Live {
+            run_id: id.to_owned(),
+            output,
+        };
         let root = &self.workspace.root;
+        let running = async move {
+            match runner {
+                Some(runner) => runner.run(root, request, live).await,
+                None => run_command(request).await.map(Ran::ended),
+            }
+        };
+        let cancel = ctx.cancel;
         self.workspace
             .block_until_cancelled(cancel, token, async move {
-                match vm {
-                    Some(vm) => vm.run(root, request).await,
-                    None => run_command(request).await,
+                tokio::pin!(running);
+                let mut redraw = tokio::time::interval(REDRAW);
+                redraw.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        // An ended command is answered at once; the pane gets its last output, the row its result.
+                        biased;
+                        ran = &mut running => {
+                            if let (Some(blocks), Some((fresh, _))) = (blocks, take()) {
+                                blocks.output(id, &fresh);
+                            }
+                            return ran;
+                        }
+                        _ = redraw.tick() => {
+                            if let Some((fresh, tail)) = take() {
+                                if let Some(blocks) = blocks {
+                                    blocks.output(id, &fresh);
+                                }
+                                patch_step(ctx.steps, id, |step| step.stdout = Some(tail));
+                                ctx.show_steps();
+                            }
+                        }
+                    }
                 }
             })
     }
@@ -298,8 +460,82 @@ impl CommandsGroup {
     }
 }
 
+/// What the model reads of a command that passed its time limit or that the user sent away: it keeps running as a task.
+fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
+    let hint = if sandboxed {
+        " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants."
+    } else {
+        ""
+    };
+    let seen = if output.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nOutput so far:\n{output}")
+    };
+    format!(
+        "TOOL RESULT (run_command): The command is still running: it passed its {} second limit or the user sent it away. It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}",
+        js::number_text(seconds)
+    )
+}
+
+/// What a running command printed lately, at least the last `PANE_CHARS` characters, and how many bytes at its end the
+/// screen has not seen. The reader only appends here, so a slow window never holds the command back.
+#[derive(Default)]
+struct Recent {
+    text: String,
+    unseen: usize,
+}
+
+impl Recent {
+    fn push(&mut self, chunk: &str) {
+        self.text.push_str(chunk);
+        self.unseen += chunk.len();
+        // Four bytes per character at most; cutting only past twice that keeps each byte's share of the work constant.
+        if self.text.len() > 8 * PANE_CHARS {
+            let mut cut = self.text.len() - 4 * PANE_CHARS;
+            while !self.text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.text.drain(..cut);
+            self.unseen = self.unseen.min(self.text.len());
+        }
+    }
+
+    /// What arrived since the last look, for the pane, and the row's tail; `None` when nothing did.
+    // TS quirk: JavaScript counts UTF-16 units, so an emoji counts as two there and as one here.
+    fn take(&mut self) -> Option<(String, String)> {
+        if self.unseen == 0 {
+            return None;
+        }
+        let fresh = self.text[self.text.len() - std::mem::take(&mut self.unseen)..].to_owned();
+        let tail = self
+            .text
+            .char_indices()
+            .rev()
+            .nth(LIVE_OUTPUT_CHARS - 1)
+            .map_or(0, |(at, _)| at);
+        Some((fresh, self.text[tail..].to_owned()))
+    }
+}
+
+/// `seconds` in commands.ts: `Math.min(Math.max(Number(timeout_seconds) || 120, 1), 600)`.
+fn limit_seconds(args: &Value) -> f64 {
+    let asked = js::number(args.get("timeout_seconds"));
+    let asked = if asked.is_nan() || asked == 0.0 {
+        120.0
+    } else {
+        asked
+    };
+    asked.clamp(1.0, 600.0)
+}
+
 /// What the model reads of a finished command. Anything but exit code 0 fails.
-fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Result<String, String> {
+fn describe(
+    output: &CommandOutput,
+    notes: &[String],
+    seconds: f64,
+    sandboxed: bool,
+) -> Result<String, String> {
     if output.cancelled {
         return Err("TOOL RESULT (run_command): The user stopped the command.".to_owned());
     }
@@ -311,7 +547,7 @@ fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Resu
         };
         format!(
             "The command was still running after {} seconds and was stopped.{hint}",
-            timeout_for(asked).as_secs()
+            js::number_text(seconds)
         )
     } else {
         match (output.exit_code, &output.signal) {
@@ -330,7 +566,8 @@ fn describe(output: &CommandOutput, asked: Option<f64>, sandboxed: bool) -> Resu
     } else {
         &output.output
     };
-    let shown = format!("TOOL RESULT (run_command): {status}{cut}\n\n{printed}");
+    let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
+    let shown = format!("TOOL RESULT (run_command): {status}{cut}{notes}\n\n{printed}");
     if output.exit_code == Some(0) && !output.timed_out {
         Ok(shown)
     } else {

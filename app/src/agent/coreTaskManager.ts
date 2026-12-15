@@ -5,6 +5,7 @@ import { logRendererEvent, logSwallow, newCorrelationId, swallowed } from "../lo
 import { measureTurn } from "./agentLoop";
 import type { ContextMeasurement } from "./agentLoop";
 import { answerSandbox, approvedPlan } from "./coreBridge";
+import { watchCoreCommands } from "./coreCommands";
 import type { CoreAgentEvent } from "./coreBridge";
 import { turnSetup } from "./coreSetup";
 import type { CoreChatContext, CoreFoldStart, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
@@ -289,6 +290,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         if (event.steers) setSteers(event.chatId, event.steers);
         sessions.applyStored(event);
       }),
+      watchCoreCommands(),
     ];
     window.addEventListener(SKILL_DRAFT_DONE_EVENT, onSkillDone);
     if (!attached) {

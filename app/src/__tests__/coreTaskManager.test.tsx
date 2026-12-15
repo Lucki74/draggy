@@ -12,6 +12,8 @@ import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import type { ChatSession, ChatStateEvent } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
+import { latestForeground } from "../tasks/taskStore";
+import { agentBlocks } from "../terminal/terminalBus";
 import SENT_VIEW from "../../../shared/fixtures/agentevents/configure-view.json";
 
 /** Under the hidden "core" runtime the Rust task manager owns every chat the window drives. The window forwards each
@@ -110,6 +112,19 @@ async function started(overrides: Partial<TaskHost> = {}) {
 }
 
 describe("createCoreTaskManager", () => {
+  it("feeds the terminal pane and the send-to-background shortcut from Rust's command events while it runs", async () => {
+    await started();
+    fake.commandStart.emit({ runId: "run-9", command: "npm test", shell: null });
+    fake.commandOutput.emit({ runId: "run-9", chunk: "ok\n" });
+    expect(agentBlocks().at(-1)).toMatchObject({ id: "run-9", output: "ok\n", status: "running" });
+    expect(latestForeground()).toBe("run-9");
+    fake.commandEnd.emit({ runId: "run-9", status: "done", exitCode: 0, shell: "bash" });
+    expect(latestForeground()).toBeNull();
+
+    for (const stop of stops.splice(0)) stop();
+    expect([fake.commandStart.count, fake.commandOutput.count, fake.commandEnd.count]).toEqual([0, 0, 0]);
+  });
+
   it("attaches, sends the view, and forwards each call once with its fields", async () => {
     const { manager } = await started();
     expect(commands("configure")[0]).toMatchObject({
