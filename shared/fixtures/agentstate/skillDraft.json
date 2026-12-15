@@ -318,6 +318,31 @@
       ]
     },
     {
+      "name": "a research card is left out and the other tool steps stay",
+      "input": {
+        "op": "toolSequence",
+        "steps": [
+          {
+            "id": "r",
+            "type": "research_run",
+            "tool": "start_research",
+            "content": "Research",
+            "isComplete": false
+          },
+          {
+            "id": "s",
+            "type": "searching",
+            "tool": "search_web",
+            "content": "Searched for **harbour bridge history**",
+            "isComplete": true
+          }
+        ]
+      },
+      "expected": [
+        "search_web: Searched for **harbour bridge history**"
+      ]
+    },
+    {
       "name": "the sequence stops at 40 lines",
       "input": {
         "op": "toolSequence",
@@ -691,7 +716,7 @@
       }
     },
     {
-      "name": "a turn of five file reads lists each read, from the steps the loop wrote",
+      "name": "five file read steps become the same five lines in both runtimes",
       "input": {
         "op": "buildDraftSource",
         "chatId": "chat-1",
