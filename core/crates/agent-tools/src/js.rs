@@ -30,7 +30,7 @@ pub(crate) fn string_or_empty(value: Option<&Value>) -> String {
 }
 
 /// How JavaScript prints a number with no fraction or exponent beyond what it needs.
-fn number_text(value: f64) -> String {
+pub(crate) fn number_text(value: f64) -> String {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e21 {
         format!("{value:.0}")
     } else {

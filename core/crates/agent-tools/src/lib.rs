@@ -19,7 +19,7 @@ pub mod video;
 pub mod web;
 pub mod workspace;
 
-pub use commands::{CommandRunner, EditorTerminal};
+pub use commands::{CommandBlocks, CommandRunner, EditorTerminal};
 pub use files::{EditorFiles, FileChannels};
 pub use registry::{
     ConcurrentGroup, ConcurrentOutcome, EnglishText, TextLookup, ToolGroup, ToolOutcome,
