@@ -548,7 +548,7 @@ fn every(event: HookEvent, command: &str) -> HookEntry {
         event,
         matcher: String::new(),
         command: command.to_owned(),
-        timeout: 30,
+        timeout: 60,
         enabled: true,
     }
 }

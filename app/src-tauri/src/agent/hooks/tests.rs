@@ -19,6 +19,7 @@ use super::super::tests::{
 use super::super::{BrowserHooks, BuildParts, Runs};
 use super::TurnHooks;
 
+/// Waits out the hooks' own 60 s timeout, since a loaded Windows runner has taken over ten seconds to start a shell.
 const WAIT: Duration = Duration::from_secs(60);
 
 struct NoBrowser;
@@ -155,7 +156,7 @@ fn a_denying_hook_keeps_a_write_from_running() {
     let turn = Turn::start(
         &gateway,
         PermissionMode::Auto,
-        vec![hook(HookEvent::PreToolUse, "write_file", "exit 2", 10)],
+        vec![hook(HookEvent::PreToolUse, "write_file", "exit 2", 60)],
     );
     assert_eq!(turn.ended().content.trim(), "Done.");
     assert!(!turn.file("out.txt").exists());
@@ -260,7 +261,7 @@ fn a_denying_stop_hook_sends_the_model_back_at_most_three_times() {
     let turn = Turn::start(
         &gateway,
         PermissionMode::Auto,
-        vec![hook(HookEvent::Stop, "", "exit 2", 10)],
+        vec![hook(HookEvent::Stop, "", "exit 2", 60)],
     );
     let result = turn.ended();
     assert!(
@@ -287,7 +288,7 @@ fn a_post_hook_runs_after_an_approved_call() {
             HookEvent::PostToolUse,
             "write_file",
             "echo formatted; exit 2",
-            10,
+            60,
         )],
     );
     turn.wait_for(|events| {
