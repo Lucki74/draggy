@@ -630,7 +630,12 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     let builder = {
         let watcher = app.clone();
         builder.on_page_load(move |webview, payload| {
-            emit_load_event(&watcher, &webview, &payload);
+            let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
+            emit_bar_state(
+                &watcher,
+                &webview,
+                bar_state(payload.url().as_str(), "", loading, None, [true, true]),
+            );
             let app = watcher.clone();
             tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
         })
@@ -764,18 +769,6 @@ async fn install_pre_script(cdp: &WebView2Cdp, label: &str, url: &str) {
 
 #[cfg(not(windows))]
 fn watch_tab(_app: &AppHandle, _webview: &Webview) {}
-
-/// A page's load event, sent to its bar.
-#[cfg(not(windows))]
-fn emit_load_event(
-    app: &AppHandle,
-    webview: &Webview,
-    payload: &tauri::webview::PageLoadPayload<'_>,
-) {
-    let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
-    let state = bar_state(payload.url().as_str(), "", loading, None, [true, true]);
-    emit_bar_state(app, webview, state);
-}
 
 /// The user's front tab, the one whose state the bar shows.
 fn front_label(app: &AppHandle) -> Option<String> {
@@ -2536,15 +2529,18 @@ async fn bar_action_on(
 
 /// Opens the page in a window of its own. Only web addresses qualify, as in the bar's pop-out.
 async fn popout_current(app: &AppHandle, webview: &Webview) {
-    if let Some(url) = current_web_address(webview)
-        .await
-        .and_then(|href| Url::parse(&href).ok())
+    let Some(cdp) = cdp_of(webview) else {
+        return;
+    };
+    let url = page_url(&cdp).await;
+    if let Ok(parsed) = Url::parse(&url)
+        && matches!(parsed.scheme(), "http" | "https")
     {
-        let _ = open_popout(app, url);
+        let _ = open_popout(app, parsed);
     }
 }
 
-/// The address of the document on screen, for a window of its own or the system browser, read as on Windows.
+/// The address of the document on screen, for the system browser, read as on Windows.
 async fn current_web_address(webview: &Webview) -> Option<String> {
     let href = match cdp_of(webview) {
         Some(cdp) => page_url(&cdp).await,
@@ -2608,17 +2604,12 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         )
         .map_err(|error| error.to_string())?;
     let opener = app.clone();
-    #[cfg(not(windows))]
-    let watcher = app.clone();
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_new_window(move |url: Url, _features| {
             open_from_main_window(&opener, url);
             NewWindowResponse::Deny
         });
-    #[cfg(not(windows))]
-    let page =
-        page.on_page_load(move |webview, payload| emit_load_event(&watcher, &webview, &payload));
     let page = window
         .add_child(
             page,
@@ -3394,7 +3385,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_web_address_opens_elsewhere_as_the_page_gave_it() {
+    fn only_a_web_address_leaves_the_pane_as_the_page_gave_it() {
         let opens = |href: &str| web_address(href.to_owned());
         for web in [
             "https://example.com/a?b#c",
