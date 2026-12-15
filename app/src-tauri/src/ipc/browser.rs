@@ -628,12 +628,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     let builder = {
         let watcher = app.clone();
         builder.on_page_load(move |webview, payload| {
-            let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
-            emit_bar_state(
-                &watcher,
-                &webview,
-                bar_state(payload.url().as_str(), "", loading, None, [true, true]),
-            );
+            emit_load_event(&watcher, &webview, &payload);
             let app = watcher.clone();
             tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
         })
@@ -767,6 +762,18 @@ async fn install_pre_script(cdp: &WebView2Cdp, label: &str, url: &str) {
 
 #[cfg(not(windows))]
 fn watch_tab(_app: &AppHandle, _webview: &Webview) {}
+
+/// A page's load event, sent to its bar.
+#[cfg(not(windows))]
+fn emit_load_event(
+    app: &AppHandle,
+    webview: &Webview,
+    payload: &tauri::webview::PageLoadPayload<'_>,
+) {
+    let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
+    let state = bar_state(payload.url().as_str(), "", loading, None, [true, true]);
+    emit_bar_state(app, webview, state);
+}
 
 /// The user's front tab, the one whose state the bar shows.
 fn front_label(app: &AppHandle) -> Option<String> {
@@ -2493,8 +2500,13 @@ async fn bar_action_on(
             true
         }
         "stop" => {
-            if let Some(cdp) = cdp_of(&webview) {
-                let _ = cdp.call("Page.stopLoading", json!({})).await;
+            match cdp_of(&webview) {
+                Some(cdp) => {
+                    let _ = cdp.call("Page.stopLoading", json!({})).await;
+                }
+                None => {
+                    let _ = webview.eval("window.stop()");
+                }
             }
             true
         }
@@ -2522,15 +2534,27 @@ async fn bar_action_on(
 
 /// Opens the page in a window of its own. Only web addresses qualify, as in the bar's pop-out.
 async fn popout_current(app: &AppHandle, webview: &Webview) {
-    let Some(cdp) = cdp_of(webview) else {
-        return;
-    };
-    let url = page_url(&cdp).await;
-    if let Ok(parsed) = Url::parse(&url)
-        && matches!(parsed.scheme(), "http" | "https")
-    {
-        let _ = open_popout(app, parsed);
+    if let Some(url) = current_web_address(webview).await {
+        let _ = open_popout(app, url);
     }
+}
+
+/// The page's web address for a window of its own or the system browser. Without CDP the webview reports it.
+async fn current_web_address(webview: &Webview) -> Option<Url> {
+    let page = match cdp_of(webview) {
+        Some(cdp) => Some(page_url(&cdp).await),
+        None => None,
+    };
+    web_address(page, webview.url().ok())
+}
+
+/// The address CDP read from the page where there is CDP, else the webview's own. Only http and https qualify.
+fn web_address(page: Option<String>, webview: Option<Url>) -> Option<Url> {
+    let url = match page {
+        Some(href) => Url::parse(&href).ok()?,
+        None => webview?,
+    };
+    matches!(url.scheme(), "http" | "https").then_some(url)
 }
 
 /// A window with the app's bar on top, 48px tall, and one page below it. The page gets the pane's
@@ -2557,12 +2581,17 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         )
         .map_err(|error| error.to_string())?;
     let opener = app.clone();
+    #[cfg(not(windows))]
+    let watcher = app.clone();
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_new_window(move |url: Url, _features| {
             open_from_main_window(&opener, url);
             NewWindowResponse::Deny
         });
+    #[cfg(not(windows))]
+    let page =
+        page.on_page_load(move |webview, payload| emit_load_event(&watcher, &webview, &payload));
     let page = window
         .add_child(
             page,
@@ -2826,13 +2855,8 @@ async fn open_main_link(app: &AppHandle, url: Url) {
 
 /// Opens the page's own web address in the system browser, and nothing else.
 async fn open_current(app: &AppHandle, webview: &Webview) {
-    let Some(cdp) = cdp_of(webview) else {
-        return;
-    };
-    let url = page_url(&cdp).await;
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        let _ = app.opener().open_url(url, None::<&str>);
+    if let Some(url) = current_web_address(webview).await {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
     }
 }
 
@@ -3340,6 +3364,34 @@ mod tests {
             plain_state(url, true).as_ref().map(shown),
             Some((url, true, true, false))
         );
+    }
+
+    #[test]
+    fn only_a_web_address_opens_elsewhere_with_or_without_cdp() {
+        let url = |raw: &str| Url::parse(raw).ok();
+        let web = "https://example.com/a?b#c";
+        // With CDP the page's own address decides, whatever the webview reports.
+        assert_eq!(web_address(Some(web.into()), url(BLANK)), url(web));
+        assert_eq!(
+            web_address(Some("file:///etc/hosts".into()), url(web)),
+            None
+        );
+        assert_eq!(web_address(Some(String::new()), url(web)), None);
+        // Without CDP the webview's address decides.
+        assert_eq!(web_address(None, url(web)), url(web));
+        assert_eq!(
+            web_address(None, url("http://localhost:8080/")),
+            url("http://localhost:8080/")
+        );
+        for refused in [
+            BLANK,
+            "file:///etc/hosts",
+            "data:text/html,x",
+            "tauri://localhost/",
+        ] {
+            assert_eq!(web_address(None, url(refused)), None, "{refused}");
+        }
+        assert_eq!(web_address(None, None), None);
     }
 
     #[test]
