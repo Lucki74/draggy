@@ -2464,6 +2464,8 @@ async function runTurn(
         wire.push({ role: "assistant", content: rawChunk, ...kept, tool_calls: pendingCalls });
 
         // Calls that only read go out together; anything else waits its turn, so a write is never reordered past a read.
+        // A call counts as run once it starts, as in core, so a later call that throws still keeps the quiet retry out.
+        if (!signal.aborted) toolsRan = true;
         const results = await runCalls(pendingCalls, {
           parallel: (call) => {
             const callName = call.function?.name || "";
@@ -2476,7 +2478,6 @@ async function runTurn(
         for (const [index, call] of pendingCalls.entries()) {
           const result = results[index];
           if (signal.aborted || result === undefined) break;
-          toolsRan = true;
           lastToolResult = result;
           turnResults.push(withoutFooter(result));
           wire.push({
@@ -2502,8 +2503,8 @@ async function runTurn(
         }
 
         if (!signal.aborted) {
-          const result = await runGuardedTool(name || "", args || {});
           toolsRan = true;
+          const result = await runGuardedTool(name || "", args || {});
           lastToolResult = result;
           turnResults.push(withoutFooter(result));
           wire.push({ role: "user", content: result });
@@ -2535,8 +2536,9 @@ async function runTurn(
       emitLive(0, null);
     } catch (error) {
       if (!(error instanceof ContextOverflowError) || !autoWindow || fitRetries >= MAX_FIT_RETRIES || signal.aborted) {
-        // A failed turn keeps the tool output it gathered, so Retry carries on from it instead of starting over.
-        if (error instanceof Error) Object.assign(error, { toolResults: keepToolResults(turnResults) });
+        // A failed turn keeps the tool output it gathered, so Retry carries on from it instead of starting over,
+        // and says whether a tool ran, so the quiet retry does not run it again.
+        if (error instanceof Error) Object.assign(error, { toolResults: keepToolResults(turnResults), toolsRan });
         throw error;
       }
       fitRetries += 1;

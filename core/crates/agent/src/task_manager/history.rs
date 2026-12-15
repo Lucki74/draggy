@@ -36,12 +36,17 @@ impl TaskManager {
 
         if let Some(failed) = target.filter(|_| at == last_index) {
             let error = failed.error.clone().unwrap_or_default();
+            // Tool output counts too: a tool that showed no row leaves nothing else, and starting over would run it again.
             let partial = failed
                 .text_content
                 .as_deref()
                 .is_some_and(|text| !trim_js(text).is_empty())
                 || failed.steps.as_ref().is_some_and(|steps| !steps.is_empty())
-                || (!failed.content.is_empty() && failed.content != error);
+                || (!failed.content.is_empty() && failed.content != error)
+                || failed
+                    .tool_results
+                    .as_ref()
+                    .is_some_and(|results| !results.is_empty());
             // Every failed reply, a context one too, carries on in place with its steps and tool output kept.
             if failed.failed == Some(true) && !error.is_empty() && partial {
                 let mut resumed = failed.clone();
