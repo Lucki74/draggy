@@ -266,6 +266,8 @@ pub struct StateFilter {
     tag: String,
     held: String,
     hidden: bool,
+    /// Some output has gone out, so held text is not at the start of the stream.
+    passed: bool,
 }
 
 impl StateFilter {
@@ -274,6 +276,7 @@ impl StateFilter {
             tag: format!("{marker}:cwd:"),
             held: String::new(),
             hidden: false,
+            passed: false,
         }
     }
 
@@ -297,6 +300,7 @@ impl StateFilter {
         let split = self.report_start();
         let shown = self.held[..split].to_string();
         self.held.drain(..split);
+        self.passed |= !shown.is_empty();
         shown
     }
 
@@ -316,21 +320,19 @@ impl StateFilter {
             .unwrap_or(self.held.len())
     }
 
-    /// For a stream that stops or moves on before any report: the held text, except a tail that may still begin one.
-    pub fn release(&mut self) -> String {
-        if self.hidden {
-            self.held.clear();
+    /// For a stream that ends, or moves on to a task, before any report: what is held. At an end all of it, since a
+    /// report line is written whole and read to the end. On a move the rest goes elsewhere, so text starting a new line
+    /// may be a report's first line cut between two reads, and stays back.
+    pub fn release(&mut self, moved: bool) -> String {
+        let held = std::mem::take(&mut self.held);
+        let after_break = held
+            .strip_prefix("\r\n")
+            .or_else(|| held.strip_prefix('\n'));
+        let starts_line = after_break.map_or(!self.passed, |line| !line.is_empty());
+        if self.hidden || (moved && starts_line) {
             return String::new();
         }
-        let start = self
-            .held
-            .char_indices()
-            .map(|(at, _)| at)
-            .find(|at| self.tag.starts_with(&self.held[*at..]))
-            .unwrap_or(self.held.len());
-        let shown = self.held[..start].to_string();
-        self.held.drain(..start);
-        shown
+        held
     }
 
     pub fn end(&mut self) -> String {
@@ -393,8 +395,11 @@ mod tests {
         assert_eq!(filter.push("second\nD"), "\nsecond");
         assert_eq!(filter.push("G01:cwd:/x\nDG01:env:A=b\n"), "");
         assert_eq!(filter.end(), "");
-        let mut stopped = StateFilter::new("DG01");
-        assert_eq!(stopped.push("last\nDG"), "last");
-        assert_eq!(stopped.release(), "\n");
+        let mut ended = StateFilter::new("DG01");
+        assert_eq!(ended.push("last\nDG"), "last");
+        assert_eq!(ended.release(false), "\nDG");
+        let mut moved = StateFilter::new("DG01");
+        assert_eq!(moved.push("last\nDG"), "last");
+        assert_eq!(moved.release(true), "");
     }
 }

@@ -93,9 +93,9 @@ impl Shown {
         self.send(&shown);
     }
 
-    /// The output stops reaching this caller, ended or moved to a task: what is held and cannot be the report.
-    fn release(&self) {
-        let rest = self.lock().release();
+    /// The output stops reaching this caller, at its end or because it `moved` to a task: what is held and may go out.
+    fn release(&self, moved: bool) {
+        let rest = self.lock().release(moved);
         self.send(&rest);
     }
 
@@ -416,13 +416,13 @@ impl Shared {
         }
         if let Some(error) = exit.error {
             drop(guard);
-            self.release_shown();
+            self.release_shown(false);
             self.finish(refused(&error));
             return;
         }
         let (output, timed_out, cancelled) = (live.output.clone(), live.timed_out, live.cancelled);
         drop(guard);
-        self.release_shown();
+        self.release_shown(false);
 
         let (shown, outside) = self.record_state(&output);
         let clipped = clip(&shown);
@@ -507,7 +507,7 @@ impl Shared {
         live.sink = Some(adopted);
         let output = clean_output(&shown);
         drop(guard);
-        self.release_shown();
+        self.release_shown(true);
         self.finish(json!({
             "success": true,
             "detached": true,
@@ -518,10 +518,10 @@ impl Shared {
         json!({ "success": true, "taskId": id })
     }
 
-    /// Output stops reaching the caller that wanted it without the state report: what it still holds goes out.
-    fn release_shown(&self) {
+    /// Output stops reaching the caller that wanted it without the state report, at its end or because it `moved`.
+    fn release_shown(&self, moved: bool) {
         if let Some(shown) = &self.shown {
-            shown.release();
+            shown.release(moved);
         }
     }
 
@@ -662,37 +662,83 @@ mod tests {
         );
     }
 
-    /// What `Shown` hands on when `pieces` arrive and the stream then stops.
-    fn shown_of(marker: &str, pieces: &[&str]) -> Vec<String> {
+    const MARKER: &str = "DG0123456789ab";
+
+    /// What `Shown` hands on when `pieces` arrive and the output then ends, or `moved` to a task.
+    fn shown_of(pieces: &[&str], moved: bool) -> String {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let to = {
             let seen = Arc::clone(&seen);
             Arc::new(move |text: &str| seen.lock().unwrap().push(text.to_owned()))
         };
-        let shown = Shown::new(marker, to);
+        let shown = Shown::new(MARKER, to);
         for piece in pieces {
             shown.push(piece);
         }
-        shown.release();
-        seen.lock().unwrap().clone()
+        shown.release(moved);
+        seen.lock().unwrap().concat()
     }
 
     #[test]
     fn shown_output_leaves_out_the_state_report_wherever_it_is_split() {
-        let marker = "DG0123456789ab";
         let printed = "hello\nworld\n";
         let report = format!(
-            "\n{marker}:cwd:/work/sub\n{marker}:env:PATH=/usr/bin\n{marker}:env:HOME=/home/me\n{marker}:end\n"
+            "\n{MARKER}:cwd:/work/sub\n{MARKER}:env:PATH=/usr/bin\n{MARKER}:env:HOME=/home/me\n{MARKER}:end\n"
         );
         let stream = format!("{printed}{report}");
         for at in (0..=stream.len()).filter(|at| stream.is_char_boundary(*at)) {
-            let pieces = shown_of(marker, &[&stream[..at], &stream[at..]]);
-            assert_eq!(pieces.concat(), printed, "split at {at}: {pieces:?}");
+            for moved in [false, true] {
+                let pieces = [&stream[..at], &stream[at..]];
+                assert_eq!(
+                    shown_of(&pieces, moved),
+                    printed,
+                    "split at {at}, moved {moved}"
+                );
+            }
         }
-        // A command stopped or moved before its report hands on all it printed.
-        for at in 0..=printed.len() {
-            let pieces = shown_of(marker, &[&printed[..at], &printed[at..]]);
-            assert_eq!(pieces.concat(), printed, "split at {at}");
+    }
+
+    #[test]
+    fn a_command_that_ends_or_moves_gives_the_pane_all_it_printed() {
+        let tag = format!("{MARKER}:cwd:");
+        let endings = [
+            "hello\nworld\n".to_owned(),
+            "ok D".to_owned(),
+            format!("ok {}", &MARKER[..MARKER.len() - 1]),
+            format!("ok {}", &tag[..tag.len() - 1]),
+        ];
+        for printed in endings {
+            for at in 0..=printed.len() {
+                for moved in [false, true] {
+                    let pieces = [&printed[..at], &printed[at..]];
+                    assert_eq!(
+                        shown_of(&pieces, moved),
+                        printed,
+                        "split at {at}, moved {moved}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_move_between_two_reads_of_the_first_report_line_gives_none_of_it() {
+        let tag = format!("{MARKER}:cwd:");
+        for cut in 1..tag.len() {
+            let start = format!("\n{}", &tag[..cut]);
+            assert_eq!(shown_of(&["ok\n", &start], true), "ok\n", "cut at {cut}");
+        }
+        // Cut right after the line break the report starts with: that break goes out, as a blank line.
+        assert_eq!(shown_of(&["ok\n", "\n"], true), "ok\n\n");
+        // At the very start of the output, the report's first line needs no break before it.
+        assert_eq!(shown_of(&[&tag[..5]], true), "");
+    }
+
+    #[test]
+    fn inside_the_report_nothing_of_it_goes_out_at_an_end_or_a_move() {
+        let inside = format!("\n{MARKER}:cwd:/work\n{MARKER}:env:A=");
+        for moved in [false, true] {
+            assert_eq!(shown_of(&["ok\n", &inside], moved), "ok\n", "moved {moved}");
         }
     }
 
@@ -742,6 +788,114 @@ mod run_tests {
             missing["error"],
             json!("The project folder is not available.")
         );
+    }
+
+    /// Bytes of output before the report, so one 8192-byte read ends eight bytes into the report's first line.
+    #[cfg(target_os = "linux")]
+    const BEFORE_REPORT: usize = 8192 - 8;
+
+    /// Runs a command whose shell has exited, report and all, before its output after "A" is read: the next read then
+    /// ends inside the report's first line. `cut` runs on the reader with that read, as the pane is handed it.
+    #[cfg(target_os = "linux")]
+    async fn with_cut_report(
+        run_id: &str,
+        hide_state: bool,
+        cut: impl Fn() + Send + Sync + 'static,
+    ) -> (Value, Vec<String>) {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().to_path_buf();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let on_output = {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |chunk: &str| {
+                let count = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(chunk.to_owned());
+                    seen.len()
+                };
+                if count == 1 {
+                    std::fs::write(folder.join("go"), "").unwrap();
+                    let pid = Instant::now();
+                    // The shell is gone, or a zombie, once it has written everything; a minute is far past that.
+                    while pid.elapsed() < Duration::from_secs(60) {
+                        let shell = std::fs::read_to_string(folder.join("pid")).unwrap_or_default();
+                        let state = std::fs::read_to_string(format!("/proc/{}/stat", shell.trim()));
+                        if !shell.trim().is_empty()
+                            && state.map_or(true, |stat| stat.contains(") Z "))
+                        {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                } else if count == 2 {
+                    cut();
+                }
+            })
+        };
+        let mut req = request(
+            &format!(
+                "echo $$ > pid; printf A; while [ ! -f go ]; do sleep 0.01; done; head -c {BEFORE_REPORT} /dev/zero | tr '\\0' x"
+            ),
+            root.path().to_path_buf(),
+        );
+        req.shell = Some("sh".to_owned());
+        req.run_id = Some(run_id.to_owned());
+        req.chat_id = run_id.to_owned();
+        req.hide_state = hide_state;
+        req.on_output = on_output;
+        let result = tokio::time::timeout(Duration::from_secs(60), run(manager(), req))
+            .await
+            .expect("answered");
+        let seen = seen.lock().unwrap().clone();
+        (result, seen)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn printed() -> String {
+        format!("A{}", "x".repeat(BEFORE_REPORT))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_report_line_is_cut_between_two_reads_here() {
+        let (_, raw) = with_cut_report("cut-raw", false, || {}).await;
+        assert_eq!(raw[0], "A");
+        let second = &raw[1][BEFORE_REPORT..];
+        assert!(
+            second.starts_with("\nDG") && second.len() == 8,
+            "{second:?}"
+        );
+        assert!(!raw[1].contains(":cwd:") && raw[2].contains(":cwd:"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_report_cut_between_two_reads_at_the_end_never_reaches_the_pane() {
+        let (result, shown) = with_cut_report("cut-end", true, || {}).await;
+        assert_eq!(result["success"], json!(true));
+        assert_eq!(shown.concat(), printed());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_report_cut_between_two_reads_at_a_stop_never_reaches_the_pane() {
+        let (result, shown) = with_cut_report("cut-stop", true, || {
+            cancel("cut-stop");
+        })
+        .await;
+        assert_eq!(result["cancelled"], json!(true));
+        assert_eq!(shown.concat(), printed());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_report_cut_between_two_reads_at_a_move_never_reaches_the_pane() {
+        let (result, shown) = with_cut_report("cut-move", true, || {
+            detach("cut-move");
+        })
+        .await;
+        assert_eq!(result["detached"], json!(true));
+        assert_eq!(shown.concat(), printed());
     }
 
     #[cfg(windows)]

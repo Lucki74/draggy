@@ -1550,6 +1550,33 @@ mod on_host {
     }
 
     #[test]
+    fn a_command_stopped_or_moved_gives_the_pane_all_it_printed() {
+        let stopped = run_here(
+            "ends-stopped",
+            "printf 'ok D'; sleep 30",
+            Duration::ZERO,
+            |row, stop| {
+                if row.stdout.as_deref().is_some_and(|out| out.contains("ok")) {
+                    stop.abort();
+                }
+            },
+        );
+        assert_eq!(stopped.pane.output.lock().unwrap().concat(), "ok D");
+        let moved = run_here(
+            "ends-moved",
+            "printf 'ok D'; sleep 30",
+            Duration::ZERO,
+            |row, _| {
+                if row.stdout.as_deref().is_some_and(|out| out.contains("ok")) {
+                    host_commands::detach("ends-moved-1");
+                }
+            },
+        );
+        assert!(moved.text.contains("background task"), "{}", moved.text);
+        assert_eq!(moved.pane.output.lock().unwrap().concat(), "ok D");
+    }
+
+    #[test]
     fn a_command_stopped_mid_run_leaves_the_pane_without_the_state_report() {
         let ran = run_here(
             "stopped",
