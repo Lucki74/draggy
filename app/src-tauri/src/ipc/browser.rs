@@ -72,6 +72,8 @@ const PANE_TAB_ACTION: &str = "The tab action is list, new, select, close or sel
 const HANDOFF_WAIT: Duration = Duration::from_secs(300);
 /// Page reads for the pane's agent view give up after this, so a stuck page never holds a step.
 const FACTS_WAIT: Duration = Duration::from_secs(3);
+/// How long a page without CDP has to say its address before the bar hands out nothing.
+const HREF_WAIT: Duration = Duration::from_secs(1);
 #[cfg(not(windows))]
 const PREVIEW_QUALITY: u32 = 60;
 const RESUMED: &str = "The user finished this in the browser and handed it back. Call browser_snapshot to see the page as it is now.";
@@ -2493,8 +2495,13 @@ async fn bar_action_on(
             true
         }
         "stop" => {
-            if let Some(cdp) = cdp_of(&webview) {
-                let _ = cdp.call("Page.stopLoading", json!({})).await;
+            match cdp_of(&webview) {
+                Some(cdp) => {
+                    let _ = cdp.call("Page.stopLoading", json!({})).await;
+                }
+                None => {
+                    let _ = webview.eval("window.stop()");
+                }
             }
             true
         }
@@ -2531,6 +2538,46 @@ async fn popout_current(app: &AppHandle, webview: &Webview) {
     {
         let _ = open_popout(app, parsed);
     }
+}
+
+/// The address of the document on screen, for the system browser, read as on Windows.
+async fn current_web_address(webview: &Webview) -> Option<String> {
+    let href = match cdp_of(webview) {
+        Some(cdp) => page_url(&cdp).await,
+        None => shown_href(webview).await?,
+    };
+    web_address(href)
+}
+
+/// `location.href` through the webview's own script call, which answers in JSON, or None if it does not answer.
+async fn shown_href(webview: &Webview) -> Option<String> {
+    let (send, answer) = oneshot::channel();
+    let send = Mutex::new(Some(send));
+    let asked = webview.eval_with_callback("location.href", move |json| {
+        if let Some(send) = locked(&send).take() {
+            let _ = send.send(json);
+        }
+    });
+    asked.ok()?;
+    let json = tokio::time::timeout(HREF_WAIT, answer).await.ok()?.ok()?;
+    href_of(&json)
+}
+
+/// The page's JSON answer as text. A failed or empty evaluation answers with nothing that parses.
+fn href_of(json: &str) -> Option<String> {
+    serde_json::from_str(json).ok()
+}
+
+/// Only an http or https address leaves the pane, passed on exactly as the page gave it.
+fn web_address(href: String) -> Option<String> {
+    if href
+        .chars()
+        .any(|letter| letter.is_control() || letter.is_whitespace())
+    {
+        return None;
+    }
+    let url = Url::parse(&href).ok()?;
+    matches!(url.scheme(), "http" | "https").then_some(href)
 }
 
 /// A window with the app's bar on top, 48px tall, and one page below it. The page gets the pane's
@@ -2826,12 +2873,7 @@ async fn open_main_link(app: &AppHandle, url: Url) {
 
 /// Opens the page's own web address in the system browser, and nothing else.
 async fn open_current(app: &AppHandle, webview: &Webview) {
-    let Some(cdp) = cdp_of(webview) else {
-        return;
-    };
-    let url = page_url(&cdp).await;
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
+    if let Some(url) = current_web_address(webview).await {
         let _ = app.opener().open_url(url, None::<&str>);
     }
 }
@@ -3340,6 +3382,63 @@ mod tests {
             plain_state(url, true).as_ref().map(shown),
             Some((url, true, true, false))
         );
+    }
+
+    #[test]
+    fn only_a_web_address_leaves_the_pane_as_the_page_gave_it() {
+        let opens = |href: &str| web_address(href.to_owned());
+        for web in [
+            "https://example.com/a?b#c",
+            "http://localhost:8080/",
+            "https://example.com/{x}^'",
+        ] {
+            assert_eq!(opens(web).as_deref(), Some(web));
+        }
+        for refused in [
+            "",
+            BLANK,
+            "file:///etc/hosts",
+            "data:text/html,x",
+            "javascript:alert(1)",
+            "tauri://localhost/",
+            "not an address",
+            " https://example.com/",
+            "https://example.com/a b",
+            "https://example.com/\n",
+            "https://exa\tmple.com/",
+        ] {
+            assert_eq!(opens(refused), None, "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn the_pages_answer_is_a_json_string_or_nothing() {
+        let read = |json: &str| href_of(json).and_then(web_address);
+        let web = "https://example.com/a?b#c";
+        assert_eq!(read(&json!(web).to_string()).as_deref(), Some(web));
+        // A failed evaluation answers with an empty string; only a JSON string is an answer.
+        for refused in [
+            "",
+            "null",
+            "{}",
+            "42",
+            web,
+            "\"about:blank\"",
+            "\"file:///etc/hosts\"",
+        ] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+        for unsafe_href in [
+            " https://example.com/",
+            "https://example.com/\u{0}",
+            "https://example.com/\n",
+        ] {
+            assert_eq!(
+                read(&json!(unsafe_href).to_string()),
+                None,
+                "{unsafe_href:?}"
+            );
+        }
     }
 
     #[test]
