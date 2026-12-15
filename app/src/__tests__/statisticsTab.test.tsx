@@ -6,6 +6,7 @@ import { translations } from "../translations";
 import { bucketKey } from "../stats/statistics";
 import { setUiLanguage } from "../i18n";
 import type { AccountStatus, MetricGroup, MetricSummary, ProviderInstance } from "../types";
+import { FIRST_LOAD } from "./helpers/waits";
 
 vi.mock("../Logo", () => ({ default: () => <i data-testid="draggy-logo" /> }));
 
@@ -108,7 +109,7 @@ describe("the Statistics tab", () => {
   it("reads a plan again on Retry", async () => {
     const { accountStatus } = install({ summary: today, statuses: { claude: new Error("down") } });
     render(<StatisticsTab t={en} />);
-    const retry = await screen.findByRole("button", { name: en("retry") });
+    const retry = await screen.findByRole("button", { name: en("retry") }, FIRST_LOAD);
     expect(screen.getByText(en("planUnread"))).toBeTruthy();
     fireEvent.click(retry);
     await waitFor(() => expect(accountStatus.mock.calls.filter(([id]) => id === "claude")).toHaveLength(2));
