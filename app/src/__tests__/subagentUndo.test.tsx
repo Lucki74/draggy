@@ -243,6 +243,21 @@ describe("undo on a file write", () => {
     expect(revert.mock.calls).toEqual([[checkpoint]]);
   });
 
+  it("shows a subagent's write as undone in the child's own view once its checkpoint is gone", async () => {
+    const draggy = (window as unknown as { draggy: Record<string, Record<string, unknown>> }).draggy;
+    draggy.files.checkpointStatus = async () => ({ success: true, states: [] });
+    startChat("core");
+    await vi.waitFor(() => expect(fake.agentCalls.some((call) => call.channel === "task" && call.payload.type === "send")).toBe(true));
+    const user = { id: "u1", role: "user" as const, content: "Get the notes done" };
+    act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, session: { id: "chat-1", title: "chat-1", messages: [user, saved], updatedAt: 0, isGenerating: false } }));
+    unfold(document.body);
+    fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
+    const child = screen.getByRole("dialog", { name: TASK });
+    unfold(child);
+    expect((await within(child).findByRole("button", { name: "changeUndone" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(revert).not.toHaveBeenCalled();
+  });
+
   it("puts back a subagent's write from the child's own view while the turn runs under the core runtime", async () => {
     startChat("core");
     const checkpoint = await playRecordedRun();
