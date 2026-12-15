@@ -2574,7 +2574,10 @@ fn href_of(json: &str) -> Option<String> {
 
 /// Only an http or https address leaves the pane, passed on exactly as the page gave it.
 fn web_address(href: String) -> Option<String> {
-    if href.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if href
+        .chars()
+        .any(|letter| letter.is_control() || letter.is_whitespace())
+    {
         return None;
     }
     let url = Url::parse(&href).ok()?;
