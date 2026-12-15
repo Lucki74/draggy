@@ -144,11 +144,12 @@ export function AssistantTurn({
   const view = useTranscriptView();
   // Changes put back, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
+  const canUndo = Boolean(onRevert);
   const checkpoints = steps.flatMap((step) => (step.checkpointId === undefined ? [] : [step.checkpointId])).join(",");
   // Only an undo deletes a change's checkpoint, so one the store no longer holds was undone before, in an earlier run too.
   useEffect(() => {
     const status = window.draggy?.files?.checkpointStatus;
-    if (isGenerating || !onRevert || !checkpoints || !status) return;
+    if (isGenerating || !canUndo || !checkpoints || !status) return;
     const ids = checkpoints.split(",").map(Number);
     let current = true;
     status(ids)
@@ -162,7 +163,7 @@ export function AssistantTurn({
     return () => {
       current = false;
     };
-  }, [isGenerating, onRevert, checkpoints]);
+  }, [isGenerating, canUndo, checkpoints]);
 
   const revert = async (checkpointId: number) => {
     if (!onRevert || reverted.has(checkpointId)) return;
