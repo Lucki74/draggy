@@ -130,7 +130,7 @@ async fn db_get(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 /// Keys whose old and new value may appear in the log. Every other setting is named and nothing more.
-const HARMLESS: [&str; 28] = [
+const HARMLESS: [&str; 29] = [
     "theme",
     "accent",
     "fontSize",
@@ -143,6 +143,7 @@ const HARMLESS: [&str; 28] = [
     "allowMaxInChat",
     "codeEffort",
     "slowModelThinking",
+    "smartApprovals",
     "colibriLossy",
     "webMode",
     "browserActions",

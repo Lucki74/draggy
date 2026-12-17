@@ -82,6 +82,13 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: () => ipc.invoke("heretic:cancel"),
       onProgress: (callback) => subscribe("heretic-progress", callback),
     },
+    risk: {
+      status: () => ipc.invoke("risk:status"),
+      install: () => ipc.invoke("risk:install"),
+      remove: () => ipc.invoke("risk:remove"),
+      rate: (segment, shell) => ipc.invoke("risk:rate", segment, shell),
+      onProgress: (callback) => subscribe("risk-progress", callback),
+    },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     agent: {

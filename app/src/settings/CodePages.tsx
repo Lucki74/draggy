@@ -13,6 +13,7 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
 import SandboxTierRow from "./SandboxTierRow";
+import SmartApprovalsGroup from "./SmartApprovalsGroup";
 import { sandboxTierName } from "./sandboxTierText";
 import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
@@ -547,6 +548,7 @@ export function PermissionsPage({
 
   return (
     <Page title={t("permissions")}>
+      <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
       <Group title={t("alwaysAllow")}>
         <AddRule effect="allow" projects={projects} onAdd={addRule} t={t} />
         {allowed.length > 0 ? allowed : <EmptyRow text={t("nothingAllowedYet")} />}

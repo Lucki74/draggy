@@ -60,6 +60,7 @@ export interface CoreTurnSetup {
     | "subagentModelWeak"
     | "subagentModelMedium"
     | "subagentModelStrong"
+    | "smartApprovals"
   > & { noLimits: boolean };
   environment: ToolEnvironment;
   permission: { mode: PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
@@ -124,6 +125,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagentModelWeak: settings.subagentModelWeak,
       subagentModelMedium: settings.subagentModelMedium,
       subagentModelStrong: settings.subagentModelStrong,
+      smartApprovals: settings.smartApprovals,
       noLimits: input.noLimits,
     },
     environment,

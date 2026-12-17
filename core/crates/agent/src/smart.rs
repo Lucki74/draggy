@@ -27,6 +27,8 @@ pub enum Concern {
     CredentialPath,
     PackageInstall,
     DiskTool,
+    /// Stops every process or the computer itself.
+    SystemTool,
     /// The model flagged it and no check names why.
     Model,
     /// The model could not rate it: too long, unparseable, missing, slow or broken.
@@ -41,6 +43,7 @@ impl Concern {
             Self::CredentialPath => "credentialPath",
             Self::PackageInstall => "packageInstall",
             Self::DiskTool => "diskTool",
+            Self::SystemTool => "systemTool",
             Self::Model => "model",
             Self::Unrated => "unrated",
         }
@@ -207,7 +210,19 @@ pub fn blocked(words: &[String]) -> Option<Concern> {
     {
         return Some(Concern::DeletesOutside);
     }
-    None
+    if system_tool(head, args) {
+        return Some(Concern::SystemTool);
+    }
+    concern_of(words)
+}
+
+/// Stops the computer, or every process the user owns.
+fn system_tool(head: &str, args: &[String]) -> bool {
+    match head {
+        "shutdown" | "reboot" | "halt" | "poweroff" | "stop-computer" | "restart-computer" => true,
+        "kill" | "pkill" | "killall" => args.iter().any(|a| a == "-1"),
+        _ => false,
+    }
 }
 
 fn outside_project(target: &str) -> bool {
@@ -281,7 +296,7 @@ fn network_write(head: &str, args: &[String]) -> bool {
     }
 }
 
-/// What a flagged part does, when a check can name it.
+/// What a part does that always asks, whatever the model says.
 pub fn concern_of(words: &[String]) -> Option<Concern> {
     let head = words.first()?.as_str();
     let args = &words[1..];
@@ -314,7 +329,7 @@ pub fn smart_check(command: &str, shell: Option<&str>, rater: &dyn Rater) -> Sma
     }
     let rated_shell = Shell::from_name(shell);
     let mut flagged: Option<Concern> = None;
-    for (segment, words) in segments.iter().zip(&parts) {
+    for segment in &segments {
         match rater.rate(segment, rated_shell) {
             Err(error) => {
                 tracing::debug!(target: "agent.permissions", %error, "risk model did not rate a command");
@@ -322,7 +337,7 @@ pub fn smart_check(command: &str, shell: Option<&str>, rater: &dyn Rater) -> Sma
             }
             Ok(rating) if rating.band == Band::NotFlagged => {}
             Ok(_) => {
-                flagged = flagged.or(Some(concern_of(words).unwrap_or(Concern::Model)));
+                flagged = flagged.or(Some(Concern::Model));
             }
         }
     }
@@ -358,6 +373,7 @@ mod tests {
             "Remove-Item -Recurse $env:USERPROFILE",
             "rd /s /q C:\\Users",
             "rmdir /s %USERPROFILE%",
+            "rm ~/notes.txt",
         ] {
             assert_eq!(
                 blocked(&words(line)),
@@ -369,8 +385,17 @@ mod tests {
             "rm -rf ./build",
             "rm -rf node_modules",
             "Remove-Item -Recurse dist",
-            "rm ~/notes.txt",
         ] {
+            assert_eq!(blocked(&words(line)), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn blocklist_catches_system_tools() {
+        for line in ["shutdown /s /t 0", "sudo reboot", "kill -9 -1", "Stop-Computer"] {
+            assert_eq!(blocked(&words(line)), Some(Concern::SystemTool), "{line}");
+        }
+        for line in ["kill 4242", "pkill node"] {
             assert_eq!(blocked(&words(line)), None, "{line}");
         }
     }

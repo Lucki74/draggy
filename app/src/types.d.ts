@@ -639,6 +639,8 @@ export interface SearchStep {
     /** The model asked for run_command, which runs in the sandbox if it is ready by the answer. Without it the
      * command runs on this computer whatever the sandbox does meanwhile. */
     rerouted?: boolean;
+    /** Smart approvals: what the risk check found in the command, shown on the card. */
+    concern?: import("./agent/smart").Concern;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;
@@ -1789,6 +1791,9 @@ export interface AppSettings {
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */
   slowModelThinking: boolean;
+  /** Smart approvals: a local risk model lets low-risk sandboxed commands run without a question. Off until the
+   * user turns it on and downloads the model. */
+  smartApprovals: boolean;
   /** Memories go into every prompt and the model may save new ones. */
   memoryEnabled: boolean;
   /** The model saves interests, work and preferences on its own, not only when asked. */
@@ -1946,6 +1951,13 @@ declare global {
         build: (options: { repo: string; quant?: string; name?: string }) => Promise<{ success: boolean; filename?: string; cancelled?: boolean; error?: string }>;
         cancel: () => Promise<{ success: boolean }>;
         onProgress: (callback: (progress: HereticProgress) => void) => () => void;
+      };
+      risk: {
+        status: () => Promise<{ supported: boolean; installed: boolean; loaded: boolean; size: number | null; model: string }>;
+        install: () => Promise<{ success: boolean; error?: string }>;
+        remove: () => Promise<{ success: boolean; error?: string }>;
+        rate: (segment: string, shell: string | null) => Promise<{ success: boolean; band?: import("./agent/smart").Band; error?: string }>;
+        onProgress: (callback: (progress: { done: number; total: number }) => void) => () => void;
       };
       colibri: {
         status: () => Promise<{ installed: boolean; state: { current: string | null; previous: string | null; variant: string | null }; engine: { kind: string | null; running: boolean; port: number | null; model: string | null; slow?: boolean } }>;

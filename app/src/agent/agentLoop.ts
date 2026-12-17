@@ -110,7 +110,8 @@ import {
   pathsFromArgs,
   modeChangeNote,
 } from "./permissions";
-import type { Grant } from "./permissions";
+import type { Grant, Verdict } from "./permissions";
+import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { describeEdit, describePlan, samePlan } from "../plan/plan";
 import type { PlanItem } from "../plan/plan";
@@ -407,6 +408,9 @@ export interface AgentHost {
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
    * and the call is refused rather than run unasked. */
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
+   * off, and then every such command is asked about as before. */
+  rateCommand?: Rater;
   /** The same for a question the model asks; null when the user dismisses it. */
   requestAnswer?: (question: UserQuestion) => Promise<UserReply | null>;
   /** A permission the user wants kept for this workspace, not just this task. */
@@ -1186,6 +1190,7 @@ async function runTurn(
       onSteps: (childSteps) => publish({ steps: [...earlier, ...childSteps] }),
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
+      rateCommand: host.rateCommand,
       requestAnswer: host.requestAnswer,
       commandPlace: host.commandPlace,
       sandboxSettled: host.sandboxSettled,
@@ -1339,11 +1344,16 @@ async function runTurn(
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    const verdict =
+    let verdict: Verdict =
       typing && isHarmlessInput(args)
-        ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
-        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback });
-    logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
+        ? { decision: "allow", reason: "An answer to a prompt." }
+        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    // Only a command the rules would ask about waits for the risk model.
+    if (verdict.rateable && host.rateCommand) {
+      verdict = await smartVerdict(verdict, target, shell, host.rateCommand);
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision, concern: verdict.concern }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.
     const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
@@ -1402,6 +1412,7 @@ async function runTurn(
         reason: verdict.reason,
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+        ...(verdict.concern ? { concern: verdict.concern } : {}),
         ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
       },
     });

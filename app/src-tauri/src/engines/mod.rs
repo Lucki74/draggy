@@ -10,6 +10,7 @@ pub mod heretic;
 pub mod image_models;
 pub mod load_stage;
 pub mod net;
+pub mod risk;
 pub mod sd;
 pub mod sd_install;
 pub mod sd_server;

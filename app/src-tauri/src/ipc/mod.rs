@@ -50,6 +50,7 @@ mod models;
 pub(crate) mod pdf_writer;
 pub mod pending;
 mod pricing;
+mod risk;
 pub(crate) mod providers;
 pub(crate) mod research;
 pub(crate) mod sd;
@@ -128,6 +129,7 @@ impl Registry {
         splash::register_all(&mut registry);
         terminals::register_all(&mut registry);
         pricing::register_all(&mut registry);
+        risk::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);
         skills::register_all(&mut registry);

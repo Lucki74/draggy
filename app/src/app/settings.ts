@@ -33,6 +33,7 @@ export const defaultSettings: AppSettings = {
   allowMaxInChat: true,
   newChatStart: "defaults",
   slowModelThinking: false,
+  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
