@@ -133,7 +133,6 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - MCP servers and 572 built-in skills
 - Skills, instructions and MCP servers imported from Claude Code and Codex
 - Routines that run a saved prompt on a schedule
-- A Telegram bot, with approvals as buttons
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
 
 </details>

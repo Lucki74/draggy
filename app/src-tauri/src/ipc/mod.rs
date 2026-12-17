@@ -57,7 +57,6 @@ pub(crate) mod skills;
 mod splash;
 mod staging;
 mod storage;
-pub(crate) mod telegram;
 pub(crate) mod terminals;
 mod tier;
 mod tts;
@@ -138,7 +137,6 @@ impl Registry {
         commands::register_all(&mut registry);
         hooks::register_all(&mut registry);
         memory::register_all(&mut registry);
-        telegram::register_all(&mut registry);
         registry
     }
 

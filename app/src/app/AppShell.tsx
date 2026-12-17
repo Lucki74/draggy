@@ -454,7 +454,6 @@ export default function AppShell({
     store,
     runs,
     workspaces: runWorkspaces,
-    defaultWorkspaceId: defaultWorkspace.id,
     environment,
     settings,
     updateSettings,

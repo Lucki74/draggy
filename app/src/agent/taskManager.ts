@@ -111,8 +111,7 @@ export interface TaskHost {
   t: (key: string) => string;
 }
 
-/** Where one chat runs when that is not the workspace on screen: a routine's project, or the one a
- * Telegram chat was bound to. The chat keeps this for as long as it is set. */
+/** Where one chat runs when that is not the workspace on screen: a routine's project. The chat keeps this for as long as it is set. */
 export interface ChatContext {
   workspaceId?: string;
   environment?: ToolEnvironment;
