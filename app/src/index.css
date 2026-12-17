@@ -133,6 +133,12 @@
     --effort-mid: #2563eb;
     --effort-high: #ca8a04;
     --effort-max: #ea580c;
+    /* Effort gauge on the composer rail: ember cells, unlit cell, and the edge on a steady Max. */
+    --gauge-ember-1: #e49659;
+    --gauge-ember-2: #d55e00;
+    --gauge-ember-3: #a04700;
+    --gauge-off: rgba(26, 30, 36, 0.12);
+    --gauge-max-edge: rgba(255, 255, 255, 0.35);
 }
 
 body.dark,
@@ -204,6 +210,11 @@ body.dark,
     --effort-mid: #60a5fa;
     --effort-high: #fbbf24;
     --effort-max: #fb923c;
+    --gauge-ember-1: #e49659;
+    --gauge-ember-2: #d55e00;
+    --gauge-ember-3: #a04700;
+    --gauge-off: rgba(231, 234, 237, 0.14);
+    --gauge-max-edge: rgba(255, 236, 214, 0.3);
 }
 
 @layer base {
@@ -1363,4 +1374,90 @@ kbd {
 .img-viewer .bar button:hover { background: rgba(255,255,255,.1); }
 @media (prefers-reduced-motion: reduce) {
   .img-inline, .img-thumb.reveal img { animation: none; }
+}
+
+/* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
+.effort-cell {
+    position: relative;
+    display: block;
+    width: 18px;
+    height: 6px;
+    border-radius: 2px;
+    background-color: var(--gauge-off);
+    transition:
+        background-color 150ms ease-out,
+        box-shadow 150ms ease-out;
+}
+.effort-cell[data-lit][data-tone="1"] {
+    background-color: var(--gauge-ember-1);
+}
+.effort-cell[data-lit][data-tone="2"] {
+    background-color: var(--gauge-ember-2);
+}
+.effort-cell[data-lit][data-tone="3"] {
+    background-color: var(--gauge-ember-3);
+    box-shadow: inset 0 0 0 1px var(--gauge-max-edge);
+}
+/* A turn sent lower than the level picked: the cells that did not run keep an outline. */
+.effort-cell[data-skipped] {
+    box-shadow: inset 0 0 0 1px var(--gauge-ember-2);
+}
+.effort-cell[data-locked] {
+    cursor: not-allowed;
+}
+.effort-cell[data-level="max"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -2px;
+    width: 4px;
+    height: 4px;
+    margin-inline: auto;
+    border-radius: 9999px;
+    background-color: var(--gauge-ember-1);
+    box-shadow: 0 -1px 6px 1px var(--gauge-ember-1);
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Ignition, 720ms: cells light bottom-up 70ms apart, Max flares at 280ms, a spark rises from 300ms. */
+.effort-gauge.is-igniting .effort-cell[data-lit] {
+    animation: gauge-light 120ms cubic-bezier(0.23, 1, 0.32, 1) calc(var(--cell) * 70ms) both;
+}
+.effort-gauge.is-igniting .effort-cell[data-lit][data-level="max"] {
+    animation:
+        gauge-light 120ms cubic-bezier(0.23, 1, 0.32, 1) 280ms both,
+        gauge-flare 220ms cubic-bezier(0.23, 1, 0.32, 1) 280ms;
+}
+.effort-gauge.is-igniting .effort-cell[data-lit][data-level="max"]::after {
+    animation: gauge-spark 380ms cubic-bezier(0.23, 1, 0.32, 1) 300ms both;
+}
+@keyframes gauge-light {
+    from {
+        background-color: var(--gauge-off);
+        box-shadow: none;
+    }
+}
+@keyframes gauge-flare {
+    50% {
+        transform: scale(1.08);
+    }
+}
+@keyframes gauge-spark {
+    from {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    to {
+        opacity: 0;
+        transform: translateY(-14px);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .effort-cell,
+    .effort-gauge.is-igniting .effort-cell[data-lit],
+    .effort-gauge.is-igniting .effort-cell[data-lit]::after {
+        animation: none !important;
+        transition: none;
+    }
 }

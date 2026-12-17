@@ -1,6 +1,8 @@
 import { useProviderGroups } from "../providers/modelOptions";
 import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { SandboxGitNotice, SandboxNotice } from "./SandboxNotice";
+import { WorkTab } from "./WorkTab";
+import { EffortGauge } from "./EffortGauge";
+import { RAIL_BUTTON } from "./railButton";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
 import ModelChoices from "../providers/ModelChoices";
@@ -14,11 +16,11 @@ import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
 import { chipSegments, parseSlashArgument } from "./slashCommands";
-import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, useMentionHits, type Mention } from "./mentions";
+import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import { isBinary } from "../utils";
 import { draftKeyFor } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
-import { Chip, Fuse, Icon, IconButton, Kbd, Menu, Popover, type MenuEntry } from "../ui";
+import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
@@ -31,22 +33,16 @@ import type {
     AppSettings,
     Attachment,
     ChatSession,
-    EffortLevel,
     PermissionMode,
     ProviderInstance,
     QueuedMessage,
 } from "../types";
-import { allowedEfforts, effectiveEffort, effortColor, EFFORT_ORDER, nextEffort } from "../ai/effort";
-import { EffortSlider } from "./EffortSlider";
-import { EFFORT_LABELS } from "../settings/pages";
+import { effectiveEffort, nextEffort } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
 
 const MAX_INPUT_HEIGHT = 200;
-const WEB_MODE_ORDER: AppSettings["webMode"][] = ["on", "off"];
-const WEB_MODE_LABELS: Record<AppSettings["webMode"], string> = {
-    on: "webOn",
-    off: "webOff",
-};
+/** In Chat the context wheel joins the row once the window is half full. */
+const CHAT_CONTEXT_SHOWN_AT = 50;
 
 /** Grows the field with its text, up to the cap, and preserves scroll position. */
 function fitHeight(field: HTMLTextAreaElement) {
@@ -59,7 +55,7 @@ function fitHeight(field: HTMLTextAreaElement) {
 }
 
 
-type OpenMenu = "permission" | "effort" | "model" | null;
+type OpenMenu = "permission" | "model" | null;
 
 /** Queue of the chat on screen, bound to its id by the app so the composer never acts on another chat. */
 export interface ComposerQueue {
@@ -163,8 +159,6 @@ export interface WorkContext {
 /** Images and stored videos get a square tile; everything else a chip. */
 const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null;
 
-/* Prompt field, attachments, the mode, effort and model chips, and the token budget meter. */
-/** Five small bars, filled up to the level; a dot marks a turn sent lower than asked. */
 /** Keeps the highlighted option of a menu in view, only when the highlight moves. A ref callback
  * ran on every render and pulled the list back while a reply streamed, so it could not be scrolled. */
 function useActiveOptionInView(open: boolean, index: number) {
@@ -177,22 +171,6 @@ function useActiveOptionInView(open: boolean, index: number) {
         else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
     }, [open, index]);
     return listRef;
-}
-
-function EffortMeter({ level, sent }: { level: EffortLevel; sent: EffortLevel }) {
-    const at = EFFORT_ORDER.indexOf(level);
-    return (
-        <span className="relative inline-flex items-end gap-px h-3" aria-hidden="true">
-            {EFFORT_ORDER.slice(1).map((step, i) => (
-                <span
-                    key={step}
-                    className={`w-[3px] rounded-pill ${i < at ? "" : "bg-rule-strong"}`}
-                    style={{ height: `${5 + i * 2}px`, background: i < at ? effortColor(level) : undefined }}
-                />
-            ))}
-            {sent !== level && <span className="absolute -top-0.5 -end-1 size-1.5 rounded-pill" style={{ background: effortColor(sent) }} />}
-        </span>
-    );
 }
 
 export function Composer({
@@ -330,19 +308,10 @@ export function Composer({
         return () => observer.disconnect();
     }, []);
 
-    // Max is locked in Chat only until picked once: picking it turns the allowance on.
-    const lockedEfforts = EFFORT_ORDER.filter((level) => !allowedEfforts(surface, settings.allowMaxInChat).includes(level));
-    const flashTimer = useRef<number | undefined>(undefined);
-    // Ctrl+Shift+E steps to the next level and shows the slider for a moment, unless motion is reduced.
+    // Ctrl+Shift+E steps to the next level; the gauge shows it, and plays Ignition on the way into Max.
     const cycleEffort = useEffectEvent(() => {
-        const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
-        onPatchSettings({ effort: next });
-        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-        setOpenMenu("effort");
-        window.clearTimeout(flashTimer.current);
-        flashTimer.current = window.setTimeout(() => setOpenMenu((current) => (current === "effort" ? null : current)), 1200);
+        onPatchSettings({ effort: nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat }) });
     });
-    useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
     // Claude Code's menu keys: Ctrl+Shift+M mode, Ctrl+Shift+E effort, Ctrl+Shift+I model.
     useEffect(() => {
@@ -451,6 +420,16 @@ export function Composer({
     };
 
     const webMode = toolsUnavailable ? "off" : settings.webMode;
+    const showContext = surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT;
+    const micBusy = micState === "loading" || micState === "transcribing";
+    const micLabel =
+        micState === "recording"
+            ? t("listening")
+            : micState === "loading"
+              ? `${t("loadingSpeechModel")} ${micDetail}`
+              : micState === "transcribing"
+                ? t("transcribing")
+                : t("voiceInput");
     const plusItems: MenuEntry[] = [
         {
             id: "attach",
@@ -492,16 +471,28 @@ export function Composer({
                   } satisfies MenuEntry,
               ]
             : []),
-        { type: "separator", id: "web-sep" },
-        { type: "heading", id: "web", label: t("webAccess") },
-        ...WEB_MODE_ORDER.map<MenuEntry>((mode) => ({
-            id: `web-${mode}`,
-            label: t(WEB_MODE_LABELS[mode]),
-            checked: webMode === mode,
-            disabled: toolsUnavailable && mode !== "off",
-            title: toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : undefined,
-            onSelect: () => onPatchSettings({ webMode: mode }),
-        })),
+        ...(tightToolbar && showContext
+            ? [
+                  {
+                      id: "context",
+                      label: `${t("contextWindow")} · ${Math.round(contextView.percent)}%`,
+                      icon: <Icon name="circle-half" size={16} />,
+                      disabled: !onOpenUsage,
+                      onSelect: () => onOpenUsage?.(),
+                  } satisfies MenuEntry,
+              ]
+            : []),
+        ...(tightToolbar && speechSupported
+            ? [
+                  {
+                      id: "mic",
+                      label: micLabel,
+                      icon: <Icon name={micState === "recording" ? "microphone-slash" : "microphone"} size={16} />,
+                      disabled: micBusy,
+                      onSelect: handleMicClick,
+                  } satisfies MenuEntry,
+              ]
+            : []),
     ];
 
     // What a turn actually sends can be lower than the level picked (Chat caps Max): say so on the pill.
@@ -513,7 +504,6 @@ export function Composer({
         supported: null,
         slowBlocksThinking: false,
     }).sent;
-    const sentNote = sentLevel !== settings.effort ? ` · ${t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sentLevel]))}` : "";
 
     const modelGlyph = modelProvider ? (
         <ProviderIcon type={modelProvider.type} name={modelProvider.label} size="w-4 h-4" />
@@ -524,15 +514,17 @@ export function Composer({
     );
 
     const canSend = (input.trim() !== "" || attachedFiles.length > 0) && !unavailable;
-    const micBusy = micState === "loading" || micState === "transcribing";
-    const micLabel =
-        micState === "recording"
-            ? t("listening")
-            : micState === "loading"
-              ? `${t("loadingSpeechModel")} ${micDetail}`
-              : micState === "transcribing"
-                ? t("transcribing")
-                : t("voiceInput");
+
+    const steers = queued?.pendingSteers ?? [];
+    const unsteer = queued?.unsteer;
+    const takeBackSteer = (index: number) => {
+        const text = steers[index];
+        if (text === undefined || !unsteer?.(index)) return;
+        restoreToComposer(text);
+    };
+    // Reasons the tab turns to a warning, besides the sandbox, which the tab reads itself.
+    const tabWarnings = [unavailable, toolsUnavailable ? t("needsToolModel") : undefined].filter((reason): reason is string => Boolean(reason));
+    const webTitle = toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
 
     return (
         <div data-region="composer" tabIndex={-1} className={variant === "dock" ? "px-4 pb-4 pt-2 bg-surface-canvas z-10" : "w-full"}>
@@ -617,239 +609,47 @@ export function Composer({
                     </p>
                 )}
 
-                {surface === "code" && <SandboxNotice t={t} yolo={permissionMode === "auto"} />}
-                {surface === "code" && <SandboxGitNotice t={t} />}
-
                 {slowModel && surface === "code" && (
                     <p role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
                         {t("slowCodeNotice")}
                     </p>
                 )}
 
-                {queued && queue.length > 0 && (
-                    <QueueCard
-                        queue={queue}
-                        editing={editing}
-                        setEditing={setEditing}
-                        saveEdit={saveEdit}
-                        onMove={queued.moveQueued}
-                        onSendNow={queued.sendQueuedNow}
-                        onRemove={queued.removeQueued}
-                        onClear={() => queue.forEach((item) => queued.removeQueued(item.id))}
-                        t={t}
-                    />
-                )}
-                {queued && chat.isGenerating && (
-                    <p className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[0.75rem] text-text-secondary">
-                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Enter")}</Kbd>{t("queueKeyNext")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
-                        <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
-                    </p>
+                {workContext && (
+                    <div className="relative z-[1] flex min-w-0 ps-3 pe-12">
+                        <WorkTab work={workContext} percent={contextView.percent} warnings={tabWarnings} yolo={permissionMode === "auto"} t={t} />
+                    </div>
                 )}
 
                 <form
                     onSubmit={handleSubmit}
-                    className="relative flex flex-col rounded-lg bg-surface-base border border-rule focus-within:border-rule-strong transition-colors duration-120"
+                    className="relative flex rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
-                    {chat.isGenerating && (
-                        <div className="absolute inset-x-4 top-0 pointer-events-none">
-                            <Fuse label={t("working")} />
-                        </div>
-                    )}
-
-                    <div className="overflow-hidden rounded-t-lg flex-shrink-0">
-                        <RemoteFilesNotice
-                            model={model}
-                            provider={modelProvider?.label}
-                            inProject={surface === "code" && Boolean(onProjectMemory)}
-                            t={t}
-                        />
-                        <StarNotice generating={chat.isGenerating} t={t} />
-                    </div>
-
-                    {(notice || fileErrors.length > 0 || attachedFiles.length > 0) && (
-                        <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
-                            {/* Image and video tiles */}
-                            {attachedFiles.some(isTile) && (
-                                <div className="flex flex-wrap gap-2">
-                                    {attachedFiles.filter(isTile).map((file, idx) => {
-                                        const video = videoRefOf(file);
-                                        const onDelete = () => removeFile(attachedFiles.indexOf(file));
-                                        return video ? (
-                                            <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
-                                        ) : (
-                                            <ImagePreview key={`tile-${idx}`} src={file.content} alt={file.name} onDelete={onDelete} size="md" />
-                                        );
-                                    })}
-                                </div>
-                            )}
-                            {/* Non-image file chips */}
-                            {(notice ||
-                                fileErrors.length > 0 ||
-                                attachedFiles.some((f) => !isTile(f))) && (
-                                <div className="flex flex-wrap gap-1.5">
-                                    {notice && (
-                                        <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[0.75rem] text-text-secondary">
-                                            <Icon name="check" size={16} />
-                                            {notice}
-                                        </span>
-                                    )}
-                                    {fileErrors.map((message) => (
-                                        <span
-                                            key={message}
-                                            role="alert"
-                                            className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-danger/10 text-[0.75rem] text-danger"
-                                        >
-                                            <Icon name="warning-circle" size={16} />
-                                            {message}
-                                        </span>
-                                    ))}
-                                    {attachedFiles
-                                        .filter((file) => !isTile(file))
-                                        .map((file, idx) => (
-                                            <Chip
-                                                key={`non-img-${idx}`}
-                                                size="dense"
-                                                tabIndex={-1}
-                                                className="max-w-[200px] cursor-default"
-                                                icon={<Icon name="file-text" size={16} />}
-                                                label={file.name}
-                                                onDelete={() => removeFile(attachedFiles.indexOf(file))}
-                                            />
-                                        ))}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    <div className="relative">
-                    {chipRanges.length > 0 && (
-                        <div
-                            ref={chipLayerRef}
-                            aria-hidden="true"
-                            data-testid="command-chips"
-                            className="absolute inset-0 px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 whitespace-pre-wrap break-words overflow-y-auto pointer-events-none text-transparent"
-                            style={{ scrollbarColor: "transparent transparent" }}
-                        >
-                            {chipSegments(input, chipRanges).map((part, index) =>
-                                part.chip ? (
-                                    <mark key={index} className="rounded-xs bg-[var(--accent-soft)] text-[var(--accent-ink)]">
-                                        {part.text}
-                                    </mark>
-                                ) : (
-                                    <span key={index}>{part.text}</span>
-                                ),
-                            )}
-                            {/* A last newline needs a line of its own, as it has in the field. */}
-                            {input.endsWith("\n") ? "\u200b" : null}
-                        </div>
-                    )}
-                    <textarea
-                        ref={inputRef}
-                        value={input}
-                        aria-label={t("messageModel")}
-                        onChange={(e) => {
-                            setInput(e.target.value);
-                            setCaret(e.target.selectionStart);
-                            trackMention(e.target);
-                        }}
-                        onSelect={(e) => {
-                            setCaret(e.currentTarget.selectionStart);
-                            trackMention(e.currentTarget);
-                        }}
-                        onScroll={(e) => {
-                            if (chipLayerRef.current) chipLayerRef.current.scrollTop = e.currentTarget.scrollTop;
-                        }}
-                        onBlur={() => setMention(null)}
-                        onPaste={onPaste}
-                        onDrop={onDrop}
-                        onKeyDown={(e) => {
-                            if (composing(e)) return;
-                            if (mentioning) {
-                                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                                    e.preventDefault();
-                                    const step = e.key === "ArrowDown" ? 1 : -1;
-                                    setMentionIndex((i) => (i + step + mentionHits.length) % mentionHits.length);
-                                    return;
-                                }
-                                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                                    e.preventDefault();
-                                    pickMention(mentionHits[Math.min(mentionIndex, mentionHits.length - 1)]);
-                                    return;
-                                }
-                                if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    setMention(null);
-                                    return;
-                                }
-                            }
-                            if (slashMatches.length > 0) {
-                                if (e.key === "ArrowDown") {
-                                    e.preventDefault();
-                                    setSlashIndex((i) => (i + 1) % slashMatches.length);
-                                    return;
-                                }
-                                if (e.key === "ArrowUp") {
-                                    e.preventDefault();
-                                    setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
-                                    return;
-                                }
-                                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-                                    e.preventDefault();
-                                    pickSlash(slashMatches[activeSlashIndex].id);
-                                    return;
-                                }
-                                if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    if (input.startsWith("/") && !/\s/.test(input)) setInput("");
-                                    return;
-                                }
-                            }
-                            if (e.key === "ArrowUp" && !input && queue.length > 0) {
-                                e.preventDefault();
-                                const last = queue[queue.length - 1];
-                                setEditing({ id: last.id, text: last.content });
-                                return;
-                            }
-                            if (e.key === "Enter" && modHeld(e)) {
-                                e.preventDefault();
-                                if (chat.isGenerating) sendWhileGenerating(e.shiftKey ? "now" : "queue");
-                                else handleSubmit();
-                                return;
-                            }
-                            // On macOS Ctrl stays with the system, so Ctrl+Enter is not a send there.
-                            if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey) {
-                                e.preventDefault();
-                                if (chat.isGenerating) sendWhileGenerating("steer");
-                                else handleSubmit();
-                            }
-                        }}
-                        placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
-                        className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
-                        rows={1}
-                        style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `${MAX_INPUT_HEIGHT}px` }}
-                    />
-                    </div>
-
-                    {/* When the row runs out of room the controls wrap to a second line instead of losing their labels. */}
-                    <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1 min-w-0">
-                        <input
-                            type="file"
-                            multiple
-                            accept={acceptAttribute}
-                            ref={fileInputRef}
-                            className="hidden"
-                            onChange={handleFileChange}
-                        />
+                    {/* The rail holds what shapes a turn; it never clips, so the Ignition spark can rise past the top cell. */}
+                    <div data-testid="composer-rail" className="flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
+                        <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
                         <Menu
                             label={t("composerAdd")}
                             side="top"
+                            align="start"
                             items={plusItems}
                             trigger={(props) => (
-                                <IconButton {...props} name="plus" label={t("composerAdd")} size="dense" />
+                                <button {...props} type="button" aria-label={t("composerAdd")} title={t("composerAdd")} className={RAIL_BUTTON}>
+                                    <Icon name="plus" size={20} />
+                                </button>
                             )}
                         />
-
+                        <button
+                            type="button"
+                            aria-label={t("webAccess")}
+                            aria-pressed={webMode === "on"}
+                            title={webTitle}
+                            disabled={toolsUnavailable}
+                            onClick={() => onPatchSettings({ webMode: webMode === "on" ? "off" : "on" })}
+                            className={`${RAIL_BUTTON} aria-pressed:text-text-primary aria-pressed:bg-surface-raised`}
+                        >
+                            <Icon name="globe-simple" size={20} />
+                        </button>
                         {showPermission && (
                             <PermissionPicker
                                 mode={permissionMode!}
@@ -859,65 +659,224 @@ export function Composer({
                                 t={t}
                             />
                         )}
+                        <div className="flex-1" />
+                        <EffortGauge
+                            value={settings.effort}
+                            sent={sentLevel}
+                            mode={surface}
+                            allowMaxInChat={settings.allowMaxInChat}
+                            generating={chat.isGenerating}
+                            unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
+                            onChange={(effort) => onPatchSettings({ effort })}
+                            onAllowMax={() => onOpenSettings("chat")}
+                            t={t}
+                        />
+                    </div>
 
-                        <div className="ms-auto flex flex-wrap items-center justify-end gap-1 min-w-0">
-                            {noLimits && onNoLimits ? (
-                                <Chip
-                                    selected
-                                    icon={<Icon name="shield-warning" size={16} />}
-                                    label={tightToolbar ? <span className="sr-only">{t("noLimits")}</span> : t("noLimits")}
-                                    title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
-                                    onClick={() => onNoLimits(false)}
-                                />
-                            ) : null}
-                            {thinkingUnavailable ? (
-                                <Chip
-                                    disabled
-                                    icon={<Icon name="brain" size={16} />}
-                                    label={t("effortOff")}
-                                    title={`${displayModelName(model)} ${t("thinkingNotSupported")}`}
-                                />
-                            ) : (
-                                <Popover
-                                    label={t("effort")}
-                                    side="top"
-                                    align="end"
-                                    className="p-3"
-                                    {...menuState("effort")}
-                                    trigger={(props) => (
-                                        <Chip
-                                            {...props}
-                                            dropdown
-                                            icon={<EffortMeter level={settings.effort} sent={sentLevel} />}
-                                            className="max-w-[180px] min-w-0 shrink"
-                                            label={
-                                                tightToolbar ? (
-                                                    <span className="sr-only">{t(EFFORT_LABELS[settings.effort])}</span>
-                                                ) : (
-                                                    t(EFFORT_LABELS[settings.effort])
-                                                )
-                                            }
-                                            title={`${t("effort")}: ${t(EFFORT_LABELS[settings.effort])} (${keyLabel("Mod+Shift+E")})${sentNote}`}
-                                        />
-                                    )}
+                    <div className="relative flex min-w-0 flex-1 flex-col">
+                        {chat.isGenerating && (
+                            <div className="absolute inset-x-4 top-0 pointer-events-none">
+                                <Fuse label={t("working")} />
+                            </div>
+                        )}
+
+                        <div className="overflow-hidden rounded-se-lg flex-shrink-0">
+                            <RemoteFilesNotice
+                                model={model}
+                                provider={modelProvider?.label}
+                                inProject={surface === "code" && Boolean(onProjectMemory)}
+                                t={t}
+                            />
+                            <StarNotice generating={chat.isGenerating} t={t} />
+                        </div>
+
+                        {queued && (queue.length > 0 || steers.length > 0 || chat.isGenerating) && (
+                            <QueueCard
+                                queue={queue}
+                                editing={editing}
+                                setEditing={setEditing}
+                                saveEdit={saveEdit}
+                                onMove={queued.moveQueued}
+                                onSendNow={queued.sendQueuedNow}
+                                onRemove={queued.removeQueued}
+                                onClear={() => queue.forEach((item) => queued.removeQueued(item.id))}
+                                steers={steers}
+                                onUnsteer={unsteer ? takeBackSteer : undefined}
+                                generating={chat.isGenerating}
+                                t={t}
+                            />
+                        )}
+
+                        {(notice || fileErrors.length > 0 || attachedFiles.length > 0) && (
+                            <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
+                                {/* Image and video tiles */}
+                                {attachedFiles.some(isTile) && (
+                                    <div className="flex flex-wrap gap-2">
+                                        {attachedFiles.filter(isTile).map((file, idx) => {
+                                            const video = videoRefOf(file);
+                                            const onDelete = () => removeFile(attachedFiles.indexOf(file));
+                                            return video ? (
+                                                <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
+                                            ) : (
+                                                <ImagePreview key={`tile-${idx}`} src={file.content} alt={file.name} onDelete={onDelete} size="md" />
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                {/* Non-image file chips */}
+                                {(notice || fileErrors.length > 0 || attachedFiles.some((f) => !isTile(f))) && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {notice && (
+                                            <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[0.75rem] text-text-secondary">
+                                                <Icon name="check" size={16} />
+                                                {notice}
+                                            </span>
+                                        )}
+                                        {fileErrors.map((message) => (
+                                            <span
+                                                key={message}
+                                                role="alert"
+                                                className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-danger/10 text-[0.75rem] text-danger"
+                                            >
+                                                <Icon name="warning-circle" size={16} />
+                                                {message}
+                                            </span>
+                                        ))}
+                                        {attachedFiles
+                                            .filter((file) => !isTile(file))
+                                            .map((file, idx) => (
+                                                <Chip
+                                                    key={`non-img-${idx}`}
+                                                    size="dense"
+                                                    tabIndex={-1}
+                                                    className="max-w-[200px] cursor-default"
+                                                    icon={<Icon name="file-text" size={16} />}
+                                                    label={file.name}
+                                                    onDelete={() => removeFile(attachedFiles.indexOf(file))}
+                                                />
+                                            ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="relative flex-1">
+                            {chipRanges.length > 0 && (
+                                <div
+                                    ref={chipLayerRef}
+                                    aria-hidden="true"
+                                    data-testid="command-chips"
+                                    className="absolute inset-0 px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 whitespace-pre-wrap break-words overflow-y-auto pointer-events-none text-transparent"
+                                    style={{ scrollbarColor: "transparent transparent" }}
                                 >
-                                    {() => (
-                                        <EffortSlider
-                                            value={settings.effort}
-                                            onChange={(effort) => onPatchSettings({ effort })}
-                                            locked={lockedEfforts}
-                                            onLockedPick={(effort) => onPatchSettings({ effort, allowMaxInChat: true })}
-                                            t={t}
-                                        />
+                                    {chipSegments(input, chipRanges).map((part, index) =>
+                                        part.chip ? (
+                                            <mark key={index} className="rounded-xs bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+                                                {part.text}
+                                            </mark>
+                                        ) : (
+                                            <span key={index}>{part.text}</span>
+                                        ),
                                     )}
-                                </Popover>
+                                    {/* A last newline needs a line of its own, as it has in the field. */}
+                                    {input.endsWith("\n") ? "​" : null}
+                                </div>
                             )}
+                            <textarea
+                                ref={inputRef}
+                                value={input}
+                                aria-label={t("messageModel")}
+                                onChange={(e) => {
+                                    setInput(e.target.value);
+                                    setCaret(e.target.selectionStart);
+                                    trackMention(e.target);
+                                }}
+                                onSelect={(e) => {
+                                    setCaret(e.currentTarget.selectionStart);
+                                    trackMention(e.currentTarget);
+                                }}
+                                onScroll={(e) => {
+                                    if (chipLayerRef.current) chipLayerRef.current.scrollTop = e.currentTarget.scrollTop;
+                                }}
+                                onBlur={() => setMention(null)}
+                                onPaste={onPaste}
+                                onDrop={onDrop}
+                                onKeyDown={(e) => {
+                                    if (composing(e)) return;
+                                    if (mentioning) {
+                                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                                            e.preventDefault();
+                                            const step = e.key === "ArrowDown" ? 1 : -1;
+                                            setMentionIndex((i) => (i + step + mentionHits.length) % mentionHits.length);
+                                            return;
+                                        }
+                                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                                            e.preventDefault();
+                                            pickMention(mentionHits[Math.min(mentionIndex, mentionHits.length - 1)]);
+                                            return;
+                                        }
+                                        if (e.key === "Escape") {
+                                            e.preventDefault();
+                                            setMention(null);
+                                            return;
+                                        }
+                                    }
+                                    if (slashMatches.length > 0) {
+                                        if (e.key === "ArrowDown") {
+                                            e.preventDefault();
+                                            setSlashIndex((i) => (i + 1) % slashMatches.length);
+                                            return;
+                                        }
+                                        if (e.key === "ArrowUp") {
+                                            e.preventDefault();
+                                            setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                                            return;
+                                        }
+                                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                                            e.preventDefault();
+                                            pickSlash(slashMatches[activeSlashIndex].id);
+                                            return;
+                                        }
+                                        if (e.key === "Escape") {
+                                            e.preventDefault();
+                                            if (input.startsWith("/") && !/\s/.test(input)) setInput("");
+                                            return;
+                                        }
+                                    }
+                                    if (e.key === "ArrowUp" && !input && queue.length > 0) {
+                                        e.preventDefault();
+                                        const last = queue[queue.length - 1];
+                                        setEditing({ id: last.id, text: last.content });
+                                        return;
+                                    }
+                                    if (e.key === "Enter" && modHeld(e)) {
+                                        e.preventDefault();
+                                        if (chat.isGenerating) sendWhileGenerating(e.shiftKey ? "now" : "queue");
+                                        else handleSubmit();
+                                        return;
+                                    }
+                                    // On macOS Ctrl stays with the system, so Ctrl+Enter is not a send there.
+                                    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey) {
+                                        e.preventDefault();
+                                        if (chat.isGenerating) sendWhileGenerating("steer");
+                                        else handleSubmit();
+                                    }
+                                }}
+                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
+                                className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
+                                rows={1}
+                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `${MAX_INPUT_HEIGHT}px` }}
+                            />
+                        </div>
 
+                        {/* End-aligned; a narrow window folds No limits, the context wheel and the mic into the add menu. */}
+                        <div data-testid="composer-row" className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2 pt-1 min-w-0">
                             <Popover
                                 label={t("model")}
                                 side="top"
                                 align="end"
                                 className="w-72 p-2 flex flex-col gap-2"
+                                anchorClassName="inline-flex min-w-0"
                                 {...menuState("model")}
                                 trigger={(props) => (
                                     <Chip
@@ -925,13 +884,7 @@ export function Composer({
                                         dropdown
                                         icon={modelGlyph}
                                         className="max-w-[220px] min-w-0 shrink"
-                                        label={
-                                            tightToolbar ? (
-                                                <span className="sr-only">{modelLabel(model)}</span>
-                                            ) : (
-                                                modelLabel(model)
-                                            )
-                                        }
+                                        label={modelLabel(model)}
                                         title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (${keyLabel("Mod+Shift+I")})`}
                                     />
                                 )}
@@ -987,7 +940,17 @@ export function Composer({
                                 )}
                             </Popover>
 
-                            {surface === "code" && (
+                            {noLimits && onNoLimits && !tightToolbar ? (
+                                <Chip
+                                    selected
+                                    icon={<Icon name="shield-warning" size={16} />}
+                                    label={t("noLimits")}
+                                    title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
+                                    onClick={() => onNoLimits(false)}
+                                />
+                            ) : null}
+
+                            {showContext && !tightToolbar && (
                                 <ContextWheel
                                     view={contextView}
                                     t={t}
@@ -999,7 +962,7 @@ export function Composer({
 
                             {micState === "recording" && micAnalyser && !tightToolbar && <MicWave analyser={micAnalyser} />}
 
-                            {speechSupported && (
+                            {speechSupported && (!tightToolbar || micState === "recording") && (
                                 <IconButton
                                     name={micState === "recording" ? "microphone-slash" : micBusy ? "circle-notch" : "microphone"}
                                     label={micLabel}
@@ -1012,110 +975,21 @@ export function Composer({
 
                             {chat.isGenerating ? (
                                 // Stop appears where Send was, so the second click of a double-click on Send lands here.
-                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" size="dense" variant="primary" onClick={(e) => e.detail < 2 && onStopGeneration()} />
+                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9" onClick={(e) => e.detail < 2 && onStopGeneration()} />
                             ) : (
                                 <IconButton
                                     type="submit"
                                     name="arrow-up"
                                     label={t("send")}
-                                    size="dense"
-                                    variant="primary"
+                                    variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
                                     title={unavailable ?? t("send")}
+                                    className={`!size-9 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}
                         </div>
                     </div>
                 </form>
-
-                {workContext && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 px-1">
-                        {workContext.onSelectProject && workContext.projects ? (
-                            <Popover
-                                label={t("projects")}
-                                side="top"
-                                align="start"
-                                className="w-60 p-1.5 flex flex-col gap-0.5"
-                                trigger={(props) => (
-                                    <Chip
-                                        {...props}
-                                        size="dense"
-                                        dropdown
-                                        label={workContext.folder}
-                                        title={workContext.folder}
-                                        icon={<Icon name="folder-simple" size={14} />}
-                                        className="max-w-[16rem]"
-                                    />
-                                )}
-                            >
-                                {(close) => (
-                                    <>
-                                        <div className="max-h-56 overflow-y-auto flex flex-col gap-0.5">
-                                            {workContext.projects!.map((project) => {
-                                                const current = project.id === workContext.activeProjectId;
-                                                return (
-                                                    <button
-                                                        key={project.id}
-                                                        type="button"
-                                                        aria-current={current || undefined}
-                                                        onClick={() => {
-                                                            close();
-                                                            if (!current) workContext.onSelectProject!(project.id);
-                                                        }}
-                                                        className={`w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[0.8125rem] transition-colors hover:bg-surface-raised ${current ? "bg-surface-tint font-medium" : ""}`}
-                                                    >
-                                                        <Icon name="folder-simple" size={14} />
-                                                        <span className="flex-1 min-w-0 truncate">{project.name}</span>
-                                                        {current && <Icon name="check" size={14} />}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                        <div className="border-t border-rule -mx-1.5 my-0.5" />
-                                        {[
-                                            { id: "new", icon: "plus", label: t("newProject"), run: workContext.onNewProject },
-                                            { id: "files", icon: "folder-open", label: t("showProjectFiles"), run: workContext.onShow },
-                                        ]
-                                            .filter((item) => item.run)
-                                            .map((item) => (
-                                                <button
-                                                    key={item.id}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        close();
-                                                        item.run!();
-                                                    }}
-                                                    className="w-full flex items-center gap-2 px-2 py-1 rounded-xs text-start text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
-                                                >
-                                                    <Icon name={item.icon as never} size={13} />
-                                                    {item.label}
-                                                </button>
-                                            ))}
-                                    </>
-                                )}
-                            </Popover>
-                        ) : (
-                            <Chip
-                                size="dense"
-                                label={workContext.folder}
-                                title={workContext.folder}
-                                icon={<Icon name="folder-simple" size={14} />}
-                                onClick={workContext.onShow}
-                                className="max-w-[16rem]"
-                            />
-                        )}
-                        {workContext.branch && (
-                            <Chip
-                                size="dense"
-                                label={<span className="font-mono">{workContext.branch}</span>}
-                                title={workContext.branch}
-                                icon={<Icon name="git-branch" size={14} />}
-                                onClick={workContext.onShow}
-                                className="max-w-[16rem]"
-                            />
-                        )}
-                    </div>
-                )}
             </div>
         </div>
     );
