@@ -616,7 +616,7 @@ export function Composer({
                 )}
 
                 {workContext && (
-                    <div className="relative z-[1] flex min-w-0 ps-3 pe-12">
+                    <div className="relative z-[1] flex min-w-0 ps-6 pe-12">
                         <WorkTab work={workContext} percent={contextView.percent} warnings={tabWarnings} yolo={permissionMode === "auto"} t={t} />
                     </div>
                 )}
