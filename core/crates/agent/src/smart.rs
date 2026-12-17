@@ -392,7 +392,12 @@ mod tests {
 
     #[test]
     fn blocklist_catches_system_tools() {
-        for line in ["shutdown /s /t 0", "sudo reboot", "kill -9 -1", "Stop-Computer"] {
+        for line in [
+            "shutdown /s /t 0",
+            "sudo reboot",
+            "kill -9 -1",
+            "Stop-Computer",
+        ] {
             assert_eq!(blocked(&words(line)), Some(Concern::SystemTool), "{line}");
         }
         for line in ["kill 4242", "pkill node"] {

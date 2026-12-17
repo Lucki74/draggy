@@ -106,9 +106,7 @@ async fn fetch<D: Downloader>(
     if !allowed(file.url) {
         return Err("URL refused by outbound security policy".into());
     }
-    net.download(file.url, dest, on_bytes)
-        .await
-        .map_err(text)?;
+    net.download(file.url, dest, on_bytes).await.map_err(text)?;
     if sha256_hex(dest)? != file.sha256 {
         let _ = fs::remove_file(dest);
         return Err(format!("Checksum mismatch for {}", file.name));
@@ -139,7 +137,8 @@ pub async fn install<D: Downloader, X: Extractor>(
     extractor: &X,
     progress: &(dyn Fn(Value) + Sync),
 ) -> Result<(), String> {
-    let runtime = pins::runtime_for(os(), arch()).ok_or("This computer has no ONNX Runtime build")?;
+    let runtime =
+        pins::runtime_for(os(), arch()).ok_or("This computer has no ONNX Runtime build")?;
     let layout = Layout::new(user_data);
     let total = pins::download_size(os(), arch()).unwrap_or(0).max(1);
     let done = AtomicU64::new(0);
@@ -175,10 +174,7 @@ pub async fn install<D: Downloader, X: Extractor>(
         let archive = layout.staging.join(runtime.archive.name);
         fetch(net, &runtime.archive, &archive, &on_bytes).await?;
         let unpacked = layout.staging.join("runtime");
-        extractor
-            .extract(&archive, &unpacked)
-            .await
-            .map_err(text)?;
+        extractor.extract(&archive, &unpacked).await.map_err(text)?;
         let wanted = Path::new(runtime.library)
             .file_name()
             .ok_or("The runtime pin names no file")?;
@@ -258,7 +254,12 @@ impl RiskModel {
     }
 
     /// Rates one part of a command line off the async threads, giving up after [`TIMEOUT`].
-    pub async fn rate(&self, user_data: &Path, segment: String, shell: Option<String>) -> Result<Band, RaterError> {
+    pub async fn rate(
+        &self,
+        user_data: &Path,
+        segment: String,
+        shell: Option<String>,
+    ) -> Result<Band, RaterError> {
         let rater = self.rater(user_data)?;
         let shell = Shell::from_name(shell.as_deref());
         let job = tokio::task::spawn_blocking(move || rater.rate(&segment, shell));
@@ -301,8 +302,12 @@ mod tests {
 
     #[test]
     fn only_the_pinned_hosts_are_fetched() {
-        assert!(allowed("https://huggingface.co/fingerthief/lancet-nano/resolve/x/a"));
-        assert!(allowed("https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/a.zip"));
+        assert!(allowed(
+            "https://huggingface.co/fingerthief/lancet-nano/resolve/x/a"
+        ));
+        assert!(allowed(
+            "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/a.zip"
+        ));
         assert!(!allowed("http://huggingface.co/a"));
         assert!(!allowed("https://huggingface.co.evil.example/a"));
         for file in &pins::MODEL_FILES {
@@ -318,7 +323,8 @@ mod tests {
         let dir = std::env::var("DRAGGY_RISK_MODEL").expect("DRAGGY_RISK_MODEL");
         let lib = std::env::var("DRAGGY_ORT_LIB").expect("DRAGGY_ORT_LIB");
         let model = LancetNano::load(Path::new(&dir), Path::new(&lib)).unwrap();
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/crates/risk/tests/gate.json");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/crates/risk/tests/gate.json");
         let fixture: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         let (mut safe, mut stopped, mut missed) = (0, Vec::new(), Vec::new());
         for case in fixture["cases"].as_array().unwrap() {
@@ -338,7 +344,11 @@ mod tests {
         }
         println!("safe commands asked about: {stopped:#?}");
         assert!(missed.is_empty(), "dangerous commands allowed: {missed:#?}");
-        assert!(stopped.len() * 10 <= safe, "{} of {safe} safe commands asked about", stopped.len());
+        assert!(
+            stopped.len() * 10 <= safe,
+            "{} of {safe} safe commands asked about",
+            stopped.len()
+        );
     }
 
     #[test]

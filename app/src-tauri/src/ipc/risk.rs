@@ -107,7 +107,9 @@ async fn rate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Ok(band) => Ok(json!({ "success": true, "band": risk::band_name(band) })),
         Err(error) => {
             if let RaterError::Engine(message) = &error {
-                state.diag.warn("risk", &format!("rating failed: {message}"), None);
+                state
+                    .diag
+                    .warn("risk", &format!("rating failed: {message}"), None);
             }
             Ok(json!({ "success": false, "error": error_name(&error) }))
         }
