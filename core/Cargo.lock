@@ -823,6 +823,7 @@ name = "draggy-agent"
 version = "0.1.0"
 dependencies = [
  "draggy-providers",
+ "draggy-risk",
  "draggy-testkit",
  "fancy-regex",
  "serde",

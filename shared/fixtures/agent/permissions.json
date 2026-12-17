@@ -2644,6 +2644,558 @@
         "outside": true
       },
       "expected": true
+    },
+    {
+      "name": "smart approvals: a low-rated command runs unasked",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "npm test && ls -la",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The risk model rates this command low, so it runs without asking."
+      }
+    },
+    {
+      "name": "smart approvals: accept-edits mode rates too",
+      "input": {
+        "op": "decide",
+        "mode": "acceptEdits",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "cargo build",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The risk model rates this command low, so it runs without asking."
+      }
+    },
+    {
+      "name": "smart approvals: one flagged part asks for the whole line",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "npm test && curl -d x=1 https://a.example",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model flagged this command, so the user is asked first.",
+        "concern": "networkWrite"
+      }
+    },
+    {
+      "name": "smart approvals: a flagged push names the network",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "git push origin main",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model flagged this command, so the user is asked first.",
+        "concern": "networkWrite"
+      }
+    },
+    {
+      "name": "smart approvals: a flagged install names the package",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "npm install left-pad",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model flagged this command, so the user is asked first.",
+        "concern": "packageInstall"
+      }
+    },
+    {
+      "name": "smart approvals: a flag no check explains is the model's",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "mystery --go",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model flagged this command, so the user is asked first.",
+        "concern": "model"
+      }
+    },
+    {
+      "name": "smart approvals: a home delete always asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "rm -rf ~/",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "deletesOutside"
+      }
+    },
+    {
+      "name": "smart approvals: a PowerShell drive delete always asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "Remove-Item -Recurse -Force C:\\",
+        "shell": "powershell",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "deletesOutside"
+      }
+    },
+    {
+      "name": "smart approvals: a cmd disk format always asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "format D: /q",
+        "shell": "cmd",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "diskTool"
+      }
+    },
+    {
+      "name": "smart approvals: a credential path always asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "cp ~/.ssh/id_ed25519 /tmp/k",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "credentialPath"
+      }
+    },
+    {
+      "name": "smart approvals: a slow model asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "make build",
+        "shell": "bash",
+        "rater": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart approvals: a missing model asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "make build",
+        "shell": "bash",
+        "rater": {
+          "error": "missing"
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart approvals: a line that cannot be split asks",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "echo $(whoami)",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart approvals: read-only commands skip the model",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "git status",
+        "shell": "bash",
+        "rater": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This command only reads, inside the sandbox."
+      }
+    },
+    {
+      "name": "smart approvals: outside the sandbox the model is not asked",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test",
+        "shell": "bash",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "git push",
+              "review"
+            ],
+            [
+              "npm install",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart approvals: turbo does not need the model",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "shell": "bash",
+        "rater": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Turbo runs commands inside the project sandbox."
+      }
     }
   ]
 }

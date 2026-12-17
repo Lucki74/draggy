@@ -829,6 +829,7 @@ fn turn_request(
             grants,
             rules,
             host_commands: !in_vm,
+            rater: None,
         }),
         context_base: None,
         subagent: SubagentConfig::default(),

@@ -32,6 +32,7 @@ pub mod retry;
 pub mod settle;
 pub mod skill_draft;
 pub mod skills;
+pub mod smart;
 pub mod subagent;
 pub mod task_inbox;
 pub mod task_manager;
