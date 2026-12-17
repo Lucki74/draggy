@@ -180,6 +180,9 @@ export function ChatPreferencesPage({
             onChange={(defaultEffort) => onUpdate({ defaultEffort, effort: defaultEffort })}
           />
         </Row>
+        <Row label={t("allowMaxInChat")}>
+          <Toggle label={t("allowMaxInChat")} checked={settings.allowMaxInChat} onChange={(allowMaxInChat) => onUpdate({ allowMaxInChat })} />
+        </Row>
         <Row label={t("newChatStart")}>
           <Segmented
             label={t("newChatStart")}
