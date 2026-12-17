@@ -79,8 +79,6 @@ export const defaultSettings: AppSettings = {
   budgets: DEFAULT_BUDGETS,
   hooks: [],
   routines: [],
-  telegramWorkspaceId: "",
-  telegramMode: "chat",
   hookTrust: {},
   priceRefresh: true,
   autoUpdate: true,
@@ -160,8 +158,11 @@ export function loadSettings(): AppSettings {
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
   }
-  if (parsed.telegramMode !== undefined && parsed.telegramMode !== "chat" && parsed.telegramMode !== "code") {
-    delete parsed.telegramMode;
+  // The Telegram gateway is gone, with its settings and its map of chats.
+  if ("telegramWorkspaceId" in parsed || "telegramMode" in parsed) {
+    delete (parsed as { telegramWorkspaceId?: unknown }).telegramWorkspaceId;
+    delete (parsed as { telegramMode?: unknown }).telegramMode;
+    localStorage.removeItem("draggy_telegram_chats");
     migrated = true;
   }
   // Auto memory is always on now, with no setting.

@@ -44,7 +44,7 @@ interface SettingsPageProps {
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
   onRevokeGrant: (id: string, grant: WorkspaceGrant) => void;
   onRemoveProject: (id: string) => void;
-  /** Every workspace a routine or a Telegram chat can run in, the default one first. */
+  /** Every workspace a routine can run in, the default one first. */
   runWorkspaces?: Workspace[];
   onRunRoutine?: (id: string) => void;
   onOpenChat?: (chatId: string) => void;
@@ -261,7 +261,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             )}
 
             {tab === "extensions" && (
-              <ExtensionsPage t={t} settings={settings} onUpdate={onUpdate} workspaces={props.runWorkspaces ?? props.projects} />
+              <ExtensionsPage t={t} settings={settings} onUpdate={onUpdate} />
             )}
 
             {tab === "routines" && (

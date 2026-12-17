@@ -69,8 +69,6 @@ const SETTINGS = {
   hooks: [],
   hookTrust: {},
   routines: [],
-  telegramWorkspaceId: "",
-  telegramMode: "chat",
   researchModelStart: true,
   researchMaxDepth: "deep",
   researchKeep: "forever",

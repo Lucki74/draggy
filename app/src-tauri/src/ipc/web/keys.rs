@@ -1,4 +1,4 @@
-//! Keys for the search sources and Telegram, kept in the keystore. The renderer only
+//! Keys for the search sources, kept in the keystore. The renderer only
 //! writes a key and reads back whether one is set.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -19,7 +19,6 @@ pub struct Slot {
     this_run: Mutex<String>,
 }
 
-pub static TELEGRAM: Slot = Slot::new("telegram:bot");
 pub static OPENALEX: Slot = Slot::new("search:openalex");
 pub static GITHUB: Slot = Slot::new("search:github");
 
@@ -124,4 +123,16 @@ pub fn stored(app: &AppHandle, owner: &str) -> String {
     with_store(app, |store| store.get(owner, FIELD))
         .flatten()
         .unwrap_or_default()
+}
+
+/// Clears what the retired Telegram gateway left behind: its bot token and its settings file.
+pub fn forget_telegram(app: &AppHandle) {
+    with_store(app, |store| {
+        if !store.fields("telegram:bot").is_empty() {
+            let _ = store.delete("telegram:bot");
+        }
+    });
+    if let Ok(dir) = crate::paths::data_dir(std::env::var_os("APPDATA")) {
+        let _ = std::fs::remove_file(dir.join("telegram.json"));
+    }
 }

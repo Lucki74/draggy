@@ -9,7 +9,6 @@ pub mod chat_gateway;
 pub mod child_job;
 pub mod draggy_scheme;
 pub mod engines;
-pub mod gateway;
 pub mod images;
 pub mod ipc;
 pub mod legacy_local_storage;
@@ -456,7 +455,7 @@ pub fn run() {
             ipc::research::prune_at_start(app.handle());
             ipc::mcp::adopt_stored_credentials(app.handle());
             ipc::providers::start_auto_refresh(app.handle());
-            ipc::telegram::start_saved(app.handle());
+            ipc::web::keys::forget_telegram(app.handle());
             tray::install(app.handle());
             #[cfg(unix)]
             quit_on_signals(app.handle());
@@ -592,7 +591,6 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     if let Some(gateway) = app.try_state::<chat_gateway::ChatGateway>() {
         gateway.stop();
     }
-    ipc::telegram::stop();
     ipc::api_server::stop_all();
     tauri::async_runtime::block_on(state.engines.shutdown());
     terminals::stop_all();

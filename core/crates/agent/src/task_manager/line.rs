@@ -67,7 +67,7 @@ impl HostView {
     }
 }
 
-/// Where one chat runs when that is not the window's own: a routine's project, a Telegram chat's, a compare column's
+/// Where one chat runs when that is not the window's own: a routine's project or a compare column's
 /// model. The serialisable half of `ChatContext`; its callbacks and environment stay in the window.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
