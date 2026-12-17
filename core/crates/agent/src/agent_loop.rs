@@ -1180,6 +1180,8 @@ pub struct TurnRequest {
     pub auto_memory: Option<String>,
     /// What carries the model on with a research run the app was closed during. It goes on the last user message.
     pub resume_research_prompt: Option<String>,
+    /// The chat has No limits on: the prompt leaves Draggy's own content rules out.
+    pub no_limits: bool,
 }
 
 /// The time notes a conversation has already stamped, by message id. A stamp stays put so the cached prefix holds.
@@ -1372,6 +1374,7 @@ pub fn prepare_turn(
             native_tools,
             native_thinking,
             profile: Some(profile.prompt_profile),
+            no_limits: request.no_limits,
         },
         environment: &environment,
         tools: &prompt_tools,

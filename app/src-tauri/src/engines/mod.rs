@@ -6,6 +6,7 @@
 pub mod colibri;
 pub mod colibri_catalog;
 pub mod embed_server;
+pub mod heretic;
 pub mod image_models;
 pub mod load_stage;
 pub mod net;

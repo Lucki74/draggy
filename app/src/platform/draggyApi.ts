@@ -77,6 +77,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       setMirrors: (modelId, paths) => ipc.invoke("largemodel:mirrors-set", modelId, paths),
       onProgress: (callback) => subscribe("largemodel-progress", callback),
     },
+    heretic: {
+      build: (options) => ipc.invoke("heretic:build", options),
+      cancel: () => ipc.invoke("heretic:cancel"),
+      onProgress: (callback) => subscribe("heretic-progress", callback),
+    },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     agent: {

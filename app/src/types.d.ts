@@ -1415,8 +1415,9 @@ export interface ChatSession {
   workspaceId?: string;
   /** What the model is working through, if it wrote a plan. */
   plan?: PlanItem[] | null;
-  /** What the chat was last left on, restored when it is opened again. */
-  generation?: { model?: string; effort?: EffortLevel } | null;
+  /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
+   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
+  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -1612,6 +1613,14 @@ export type AccountProgress =
   | { id: string; step: "browser"; url: string }
   | { id: string; step: "code"; url: string }
   | { id: string; step: "done" };
+
+/** One step of a Heretic build: `done` and `total` count trials or bytes, `detail` is the step's last output line. */
+export type HereticProgress = {
+  stage: "tools" | "python" | "packages" | "converter" | "abliterate" | "convert" | "quantize" | "done";
+  done?: number;
+  total?: number;
+  detail?: string;
+};
 
 type ProviderResult<T> = ({ success: true } & T) | { success: false; error: ProviderFailure };
 
@@ -1819,6 +1828,8 @@ export interface AppSettings {
   subagentConcurrency?: number;
   /** Most child runs one parent turn may start, 4 to 32. Null or unset means no limit. */
   subagentTurnLimit?: number | null;
+  /** The No limits notice was read with "Don't show again" ticked. */
+  noLimitsWarned?: boolean;
   /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
   subagentModelWeak?: string;
   subagentModelMedium?: string;
@@ -1930,6 +1941,11 @@ declare global {
         getMirrors: (modelId: string) => Promise<string[]>;
         setMirrors: (modelId: string, paths: string[]) => Promise<string[]>;
         onProgress: (callback: (progress: { repo: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; etaSeconds: number | null; file: string | null }) => void) => () => void;
+      };
+      heretic: {
+        build: (options: { repo: string; quant?: string; name?: string }) => Promise<{ success: boolean; filename?: string; cancelled?: boolean; error?: string }>;
+        cancel: () => Promise<{ success: boolean }>;
+        onProgress: (callback: (progress: HereticProgress) => void) => () => void;
       };
       colibri: {
         status: () => Promise<{ installed: boolean; state: { current: string | null; previous: string | null; variant: string | null }; engine: { kind: string | null; running: boolean; port: number | null; model: string | null; slow?: boolean } }>;

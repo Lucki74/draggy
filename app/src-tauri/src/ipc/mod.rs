@@ -38,6 +38,7 @@ pub(crate) mod files;
 pub(crate) mod gguf;
 mod git;
 mod hardware;
+mod heretic;
 pub(crate) mod hooks;
 mod images;
 mod import;
@@ -115,6 +116,7 @@ impl Registry {
         storage::register_all(&mut registry);
         chats::register_all(&mut registry);
         colibri::register_all(&mut registry);
+        heretic::register_all(&mut registry);
         gguf::register_all(&mut registry);
         hardware::register_all(&mut registry);
         models::register_all(&mut registry);

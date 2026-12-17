@@ -371,6 +371,8 @@ export interface AgentRequest {
   contextBase?: { tokens: number; chars: number } | null;
   /** An interrupted research run this turn carries on, from the state saved in draggy.db. */
   resumeResearchRunId?: string;
+  /** The chat has No limits on: the prompt leaves Draggy's own content rules out. */
+  noLimits?: boolean;
   signal: AbortSignal;
 }
 
@@ -523,7 +525,7 @@ const ACT_ON_ANNOUNCEMENT =
 
 export type TurnInput = Pick<
   AgentRequest,
-  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent" | "chatId" | "permission"
+  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent" | "chatId" | "permission" | "noLimits"
 >;
 
 /** Everything a turn sends before the model says a word: the prompt, the tools, the wire. Shared
@@ -661,7 +663,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const systemPrompt = [
     buildSystemPrompt(
       settings,
-      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact" },
+      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", noLimits: request.noLimits },
       environment,
       memory,
       skills,
