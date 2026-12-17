@@ -54,6 +54,7 @@ import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
+import { noLimitsOf } from "../noLimits/chatFlag";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -744,6 +745,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         isContinuation: Boolean(options.isContinuation),
         seed,
         compaction: host.getSession(chatId)?.compaction,
+        noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
         permission,
         agent: options.agent ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
@@ -1515,6 +1517,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         messages,
         compaction: session?.compaction,
         workspaceId: session?.workspaceId ?? host.getWorkspaceId(),
+        noLimits: noLimitsOf(chatId, session).noLimits,
       },
       options,
     );

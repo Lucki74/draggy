@@ -11,6 +11,7 @@ import { ProviderIcon } from "../providers/ProviderIcon";
 import Logo from "../Logo";
 import { displayModelName, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
+import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
 import { chipSegments, parseSlashArgument } from "./slashCommands";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, useMentionHits, type Mention } from "./mentions";
@@ -119,6 +120,9 @@ export interface ComposerProps {
     onCompare?: () => void;
     onOpenSettings: (tab: SettingsTab) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
+    /** This chat runs without the prompt's safety limits. */
+    noLimits?: boolean;
+    onNoLimits?: (on: boolean) => void;
     onPermissionMode?: (mode: PermissionMode) => void;
     onCompact?: () => Promise<CompactOutcome>;
     onOpenUsage?: () => void;
@@ -225,6 +229,8 @@ export function Composer({
     onCompare,
     onOpenSettings,
     onPatchSettings,
+    noLimits = false,
+    onNoLimits,
     onPermissionMode,
     onCompact,
     onOpenUsage,
@@ -474,6 +480,18 @@ export function Composer({
             icon: <Icon name="puzzle-piece" size={16} />,
             onSelect: () => onOpenSettings("extensions"),
         },
+        ...(onNoLimits
+            ? [
+                  {
+                      id: "no-limits",
+                      label: t("noLimits"),
+                      icon: <Icon name="shield-warning" size={16} />,
+                      checked: noLimits,
+                      toggle: true,
+                      onSelect: () => onNoLimits(!noLimits),
+                  } satisfies MenuEntry,
+              ]
+            : []),
         { type: "separator", id: "web-sep" },
         { type: "heading", id: "web", label: t("webAccess") },
         ...WEB_MODE_ORDER.map<MenuEntry>((mode) => ({
@@ -843,6 +861,15 @@ export function Composer({
                         )}
 
                         <div className="ms-auto flex flex-wrap items-center justify-end gap-1 min-w-0">
+                            {noLimits && onNoLimits ? (
+                                <Chip
+                                    selected
+                                    icon={<Icon name="shield-warning" size={16} />}
+                                    label={tightToolbar ? <span className="sr-only">{t("noLimits")}</span> : t("noLimits")}
+                                    title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
+                                    onClick={() => onNoLimits(false)}
+                                />
+                            ) : null}
                             {thinkingUnavailable ? (
                                 <Chip
                                     disabled

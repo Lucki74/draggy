@@ -771,6 +771,7 @@ fn turn_request(
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
+        no_limits: false,
         profile: ModelProfile {
             model: model.to_owned(),
             tool_access: if offered.is_empty() {
@@ -1095,6 +1096,7 @@ mod tests {
                 native_tools: true,
                 native_thinking: false,
                 profile: Some(PromptProfile::Full),
+                no_limits: false,
             },
             environment: &environment,
             tools: &[PromptTool {
@@ -1170,6 +1172,7 @@ mod tests {
                 native_tools: true,
                 native_thinking: false,
                 profile: Some(PromptProfile::Full),
+                no_limits: false,
             },
             environment: &request.environment,
             tools: &[PromptTool {

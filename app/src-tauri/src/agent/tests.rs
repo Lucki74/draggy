@@ -279,6 +279,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
+        no_limits: false,
         profile: ModelProfile {
             model: MODEL.to_owned(),
             tool_access: ToolAccess::Native,

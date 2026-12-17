@@ -666,6 +666,7 @@ fn request(messages: Vec<Message>) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
+        no_limits: false,
         profile: profile(ToolAccess::Text),
         workspace_id: "default".to_string(),
         settings: settings(),

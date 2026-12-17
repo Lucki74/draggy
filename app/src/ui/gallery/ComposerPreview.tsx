@@ -43,6 +43,8 @@ export function ComposerPreview({
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
+    noLimits,
+    onNoLimits,
 }: {
     generating?: boolean;
     variant?: "home" | "dock";
@@ -58,6 +60,8 @@ export function ComposerPreview({
     onStopGeneration?: () => void;
     clearAttachments?: () => void;
     attachedFiles?: ComposerProps["attachedFiles"];
+    noLimits?: boolean;
+    onNoLimits?: (on: boolean) => void;
     pickFiles?: ComposerProps["pickFiles"];
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
@@ -110,6 +114,8 @@ export function ComposerPreview({
         pickFiles,
         setCompactLimit: () => false,
         workContext,
+        noLimits,
+        onNoLimits,
     } as unknown as ComposerProps;
 
     return narrow ? (

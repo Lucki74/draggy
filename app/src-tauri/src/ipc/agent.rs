@@ -138,6 +138,9 @@ struct SettingsPayload {
     #[serde(default)]
     custom_instructions: Vec<String>,
     browser_actions: Option<bool>,
+    /// The chat has No limits on.
+    #[serde(default)]
+    no_limits: bool,
     /// Off stops the model from starting child runs. Unset means on.
     subagents: Option<bool>,
     subagent_concurrency: Option<usize>,
@@ -362,6 +365,7 @@ impl TurnSetup {
         let request = TurnRequest {
             auto_memory: None,
             resume_research_prompt: None,
+            no_limits: self.settings.no_limits,
             profile: self.profile.read(&self.model)?,
             workspace_id: self.workspace_id,
             settings: PromptSettings {

@@ -622,6 +622,7 @@ fn prompts(input: &Value) -> Value {
             let mode = PromptMode {
                 native_tools: flag(&input["mode"]["nativeTools"]),
                 native_thinking: flag(&input["mode"]["nativeThinking"]),
+                no_limits: flag(&input["mode"]["noLimits"]),
                 profile: match input["mode"]["profile"].as_str() {
                     Some("full") => Some(PromptProfile::Full),
                     Some("compact") => Some(PromptProfile::Compact),

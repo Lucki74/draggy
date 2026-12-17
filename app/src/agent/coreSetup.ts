@@ -60,7 +60,7 @@ export interface CoreTurnSetup {
     | "subagentModelWeak"
     | "subagentModelMedium"
     | "subagentModelStrong"
-  >;
+  > & { noLimits: boolean };
   environment: ToolEnvironment;
   permission: { mode: PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
   contextBase: { tokens: number; chars: number } | null;
@@ -89,6 +89,8 @@ export interface SetupInput {
   correlationId?: string;
   contextBase: CoreTurnSetup["contextBase"];
   unattended: boolean;
+  /** The chat has No limits on. */
+  noLimits: boolean;
   t: (key: string) => string;
 }
 
@@ -122,6 +124,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagentModelWeak: settings.subagentModelWeak,
       subagentModelMedium: settings.subagentModelMedium,
       subagentModelStrong: settings.subagentModelStrong,
+      noLimits: input.noLimits,
     },
     environment,
     permission: input.permission,

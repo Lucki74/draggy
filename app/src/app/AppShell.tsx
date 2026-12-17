@@ -95,6 +95,8 @@ import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend } from "../chat/agentPolicy";
 import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
+import { takePendingNoLimits } from "../noLimits/chatFlag";
+import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
@@ -864,8 +866,22 @@ export default function AppShell({
     canUseModel: async (name) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name),
     applyEffort: (effort) => updateSettings(patchForMode(mode, { effort })),
     applyModel: (name) => (mode === "chat" ? onSelectModel(name) : updateSettings({ codeModel: name })),
-    save: (id, generation) =>
-      store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation })),
+    save: (id, saved) => {
+      // No limits turned on before the chat's first message is kept with the chat once it exists.
+      const generation = { ...saved, ...takePendingNoLimits(id) };
+      store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation }));
+    },
+  });
+
+  const noLimits = useNoLimits({
+    chatId: currentChatId ?? null,
+    session: currentSession,
+    model: turnModel,
+    warned: Boolean(settings.noLimitsWarned),
+    onWarned: () => updateSettings({ noLimitsWarned: true }),
+    selectModel: selectModelHere,
+    remember: rememberGeneration,
+    t,
   });
 
   /** A finished spoken turn, kept in the chat Talk is a view of. The first one starts the chat. */
@@ -1641,6 +1657,8 @@ export default function AppShell({
           onLeaveTalk={() => setViewMode("chat")}
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
+          noLimits={noLimits.noLimits}
+          onNoLimits={viewMode === "chat" ? noLimits.toggle : undefined}
           onPermissionMode={
             mode === "code"
               ? (next, planReturn) => workspaces.setPermissionMode(active.id, next, planReturn)
@@ -1734,6 +1752,8 @@ export default function AppShell({
         onQueryChange={setPaletteQuery}
         t={t}
       />
+
+      {noLimits.dialog}
 
       <ShortcutsSheet
         open={shortcutsOpen}
