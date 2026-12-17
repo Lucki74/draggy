@@ -39,11 +39,31 @@ pub const HEAD_BIN: &str = "head.bin";
 
 /// The model files, hashes from the bundle's `export.json`.
 pub const MODEL_FILES: [Pinned; 5] = [
-    model_file!("encoder-int8.onnx", "71925e633be0e615a0957f337d5edd6069c149b728a9a8b2e5b735bad2925156", 153033933),
-    model_file!("tokenizer.json", "c7a995f78d60cc3c253902f4b5becfe2f9d0b44f78e6e2f81a343a0cb71789e6", 3583327),
-    model_file!("model.json", "4e3ef4c870f049fccd5fd2a255cbeebbf6c6bb73db8f1f2599101b926b5196cf", 1810),
-    model_file!("head.json", "4457323afcc254e358722028747d493aec18bd99bbe2ee4f2cd41528c2f49fd0", 1077),
-    model_file!("head.bin", "5592c6decfb44f3f508b9da4d6ac7e457ef995cd5db59486f5d738c4828055f6", 1576968),
+    model_file!(
+        "encoder-int8.onnx",
+        "71925e633be0e615a0957f337d5edd6069c149b728a9a8b2e5b735bad2925156",
+        153033933
+    ),
+    model_file!(
+        "tokenizer.json",
+        "c7a995f78d60cc3c253902f4b5becfe2f9d0b44f78e6e2f81a343a0cb71789e6",
+        3583327
+    ),
+    model_file!(
+        "model.json",
+        "4e3ef4c870f049fccd5fd2a255cbeebbf6c6bb73db8f1f2599101b926b5196cf",
+        1810
+    ),
+    model_file!(
+        "head.json",
+        "4457323afcc254e358722028747d493aec18bd99bbe2ee4f2cd41528c2f49fd0",
+        1077
+    ),
+    model_file!(
+        "head.bin",
+        "5592c6decfb44f3f508b9da4d6ac7e457ef995cd5db59486f5d738c4828055f6",
+        1576968
+    ),
 ];
 
 pub const RUNTIME_VERSION: &str = "1.32.0";
@@ -61,7 +81,10 @@ macro_rules! runtime {
         RuntimeArchive {
             archive: Pinned {
                 name: $file,
-                url: concat!("https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/", $file),
+                url: concat!(
+                    "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/",
+                    $file
+                ),
                 sha256: $sha,
                 size: $size,
             },

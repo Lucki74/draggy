@@ -62,7 +62,10 @@ impl Thresholds {
     pub fn from_model_json(text: &str) -> Result<Self, HeadError> {
         let model: ModelJson = serde_json::from_str(text)?;
         if model.format != crate::pins::MODEL_FORMAT {
-            return Err(HeadError::Malformed(format!("unsupported format {}", model.format)));
+            return Err(HeadError::Malformed(format!(
+                "unsupported format {}",
+                model.format
+            )));
         }
         Ok(Self {
             review: model.review_logit_threshold,
@@ -101,8 +104,14 @@ impl Head {
     /// Reads `head.json` and the raw little-endian f32 tensors in `head.bin`.
     pub fn load(json: &str, bin: &[u8]) -> Result<Self, HeadError> {
         let meta: HeadJson = serde_json::from_str(json)?;
-        if meta.format != "lancet-web-head-2" || meta.dtype != "float32" || meta.byte_order != "little" {
-            return Err(HeadError::Malformed(format!("unsupported head {}", meta.format)));
+        if meta.format != "lancet-web-head-2"
+            || meta.dtype != "float32"
+            || meta.byte_order != "little"
+        {
+            return Err(HeadError::Malformed(format!(
+                "unsupported head {}",
+                meta.format
+            )));
         }
         let tensor = |name: &str, shape: &[usize]| -> Result<Vec<f64>, HeadError> {
             let t = meta
@@ -112,14 +121,19 @@ impl Head {
                 .ok_or_else(|| HeadError::Malformed(format!("no {name}")))?;
             let count: usize = shape.iter().product();
             if t.shape != shape || t.bytes != count * 4 {
-                return Err(HeadError::Malformed(format!("{name} has shape {:?}", t.shape)));
+                return Err(HeadError::Malformed(format!(
+                    "{name} has shape {:?}",
+                    t.shape
+                )));
             }
             let raw = bin
                 .get(t.offset..t.offset + t.bytes)
                 .ok_or_else(|| HeadError::Malformed(format!("{name} is past the end")))?;
             Ok(raw
-                .chunks_exact(4)
-                .map(|b| f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f64::from(f32::from_le_bytes(*b)))
                 .collect())
         };
         let (h, p) = (meta.hidden, meta.proj_dim);
@@ -139,7 +153,9 @@ impl Head {
     pub fn logits(&self, hidden_state: &[f32], tokens: usize) -> Result<[f64; 2], HeadError> {
         let h = self.hidden;
         if tokens == 0 || hidden_state.len() != tokens * h {
-            return Err(HeadError::Malformed("the encoder output has the wrong size".into()));
+            return Err(HeadError::Malformed(
+                "the encoder output has the wrong size".into(),
+            ));
         }
         let mut pooled = vec![0.0f64; 2 * h];
         for j in 0..h {
@@ -187,7 +203,11 @@ mod tests {
     fn tiny() -> (String, Vec<u8>) {
         let tensors: [(&str, Vec<usize>, Vec<f32>); 5] = [
             // z0 = mean0 + max1, z1 = 0
-            ("projection", vec![2, 4], vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            (
+                "projection",
+                vec![2, 4],
+                vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            ),
             ("norm_weight", vec![2], vec![1.0, 1.0]),
             ("norm_bias", vec![2], vec![0.0, 0.0]),
             ("head_weight", vec![2, 2], vec![1.0, 0.0, 0.0, 1.0]),

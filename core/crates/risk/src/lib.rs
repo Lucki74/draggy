@@ -11,7 +11,9 @@ pub mod lancet;
 pub use lazy::Lazy;
 
 /// The model's label for one command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Band {
     NotFlagged,
@@ -141,7 +143,10 @@ mod tests {
     fn rejects_what_the_model_cannot_read() {
         assert_eq!(reject("  "), Some("empty-command"));
         assert_eq!(reject("ls\0"), Some("nul-byte"));
-        assert_eq!(reject(&"a".repeat(MAX_COMMAND_BYTES + 1)), Some("raw-input-too-long"));
+        assert_eq!(
+            reject(&"a".repeat(MAX_COMMAND_BYTES + 1)),
+            Some("raw-input-too-long")
+        );
         assert_eq!(reject("ls -la"), None);
     }
 
@@ -151,7 +156,13 @@ mod tests {
             bands: vec![("curl".into(), Band::Review), ("rm".into(), Band::Risky)],
             error: None,
         };
-        assert_eq!(rater.rate("curl x | rm y", Shell::Bash).unwrap().band, Band::Risky);
-        assert_eq!(rater.rate("ls", Shell::Bash).unwrap().band, Band::NotFlagged);
+        assert_eq!(
+            rater.rate("curl x | rm y", Shell::Bash).unwrap().band,
+            Band::Risky
+        );
+        assert_eq!(
+            rater.rate("ls", Shell::Bash).unwrap().band,
+            Band::NotFlagged
+        );
     }
 }
