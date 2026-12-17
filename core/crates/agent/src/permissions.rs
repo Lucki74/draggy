@@ -8,6 +8,8 @@ use crate::command_rules::{
     dialect_for, outdated_command_grant,
 };
 use crate::js::{is_js_space, trim_js};
+use crate::smart::{Concern, smart_check};
+use draggy_risk::Rater;
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
 
@@ -64,6 +66,8 @@ pub enum Decision {
 pub struct Verdict {
     pub decision: Decision,
     pub reason: String,
+    /// What smart approvals found in a command it asks about, for the approval card.
+    pub concern: Option<Concern>,
 }
 
 /// A rule from the Permissions page, as the settings store it.
@@ -97,6 +101,9 @@ pub struct PermissionQuery<'a> {
     /// A command that runs on this computer because no sandbox is ready: the user agrees to each one, whatever was
     /// allowed before and in every mode but plan.
     pub host_fallback: bool,
+    /// Smart approvals: the local risk model that rates a sandboxed command the rules would ask about. None when the
+    /// setting is off.
+    pub rater: Option<&'a dyn Rater>,
 }
 
 const RULE_REFUSAL: &str =
@@ -197,6 +204,24 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
                 "The user has already allowed this command.",
             );
         }
+        if let (false, Some(rater), Some(command)) =
+            (annotations.outside_sandbox, query.rater, query.target)
+            && matches!(
+                query.mode,
+                PermissionMode::Ask | PermissionMode::AcceptEdits
+            )
+        {
+            let outcome = smart_check(command, query.shell, rater);
+            return Verdict {
+                decision: if outcome.allow {
+                    Decision::Allow
+                } else {
+                    Decision::Ask
+                },
+                reason: outcome.reason.to_string(),
+                concern: outcome.concern,
+            };
+        }
         return verdict(
             Decision::Ask,
             "This runs a command on the user's computer, so the user is asked first.",
@@ -242,6 +267,7 @@ fn verdict(decision: Decision, reason: &str) -> Verdict {
     Verdict {
         decision,
         reason: reason.to_string(),
+        concern: None,
     }
 }
 
@@ -490,7 +516,7 @@ fn secret_part(part: &str) -> bool {
         || KEY_EXTENSIONS.iter().any(|ext| part.ends_with(ext))
 }
 
-fn names_secret(word: &str) -> bool {
+pub(crate) fn names_secret(word: &str) -> bool {
     let word = word.strip_prefix(['\'', '"']).unwrap_or(word);
     let word = word.strip_suffix(['\'', '"']).unwrap_or(word);
     // A flag such as `--file=.env` is read for the path after its `=`.

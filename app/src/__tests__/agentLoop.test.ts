@@ -84,6 +84,7 @@ const SETTINGS = {
   codeDefaultEffort: "medium",
   allowMaxInChat: false,
   slowModelThinking: false,
+  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,

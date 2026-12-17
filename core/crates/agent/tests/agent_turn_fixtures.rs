@@ -1250,6 +1250,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
         grants,
         rules,
         host_commands: flag(value, "hostCommands"),
+        rater: None,
     })
 }
 

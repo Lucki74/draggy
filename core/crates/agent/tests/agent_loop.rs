@@ -2187,6 +2187,7 @@ fn guarded_request(mode: PermissionMode, grants: Vec<Grant>) -> TurnRequest {
         grants,
         rules: Vec::new(),
         host_commands: false,
+        rater: None,
     });
     turn
 }

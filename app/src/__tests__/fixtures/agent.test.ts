@@ -35,6 +35,7 @@ import {
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
+import { smartVerdict, type Band, type Rater } from "../../agent/smart";
 import { sandboxOptions } from "../../tools/commands";
 import type { CommandSandbox } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
@@ -176,7 +177,21 @@ function runCommandRules(input: Fixture): unknown {
   }
 }
 
-function runPermissions(input: Fixture): unknown {
+type FixtureRater = { bands?: [string, Band][]; error?: string };
+
+/** A stand-in for the risk model: rates a part by the highest band among the listed texts it holds, or fails. */
+function fixedRater(fixture: FixtureRater): Rater {
+  const order: Band[] = ["notFlagged", "review", "risky"];
+  return async (segment) => {
+    if (fixture.error) throw new Error(fixture.error);
+    return (fixture.bands ?? [])
+      .filter(([text]) => segment.includes(text))
+      .map(([, band]) => band)
+      .reduce<Band>((high, band) => (order.indexOf(band) > order.indexOf(high) ? band : high), "notFlagged");
+  };
+}
+
+async function runPermissions(input: Fixture): Promise<unknown> {
   const tool = text(input, "tool");
   switch (input.op) {
     case "decide": {
@@ -190,8 +205,19 @@ function runPermissions(input: Fixture): unknown {
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
         hostFallback: input.hostFallback === true,
+        smartApprovals: input.rater !== undefined,
       });
-      return { decision: verdict.decision, reason: verdict.reason };
+      const settled = await smartVerdict(
+        verdict,
+        (input.target ?? null) as string | null,
+        (input.shell as string | undefined) ?? "bash",
+        input.rater === undefined ? null : fixedRater(input.rater as FixtureRater),
+      );
+      return {
+        decision: settled.decision,
+        reason: settled.reason,
+        ...(settled.concern ? { concern: settled.concern } : {}),
+      };
     }
     case "grantCovers":
       return grantCovers(input.grant as Grant, tool, (input.target ?? null) as string | null);

@@ -329,6 +329,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
         seed: None,
         compaction: None,
         permission: Some(Permission {
+            rater: None,
             mode,
             grants: Vec::new(),
             rules: Vec::new(),
@@ -1642,6 +1643,7 @@ fn a_parent_that_panics_stops_its_running_child() {
         slots: 1,
         loop_limit: 4,
         permission: Permission {
+            rater: None,
             mode: PermissionMode::Auto,
             grants: Vec::new(),
             rules: Vec::new(),

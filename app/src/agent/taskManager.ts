@@ -55,6 +55,7 @@ import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { noLimitsOf } from "../noLimits/chatFlag";
+import { rateCommand } from "./riskModel";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -787,6 +788,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         commandPlace: readPlace && (() => readPlace(yolo)),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
+        rateCommand: request.settings.smartApprovals ? rateCommand : undefined,
         runHooks: hooks.runHooks,
         runLifecycleHook: hooks.runLifecycleHook,
         getPlan: () => host.getSession(chatId)?.plan ?? null,

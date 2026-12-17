@@ -433,6 +433,7 @@ fn spec() -> ChildRunSpec {
             grants: Vec::new(),
             rules: Vec::new(),
             host_commands: false,
+            rater: None,
         },
         cancel: CancelSignal::new(),
         parent_spent: Some(GenerationMetrics {

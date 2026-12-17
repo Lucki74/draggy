@@ -148,6 +148,9 @@ struct SettingsPayload {
     subagent_model_weak: Option<String>,
     subagent_model_medium: Option<String>,
     subagent_model_strong: Option<String>,
+    /// The local risk model rates sandboxed commands the rules would ask about.
+    #[serde(default)]
+    smart_approvals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -274,6 +277,10 @@ pub(crate) struct TurnBasis {
 }
 
 impl TurnSetup {
+    pub(crate) fn smart_approvals(&self) -> bool {
+        self.settings.smart_approvals
+    }
+
     /// The turn, without its tools: the registry that lists them needs the app.
     pub(crate) fn into_turn(
         self,
@@ -416,6 +423,8 @@ impl TurnSetup {
                 rules: permission.rules,
                 // The loop asks about each command on this computer itself, from `command_sandbox`.
                 host_commands: false,
+                // Set by the launcher, which can reach the model.
+                rater: None,
             }),
             context_base: self.context_base.map(|base| ContextBase {
                 tokens: base.tokens,

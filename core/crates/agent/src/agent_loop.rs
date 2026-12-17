@@ -1096,6 +1096,8 @@ pub struct Permission {
     pub rules: Vec<PermissionRule>,
     /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
     pub host_commands: bool,
+    /// Smart approvals: the risk model that may let a low-rated sandboxed command run unasked. None when off.
+    pub rater: Option<crate::smart::SharedRater>,
 }
 
 /// The context the last pass ended at, as the model counted it. The meter starts from it.
@@ -1761,6 +1763,7 @@ struct Turn<'a> {
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     host_commands: bool,
+    rater: Option<crate::smart::SharedRater>,
     /// Where commands run as the turn started, which `TurnHost::command_places` updates before each command.
     command_sandbox: Option<CommandSandbox>,
     no_sandbox: bool,
@@ -1913,14 +1916,15 @@ impl<'a> Turn<'a> {
         parser: ToolParser,
         ports: Ports<'a>,
     ) -> Self {
-        let (mode, grants, rules, host_commands) = match &request.permission {
+        let (mode, grants, rules, host_commands, rater) = match &request.permission {
             Some(permission) => (
                 permission.mode,
                 permission.grants.clone(),
                 permission.rules.clone(),
                 permission.host_commands,
+                permission.rater.clone(),
             ),
-            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false),
+            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false, None),
         };
         let steps = request
             .seed
@@ -1982,6 +1986,7 @@ impl<'a> Turn<'a> {
             grants,
             rules,
             host_commands,
+            rater,
             command_sandbox: request.environment.command_sandbox,
             no_sandbox: request.environment.no_sandbox,
             project_root: request
@@ -3496,6 +3501,7 @@ impl<'a> Turn<'a> {
             rules: &self.rules,
             paths: &paths,
             host_fallback,
+            rater: self.rater.as_ref().map(|shared| &*shared.0),
         });
         // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
         let remembered = if typing || host_fallback {
@@ -3786,6 +3792,7 @@ impl<'a> Turn<'a> {
                 grants: self.grants.clone(),
                 rules: self.rules.clone(),
                 host_commands: self.host_commands,
+                rater: self.rater.clone(),
             },
             cancel: self.ports.cancel.child(),
             parent_spent: self.metrics.clone(),
