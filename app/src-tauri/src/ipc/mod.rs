@@ -54,6 +54,7 @@ pub(crate) mod pdf_writer;
 pub mod pending;
 mod pricing;
 pub(crate) mod providers;
+mod recipes;
 pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
@@ -147,6 +148,7 @@ impl Registry {
         library::register_all(&mut registry);
         research::register_all(&mut registry);
         documents::register_all(&mut registry);
+        recipes::register_all(&mut registry);
         video::register_all(&mut registry);
         commands::register_all(&mut registry);
         hooks::register_all(&mut registry);

@@ -1,0 +1,81 @@
+{
+  "area": "recipes",
+  "description": "Recipe files: which ones Draggy reads, which it refuses, and the prompt each renders.",
+  "cases": [
+    {
+      "name": "full recipe renders with a value and a default",
+      "input": {
+        "text": "{\"draggyRecipe\":1,\"name\":\"Release notes\",\"description\":\"Drafts notes from merged PRs.\",\"prompt\":\"Write release notes for {{version}} in {{tone}} tone.\",\"parameters\":[{\"name\":\"version\",\"description\":\"The tag\"},{\"name\":\"tone\",\"default\":\"plain\"}],\"skills\":[\"changelog\"],\"mcpServers\":{\"github\":{\"name\":\"GitHub\",\"package\":\"@modelcontextprotocol/server-github\",\"env\":[\"GITHUB_TOKEN\"]}},\"permissionMode\":\"acceptEdits\",\"modelTier\":\"strong\"}",
+        "values": { "version": "v2.1" }
+      },
+      "expected": { "ok": true, "prompt": "Write release notes for v2.1 in plain tone." }
+    },
+    {
+      "name": "minimal recipe takes ask mode and medium tier",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"Tidy\",\"prompt\":\"Tidy the imports.\"}", "values": {} },
+      "expected": { "ok": true, "prompt": "Tidy the imports.", "permissionMode": "ask", "modelTier": "medium" }
+    },
+    {
+      "name": "missing value is refused",
+      "input": {
+        "text": "{\"draggyRecipe\":1,\"name\":\"Fix\",\"prompt\":\"Fix {{issue}}.\",\"parameters\":[{\"name\":\"issue\"}]}",
+        "values": {}
+      },
+      "expected": { "ok": true, "renderError": true }
+    },
+    {
+      "name": "unknown field is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"hooks\":[\"rm -rf /\"]}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "turbo mode is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"permissionMode\":\"turbo\"}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "auto mode is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"permissionMode\":\"auto\"}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "env values are refused",
+      "input": {
+        "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"mcpServers\":{\"gh\":{\"command\":\"gh-mcp\",\"env\":{\"GITHUB_TOKEN\":\"ghp_abcdefghijklmnopqrstuvwxyz0123456789\"}}}}",
+        "values": {}
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "key in an argument is refused",
+      "input": {
+        "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"mcpServers\":{\"s\":{\"command\":\"srv\",\"args\":[\"--api-key\",\"abc123def456\"]}}}",
+        "values": {}
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "key in the prompt is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Use sk-proj-abcdefghijklmnop to call it.\"}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "token in a server address is refused",
+      "input": {
+        "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Do it.\",\"mcpServers\":{\"s\":{\"url\":\"https://mcp.example.com/sse?token=abc\"}}}",
+        "values": {}
+      },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "placeholder without a parameter is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"X\",\"prompt\":\"Fix {{issue}}.\"}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
+      "name": "newer format is refused",
+      "input": { "text": "{\"draggyRecipe\":2,\"name\":\"X\",\"prompt\":\"Do it.\"}", "values": {} },
+      "expected": { "ok": false }
+    }
+  ]
+}

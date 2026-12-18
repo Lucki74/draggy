@@ -18,9 +18,9 @@ import { composing, keyLabel } from "../ui/shortcuts";
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
 
-type ExportFormat = "md" | "html" | "pdf" | "session";
+type ExportFormat = "md" | "html" | "pdf" | "session" | "recipe";
 /** The exports that are text, so they can go to the clipboard as well as to a file. */
-type CopyFormat = Exclude<ExportFormat, "pdf">;
+type CopyFormat = Exclude<ExportFormat, "pdf" | "recipe">;
 
 export interface SidebarProps {
   mode: AppMode;
@@ -298,7 +298,7 @@ export function Sidebar({
     icon: <Icon name={icon} size={16} />,
     onSelect: () => onExport(session.id, format),
     hoverActions:
-      onCopyChat && format !== "pdf"
+      onCopyChat && format !== "pdf" && format !== "recipe"
         ? [
             { id: "copy", label: t("copy"), onSelect: () => onCopyChat(session.id, format) },
             { id: "export", label: t("exportChat"), onSelect: () => onExport(session.id, format) },
@@ -343,6 +343,7 @@ export function Sidebar({
             exportItem(session, onExportChat, "md", t("exportMarkdown"), "download-simple"),
             exportItem(session, onExportChat, "html", t("exportHtml"), "download-simple"),
             ...(PDF_EXPORT ? [exportItem(session, onExportChat, "pdf", t("exportPdf"), "download-simple")] : []),
+            exportItem(session, onExportChat, "recipe", t("recipeExportChat"), "file-arrow-up"),
             exportItem(session, onExportChat, "session", t("exportSession"), "archive"),
           ]
         : []),
