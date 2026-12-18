@@ -7,6 +7,7 @@ import { UnifiedDiffView } from "./UnifiedDiffView";
 import { SplitDiffView } from "./SplitDiffView";
 import { GitGraph } from "./GitGraph";
 import { TaskBar } from "./TaskBar";
+import { PrCard } from "./PrCard";
 import type { GitBranch, GitCommit, GitDiff, GitStatus, TaskWorktree } from "../types";
 import { logRendererError, logRendererEvent, logSwallow } from "../logger";
 
@@ -345,6 +346,8 @@ export function DiffPane({
           onSendMessage={onSendMessage}
         />
       )}
+
+      <PrCard workspaceId={workspaceId} branch={gitStatus?.branch} t={t} onSendMessage={onSendMessage} />
 
       {searching && (
         <div className="px-2 py-1.5 border-b border-rule bg-surface-base flex-shrink-0">

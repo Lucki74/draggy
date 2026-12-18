@@ -3250,6 +3250,89 @@
         "reason": "This command is on the list that always asks, so the user is asked first.",
         "concern": "systemTool"
       }
+    },
+    {
+      "name": "an earlier always does not cover posting outside the computer",
+      "input": {
+        "op": "decide",
+        "mode": "ask",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "grants": [
+          {
+            "tool": "pr_create"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "turbo asks before posting outside the computer",
+      "input": {
+        "op": "decide",
+        "mode": "turbo",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "grants": [
+          {
+            "tool": "pr_create"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "accepting edits asks before posting outside the computer",
+      "input": {
+        "op": "decide",
+        "mode": "acceptEdits",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "auto posts outside the computer without asking",
+      "input": {
+        "op": "decide",
+        "mode": "auto",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "grants": [
+          {
+            "tool": "pr_create"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This workspace runs tools without asking."
+      }
     }
   ]
 }

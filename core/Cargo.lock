@@ -847,6 +847,7 @@ dependencies = [
  "draggy-storage",
  "draggy-tools",
  "draggy-web",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

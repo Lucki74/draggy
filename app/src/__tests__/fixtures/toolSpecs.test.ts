@@ -7,6 +7,7 @@ import { MEMORY_TOOLS } from "../../tools/memory";
 import { registerCommandTools } from "../../tools/commands";
 import { registerFileTools } from "../../tools/files";
 import { registerGitTools } from "../../tools/git";
+import { registerGithubTools } from "../../tools/github";
 import { PLAN_TOOLS } from "../../tools/plan";
 import { allTools, annotationsFor, registerTools } from "../../tools/registry";
 import { registerResearchTools } from "../../tools/research";
@@ -35,6 +36,7 @@ const GROUPS = [
   "lsp",
   "commands",
   "git",
+  "github",
   "tasks",
   "research",
   "ask",
@@ -55,6 +57,7 @@ beforeAll(() => {
   for (const tools of [PLAN_TOOLS, SKILL_TOOLS, BUILTIN_TOOLS, VIDEO_TOOLS, MEMORY_TOOLS, IMAGE_TOOLS]) registerTools(tools);
   registerFileTools();
   registerGitTools();
+  registerGithubTools();
   registerCommandTools();
   registerTaskTools();
   registerResearchTools();

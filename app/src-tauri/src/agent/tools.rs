@@ -212,6 +212,11 @@ fn registry_for(
             root.clone(),
             runtime.clone(),
         )));
+        registry = registry.with_group(draggy_agent_tools::github::GithubGroup::for_project(
+            root.clone(),
+            runtime.clone(),
+            crate::ipc::github::token_source(app),
+        ));
     }
     let output = media::Output::of(
         setup.project_root.is_some(),

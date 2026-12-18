@@ -385,7 +385,8 @@ export function decide(query: PermissionQuery): Verdict {
     };
   }
 
-  if (grants.some((grant) => grantCovers(grant, tool, target))) {
+  // Posting on the user's behalf outside the computer (a pull request, a comment) is asked every time.
+  if (!annotations.outsideSandbox && grants.some((grant) => grantCovers(grant, tool, target))) {
     return { decision: "allow", reason: "The user has already allowed this." };
   }
 

@@ -25,6 +25,7 @@ use draggy_agent_tools::commands::CommandsGroup;
 use draggy_agent_tools::documents::DocumentsGroup;
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::github::GithubGroup;
 use draggy_agent_tools::mcp::{McpGroup, McpSession};
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
@@ -506,6 +507,14 @@ impl Session {
             if let Some(tasks) = tasks {
                 registry = registry.with_group(TasksGroup::new(tasks));
             }
+        }
+        // GitHub needs a token; acp reads it from the environment, as gh does.
+        if draggy_agent_tools::github::env_token().is_some() {
+            registry = registry.with_group(GithubGroup::for_project(
+                self.cwd.clone(),
+                self.runtime.clone(),
+                Arc::new(draggy_agent_tools::github::env_token),
+            ));
         }
         registry = registry.with_group(GitGroup::new(workspace));
         if let Some((source, cache)) = &self.web {

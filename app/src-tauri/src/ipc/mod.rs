@@ -38,6 +38,7 @@ mod e2e_dialog;
 pub(crate) mod files;
 pub(crate) mod gguf;
 mod git;
+pub(crate) mod github;
 mod hardware;
 mod heretic;
 pub(crate) mod hooks;
@@ -114,6 +115,7 @@ impl Registry {
         mcp::register_all(&mut registry);
         files::register_all(&mut registry);
         git::register_all(&mut registry);
+        github::register_all(&mut registry);
         worktree::register_all(&mut registry);
         web::register_all(&mut registry);
         logs::register_all(&mut registry);
