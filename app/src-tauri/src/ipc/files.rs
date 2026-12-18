@@ -2017,8 +2017,8 @@ mod tool_files_tests {
         let mut got = Vec::new();
         for case in fixture["cases"].as_array().unwrap() {
             let input = &case["input"];
-            // A reply the main process never gives is for the runtimes alone.
-            if input["fromApp"] == false {
+            // A reply the main process never gives, or one that needs a language server, is for the runtimes alone.
+            if input["fromApp"] == false || !input["diagnostics"].is_null() {
                 continue;
             }
             let args = &input["args"];
