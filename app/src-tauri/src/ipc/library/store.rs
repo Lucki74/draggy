@@ -72,6 +72,8 @@ pub struct Hit {
     pub path: String,
     pub source_id: i64,
     pub score: f64,
+    /// The line of the file the passage starts on, found after search; 0 when unknown.
+    pub line: usize,
 }
 
 pub struct Store {
@@ -220,7 +222,7 @@ impl Store {
         vectors: &[Vec<f32>],
         model: &str,
         existing: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<(i64, Vec<i64>)> {
         let tx = self.conn.transaction()?;
         if let Some(old) = existing {
             remove_file_rows(&tx, old)?;
@@ -231,6 +233,7 @@ impl Store {
             params![source_id, path, mtime, size, chunks.len() as i64, now_ms(), model],
         )?;
         let file_id = tx.last_insert_rowid();
+        let mut ids = Vec::with_capacity(chunks.len());
         for (position, (chunk, vector)) in chunks.iter().zip(vectors).enumerate() {
             tx.execute(
                 "INSERT INTO library_chunks (file_id, position, heading, text, embedding)
@@ -244,6 +247,7 @@ impl Store {
                 ],
             )?;
             let chunk_id = tx.last_insert_rowid();
+            ids.push(chunk_id);
             // The heading goes in with the body so a passage under "Payment terms" matches those words.
             let searchable = if chunk.heading.is_empty() {
                 chunk.text.clone()
@@ -257,7 +261,20 @@ impl Store {
         }
         tx.commit()?;
         self.matrix = None;
-        Ok(())
+        Ok((file_id, ids))
+    }
+
+    /// A passage's file, heading and text, for a citation.
+    pub fn passage(&self, chunk_id: i64) -> Result<Option<(String, String, String)>> {
+        self.conn
+            .query_row(
+                "SELECT f.path, c.heading, c.text
+                 FROM library_chunks c JOIN library_files f ON f.id = c.file_id
+                 WHERE c.id = ?1",
+                params![chunk_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
     }
 
     pub fn drop_file(&mut self, file_id: i64) -> Result<()> {
@@ -451,6 +468,7 @@ impl Store {
                         path: row.get(3)?,
                         source_id: row.get(4)?,
                         score: 0.0,
+                        line: 0,
                     })
                 })
                 .optional()?;
@@ -473,6 +491,7 @@ impl Hit {
             "sourceId": self.source_id,
             "name": basename(&self.path),
             "score": self.score,
+            "line": self.line,
         })
     }
 }

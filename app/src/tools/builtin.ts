@@ -1286,6 +1286,8 @@ const searchLibrary: ToolSpec = {
         name: hit.name,
         path: hit.path,
         score: hit.score,
+        ...(typeof hit.id === "number" ? { id: hit.id } : {}),
+        ...(typeof hit.line === "number" ? { line: hit.line } : {}),
       })),
     });
     ctx.syncSteps();
@@ -1293,11 +1295,11 @@ const searchLibrary: ToolSpec = {
     const passages = result.results
       .map(
         (hit, index) =>
-          `[Passage #${index + 1}] ${hit.name}${hit.heading ? `: ${hit.heading}` : ""}\n${hit.text}`,
+          `[Passage #${index + 1}] ${hit.name}${hit.line ? ` (line ${hit.line})` : ""}${hit.heading ? `: ${hit.heading}` : ""}\n${hit.text}`,
       )
       .join("\n\n");
 
-    return `TOOL RESULT (search_library):\n${passages}\n\nAnswer from these passages and name the file each fact came from. If they do not contain the answer, say so.`;
+    return `TOOL RESULT (search_library):\n${passages}\n\nAnswer from these passages. Cite each fact with its passage number in brackets, like [1], and name the file it came from. If they do not contain the answer, say so.`;
   },
 };
 

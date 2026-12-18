@@ -11,6 +11,7 @@ import { stepView } from "../chat/stepView";
 import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
 import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
+import libraryCitations from "../../../shared/fixtures/tools/library-citations.json";
 
 const ALL_ON: ToolEnvironment = {
   webMode: "on",
@@ -468,5 +469,18 @@ describe("browser tools off Windows", () => {
     const on: ToolEnvironment = { ...ALL_ON, browserAvailable: true, browserActions: true };
     expect(browserTools(on)).toHaveLength(19);
     expect(browserTools({ ...ALL_ON, browserActions: true })).toEqual(browserTools(on));
+  });
+});
+
+describe("search_library citations", () => {
+  it("tells the model and the step what the shared fixture says", async () => {
+    for (const { name, input, expected } of libraryCitations.cases) {
+      vi.stubGlobal("window", { draggy: { library: { search: vi.fn().mockResolvedValue(input.reply) } } });
+      const { context, steps } = harness();
+      const result = await runTool("search_library", { query: input.query }, context, ALL_ON);
+      expect(result, name).toBe(expected.output);
+      expect(steps[0].content, name).toBe(expected.content);
+      expect(steps[0].libraryHits, name).toEqual(expected.libraryHits);
+    }
   });
 });

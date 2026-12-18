@@ -4,6 +4,7 @@ import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import InstructionsEditor from "./InstructionsEditor";
 import LibraryPanel from "./LibraryPanel";
+import KnowledgeStackPanel from "./KnowledgeStackPanel";
 import { selectableModels } from "../modelKinds";
 import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { effortOptions, newChatStartOptions, webOptions } from "./pages";
@@ -481,6 +482,17 @@ export function LibraryPage({
         <Block>
           <LibraryPanel
             workspaceId={DEFAULT_WORKSPACE_ID}
+            manager={manager}
+            embedModel={settings.embedModel}
+            onChange={onLibraryChange}
+            t={t}
+          />
+        </Block>
+      </Group>
+
+      <Group title={t("knowledgeStack")} description={t("knowledgeStackHint")}>
+        <Block>
+          <KnowledgeStackPanel
             manager={manager}
             embedModel={settings.embedModel}
             onChange={onLibraryChange}
