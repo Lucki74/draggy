@@ -1377,11 +1377,12 @@ kbd {
 }
 
 /* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
-/* The level chip beside the gauge, level with the top lit cell. */
+/* The level chip crosses the line between the button rail and the message box, level with the top lit cell.
+   The line is 9px past the gauge's edge; the chip starts 4px after the gauge so it never covers a cell. */
 .effort-label {
     position: absolute;
-    inset-inline-start: 100%;
-    margin-inline-start: 8px;
+    z-index: 10;
+    inset-inline-start: calc(100% + 4px);
     height: 20px;
     padding-inline: 6px;
     border-radius: 2px;
