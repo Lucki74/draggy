@@ -12,6 +12,15 @@ const CAP_NOTE_MS = 6000;
 const CELLS = EFFORT_ORDER.slice(1);
 /** Ember tone per cell: the two lowest, the two middle, then Max. */
 const TONES = [1, 1, 2, 2, 3];
+/** How long a rise keeps its dither and embers on screen. */
+export const BURST_MS = 900;
+/** Where each ember leaves from, in px off the gauge's middle, and how far it rises. */
+const EMBERS = [
+    [-6, 12], [5, 16], [-1, 10], [7, 18], [-4, 14], [2, 11], [-7, 17], [4, 13],
+] as const;
+/** Gauge padding and the height each cell takes, in px, to place embers on the top lit cell. */
+const GAUGE_PAD = 6;
+const CELL_STEP = 9;
 
 export interface EffortGaugeProps {
     value: EffortLevel;
@@ -47,10 +56,17 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
     const [last, setLast] = useState(value);
+    const [peek, setPeek] = useState({ hover: false, focus: false });
+    /** A rise in level: new cells dither in and the top one sheds embers, more the higher it goes. */
+    const [burst, setBurst] = useState<{ n: number; from: number; to: number } | null>(null);
 
     // Ignition plays on a change into Max only, never on the first render with a saved Max.
     if (last !== value) {
+        const from = indexOf(last);
+        const to = indexOf(value);
         setLast(value);
+        if (to > from && !generating && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
+        else setBurst(null);
         if (value === "max" && !capped && !generating && !disabled) {
             setIgniting(true);
             setIgnition((n) => n + 1);
@@ -70,6 +86,12 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
         // t changes identity on every render of some callers; the sequence only restarts on a new ignition.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ignition]);
+
+    useEffect(() => {
+        if (!burst) return;
+        const timer = window.setTimeout(() => setBurst(null), BURST_MS);
+        return () => window.clearTimeout(timer);
+    }, [burst]);
 
     useEffect(() => {
         if (!capNote) return;
@@ -153,10 +175,16 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const sentAt = indexOf(sent);
     const label = t(EFFORT_LABELS[value]);
     const sentNote = sent !== value ? ` · ${t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]))}` : "";
-    const title = unavailable ?? `${t("effort")}: ${label} (${keyLabel("Mod+Shift+E")})${sentNote}`;
+    const flyout = !disabled && !capNote && (peek.hover || peek.focus || Boolean(drag));
 
     return (
-        <div className="relative">
+        <div
+            className="relative"
+            onPointerEnter={() => setPeek((p) => ({ ...p, hover: true }))}
+            onPointerLeave={() => setPeek((p) => ({ ...p, hover: false }))}
+            onFocus={() => setPeek((p) => ({ ...p, focus: true }))}
+            onBlur={() => setPeek((p) => ({ ...p, focus: false }))}
+        >
             <div
                 role="slider"
                 tabIndex={disabled ? -1 : 0}
@@ -167,7 +195,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                 aria-valuenow={indexOf(value)}
                 aria-valuetext={`${label}${sentNote}`}
                 aria-disabled={disabled || undefined}
-                title={title}
+                title={unavailable}
                 onKeyDown={onKeyDown}
                 data-testid="effort-gauge"
                 className={`effort-gauge flex flex-col-reverse items-center rounded-[10px] px-[7px] py-1.5 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${
@@ -184,7 +212,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                         <span
                             key={level}
                             data-level={level}
-                            title={disabled ? undefined : cellTitle}
+                            title={disabled || pickable ? undefined : cellTitle}
                             onPointerDown={(event) => {
                                 if (disabled || event.button > 0) return;
                                 event.preventDefault();
@@ -206,12 +234,63 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                                 data-lit={lit || undefined}
                                 data-skipped={skipped || undefined}
                                 data-locked={!pickable || undefined}
-                                style={{ "--cell": i } as CSSProperties}
+                                data-fresh={(lit && burst && at > burst.from && at <= burst.to) || undefined}
+                                style={{ "--cell": i, "--from": burst?.from ?? 0 } as CSSProperties}
                             />
                         </span>
                     );
                 })}
             </div>
+            {burst && (
+                <span
+                    key={burst.n}
+                    aria-hidden="true"
+                    data-testid="effort-embers"
+                    className="gauge-embers"
+                    style={{ bottom: `${GAUGE_PAD + burst.to * CELL_STEP - 2}px` }}
+                >
+                    {EMBERS.slice(0, burst.to * 2).map(([x, rise], i) => (
+                        <span
+                            key={i}
+                            className="gauge-ember"
+                            data-tone={TONES[burst.to - 1]}
+                            style={{ "--i": i, "--x": `${x}px`, "--rise": `${rise}px` } as CSSProperties}
+                        />
+                    ))}
+                </span>
+            )}
+            {flyout && (
+                <div
+                    aria-hidden="true"
+                    data-testid="effort-flyout"
+                    className="absolute bottom-0 start-full z-30 ms-2 min-w-36 rounded-sm border border-rule bg-surface-base py-1 text-[0.75rem] shadow-elev-1 float-in"
+                >
+                    <p className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] text-text-tertiary">{t("effort")}</p>
+                    {[...EFFORT_ORDER].reverse().map((level) => {
+                        const pickable = allowed.includes(level);
+                        const current = level === shown;
+                        return (
+                            <button
+                                key={level}
+                                type="button"
+                                tabIndex={-1}
+                                data-level={level}
+                                onPointerDown={(event) => event.preventDefault()}
+                                onClick={() => commit(level)}
+                                className={`flex w-full items-center justify-between gap-3 px-2.5 py-1 text-start transition-colors duration-120 hover:bg-surface-tint ${
+                                    current ? "font-medium text-ember-2" : pickable ? "text-text-secondary" : "text-text-tertiary"
+                                }`}
+                            >
+                                <span>{t(EFFORT_LABELS[level])}</span>
+                                {current && <span aria-hidden="true">←</span>}
+                                {!pickable && <span className="text-[0.6875rem]">{t("effortMaxOffInChat")}</span>}
+                            </button>
+                        );
+                    })}
+                    {sentNote && <p className="px-2.5 pt-1 text-[0.6875rem] text-text-tertiary">{sentNote.replace(" · ", "")}</p>}
+                    <p className="mt-1 border-t border-rule px-2.5 pt-1.5 pb-0.5 text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+Shift+E")}</p>
+                </div>
+            )}
             {capNote && (
                 <div
                     role="status"

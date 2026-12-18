@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
+import { BURST_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
@@ -67,6 +67,42 @@ describe("the effort gauge", () => {
     expect(lit()).toEqual(["low", "medium"]);
     expect(gauge().getAttribute("aria-valuetext")).toBe("Medium");
     expect(gauge().getAttribute("aria-orientation")).toBe("vertical");
+  });
+
+  it("names every level in a flyout on hover and sets the one clicked there", () => {
+    const { onChange } = renderGauge({ value: "medium" });
+    expect(screen.queryByTestId("effort-flyout")).toBeNull();
+    fireEvent.pointerEnter(gauge().parentElement!);
+    const flyout = screen.getByTestId("effort-flyout");
+    expect([...flyout.querySelectorAll("button")].map((b) => b.dataset.level)).toEqual(["max", "high", "medium", "low", "off"]);
+    fireEvent.click(flyout.querySelector<HTMLElement>('button[data-level="high"]')!);
+    expect(onChange).toHaveBeenLastCalledWith("high");
+    fireEvent.pointerLeave(gauge().parentElement!);
+    expect(screen.queryByTestId("effort-flyout")).toBeNull();
+  });
+
+  it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {
+    renderGauge({ value: "low" });
+    click("high");
+    const fresh = [...gauge().querySelectorAll<HTMLElement>(".effort-cell[data-fresh]")].map((el) => el.dataset.level);
+    expect(fresh).toEqual(["medium", "high"]);
+    expect(screen.getByTestId("effort-embers").children).toHaveLength(6);
+    act(() => vi.advanceTimersByTime(BURST_MS));
+    expect(screen.queryByTestId("effort-embers")).toBeNull();
+    expect(gauge().querySelector(".effort-cell[data-fresh]")).toBeNull();
+  });
+
+  it("plays nothing on a drop", () => {
+    renderGauge({ value: "high" });
+    click("low");
+    expect(screen.queryByTestId("effort-embers")).toBeNull();
+    expect(gauge().querySelector(".effort-cell[data-fresh]")).toBeNull();
+  });
+
+  it("shows no flyout when the model cannot think", () => {
+    renderGauge({ unavailable: "qwen cannot think" });
+    fireEvent.pointerEnter(gauge().parentElement!);
+    expect(screen.queryByTestId("effort-flyout")).toBeNull();
   });
 
   it("sets the level a cell is clicked at", () => {
