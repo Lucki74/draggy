@@ -624,6 +624,16 @@ pub fn is_remote(model: &str) -> bool {
     model.starts_with('@')
 }
 
+/// The prefix of a model the auxiliary engine serves: `aux:<file>`. It has its own server next to the main one.
+pub const AUX_PREFIX: &str = "aux:";
+/// The window the auxiliary engine loads its model at. Summaries and small subagent turns fit in it.
+pub const AUX_CONTEXT: i64 = 16384;
+
+/// `isAux`: the model runs on the auxiliary engine, so the main engine is never started or swapped for it.
+pub fn is_aux(model: &str) -> bool {
+    model.starts_with(AUX_PREFIX)
+}
+
 /// `providerOf`: the instance a provider's model belongs to, or none for the built-in engine.
 pub fn provider_of(model: &str) -> Option<&str> {
     let rest = model.strip_prefix('@')?;

@@ -132,7 +132,8 @@ pub(crate) fn post(
     if cancel.is_aborted() {
         return None;
     }
-    let port = tauri::async_runtime::block_on(port());
+    let (aux, body) = crate::chat_gateway::aux_request(body);
+    let route = tauri::async_runtime::block_on(port(aux));
     let request = GatewayRequest {
         method: "POST".to_owned(),
         url: url.to_owned(),
@@ -152,7 +153,15 @@ pub(crate) fn post(
             let check: crate::ipc::providers::adapters::Gone =
                 Arc::new(move || left.load(Ordering::SeqCst));
             let mut sink = FrameSink(frames.clone());
-            let ended = serve(&request, port, &mut sink, &check);
+            let ended = match route.error {
+                Some(message) => Err(TransportError {
+                    message,
+                    cause_message: None,
+                    code: None,
+                }),
+                None => serve(&request, route.port, &mut sink, &check),
+            };
+            drop(route.hold);
             let _ = frames.send(Frame::End(ended));
         });
     Some(Reply::new(receiver, gone))
