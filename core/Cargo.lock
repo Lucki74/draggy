@@ -840,6 +840,7 @@ dependencies = [
  "base64 0.22.1",
  "draggy-agent",
  "draggy-documents",
+ "draggy-lsp",
  "draggy-mcp",
  "draggy-media",
  "draggy-research",

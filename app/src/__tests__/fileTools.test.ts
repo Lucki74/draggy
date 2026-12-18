@@ -326,9 +326,16 @@ const ROOT = "/project";
 
 /** A file tool's step and result for the main process's answer, as `shared/fixtures/tools/file-steps.json` pins them;
  * core/crates/agent-tools/tests/file_steps.rs runs the same cases through the Rust file tools. */
-export async function driveFileStep(input: { tool: string; args: Record<string, unknown>; reply: unknown }) {
+export async function driveFileStep(input: {
+  tool: string;
+  args: Record<string, unknown>;
+  reply: unknown;
+  diagnostics?: string;
+}) {
   const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
   const calls = stubFiles({ read: reply, write: reply, edit: reply });
+  const report = input.diagnostics;
+  if (report) window.draggy!.lsp = { check: async () => ({ report, covered: true }) } as never;
   const { context, steps } = harness();
   const text = await runTool(input.tool, input.args, context, WITH_FOLDER);
   // What the tool asked the main process, without the workspace and chat it always sends.

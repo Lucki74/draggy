@@ -4,6 +4,7 @@ import { loadProjectMemory } from "../project/load";
 import { renderFolderRules } from "../project/memory";
 import { logRendererEvent } from "../logger";
 import { getRepoMap, queryRepoMap } from "../project/repoMap";
+import { sandboxOptions } from "./commands";
 
 /** The file tools. Each hands a path to the main process, the only side that knows which folders
  * this conversation was given. */
@@ -31,6 +32,30 @@ function bytesOf(text: string): number {
 function workspaceOf(ctx: ToolContext): string {
   if (ctx.environment?.chatFolder && ctx.chatId) return `chat:${ctx.chatId}`;
   return ctx.workspaceId || "default";
+}
+
+/** What the main process heads diagnostics with after an edit, as `EDIT_HEADING` in the lsp crate. */
+export const LSP_EDIT_HEADING = "Language server diagnostics for the files just changed:";
+
+/** Language servers run only for a project, and those that run its own code stay off this computer while commands
+ * go to the sandbox. */
+const lspApi = () => (typeof window === "undefined" ? undefined : window.draggy?.lsp);
+
+async function lspCheck(ctx: ToolContext, paths: string[], tool: boolean) {
+  const lsp = lspApi();
+  if (!lsp || ctx.environment?.chatFolder) return undefined;
+  const sandboxed = "sandbox" in sandboxOptions(ctx.permissionMode, ctx.environment?.commandSandbox, false);
+  try {
+    return await lsp.check(workspaceOf(ctx), paths, { sandboxed, tool });
+  } catch {
+    return undefined;
+  }
+}
+
+/** The report a just-changed file gains, as `edit_suffix` in agent-tools. */
+async function lspSuffix(ctx: ToolContext, target: string): Promise<string> {
+  const found = await lspCheck(ctx, [target], false);
+  return found?.report ? `\n\n${LSP_EDIT_HEADING}\n${found.report}` : "";
 }
 
 /** A deeper folder's rules, given the first time something in it is touched. The root file is
@@ -198,8 +223,9 @@ const editFile: ToolSpec = {
     logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: "edit_file", replaced: result.replaced ?? 0 });
 
     const rules = await folderRules(ctx, result.path || target);
+    const checked = await lspSuffix(ctx, result.path || target);
 
-    return `TOOL RESULT (edit_file): Replaced ${result.replaced} occurrence(s) in ${result.path}.${rules}`;
+    return `TOOL RESULT (edit_file): Replaced ${result.replaced} occurrence(s) in ${result.path}.${rules}${checked}`;
   },
 };
 
@@ -270,8 +296,9 @@ const writeFile: ToolSpec = {
     });
 
     const rules = await folderRules(ctx, result.path || target);
+    const checked = await lspSuffix(ctx, result.path || target);
 
-    return `TOOL RESULT (write_file): ${result.created ? "Created" : "Replaced"} ${result.path}.${rules}`;
+    return `TOOL RESULT (write_file): ${result.created ? "Created" : "Replaced"} ${result.path}.${rules}${checked}`;
   },
 };
 
@@ -308,11 +335,45 @@ ${queryRepoMap(map, query)}`;
   },
 };
 
+const lspDiagnostics: ToolSpec = {
+  name: "lsp_diagnostics",
+  group: "files",
+  description:
+    "Ask the project's language server what errors it finds in a file: type errors, unknown names, syntax errors. Errors in a file you just changed already come back with the edit; use this one for a file you did not change or to check again. Read-only.",
+  parameters: {
+    path: { type: "string", description: "Path to the file." },
+  },
+  required: ["path"],
+  usage: '{"path": "src/App.tsx"} → the errors the language server reports',
+  annotations: {
+    readOnly: true,
+    readOnlyHint: true,
+    destructive: false,
+    destructiveHint: false,
+    idempotent: true,
+    idempotentHint: true,
+    openWorld: false,
+    openWorldHint: false,
+  },
+  available: (environment) => Boolean(environment.hasFolder && !environment.chatFolder && lspApi()),
+  run: async (args, ctx) => {
+    const target = String(args.path);
+    const found = await lspCheck(ctx, [target], true);
+    if (!found) return "TOOL RESULT (lsp_diagnostics): Language servers are not available here.";
+    if (found.error) return `TOOL RESULT (lsp_diagnostics): ${found.error}`;
+    const path = found.path || target;
+    if (found.report) return `TOOL RESULT (lsp_diagnostics):\n${found.report}`;
+    if (found.covered) return `TOOL RESULT (lsp_diagnostics): No problems reported in ${path}.`;
+    return `TOOL RESULT (lsp_diagnostics): No language server checks ${path} on this computer.`;
+  },
+};
+
 export const FILE_TOOLS: ToolSpec[] = [
   readFile,
   editFile,
   writeFile,
   repoMap,
+  lspDiagnostics,
 ];
 
 export function registerFileTools(): void {

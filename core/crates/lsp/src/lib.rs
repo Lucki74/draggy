@@ -186,6 +186,13 @@ impl Manager {
             .clone()
     }
 
+    /// Whether a server on this computer would check `path`.
+    pub fn covers(&self, path: &Path, sandboxed: bool) -> bool {
+        Server::for_path(path).is_some_and(|server| {
+            !(sandboxed && server.runs_project_code) && self.program(server).is_some()
+        })
+    }
+
     /// Forgets where servers were found, so one installed since is picked up.
     pub fn rescan(&self) {
         self.programs

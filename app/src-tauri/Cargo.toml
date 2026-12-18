@@ -42,6 +42,7 @@ draggy-media = { path = "../../core/crates/media" }
 draggy-models = { path = "../../core/crates/models" }
 draggy-providers = { path = "../../core/crates/providers" }
 draggy-research = { path = "../../core/crates/research" }
+draggy-lsp = { path = "../../core/crates/lsp" }
 draggy-risk = { path = "../../core/crates/risk", features = ["onnx"] }
 draggy-web = { path = "../../core/crates/web" }
 draggy-storage = { path = "../../core/crates/storage" }

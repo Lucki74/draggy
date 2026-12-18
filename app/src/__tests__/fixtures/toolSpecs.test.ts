@@ -32,6 +32,7 @@ const GROUPS = [
   "video",
   "memory",
   "files",
+  "lsp",
   "commands",
   "git",
   "tasks",

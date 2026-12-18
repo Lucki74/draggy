@@ -47,6 +47,7 @@ mod logs;
 pub(crate) mod mcp;
 mod memory;
 mod models;
+pub(crate) mod lsp;
 pub(crate) mod pdf_writer;
 pub mod pending;
 mod pricing;
@@ -130,6 +131,7 @@ impl Registry {
         terminals::register_all(&mut registry);
         pricing::register_all(&mut registry);
         risk::register_all(&mut registry);
+        lsp::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);
         skills::register_all(&mut registry);
