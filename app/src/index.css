@@ -1390,7 +1390,8 @@ kbd {
     font-size: 0.8125rem;
     font-weight: 600;
     letter-spacing: 0.04em;
-    line-height: 20px;
+    display: flex;
+    align-items: center;
     text-transform: uppercase;
     color: #14161a;
     background-color: var(--ember-2);
