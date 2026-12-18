@@ -54,6 +54,7 @@ pub(crate) mod pdf_writer;
 pub mod pending;
 mod pricing;
 pub(crate) mod providers;
+pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
 pub(crate) mod sd;
@@ -137,6 +138,7 @@ impl Registry {
         pricing::register_all(&mut registry);
         risk::register_all(&mut registry);
         lsp::register_all(&mut registry);
+        repomap::register_all(&mut registry);
         aux_engine::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);

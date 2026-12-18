@@ -2034,6 +2034,9 @@ declare global {
         onProgress: (callback: (progress: { done: number; total: number }) => void) => () => void;
       };
       /** Language servers on this computer, which check the files the agent changes. */
+      repomap?: {
+        tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
+      };
       lsp?: {
         check: (
           workspaceId: string,

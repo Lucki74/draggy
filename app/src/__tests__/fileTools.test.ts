@@ -104,6 +104,7 @@ describe("when a conversation has no folder", () => {
     const names = availableTools(WITH_FOLDER).map((tool) => tool.name).sort();
 
     expect(names).toEqual([
+      "code_search",
       "edit_file",
       "read_file",
       "repo_map",
@@ -169,7 +170,7 @@ describe("reading", () => {
 
 describe("a chat folder", () => {
   it("offers the file tools but not the git tools", () => {
-    expect(availableTools(IN_CHAT_FOLDER).map((tool) => tool.name).sort()).toEqual(["edit_file", "read_file", "repo_map", "write_file"]);
+    expect(availableTools(IN_CHAT_FOLDER).map((tool) => tool.name).sort()).toEqual(["code_search", "edit_file", "read_file", "repo_map", "write_file"]);
   });
 
   it("names the folder after the chat, not the workspace", async () => {
@@ -319,6 +320,40 @@ describe("writing, moving and deleting", () => {
     );
 
     expect(result).toMatch(/not available/);
+  });
+
+  it("asks the main process for repo_map and code_search in the turn's workspace", async () => {
+    const calls: unknown[][] = [];
+    vi.stubGlobal("window", {
+      draggy: {
+        repomap: {
+          tool: async (...args: unknown[]) => {
+            calls.push(args);
+            return `TOOL RESULT (${String(args[1])}):\nsrc/a.ts:1 function useSession`;
+          },
+        },
+      },
+    });
+
+    const { context } = harness();
+    const map = await runTool("repo_map", { query: "session" }, context, WITH_FOLDER);
+    const found = await runTool("code_search", { query: "session expiry" }, context, WITH_FOLDER);
+
+    expect(map).toContain("src/a.ts:1 function useSession");
+    expect(found).toContain("TOOL RESULT (code_search)");
+    expect(calls).toEqual([
+      ["project-7", "repo_map", { query: "session" }],
+      ["project-7", "code_search", { query: "session expiry" }],
+    ]);
+  });
+
+  it("says the repo map needs the desktop app without its bridge", async () => {
+    vi.stubGlobal("window", { draggy: {} });
+
+    const { context } = harness();
+    const result = await runTool("repo_map", {}, context, WITH_FOLDER);
+
+    expect(result).toBe("TOOL ERROR (repo_map): The repo map needs the desktop app.");
   });
 });
 
