@@ -154,10 +154,10 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                 ))}
             </ul>
             {generating && (
-                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-1.5 pt-0.5 text-[0.6875rem] text-text-tertiary">
-                    <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Enter")}</Kbd>{t("queueKeyNext")}</span>
-                    <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
-                    <span className="inline-flex items-center gap-1.5"><Kbd>{keyLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
+                <p className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-2.5 pt-2.5 text-[0.75rem] leading-5 text-text-tertiary">
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Enter")}</Kbd>{t("queueKeyNext")}</span>
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
                 </p>
             )}
             <p role="status" className="sr-only">{announce}</p>
