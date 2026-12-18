@@ -146,12 +146,37 @@ const runSubagent: ToolSpec = {
     if (tier === null) {
       return `TOOL ERROR (run_subagent): tier must be one of ${SUBAGENT_TIERS.join(", ")}.`;
     }
-    const allowEdits = args.allow_edits === true || args.allow_edits === "true";
-    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits, ...(tier ? { tier } : {}) });
+    const allowEdits = flagOn(args.allow_edits);
+    const worktree = wantsWorktree(args, context.settings.subagentWorktrees === true);
+    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits, ...(tier ? { tier } : {}), ...(worktree ? { worktree } : {}) });
     const header = `Subagent ${outcome.status} after ${outcome.toolCount} tool call${outcome.toolCount === 1 ? "" : "s"}.`;
     return `TOOL RESULT (run_subagent): ${header}\n${outcome.summary}`;
   },
 };
+
+const WORKTREE_PARAMETER: ToolParameter = {
+  type: "boolean",
+  description: "With allow_edits, run the child in a git worktree of its own on a new branch, which the user merges back. Default false.",
+};
+
+const flagOn = (value: unknown): boolean => value === true || value === "true";
+
+/** The line a child's summary ends with when it worked in a worktree of its own. */
+export function worktreeNote(branch: string): string {
+  return `Its changes are on branch ${branch} in a worktree of their own. The user reviews them and merges them back.`;
+}
+
+/** Whether a child runs in its own worktree: it asked, it may edit and the setting is on. */
+export function wantsWorktree(args: Record<string, unknown>, enabled: boolean): boolean {
+  return enabled && flagOn(args.allow_edits) && flagOn(args.worktree);
+}
+
+/** Offers `worktree` only when the setting is on, so the call's grammar stays as it was otherwise. */
+export function offerWorktree(definition: ToolDefinition, enabled: boolean): ToolDefinition {
+  if (definition.function.name !== runSubagent.name || !enabled) return definition;
+  const parameters = definition.function.parameters;
+  return { ...definition, function: { ...definition.function, parameters: { ...parameters, properties: { ...parameters.properties, worktree: WORKTREE_PARAMETER } } } };
+}
 
 const TIER_PARAMETER: ToolParameter = {
   type: "string",

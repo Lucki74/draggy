@@ -44,6 +44,7 @@ import type { ProjectMemory } from "../../project/memory";
 import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
+import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
 import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
 import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
@@ -340,6 +341,25 @@ function runImageReference(input: Fixture): unknown {
   }
 }
 
+function runSubagentWorktree(input: Fixture): unknown {
+  const enabled = input.enabled === true;
+  switch (input.op) {
+    case "offered": {
+      const definition: ToolDefinition = {
+        type: "function",
+        function: { name: "run_subagent", description: "", parameters: { type: "object", properties: { task: { type: "string", description: "" } }, required: ["task"] } },
+      };
+      return "worktree" in offerWorktree(definition, enabled).function.parameters.properties;
+    }
+    case "wants":
+      return wantsWorktree(input.args as Record<string, unknown>, enabled);
+    case "note":
+      return worktreeNote(input.branch as string);
+    default:
+      throw new Error(`unknown subagentWorktree op ${input.op}`);
+  }
+}
+
 function runVideoHandle(input: Fixture): unknown {
   const vision = input.vision === true;
   switch (input.op) {
@@ -480,6 +500,8 @@ function run(file: string, input: Fixture): unknown {
       return runImageReference(input);
     case "videoHandle":
       return runVideoHandle(input);
+    case "subagentWorktree":
+      return runSubagentWorktree(input);
     case "effort":
       return runEffort(input);
     case "toolParsing":

@@ -58,6 +58,7 @@ export const defaultSettings: AppSettings = {
   skillSuggestions: true,
   subagentConcurrency: 2,
   subagentTurnLimit: null,
+  subagentWorktrees: false,
   codeModel: "",
   planModel: "",
   constrainedToolCalls: true,

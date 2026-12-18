@@ -108,6 +108,13 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(value) => onUpdate({ subagentTurnLimit: value === NO_LIMIT ? null : subagentTurnCap(Number(value)) })}
           />
         </Row>
+        <Row label={t("subagentWorktreesToggle")} description={t("subagentWorktreesHint")}>
+          <Toggle
+            checked={settings.subagentWorktrees === true}
+            onChange={(subagentWorktrees) => onUpdate({ subagentWorktrees })}
+            label={t("subagentWorktreesToggle")}
+          />
+        </Row>
       </Group>
 
       <Group title={t("subagentModelsTitle")} description={t("subagentModelsHint")}>

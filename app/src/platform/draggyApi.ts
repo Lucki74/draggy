@@ -257,6 +257,15 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       checkout: (workspaceId, branch) => ipc.invoke("git:checkout", workspaceId, branch),
     },
 
+    worktree: {
+      create: (parentId, label, session) => ipc.invoke("worktree:create", parentId, label, session),
+      diff: (workspaceId) => ipc.invoke("worktree:diff", workspaceId),
+      merge: (workspaceId, mode, message) => ipc.invoke("worktree:merge", workspaceId, mode, message),
+      discard: (workspaceId) => ipc.invoke("worktree:discard", workspaceId),
+      lock: (workspaceId, session) => ipc.invoke("worktree:lock", workspaceId, session),
+      release: (workspaceId, session) => ipc.invoke("worktree:release", workspaceId, session),
+    },
+
     skills: {
       list: (workspaceId) => ipc.invoke("skills:list", workspaceId),
       read: (workspaceId, id, options) => ipc.invoke("skills:read", workspaceId, id, options),

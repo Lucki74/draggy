@@ -148,6 +148,9 @@ struct SettingsPayload {
     subagent_model_weak: Option<String>,
     subagent_model_medium: Option<String>,
     subagent_model_strong: Option<String>,
+    /// A child that may edit can ask for a git worktree of its own.
+    #[serde(default)]
+    subagent_worktrees: bool,
     /// The local risk model rates sandboxed commands the rules would ask about.
     #[serde(default)]
     smart_approvals: bool,
@@ -361,6 +364,7 @@ impl TurnSetup {
                     medium: self.settings.subagent_model_medium.clone(),
                     strong: self.settings.subagent_model_strong.clone(),
                 },
+                worktrees: self.settings.subagent_worktrees,
             },
         };
         let hooks = HookSetup {

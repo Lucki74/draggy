@@ -25,7 +25,7 @@ import {
   type PaneId,
 } from "./dockLayout";
 import type { PlanItem } from "../plan/plan";
-import type { GitStatus } from "../types";
+import type { GitStatus, TaskWorktree } from "../types";
 
 export interface DockProps {
   layout: DockLayout;
@@ -50,6 +50,10 @@ export interface DockProps {
   onOpenFile?: (path: string) => void;
   onSendReviewComment?: (prompt: string) => void;
   isOverlay?: boolean;
+  /** Set when the project is a task worktree. */
+  task?: TaskWorktree | null;
+  onTaskDone?: () => void;
+  onOpenParent?: () => void;
 }
 
 /* Secondary column hosting active implementation plans, files and canvases. */
@@ -75,6 +79,9 @@ export function Dock({
   onOpenFile,
   onSendReviewComment,
   isOverlay = false,
+  task,
+  onTaskDone,
+  onOpenParent,
 }: DockProps) {
   const handleSelectPane = useCallback(
     (pane: PaneId) => {
@@ -222,6 +229,10 @@ export function Dock({
             t={t}
             onOpenFile={onOpenFile}
             width={width}
+            task={task}
+            onTaskDone={onTaskDone}
+            onOpenParent={onOpenParent}
+            onSendMessage={onSendReviewComment}
           />
         );
       }
@@ -235,6 +246,9 @@ export function Dock({
       return null;
     },
     [
+      task,
+      onTaskDone,
+      onOpenParent,
       planItems,
       isRunning,
       onPlanChange,

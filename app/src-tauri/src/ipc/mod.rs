@@ -66,6 +66,7 @@ pub mod updater;
 pub(crate) mod video;
 pub(crate) mod web;
 pub(crate) mod widgets;
+pub(crate) mod worktree;
 
 pub use call_log::{arg_bytes, correlation_id, is_silent, scope_for};
 
@@ -111,6 +112,7 @@ impl Registry {
         mcp::register_all(&mut registry);
         files::register_all(&mut registry);
         git::register_all(&mut registry);
+        worktree::register_all(&mut registry);
         web::register_all(&mut registry);
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
