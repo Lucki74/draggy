@@ -45,6 +45,7 @@ mod images;
 mod import;
 pub(crate) mod library;
 mod logs;
+pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
@@ -131,6 +132,7 @@ impl Registry {
         terminals::register_all(&mut registry);
         pricing::register_all(&mut registry);
         risk::register_all(&mut registry);
+        lsp::register_all(&mut registry);
         aux_engine::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);

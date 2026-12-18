@@ -840,6 +840,7 @@ dependencies = [
  "base64 0.22.1",
  "draggy-agent",
  "draggy-documents",
+ "draggy-lsp",
  "draggy-mcp",
  "draggy-media",
  "draggy-research",
@@ -919,6 +920,19 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "draggy-lsp"
+version = "0.1.0"
+dependencies = [
+ "draggy-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
 ]
 
 [[package]]

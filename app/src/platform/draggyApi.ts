@@ -89,6 +89,12 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       rate: (segment, shell) => ipc.invoke("risk:rate", segment, shell),
       onProgress: (callback) => subscribe("risk-progress", callback),
     },
+    lsp: {
+      check: (workspaceId, paths, options) => ipc.invoke("lsp:check", workspaceId, paths, options),
+      servers: () => ipc.invoke("lsp:servers"),
+      settings: () => ipc.invoke("lsp:settings"),
+      setWarnings: (on) => ipc.invoke("lsp:setWarnings", on),
+    },
     aux: {
       route: (model) => ipc.invoke("aux:route", model),
     },
