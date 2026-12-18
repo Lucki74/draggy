@@ -58,6 +58,7 @@ export interface CoreTurnSetup {
     | "subagents"
     | "subagentConcurrency"
     | "subagentTurnLimit"
+    | "subagentWorktrees"
     | "subagentModelWeak"
     | "subagentModelMedium"
     | "subagentModelStrong"
@@ -123,6 +124,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagents: settings.subagents,
       subagentConcurrency: settings.subagentConcurrency,
       subagentTurnLimit: settings.subagentTurnLimit,
+      subagentWorktrees: settings.subagentWorktrees,
       subagentModelWeak: settings.subagentModelWeak || auxModelFor(settings, model) || "",
       subagentModelMedium: settings.subagentModelMedium,
       subagentModelStrong: settings.subagentModelStrong,

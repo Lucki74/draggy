@@ -12,3 +12,4 @@ pub mod spawn;
 pub mod task_text;
 pub mod tasks;
 pub mod vm;
+pub mod worktree;

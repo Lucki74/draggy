@@ -30,7 +30,7 @@ use super::events::{AgentEvent, EventBody, EventSink, KeptEvents};
 use super::host::{AppMessageRefs, AppText, AppTurnHost, WindowPlaces};
 use super::model::{ErrorText, GatewayModelClient};
 use super::prompts::UserReply;
-use super::subagent::{BuildChild, ChildParts, Children};
+use super::subagent::{BuildChild, ChildParts, ChildPlace, Children};
 use super::tools::{AskUserGroup, SubagentSpecGroup, ToolSetup, files_group};
 use super::{BuildParts, RunContext, Runs, TurnParts};
 use crate::chat_gateway::{EnginePort, Serve};
@@ -371,7 +371,7 @@ pub(super) fn child_parts_over(
     tools: impl Fn(&RunContext) -> ToolRegistry + Send + Sync + 'static,
 ) -> BuildChild {
     let serve = gateway.serve();
-    Arc::new(move |run: &RunContext| ChildParts {
+    Arc::new(move |run: &RunContext, _: Option<&ChildPlace>| ChildParts {
         model: Box::new(GatewayModelClient {
             serve: Arc::clone(&serve),
             port: no_port(),
@@ -430,6 +430,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             unattended: false,
             profiles: HashMap::new(),
             spend: None,
+            place: None,
         }),
     }
 }
@@ -1160,7 +1161,9 @@ fn a_child_that_panics_fails_and_gives_its_slot_back() {
             text_reply("After the panic."),
         ],
     );
-    let broken: BuildChild = Arc::new(|_: &RunContext| -> ChildParts { panic!("a broken child") });
+    let broken: BuildChild = Arc::new(|_: &RunContext, _: Option<&ChildPlace>| -> ChildParts {
+        panic!("a broken child")
+    });
     harness.start_parent(1, &gateway, PermissionMode::Auto, broken);
     let result = harness.ended_run("run-1").expect("done");
     assert_eq!(result.content.trim(), "After the panic.");
@@ -1613,9 +1616,9 @@ fn a_parent_that_panics_stops_its_running_child() {
     let child_cancel = Arc::new(Mutex::new(None));
     let real = child_parts(&gateway, harness.folder.path());
     let kept = Arc::clone(&child_cancel);
-    let build: BuildChild = Arc::new(move |run: &RunContext| {
+    let build: BuildChild = Arc::new(move |run: &RunContext, place: Option<&ChildPlace>| {
         *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(run.cancel.clone());
-        real(run)
+        real(run, place)
     });
     let request = turn_request(harness.folder.path(), PermissionMode::Auto);
     let mut host = super::subagent::AppSubagentHost {
@@ -1628,6 +1631,7 @@ fn a_parent_that_panics_stops_its_running_child() {
             unattended: false,
             profiles: HashMap::new(),
             spend: None,
+            place: None,
         },
         request: &request,
     };
@@ -1651,6 +1655,7 @@ fn a_parent_that_panics_stops_its_running_child() {
         },
         cancel: CancelSignal::new(),
         parent_spent: None,
+        worktree: false,
     };
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         host.run(spec, &mut |_| panic!("a broken parent"))

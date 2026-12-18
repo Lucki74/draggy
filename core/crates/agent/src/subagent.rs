@@ -134,6 +134,8 @@ pub struct SubagentSettings {
     /// Most child runs one parent turn may start, kept between 4 and 32. None means no limit.
     pub turn_limit: Option<usize>,
     pub tier_models: TierModels,
+    /// A child that may edit can ask for a git worktree of its own.
+    pub worktrees: bool,
 }
 
 impl Default for SubagentSettings {
@@ -143,6 +145,7 @@ impl Default for SubagentSettings {
             concurrency: 2,
             turn_limit: None,
             tier_models: TierModels::default(),
+            worktrees: false,
         }
     }
 }
@@ -333,6 +336,45 @@ pub fn offer_tier(
     definition
 }
 
+/// Offers `worktree` only when the setting is on, so the call's grammar stays as it was otherwise.
+pub fn offer_worktree(mut definition: ToolDefinition, enabled: bool) -> ToolDefinition {
+    if definition.function.name != RUN_SUBAGENT || !enabled {
+        return definition;
+    }
+    if let Some(properties) = definition
+        .function
+        .parameters
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    {
+        properties.insert(
+            "worktree".to_string(),
+            json!({
+                "type": "boolean",
+                "description": "With allow_edits, run the child in a git worktree of its own on a new branch, which the user merges back. Default false.",
+            }),
+        );
+    }
+    definition
+}
+
+/// The line a child's summary ends with when it worked in a worktree of its own.
+pub fn worktree_note(branch: &str) -> String {
+    format!(
+        "Its changes are on branch {branch} in a worktree of their own. The user reviews them and merges them back."
+    )
+}
+
+/// Whether a child runs in its own worktree: it asked, it may edit and the setting is on.
+pub fn wants_worktree(args: &Value, enabled: bool) -> bool {
+    let flag = |key: &str| match args.get(key) {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::String(text)) => text == "true",
+        _ => false,
+    };
+    enabled && flag("allow_edits") && flag("worktree")
+}
+
 /// `String(value ?? "")`, as the reference reads an argument.
 fn arg_text(value: Option<&Value>) -> String {
     match value {
@@ -350,6 +392,8 @@ pub struct SpawnRequest {
     pub groups: Vec<String>,
     pub allow_edits: bool,
     pub tier: Option<SubagentTier>,
+    /// The child works in a git worktree of its own.
+    pub worktree: bool,
 }
 
 /// Reads a `run_subagent` call the way the registry and the tool read it, handing the host back with it. The error is
@@ -408,6 +452,7 @@ pub fn read_spawn<H>(
         groups,
         allow_edits,
         tier,
+        worktree: wants_worktree(args, config.settings.worktrees),
     };
     Ok((request, host))
 }
@@ -515,6 +560,8 @@ pub struct ChildRunSpec {
     pub cancel: CancelSignal,
     /// What the parent turn has spent so far and not saved, which the child's budget checks count too.
     pub parent_spent: Option<GenerationMetrics>,
+    /// The host runs the child in a git worktree of its own.
+    pub worktree: bool,
 }
 
 impl ChildRunSpec {
@@ -562,6 +609,25 @@ impl ChildRunResult {
             summary: "The subagent was stopped before it started.".to_string(),
             ..Self::default()
         }
+    }
+
+    /// A child whose worktree could not be made, so it never ran.
+    pub fn no_worktree(reason: &str) -> Self {
+        Self {
+            status: SubagentStatus::Failed,
+            summary: format!(
+                "TOOL ERROR ({RUN_SUBAGENT}): the subagent's worktree could not be made: {reason}"
+            ),
+            ..Self::default()
+        }
+    }
+
+    /// Tells the parent where a finished child's changes are.
+    pub fn with_worktree_note(mut self, branch: &str) -> Self {
+        if self.status == SubagentStatus::Done {
+            self.summary = format!("{}\n\n{}", self.summary, worktree_note(branch));
+        }
+        self
     }
 }
 

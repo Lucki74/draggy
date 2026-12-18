@@ -708,6 +708,26 @@ export default function AppShell({
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
 
+  const handleNewTask = useCallback(
+    async (parentId: string) => {
+      const made = await workspaces
+        .addTask(parentId)
+        .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
+      if (!made.workspace) {
+        setViewToast(made.error || t("worktreeFailed"));
+        return;
+      }
+      writeLocalStorage(LAST_PROJECT_KEY, made.workspace.id);
+      enterMode("code");
+      setSelectedChatId(null);
+      setViewMode("chat");
+    },
+    [workspaces, enterMode, t],
+  );
+
+  /** Set when the open project is a task worktree. */
+  const activeTask = active.settings.worktree ?? null;
+
   const visibleSessions = useMemo(
     () => sessionsIn(store.sessions, active.id),
     [store.sessions, active.id],
@@ -1596,6 +1616,7 @@ export default function AppShell({
           onOpenSettings={openSettings}
           onSelectWorkspace={handleSelectWorkspace}
           onRemoveWorkspace={handleRemoveWorkspace}
+          onNewTask={(id) => void handleNewTask(id)}
           open={sidebarOpen}
           onToggleOpen={toggleSidebar}
           onOpenPalette={() => setPaletteOpen(true)}
@@ -1701,6 +1722,14 @@ export default function AppShell({
                 currentChatId && runs.send(currentChatId, prompt)
               }
               isOverlay={dockOverlay}
+              task={activeTask?.task ?? null}
+              onTaskDone={() => {
+                if (!activeTask) return;
+                const done = active.id;
+                handleSelectWorkspace(activeTask.parentId);
+                void removeProject(done);
+              }}
+              onOpenParent={() => activeTask && handleSelectWorkspace(activeTask.parentId)}
             />
           }
         />

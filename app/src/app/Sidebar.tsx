@@ -45,6 +45,8 @@ export interface SidebarProps {
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
   onRemoveWorkspace: (id: string) => void;
+  /** Starts a task in a git worktree of the project. */
+  onNewTask?: (id: string) => void;
   open: boolean;
   onToggleOpen: () => void;
   onOpenPalette?: () => void;
@@ -120,6 +122,7 @@ export function Sidebar({
   onOpenSettings,
   onSelectWorkspace,
   onRemoveWorkspace,
+  onNewTask,
   open,
   onOpenPalette,
   className = "",
@@ -615,6 +618,16 @@ export function Sidebar({
                                     onNewChat();
                                   },
                                 },
+                                ...(onNewTask && project.rootPath && !project.settings.worktree
+                                  ? [
+                                      {
+                                        id: "task",
+                                        label: t("newTaskWorktree"),
+                                        icon: <Icon name="git-branch" size={16} />,
+                                        onSelect: () => onNewTask(project.id),
+                                      },
+                                    ]
+                                  : []),
                                 {
                                   id: "settings",
                                   label: t("projectSettings"),

@@ -45,8 +45,8 @@ use crate::skills::{
 };
 use crate::subagent::{
     ChildRunSpec, MAX_SUBAGENT_LOOPS, RUN_SUBAGENT, SubagentConfig, SubagentHost, SubagentStatus,
-    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, read_spawn,
-    subagent_slots, tool_result,
+    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, offer_worktree,
+    read_spawn, subagent_slots, tool_result,
 };
 use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
@@ -1338,8 +1338,9 @@ pub fn prepare_turn(
             .iter()
             .filter(|definition| spawns || definition.function.name != RUN_SUBAGENT)
             .map(|definition| {
-                let tiers = &request.subagent.settings.tier_models;
-                offer_tier(definition.clone(), tiers, &profile.model)
+                let settings = &request.subagent.settings;
+                let offered = offer_tier(definition.clone(), &settings.tier_models, &profile.model);
+                offer_worktree(offered, settings.worktrees)
             })
             .collect()
     };
@@ -3806,6 +3807,7 @@ impl<'a> Turn<'a> {
             },
             cancel: self.ports.cancel.child(),
             parent_spent: self.metrics.clone(),
+            worktree: request.worktree,
         };
         let child_model = spec.model.clone();
         let ended = host.run(spec, &mut |update| {

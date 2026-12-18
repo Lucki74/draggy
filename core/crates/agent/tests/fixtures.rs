@@ -147,6 +147,7 @@ fn run(file: &str, input: &Value) -> Value {
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
         "videoHandle.json" => video_handle(input),
+        "subagentWorktree.json" => subagent_worktree(input),
         "subagentTier.json" => subagent_tier(input),
         "auxJob.json" => json!(draggy_agent::subagent::aux_job_model(
             input["auxModel"].as_str().unwrap_or_default(),
@@ -506,6 +507,38 @@ fn level_list(value: &Value) -> Option<Vec<Effort>> {
     value
         .as_array()
         .map(|items| items.iter().map(level_of).collect())
+}
+
+/// `subagentWorktree.json`: whether `run_subagent` offers and takes `worktree`, against `app/src/tools/subagent.ts`.
+fn subagent_worktree(input: &Value) -> Value {
+    let enabled = input["enabled"].as_bool().unwrap_or_default();
+    match op(input) {
+        "offered" => {
+            let definition: ToolDefinition = serde_json::from_value(json!({
+                "type": "function",
+                "function": {
+                    "name": "run_subagent",
+                    "description": "",
+                    "parameters": {"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]},
+                },
+            }))
+            .expect("a definition");
+            let offered = draggy_agent::subagent::offer_worktree(definition, enabled);
+            json!(
+                offered.function.parameters["properties"]
+                    .get("worktree")
+                    .is_some()
+            )
+        }
+        "wants" => json!(draggy_agent::subagent::wants_worktree(
+            &input["args"],
+            enabled
+        )),
+        "note" => json!(draggy_agent::subagent::worktree_note(field(
+            input, "branch"
+        ))),
+        other => panic!("unknown subagentWorktree op {other}"),
+    }
 }
 
 /// `videoHandle.json`: the line a turn carries for a video, against `app/src/tools/video.ts`.

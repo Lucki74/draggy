@@ -1370,7 +1370,26 @@ export type WorkspaceOverrides = Partial<
 > & {
   /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
   planReturn?: PermissionMode;
+  /** Set on a task project: the project it was made from and its worktree. */
+  worktree?: { parentId: string; task: TaskWorktree };
 };
+
+/** A git worktree made for one task, on a branch of its own. */
+export interface TaskWorktree {
+  id: string;
+  path: string;
+  branch: string;
+  baseBranch: string;
+  baseCommit: string;
+  /** The command that installs the project's dependencies, when one was recognised. */
+  install?: string | null;
+}
+
+/** How merging a task back ended. */
+export type WorktreeMergeOutcome =
+  | { outcome: "merged"; commit: string }
+  | { outcome: "nothing" }
+  | { outcome: "conflicts"; files: string[] };
 
 /** What a permission rule names: the start of a command, a file or folder, a tool by name, or a website. */
 export type PermissionRuleKind = "command" | "path" | "tool" | "site";
@@ -1858,6 +1877,8 @@ export interface AppSettings {
   subagentConcurrency?: number;
   /** Most child runs one parent turn may start, 4 to 32. Null or unset means no limit. */
   subagentTurnLimit?: number | null;
+  /** Let a child that edits run in a git worktree of its own. Off unless true. */
+  subagentWorktrees?: boolean;
   /** The No limits notice was read with "Don't show again" ticked. */
   noLimitsWarned?: boolean;
   /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
@@ -2380,6 +2401,25 @@ declare global {
         unstage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
         commit: (workspaceId: string, message: string) => Promise<GitWrite & { hash?: string | null }>;
         checkout: (workspaceId: string, branch: string) => Promise<GitWrite & { branch?: string }>;
+      };
+
+      worktree: {
+        /** Makes a task project in a new worktree of the project, locked to the session. */
+        create: (
+          parentId: string,
+          label: string,
+          session: string,
+        ) => Promise<{ success: boolean; error?: string; workspace?: Workspace; task?: TaskWorktree }>;
+        /** Everything the task changed since it started. */
+        diff: (workspaceId: string) => Promise<{ success: boolean; error?: string; diff?: string; task?: TaskWorktree }>;
+        merge: (
+          workspaceId: string,
+          mode: "squash" | "fastForward",
+          message: string,
+        ) => Promise<{ success: boolean; error?: string; result?: WorktreeMergeOutcome; parentId?: string }>;
+        discard: (workspaceId: string) => Promise<{ success: boolean; error?: string; parentId?: string }>;
+        lock: (workspaceId: string, session: string) => Promise<{ success: boolean; error?: string }>;
+        release: (workspaceId: string, session: string) => Promise<{ success: boolean }>;
       };
 
       skills: {
