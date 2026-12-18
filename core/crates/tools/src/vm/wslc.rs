@@ -8,40 +8,32 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::io::AsyncWriteExt;
 use tokio::task::JoinHandle;
 
-use super::git_guard::{self, GitShare};
+pub use super::container::run_within;
+use super::container::{
+    GUEST_GIT, HostDir, KILL, RUN, RUN_MARK, Sink, docs_volume, exit_from, git_volumes, guest_path,
+    host_path, read_some,
+};
+use super::git_guard;
 use super::proxy::{self, Policy, SystemResolver};
 use super::{
-    ExecOutput, ExecRequest, GUEST_DOCS, GUEST_PROJECT, LiveStream, PROXY_ENV, Sandbox,
-    SandboxError, VmConfig, decode_split, docs_share, guest_request, mux, wire,
+    ExecOutput, ExecRequest, GUEST_PROJECT, PROXY_ENV, Sandbox, SandboxError, VmConfig,
+    guest_request, mux, wire,
 };
-use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Child, Stream};
+use crate::spawn::{self, CancelToken, CaptureLimits, Child, Stream};
 
 /// Called by full path: a process started before WSL was installed still has the PATH from before.
 static WSLC: LazyLock<PathBuf> = LazyLock::new(|| wsl_dir().join("wslc.exe"));
-/// Where a worktree's repository appears in the container.
-const GUEST_GIT: &str = "/mnt/git";
 /// Where the relay listens in the guest; commands use `http://127.0.0.1:3128` as their proxy.
 pub const PROXY_PORT: u16 = 3128;
 /// The pause before a relay that exited is started again, so a guest that keeps killing it cannot spin the host.
 const RELAY_RESTART: Duration = Duration::from_secs(1);
 const RELAY_READY: Duration = Duration::from_secs(30);
-/// Marks every process of one run, so a cancel finds the run's children too.
-const RUN_MARK: &str = "DRAGGY_RUN";
 /// PID 1 reaps orphans, so a killed run leaves no zombies behind.
 const INIT: &str =
     "import os,time\nwhile True:\n try: os.wait()\n except ChildProcessError: time.sleep(1)";
-/// The command comes on stdin, which has no length limit unlike the Windows command line, and runs with no input.
-/// It prints STARTED first, so anything before it on either stream is wslc's own text, not the run's.
-const RUN: &str = r#"printf '\001' && c=$(cat) && exec /bin/sh -c "$c" </dev/null"#;
-const STARTED: char = '\u{1}';
-/// Kills every process that carries the run's mark, again until none is left, because a dying shell may fork.
-/// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
-const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
-
 /// %ProgramFiles%\WSL, where WSL 3 installs `wsl.exe` and `wslc.exe`.
 pub fn wsl_dir() -> PathBuf {
     wsl_dir_in(std::env::var_os("ProgramFiles"))
@@ -251,28 +243,6 @@ impl Drop for WslcSandbox {
     }
 }
 
-/// A folder of ours in the user's temp folder, removed when dropped.
-struct HostDir(PathBuf);
-
-impl HostDir {
-    fn with_pointer(name: &str, pointer: &str) -> io::Result<Self> {
-        let dir = Self(std::env::temp_dir().join(name));
-        std::fs::create_dir_all(&dir.0)?;
-        std::fs::write(dir.pointer(), pointer)?;
-        Ok(dir)
-    }
-
-    fn pointer(&self) -> PathBuf {
-        self.0.join("git")
-    }
-}
-
-impl Drop for HostDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Kills the run in the container unless disarmed, for an exec future dropped before it ended, as by a timeout.
 struct RunGuard {
     args: Option<Vec<String>>,
@@ -329,27 +299,6 @@ async fn keep_relay(mut child: Child, name: String, pid: Arc<AtomicU32>) {
     }
 }
 
-/// Runs `program` to the end, or gives up after `limit`.
-pub async fn run_within<S: AsRef<OsStr>>(
-    program: &Path,
-    args: &[S],
-    limit: Duration,
-) -> Result<spawn::Finished, String> {
-    match tokio::time::timeout(limit, spawn::exec_hidden(program, args, |_| {})).await {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
-        Err(_) => {
-            let error = format!(
-                "{} did not answer in {} s",
-                program.display(),
-                limit.as_secs()
-            );
-            tracing::warn!(target: "tools.vm", %error, "no answer");
-            Err(error)
-        }
-    }
-}
-
 /// Runs `wslc` like `run_within`, again while WSL's VM failed to boot. Only for calls that are safe to repeat, since a
 /// timeout is not tried again but a late failure could still have done part of its work.
 pub async fn call<S: AsRef<OsStr>>(
@@ -382,153 +331,8 @@ pub fn boot_failed(said: &str) -> bool {
         .any(|word| BOOT_FAILED.contains(&word))
 }
 
-/// Starts wslc and lets it finish on its own, for cleanup from `Drop`, which cannot wait.
 fn detach(args: Vec<String>) {
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        let _guard = runtime.enter();
-        if let Ok(mut child) = spawn::spawn_hidden(WSLC.as_path(), &args, |_| {}) {
-            runtime.spawn(async move {
-                let _ = child.wait().await;
-            });
-        }
-    }
-}
-
-/// Captures both streams and forwards each chunk to the caller as it arrives.
-struct Sink<'a> {
-    stdout: Capture,
-    stderr: Capture,
-    live: [LiveStream; 2],
-    output: Option<&'a mpsc::Sender<(Stream, String)>>,
-    /// Whether RUN printed STARTED. What came before is held, so a run that never started can be dropped.
-    started: bool,
-    held: Vec<(Stream, String)>,
-}
-
-impl<'a> Sink<'a> {
-    fn new(limits: CaptureLimits, output: Option<&'a mpsc::Sender<(Stream, String)>>) -> Self {
-        Self {
-            stdout: Capture::new(limits),
-            stderr: Capture::new(limits),
-            live: [
-                LiveStream::new(Stream::Stdout),
-                LiveStream::new(Stream::Stderr),
-            ],
-            output,
-            started: false,
-            held: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, stream: Stream, text: &str) {
-        if self.started {
-            return self.forward(stream, text);
-        }
-        match (stream, text.strip_prefix(STARTED)) {
-            (Stream::Stdout, Some(rest)) => {
-                self.started = true;
-                for (stream, text) in std::mem::take(&mut self.held) {
-                    self.forward(stream, &text);
-                }
-                self.forward(stream, rest);
-            }
-            _ => self.held.push((stream, text.to_owned())),
-        }
-    }
-
-    /// What wslc printed before the run started.
-    fn before_start(&self) -> String {
-        self.held.iter().map(|(_, text)| text.as_str()).collect()
-    }
-
-    fn forward(&mut self, stream: Stream, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let (capture, live) = match stream {
-            Stream::Stdout => (&mut self.stdout, &mut self.live[0]),
-            Stream::Stderr => (&mut self.stderr, &mut self.live[1]),
-        };
-        capture.push(text);
-        if let Some(output) = self.output {
-            live.send(output, text.to_string());
-        }
-    }
-
-    fn finish(mut self, exit: Option<wire::Exit>) -> ExecOutput {
-        for (stream, text) in std::mem::take(&mut self.held) {
-            self.forward(stream, &text);
-        }
-        if let Some(output) = self.output {
-            for live in &mut self.live {
-                live.finish(output);
-            }
-        }
-        ExecOutput {
-            cancelled: exit.is_none(),
-            exit,
-            stdout: self.stdout.finish(),
-            stderr: self.stderr.finish(),
-        }
-    }
-}
-
-/// Reads one chunk as text. `cut` holds a character the last read split, so only truly invalid bytes become U+FFFD.
-async fn read_some<R: AsyncRead + Unpin>(
-    pipe: &mut R,
-    buffer: &mut [u8],
-    cut: &mut Vec<u8>,
-) -> Option<String> {
-    match pipe.read(buffer).await {
-        Ok(0) | Err(_) if cut.is_empty() => None,
-        Ok(0) | Err(_) => Some(String::from_utf8_lossy(&std::mem::take(cut)).into_owned()),
-        Ok(count) => Some(decode_split(cut, &buffer[..count])),
-    }
-}
-
-/// Read-only volumes over the project's git folder, since git on the host runs hooks and commands named in it.
-/// A worktree's `.git` file is covered by `pointer`, a copy aimed at the repository's place in the container, and a
-/// repository inside the project also where it sits, or the project's volume would still write it.
-fn git_volumes(
-    git: &GitShare,
-    project: &Path,
-    pointer: Option<&Path>,
-) -> Result<Vec<String>, SandboxError> {
-    let folder = host_path(&git.folder)?;
-    let Some(pointer) = pointer else {
-        return Ok(vec![format!("{folder}:{GUEST_PROJECT}/.git:ro")]);
-    };
-    let mut volumes = vec![
-        format!("{folder}:{GUEST_GIT}:ro"),
-        format!("{}:{GUEST_PROJECT}/.git:ro", host_path(pointer)?),
-    ];
-    if let Ok(inside) = Path::new(folder).strip_prefix(host_path(project)?) {
-        volumes.push(format!("{folder}:{}:ro", guest_path(GUEST_PROJECT, inside)));
-    }
-    Ok(volumes)
-}
-
-/// A read-only volume for Draggy's documentation, or None when the folder is missing, so the container starts without.
-fn docs_volume(docs: Option<&Path>) -> Result<Option<String>, SandboxError> {
-    let Some(docs) = docs_share(docs) else {
-        return Ok(None);
-    };
-    Ok(Some(format!("{}:{GUEST_DOCS}:ro", host_path(&docs)?)))
-}
-
-/// A host path below `base` in the container, joined with `/` even when the host is Windows.
-fn guest_path(base: &str, relative: &Path) -> String {
-    relative.iter().fold(base.to_string(), |path, part| {
-        format!("{path}/{}", part.to_string_lossy())
-    })
-}
-
-/// A path as wslc takes it, which refuses the `\\?\` prefix of a canonical Windows path.
-fn host_path(path: &Path) -> Result<&str, SandboxError> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| SandboxError::Boot(format!("{} is not valid Unicode", path.display())))?;
-    Ok(text.strip_prefix(r"\\?\").unwrap_or(text))
+    super::container::detach(WSLC.as_path(), args);
 }
 
 fn start_args(
@@ -615,17 +419,6 @@ fn remove_args(name: &str) -> Vec<String> {
     ["remove", "--force", name].map(String::from).to_vec()
 }
 
-/// Like a shell, wslc folds a fatal signal into exit code 128 + N.
-fn exit_from(code: Option<i32>) -> wire::Exit {
-    match code {
-        Some(code @ 129..=192) => wire::Exit {
-            code: None,
-            signal: Some(code - 128),
-        },
-        code => wire::Exit { code, signal: None },
-    }
-}
-
 /// wslc's own error text, for a start that failed before any container ran.
 fn failure(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr).trim().to_string();
@@ -639,7 +432,9 @@ fn failure(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vm::git_guard::GitShare;
     use std::path::PathBuf;
+    use tokio::sync::mpsc;
 
     fn config(network: bool) -> WslcConfig {
         WslcConfig {
