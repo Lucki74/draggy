@@ -1377,7 +1377,7 @@ kbd {
 }
 
 /* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
-/* The level chip beside the gauge, in the accent and level with the top lit cell. */
+/* The level chip beside the gauge, level with the top lit cell. */
 .effort-label {
     position: absolute;
     inset-inline-start: 100%;
@@ -1392,10 +1392,23 @@ kbd {
     line-height: 20px;
     text-transform: uppercase;
     color: #14161a;
-    background-color: var(--gauge-ember-2);
-    transition: bottom 150ms steps(3, end);
+    background-color: var(--ember-2);
+    transition:
+        bottom 150ms steps(3, end),
+        background-color 150ms steps(3, end);
     pointer-events: none;
     white-space: nowrap;
+}
+/* Each level has its own shade of the accent, light at Low and dark at Max. */
+.effort-label[data-level="low"] {
+    background-color: color-mix(in oklab, var(--ember-2) 40%, #fff);
+}
+.effort-label[data-level="medium"] {
+    background-color: color-mix(in oklab, var(--ember-2) 70%, #fff);
+}
+.effort-label[data-level="max"] {
+    background-color: color-mix(in oklab, var(--ember-2) 60%, #000);
+    color: #fff;
 }
 .effort-cell {
     position: relative;

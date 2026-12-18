@@ -185,6 +185,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                     aria-hidden="true"
                     data-testid="effort-label"
                     className="effort-label"
+                    data-level={shown}
                     style={{ bottom: `${GAUGE_PAD + (shownAt - 1) * CELL_STEP + 4.5 - LABEL_HALF}px` }}
                 >
                     {t(EFFORT_LABELS[shown])}

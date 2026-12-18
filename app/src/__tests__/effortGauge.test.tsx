@@ -84,6 +84,7 @@ describe("the effort gauge", () => {
     click("high");
     expect(label.textContent).toBe("High");
     expect(label.style.bottom).toBe("18.5px");
+    expect(label.dataset.level).toBe("high");
   });
 
   it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {
