@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod documents;
 pub mod files;
 pub mod git;
+pub mod github;
 mod js;
 pub mod mcp;
 pub mod memory;

@@ -234,10 +234,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         return verdict(Decision::Allow, "This stays inside Draggy's own storage.");
     }
 
-    if query
-        .grants
-        .iter()
-        .any(|grant| grant_covers(grant, query.tool, query.target))
+    // Posting on the user's behalf outside the computer (a pull request, a comment) is asked every time.
+    if !annotations.outside_sandbox
+        && query
+            .grants
+            .iter()
+            .any(|grant| grant_covers(grant, query.tool, query.target))
     {
         return verdict(Decision::Allow, "The user has already allowed this.");
     }

@@ -2,7 +2,7 @@
 //! tools come on top and are never filtered here.
 
 /// Every built-in tool, in the order the groups are mounted.
-const ACP_TOOLS: [&str; 19] = [
+const ACP_TOOLS: [&str; 24] = [
     "read_file",
     "write_file",
     "edit_file",
@@ -15,6 +15,11 @@ const ACP_TOOLS: [&str; 19] = [
     "task_input",
     "git_status",
     "git_diff",
+    "pr_create",
+    "pr_comment",
+    "pr_comments",
+    "ci_logs",
+    "issue_read",
     "search_web",
     "read_url",
     "update_plan",
@@ -67,7 +72,7 @@ mod tests {
         let all = choose("all").unwrap();
         assert!(all.contains(&"run_command".to_owned()));
         assert!(all.contains(&"search_web".to_owned()) && all.contains(&"read_url".to_owned()));
-        assert_eq!(all.len(), 19);
+        assert_eq!(all.len(), 24);
         assert!(choose("none").unwrap().is_empty());
         assert_eq!(
             choose("read_file, git_diff,read_file").unwrap(),
@@ -86,6 +91,7 @@ mod tests {
             include_str!("../../../../shared/tools/commands.json"),
             include_str!("../../../../shared/tools/tasks.json"),
             include_str!("../../../../shared/tools/git.json"),
+            include_str!("../../../../shared/tools/github.json"),
             include_str!("../../../../shared/tools/web.json"),
             include_str!("../../../../shared/tools/plan.json"),
             include_str!("../../../../shared/tools/skills.json"),
