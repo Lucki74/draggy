@@ -134,9 +134,9 @@
     --effort-high: #ca8a04;
     --effort-max: #ea580c;
     /* Effort gauge on the composer rail: ember cells, unlit cell, and the edge on a steady Max. */
-    --gauge-ember-1: #e49659;
-    --gauge-ember-2: #d55e00;
-    --gauge-ember-3: #a04700;
+    --gauge-ember-1: var(--ember-1);
+    --gauge-ember-2: var(--ember-2);
+    --gauge-ember-3: var(--ember-3);
     --gauge-off: rgba(26, 30, 36, 0.12);
     --gauge-max-edge: rgba(255, 255, 255, 0.35);
 }
@@ -210,9 +210,9 @@ body.dark,
     --effort-mid: #60a5fa;
     --effort-high: #fbbf24;
     --effort-max: #fb923c;
-    --gauge-ember-1: #e49659;
-    --gauge-ember-2: #d55e00;
-    --gauge-ember-3: #a04700;
+    --gauge-ember-1: var(--ember-1);
+    --gauge-ember-2: var(--ember-2);
+    --gauge-ember-3: var(--ember-3);
     --gauge-off: rgba(231, 234, 237, 0.14);
     --gauge-max-edge: rgba(255, 236, 214, 0.3);
 }
@@ -1537,5 +1537,104 @@ kbd {
     }
     .gauge-embers {
         display: none;
+    }
+}
+
+/* Web switch. Off: a muted globe struck through. On: a filled accent globe on accent wash with a lit pixel under it. */
+.web-switch:not([data-on]):not(:hover) {
+    color: var(--text-tertiary);
+}
+.web-switch[data-on] {
+    color: var(--accent-ink);
+    background-color: var(--accent-soft);
+}
+.web-switch::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2px;
+    height: 22px;
+    margin: -11px 0 0 -1px;
+    border-radius: 1px;
+    background-color: currentColor;
+    box-shadow: 0 0 0 1.5px var(--surface-base);
+    transform: rotate(-45deg);
+    transform-origin: 50% 50%;
+    pointer-events: none;
+}
+.web-switch[data-on]::before {
+    transform: rotate(-45deg) scaleY(0);
+}
+.web-switch-pip {
+    position: absolute;
+    bottom: 2px;
+    left: 50%;
+    width: 6px;
+    height: 2px;
+    margin-left: -3px;
+    background-color: var(--ember-2);
+    box-shadow: 0 0 4px var(--ember-glow);
+    opacity: 0;
+    pointer-events: none;
+}
+.web-switch[data-on] .web-switch-pip {
+    opacity: 1;
+}
+.web-switch::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border: 2px dotted var(--ember-2);
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+}
+/* Switching on, 420ms: the slash retracts in three steps, the globe pops, a dotted ring pings out and the pip dithers in. */
+.web-switch[data-fresh="on"]::before {
+    animation: web-unstrike 150ms steps(3, end) both;
+}
+.web-switch[data-fresh="on"] svg {
+    animation: web-pop 180ms steps(3, end) 60ms both;
+}
+.web-switch[data-fresh="on"]::after {
+    animation: web-ping 420ms steps(5, end) 80ms both;
+}
+.web-switch[data-fresh="on"] .web-switch-pip {
+    animation: web-pip 240ms steps(1, end) 120ms both;
+}
+/* Switching off, 150ms: the slash draws back across in three steps. */
+.web-switch[data-fresh="off"]::before {
+    animation: web-strike 150ms steps(3, end) both;
+}
+@keyframes web-unstrike {
+    from { transform: rotate(-45deg) scaleY(1); }
+    to { transform: rotate(-45deg) scaleY(0); }
+}
+@keyframes web-strike {
+    from { transform: rotate(-45deg) scaleY(0); }
+    to { transform: rotate(-45deg) scaleY(1); }
+}
+@keyframes web-pop {
+    from { transform: scale(0.8); }
+    60% { transform: scale(1.12); }
+    to { transform: scale(1); }
+}
+@keyframes web-ping {
+    from { transform: scale(0.6); opacity: 1; }
+    to { transform: scale(1.45); opacity: 0; }
+}
+@keyframes web-pip {
+    0% { opacity: 0; }
+    33% { opacity: 0.5; }
+    66% { opacity: 0.75; background-color: var(--ember-1); }
+    100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .web-switch[data-fresh]::before,
+    .web-switch[data-fresh]::after,
+    .web-switch[data-fresh] svg,
+    .web-switch[data-fresh] .web-switch-pip {
+        animation: none;
     }
 }

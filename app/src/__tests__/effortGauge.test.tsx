@@ -69,16 +69,11 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("aria-orientation")).toBe("vertical");
   });
 
-  it("names every level in a flyout on hover and sets the one clicked there", () => {
-    const { onChange } = renderGauge({ value: "medium" });
-    expect(screen.queryByTestId("effort-flyout")).toBeNull();
+  it("names the level and its shortcut in the tooltip, with no flyout", () => {
+    renderGauge({ value: "medium" });
     fireEvent.pointerEnter(gauge().parentElement!);
-    const flyout = screen.getByTestId("effort-flyout");
-    expect([...flyout.querySelectorAll("button")].map((b) => b.dataset.level)).toEqual(["max", "high", "medium", "low", "off"]);
-    fireEvent.click(flyout.querySelector<HTMLElement>('button[data-level="high"]')!);
-    expect(onChange).toHaveBeenLastCalledWith("high");
-    fireEvent.pointerLeave(gauge().parentElement!);
     expect(screen.queryByTestId("effort-flyout")).toBeNull();
+    expect(gauge().getAttribute("title")).toMatch(/Medium/);
   });
 
   it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {
@@ -99,10 +94,9 @@ describe("the effort gauge", () => {
     expect(gauge().querySelector(".effort-cell[data-fresh]")).toBeNull();
   });
 
-  it("shows no flyout when the model cannot think", () => {
+  it("names why in the tooltip when the model cannot think", () => {
     renderGauge({ unavailable: "qwen cannot think" });
-    fireEvent.pointerEnter(gauge().parentElement!);
-    expect(screen.queryByTestId("effort-flyout")).toBeNull();
+    expect(gauge().getAttribute("title")).toBe("qwen cannot think");
   });
 
   it("sets the level a cell is clicked at", () => {

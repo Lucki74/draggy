@@ -56,7 +56,6 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
     const [last, setLast] = useState(value);
-    const [peek, setPeek] = useState({ hover: false, focus: false });
     /** A rise in level: new cells dither in and the top one sheds embers, more the higher it goes. */
     const [burst, setBurst] = useState<{ n: number; from: number; to: number } | null>(null);
 
@@ -175,16 +174,10 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const sentAt = indexOf(sent);
     const label = t(EFFORT_LABELS[value]);
     const sentNote = sent !== value ? ` · ${t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]))}` : "";
-    const flyout = !disabled && !capNote && (peek.hover || peek.focus || Boolean(drag));
+    const title = unavailable ?? `${t("effort")}: ${label} (${keyLabel("Mod+Shift+E")})${sentNote}`;
 
     return (
-        <div
-            className="relative"
-            onPointerEnter={() => setPeek((p) => ({ ...p, hover: true }))}
-            onPointerLeave={() => setPeek((p) => ({ ...p, hover: false }))}
-            onFocus={() => setPeek((p) => ({ ...p, focus: true }))}
-            onBlur={() => setPeek((p) => ({ ...p, focus: false }))}
-        >
+        <div className="relative">
             <div
                 role="slider"
                 tabIndex={disabled ? -1 : 0}
@@ -195,7 +188,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                 aria-valuenow={indexOf(value)}
                 aria-valuetext={`${label}${sentNote}`}
                 aria-disabled={disabled || undefined}
-                title={unavailable}
+                title={title}
                 onKeyDown={onKeyDown}
                 data-testid="effort-gauge"
                 className={`effort-gauge flex flex-col-reverse items-center rounded-[10px] px-[7px] py-1.5 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${
@@ -212,14 +205,14 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                         <span
                             key={level}
                             data-level={level}
-                            title={disabled || pickable ? undefined : cellTitle}
+                            title={disabled ? undefined : cellTitle}
                             onPointerDown={(event) => {
                                 if (disabled || event.button > 0) return;
                                 event.preventDefault();
                                 // A touch keeps the pointer on the cell it started on; let the others see it pass.
                                 const target = event.currentTarget;
                                 if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
-                                (target.parentElement as HTMLElement | null)?.focus();
+                                (target.parentElement as HTMLElement | null)?.focus({ focusVisible: false } as FocusOptions);
                                 setDrag({ start: level, current: level, moved: false });
                             }}
                             onPointerOver={() => {
@@ -258,38 +251,6 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                         />
                     ))}
                 </span>
-            )}
-            {flyout && (
-                <div
-                    aria-hidden="true"
-                    data-testid="effort-flyout"
-                    className="absolute bottom-0 start-full z-30 ms-2 min-w-36 rounded-sm border border-rule bg-surface-base py-1 text-[0.75rem] shadow-elev-1 float-in"
-                >
-                    <p className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] text-text-tertiary">{t("effort")}</p>
-                    {[...EFFORT_ORDER].reverse().map((level) => {
-                        const pickable = allowed.includes(level);
-                        const current = level === shown;
-                        return (
-                            <button
-                                key={level}
-                                type="button"
-                                tabIndex={-1}
-                                data-level={level}
-                                onPointerDown={(event) => event.preventDefault()}
-                                onClick={() => commit(level)}
-                                className={`flex w-full items-center justify-between gap-3 px-2.5 py-1 text-start transition-colors duration-120 hover:bg-surface-tint ${
-                                    current ? "font-medium text-ember-2" : pickable ? "text-text-secondary" : "text-text-tertiary"
-                                }`}
-                            >
-                                <span>{t(EFFORT_LABELS[level])}</span>
-                                {current && <span aria-hidden="true">←</span>}
-                                {!pickable && <span className="text-[0.6875rem]">{t("effortMaxOffInChat")}</span>}
-                            </button>
-                        );
-                    })}
-                    {sentNote && <p className="px-2.5 pt-1 text-[0.6875rem] text-text-tertiary">{sentNote.replace(" · ", "")}</p>}
-                    <p className="mt-1 border-t border-rule px-2.5 pt-1.5 pb-0.5 text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+Shift+E")}</p>
-                </div>
             )}
             {capNote && (
                 <div
