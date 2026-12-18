@@ -3,14 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use draggy_tools::spawn::{Child, Stdio};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::process::Child;
 use tokio::sync::{Notify, oneshot};
 
 use crate::Diagnostic;
@@ -289,7 +289,7 @@ impl Client {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let params = json!({
-            "processId": std::process::id(),
+            "processId": draggy_tools::spawn::current_pid(),
             "rootUri": uri,
             "rootPath": root.display().to_string(),
             "workspaceFolders": [{"uri": uri, "name": name}],

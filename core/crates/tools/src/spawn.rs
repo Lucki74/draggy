@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
+pub use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
