@@ -450,10 +450,22 @@ mod tests {
         assert_eq!(kill_args("c", "4").last().map(String::as_str), Some("4"));
     }
 
-    /// The daemon tests below need a running Docker; without one they pass without checking, as CI's Linux job has one.
+    /// The daemon tests below need a running Docker; without one they pass without checking. CI's Linux job has one
+    /// and sets DRAGGY_REQUIRE_DOCKER, so there a missing daemon fails instead of skipping.
     async fn live() -> Option<PathBuf> {
-        let program = find_program()?;
-        daemon(&program).await.ok()?;
+        let required =
+            std::env::var_os("DRAGGY_REQUIRE_DOCKER").is_some_and(|value| !value.is_empty());
+        let Some(program) = find_program() else {
+            assert!(
+                !required,
+                "DRAGGY_REQUIRE_DOCKER is set but docker is not installed"
+            );
+            return None;
+        };
+        if let Err(why) = daemon(&program).await {
+            assert!(!required, "DRAGGY_REQUIRE_DOCKER is set but {why}");
+            return None;
+        }
         Some(program)
     }
 

@@ -1748,7 +1748,32 @@ export type SandboxStatus = (
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
   | { state: "failed"; error: string }
-) & { selectedTier?: SandboxTierId; tier?: SandboxTierId | null; tiers?: SandboxTierInfo[] };
+) & {
+  selectedTier?: SandboxTierId;
+  tier?: SandboxTierId | null;
+  tiers?: SandboxTierInfo[];
+  /** Where commands run. `ready` with Docker or SSH keeps the VM's own state in `vmState`. */
+  backend?: SandboxBackend;
+  /** Why the chosen backend cannot run a command now, so commands fall back to Draggy's own sandbox. */
+  fallback?: string;
+  vmState?: string;
+};
+
+/** Where commands run: Draggy's own sandbox, a Docker container or a host from `~/.ssh/config`. */
+export type SandboxBackend = "vm" | "docker" | "ssh";
+
+export interface SandboxBackendChoice {
+  backend: SandboxBackend;
+  /** Blank for the pinned image. */
+  dockerImage?: string | null;
+  sshHost?: string | null;
+}
+
+export interface SandboxBackendInfo {
+  choice: SandboxBackendChoice;
+  docker: { installed: boolean; ready: boolean; problem?: string | null; image: string; pinned: string };
+  sshHosts: string[];
+}
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -2525,6 +2550,12 @@ declare global {
         ) => Promise<{ success: boolean; error?: string }>;
         /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
         gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
+        /** Where commands run, with what Docker and `~/.ssh/config` offer here. */
+        backend: () => Promise<SandboxBackendInfo>;
+        /** Saves where commands run. A bad image or a host missing from `~/.ssh/config` is refused. */
+        setBackend: (choice: SandboxBackendChoice) => Promise<{ success: boolean; error?: string }>;
+        /** Downloads the Docker image. Call it only after the user agreed to the download. */
+        pullDocker: () => Promise<{ success: boolean; error?: string }>;
       };
 
       commands: {
