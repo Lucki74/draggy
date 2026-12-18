@@ -1524,6 +1524,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-knowledge"
+version = "0.1.0"
+dependencies = [
+ "draggy-web",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "draggy-lsp"
 version = "0.1.0"
 dependencies = [
@@ -1717,6 +1728,7 @@ dependencies = [
  "draggy-diagnostics",
  "draggy-documents",
  "draggy-engine",
+ "draggy-knowledge",
  "draggy-lsp",
  "draggy-mcp",
  "draggy-media",

@@ -225,6 +225,31 @@ export interface LibraryHit {
   heading: string;
   text: string;
   score: number;
+  /** The first line of the passage in its file, or 0 when it could not be placed. */
+  line?: number;
+}
+
+export type KnowledgeEmbedder =
+  | { kind: "local" }
+  | { kind: "cloud"; url: string; model: string };
+
+export type KnowledgeStore =
+  | { kind: "embedded" }
+  | { kind: "qdrant"; url: string; collection: string }
+  | { kind: "chroma"; url: string; collection: string };
+
+export interface KnowledgeStack {
+  embedder: KnowledgeEmbedder;
+  store: KnowledgeStore;
+}
+
+export interface LibraryPassage {
+  path: string;
+  name: string;
+  heading: string;
+  line: number;
+  end: number;
+  lines: { n: number; text: string }[];
 }
 
 export interface LibrarySource {
@@ -504,6 +529,9 @@ export interface SearchStepLibraryHit {
   name: string;
   path: string;
   score: number;
+  /** The chunk id, used to show the cited passage. */
+  id?: number;
+  line?: number;
 }
 
 /** Why an archive was not imported: a newer format, over the size or file caps, or not a sound session file. */
@@ -2571,6 +2599,19 @@ declare global {
           error?: string;
         }>;
         onProgress: (callback: (progress: LibraryProgress) => void) => Unsubscribe;
+        stack: () => Promise<{
+          success: boolean;
+          settings?: KnowledgeStack;
+          keys?: { embedder: { hasKey: boolean }; store: { hasKey: boolean } };
+          error?: string;
+        }>;
+        setStack: (
+          settings: KnowledgeStack,
+          keys: { embedder?: string; store?: string },
+          model?: string,
+        ) => Promise<{ success: boolean; rebuilt?: boolean; error?: string }>;
+        passage: (id: number) => Promise<({ success: boolean; error?: string } & Partial<LibraryPassage>)>;
+        open: (id: number) => Promise<{ success: boolean; error?: string }>;
       };
 
       chats: {
