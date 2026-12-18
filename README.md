@@ -84,6 +84,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Providers in two panes, with several API keys per provider and named custom OpenAI-compatible endpoints
 - Favorite models in the model menu of the message box
 - A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
+- A side model on a second engine for summaries, titles and quick subagents
 
 </details>
 
@@ -97,6 +98,12 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Subagents with their own context, each with a conversation you can open and send messages to while it runs
 - `draggy acp` for Zed and other ACP editors
 - Hooks that run your own commands before and after tool calls
+- Smart approvals, where a small local risk model lets low-risk sandbox commands run without asking
+- Commands in Draggy's sandbox, a Docker container or an SSH host, with long ones running in the background
+- Language server errors sent to the agent after each edit
+- A git worktree per task, merged back from a card
+- GitHub pull requests, review comments, issues and CI logs, with a Fix CI button
+- A repo map of symbols and callers, with code search
 - Separate chat and code workspaces
 
 </details>
@@ -112,6 +119,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Deep research
 - Document generation
 - One prompt sent to two, three or four models, side by side
+- Document folders per project, searched by that project's chats with sources cited
 
 </details>
 
@@ -133,6 +141,8 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - MCP servers and 572 built-in skills
 - Skills, instructions and MCP servers imported from Claude Code and Codex
 - Routines that run a saved prompt on a schedule
+- Recipes that bundle a prompt, skills, MCP servers and settings into one `.draggy-recipe` file
+- Remote access from a paired phone or computer, end-to-end encrypted through a relay
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
 
 </details>
