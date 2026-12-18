@@ -9,21 +9,32 @@ use serde_json::{Value, json};
 mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
     use std::time::Duration;
 
-    use draggy_tools::shell::{CommandRequest, run_in_vm};
+    use draggy_tools::shell::{CommandRequest, NO_LIMIT_MS, run_in_vm};
     use draggy_tools::spawn::CancelToken;
+    use draggy_tools::vm::Sandbox;
+    use draggy_tools::vm::docker::{self, DockerConfig, DockerPool};
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
     #[cfg(target_os = "macos")]
     use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
+    use draggy_tools::vm::pool::{IDLE_STOP, Pool};
     use draggy_tools::vm::setup::{Download, SandboxTier, Status, TierInfo};
+    use draggy_tools::vm::ssh::{self, SshConfig, SshPool, SyncHook};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
+    use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
-    /// One command for the project's VM, as `commands:run` hands it over.
+    use crate::terminals::tasks::{Exit, Manager};
+
+    /// Records a file an SSH run changed and Draggy copied back: the file, its bytes before and after.
+    pub type Recorder = Arc<dyn Fn(&Path, Option<&[u8]>, Option<&[u8]>) + Send + Sync>;
+
+    /// One command for the project's sandbox, as `commands:run` hands it over.
     pub struct VmRun {
         pub run_id: String,
         pub root: PathBuf,
@@ -32,7 +43,55 @@ mod host {
         pub timeout: Option<f64>,
         pub network: bool,
         pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
+        /// Checkpoints what an SSH run changed, so Undo and Rewind take it back.
+        pub record: Option<Recorder>,
     }
+
+    /// Where commands run: the built-in VM or WSL container, a Docker container, or a host from `~/.ssh/config`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Backend {
+        #[default]
+        Vm,
+        Docker,
+        Ssh,
+    }
+
+    /// The backend the user picked in Settings, kept in `sandbox/backend.json`.
+    #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", default)]
+    pub struct Choice {
+        pub backend: Backend,
+        pub docker_image: Option<String>,
+        pub ssh_host: Option<String>,
+    }
+
+    impl Choice {
+        /// The pinned image unless the user named another.
+        fn image(&self) -> String {
+            self.docker_image
+                .clone()
+                .filter(|image| !image.trim().is_empty())
+                .unwrap_or_else(|| docker::IMAGE.to_owned())
+        }
+
+        fn host(&self) -> Option<String> {
+            self.ssh_host.clone().filter(|host| ssh::valid_host(host))
+        }
+    }
+
+    struct Others {
+        file: PathBuf,
+        choice: Arc<Mutex<Choice>>,
+        program: Option<PathBuf>,
+        docker: Arc<DockerPool>,
+        ssh: Arc<SshPool>,
+    }
+
+    static OTHERS: OnceLock<Others> = OnceLock::new();
+    /// The recorder of the SSH run in each project, by its canonical path.
+    static SYNCS: LazyLock<Mutex<HashMap<PathBuf, Recorder>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
 
     #[cfg(not(windows))]
     const LAUNCHER: &str = "draggy-sandbox";
@@ -52,6 +111,8 @@ mod host {
     }
 
     static VMS: OnceLock<Vms> = OnceLock::new();
+    /// Names a background run the window did not name.
+    static NEXT_TASK: AtomicU64 = AtomicU64::new(1);
     static RUNS: LazyLock<Mutex<HashMap<String, CancelToken>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -91,6 +152,150 @@ mod host {
         })
     }
 
+    fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The Docker and SSH pools, made on first use. Each boots with the choice as it is when a project's sandbox
+    /// starts, and a change of choice retires the sandboxes booted before it.
+    fn others(data_dir: &Path, resource_dir: Option<&Path>) -> &'static Others {
+        OTHERS.get_or_init(|| {
+            let file = data_dir.join("sandbox").join("backend.json");
+            let choice = std::fs::read(&file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Choice>(&bytes).ok())
+                .unwrap_or_default();
+            let choice = Arc::new(Mutex::new(choice));
+            let program = docker::find_program();
+            let docs = super::super::launch::docs_root(resource_dir);
+            let docker = {
+                let choice = Arc::clone(&choice);
+                let program = program.clone().unwrap_or_else(|| PathBuf::from("docker"));
+                Pool::new(IDLE_STOP, move |vm| DockerConfig {
+                    vm,
+                    program: program.clone(),
+                    image: lock(&choice).image(),
+                    docs: docs.clone(),
+                })
+            };
+            docker.watch_idle();
+            let ssh = {
+                let choice = Arc::clone(&choice);
+                let conflicts = data_dir.join("sandbox").join("ssh-conflicts");
+                let hook = SyncHook(Arc::new(|project: &Path, file: &Path, before, after| {
+                    let key = std::fs::canonicalize(project).unwrap_or_else(|_| project.into());
+                    let recorder = lock(&SYNCS).get(&key).cloned();
+                    if let Some(recorder) = recorder {
+                        recorder(file, before, after);
+                    }
+                }));
+                Pool::new(IDLE_STOP, move |vm| SshConfig {
+                    vm,
+                    host: lock(&choice).host().unwrap_or_default(),
+                    ssh: ssh::find_ssh(),
+                    tar: ssh::find_tar(),
+                    conflicts: conflicts.clone(),
+                    on_sync: Some(hook.clone()),
+                })
+            };
+            ssh.watch_idle();
+            Others {
+                file,
+                choice,
+                program,
+                docker,
+                ssh,
+            }
+        })
+    }
+
+    /// Why Docker cannot run the next command, or None when its daemon answers and the image is here.
+    async fn docker_problem(others: &Others, image: &str) -> Option<String> {
+        let Some(program) = &others.program else {
+            return Some("Docker is not installed.".to_owned());
+        };
+        if let Err(error) = docker::daemon(program).await {
+            return Some(error);
+        }
+        (!docker::has_image(program, image).await).then(|| {
+            "The Docker image is not downloaded yet. Download it in Settings, Code.".to_owned()
+        })
+    }
+
+    /// The backend choice with what Settings shows for it: Docker's state and the hosts in `~/.ssh/config`.
+    pub async fn backend(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let others = others(data_dir, resource_dir);
+        let choice = lock(&others.choice).clone();
+        let image = choice.image();
+        let problem = docker_problem(others, &image).await;
+        let hosts = std::env::home_dir()
+            .map(|home| ssh::config_hosts(&home))
+            .unwrap_or_default();
+        json!({
+            "choice": choice,
+            "docker": {
+                "installed": others.program.is_some(),
+                "ready": problem.is_none(),
+                "problem": problem,
+                "image": image,
+                "pinned": docker::IMAGE,
+            },
+            "sshHosts": hosts,
+        })
+    }
+
+    /// Keeps the user's choice. A new image or host retires the sandboxes booted with the old one.
+    pub fn set_backend(data_dir: &Path, resource_dir: Option<&Path>, choice: Choice) -> Value {
+        if let Some(image) = choice
+            .docker_image
+            .as_deref()
+            .filter(|image| !image.trim().is_empty())
+            && !docker::valid_image(image)
+        {
+            return json!({ "success": false, "error": format!("{image} is not an image name Draggy accepts.") });
+        }
+        if let Some(host) = choice.ssh_host.as_deref()
+            && !ssh::valid_host(host)
+        {
+            return json!({ "success": false, "error": format!("{host} is not a host name Draggy accepts.") });
+        }
+        let others = others(data_dir, resource_dir);
+        let saved = serde_json::to_vec_pretty(&choice)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                if let Some(parent) = others.file.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                }
+                std::fs::write(&others.file, bytes).map_err(|error| error.to_string())
+            });
+        if let Err(error) = saved {
+            return json!({ "success": false, "error": error });
+        }
+        let before = std::mem::replace(&mut *lock(&others.choice), choice.clone());
+        if before.image() != choice.image() {
+            others.docker.retire_all();
+        }
+        if before.host() != choice.host() {
+            others.ssh.retire_all();
+        }
+        json!({ "success": true })
+    }
+
+    /// Downloads the Docker image. The renderer calls it only after the user clicked to download it.
+    pub async fn pull_docker(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let others = others(data_dir, resource_dir);
+        let Some(program) = &others.program else {
+            return json!({ "success": false, "error": "Docker is not installed." });
+        };
+        let image = lock(&others.choice).image();
+        match docker::pull(program, &image).await {
+            Ok(()) => json!({ "success": true }),
+            Err(error) => json!({ "success": false, "error": error }),
+        }
+    }
+
     /// Linux and macOS look at files; Windows asks WSL once per run of the app.
     async fn current(setup: &Setup) -> Status {
         #[cfg(not(windows))]
@@ -125,7 +330,9 @@ mod host {
             reason: draggy_tools::vm::setup::Unavailable::Arch,
         } = status
         {
-            return json!({ "state": "macos" });
+            let mut status = json!({ "state": "macos" });
+            with_backend(&mut status, data_dir, resource_dir).await;
+            return status;
         }
         let ready = status == Status::Ready;
         let mut status = serde_json::to_value(status)
@@ -135,7 +342,50 @@ mod host {
         if setup.resume_pending() {
             status["resume"] = json!(true);
         }
+        with_backend(&mut status, data_dir, resource_dir).await;
         status
+    }
+
+    /// Where the next command runs. Docker that cannot run it, or SSH with no host, falls back to the built-in VM.
+    enum Route {
+        Vm { fallback: Option<String> },
+        Docker,
+        Ssh,
+    }
+
+    async fn route(others: &Others) -> Route {
+        let choice = lock(&others.choice).clone();
+        match choice.backend {
+            Backend::Vm => Route::Vm { fallback: None },
+            Backend::Docker => match docker_problem(others, &choice.image()).await {
+                None => Route::Docker,
+                Some(problem) => Route::Vm {
+                    fallback: Some(problem),
+                },
+            },
+            Backend::Ssh if choice.host().is_some() => Route::Ssh,
+            Backend::Ssh => Route::Vm {
+                fallback: Some("No SSH host is picked in Settings, Code.".to_owned()),
+            },
+        }
+    }
+
+    /// Docker or SSH that can run commands makes the status `ready` whatever the VM's, kept as `vmState`.
+    async fn with_backend(status: &mut Value, data_dir: &Path, resource_dir: Option<&Path>) {
+        let others = others(data_dir, resource_dir);
+        let (backend, fallback) = match route(others).await {
+            Route::Vm { fallback } => ("vm", fallback),
+            Route::Docker => ("docker", None),
+            Route::Ssh => ("ssh", None),
+        };
+        status["backend"] = json!(backend);
+        if let Some(fallback) = fallback {
+            status["fallback"] = json!(fallback);
+        }
+        if backend != "vm" {
+            status["vmState"] = status["state"].take();
+            status["state"] = json!("ready");
+        }
     }
 
     /// The chosen tier, the one booted once ready, and every tier with its tools, for Setup, Settings and the prompt.
@@ -266,22 +516,161 @@ mod host {
         root: &Path,
         network: bool,
     ) -> Value {
-        let vms = vms(data_dir, resource_dir);
-        if current(&vms.setup).await != Status::Ready {
-            return json!({ "success": false });
-        }
-        match vms.pool.prepare(root, network).await {
+        let others = others(data_dir, resource_dir);
+        let prepared = match route(others).await {
+            Route::Docker => others.docker.prepare(root, network).await,
+            Route::Ssh => others.ssh.prepare(root, network).await,
+            Route::Vm { .. } => {
+                let vms = vms(data_dir, resource_dir);
+                if current(&vms.setup).await != Status::Ready {
+                    return json!({ "success": false });
+                }
+                vms.pool.prepare(root, network).await
+            }
+        };
+        match prepared {
             Ok(()) => json!({ "success": true }),
             Err(error) => json!({ "success": false, "error": error.to_string() }),
         }
     }
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
-        let vms = vms(data_dir, resource_dir);
-        let cancel = CancelToken::new();
-        if let Err(refused) = ready_to_run(&run.run_id, &cancel, last(&vms.setup)).await {
-            return refused;
+        run_with(data_dir, resource_dir, run, CancelToken::new()).await
+    }
+
+    /// Starts `run` in the project's VM as a background task of `chat_id`. The process stays in the guest, its output
+    /// goes to the task, and stopping the task kills it there.
+    pub fn start_background(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        run: VmRun,
+        tasks: &Manager,
+        chat_id: &str,
+    ) -> Value {
+        let run_id = if run.run_id.is_empty() {
+            format!("vm-task-{}", NEXT_TASK.fetch_add(1, Ordering::Relaxed))
+        } else {
+            run.run_id.clone()
+        };
+        let shell = run.shell.clone().unwrap_or_else(|| "bash".to_owned());
+        let token = CancelToken::new();
+        // Registered before the task exists, so a Stop pressed while the VM boots is kept.
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(run_id.clone(), token.clone());
         }
+        let kill_id = run_id.clone();
+        let adopted = match tasks.adopt(chat_id, &run.command, &shell, "", move || {
+            cancel(&kill_id);
+        }) {
+            Ok(adopted) => Arc::new(adopted),
+            Err(error) => {
+                cancel(&run_id);
+                return json!({ "success": false, "error": error });
+            }
+        };
+        let task = adopted.task.clone();
+        let sink = Arc::clone(&adopted);
+        let run = VmRun {
+            run_id,
+            timeout: Some(NO_LIMIT_MS),
+            on_output: Arc::new(move |chunk: &str| sink.push(chunk)),
+            ..run
+        };
+        let data_dir = data_dir.to_path_buf();
+        let resource_dir = resource_dir.map(Path::to_path_buf);
+        tauri::async_runtime::spawn(async move {
+            let result = run_with(&data_dir, resource_dir.as_deref(), run, token).await;
+            adopted.exit(exit_of(&result));
+        });
+        json!({
+            "success": true,
+            "background": true,
+            "taskId": task.get("id").cloned().unwrap_or(Value::Null),
+            "shell": shell,
+            "task": task,
+        })
+    }
+
+    /// How a background run ended, as the task manager records it.
+    fn exit_of(result: &Value) -> Exit {
+        Exit {
+            code: result["exitCode"].as_i64(),
+            signal: result["signal"].as_str().map(str::to_owned),
+            error: result["error"].as_str().map(str::to_owned),
+        }
+    }
+
+    async fn run_with(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        run: VmRun,
+        cancel: CancelToken,
+    ) -> Value {
+        let others = others(data_dir, resource_dir);
+        // Registered before Docker's checks, so a Stop pressed during them is kept.
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(run.run_id.clone(), cancel.clone());
+        }
+        match route(others).await {
+            Route::Docker => {
+                if let Err(refused) =
+                    ready_to_run(&run.run_id, &cancel, async { Status::Ready }).await
+                {
+                    return refused;
+                }
+                run_on(&others.docker, run, cancel).await
+            }
+            Route::Ssh => {
+                if let Err(refused) =
+                    ready_to_run(&run.run_id, &cancel, async { Status::Ready }).await
+                {
+                    return refused;
+                }
+                let key = std::fs::canonicalize(&run.root).unwrap_or_else(|_| run.root.clone());
+                let recorder = run.record.clone();
+                if let Some(recorder) = &recorder {
+                    lock(&SYNCS).insert(key.clone(), Arc::clone(recorder));
+                }
+                let result = run_on(&others.ssh, run, cancel).await;
+                let mut syncs = lock(&SYNCS);
+                // Another chat's run in the same project may have taken the slot since.
+                if let (Some(mine), Some(now)) = (&recorder, syncs.get(&key))
+                    && Arc::ptr_eq(mine, now)
+                {
+                    syncs.remove(&key);
+                }
+                result
+            }
+            Route::Vm { fallback } => {
+                let vms = vms(data_dir, resource_dir);
+                if let Err(mut refused) = ready_to_run(&run.run_id, &cancel, last(&vms.setup)).await
+                {
+                    if let Some(fallback) = fallback {
+                        refused["fallback"] = json!(fallback);
+                    }
+                    return refused;
+                }
+                let note = fallback
+                    .map(|why| format!("[{why} The command ran in Draggy's own sandbox.]\n"));
+                if let Some(note) = &note {
+                    (run.on_output)(note);
+                }
+                let mut result = run_on(&vms.pool, run, cancel).await;
+                if let Some(note) = note {
+                    let output = result["output"].as_str().unwrap_or_default();
+                    result["output"] = json!(format!("{note}{output}"));
+                }
+                result
+            }
+        }
+    }
+
+    /// Runs `run` in the project's sandbox from `pool` and answers as `commands:run` does.
+    async fn run_on<B>(pool: &Pool<B>, run: VmRun, cancel: CancelToken) -> Value
+    where
+        B: Sandbox + Send + Sync + 'static,
+        B::Config: Send,
+    {
         let request = CommandRequest {
             cwd: run.root.clone(),
             command: run.command,
@@ -293,7 +682,7 @@ mod host {
         };
         let on_output = run.on_output;
         let result = run_in_vm(
-            &vms.pool,
+            pool,
             &run.root,
             run.network,
             request,
@@ -377,6 +766,10 @@ mod host {
         if let Some(vms) = VMS.get() {
             vms.pool.stop_all().await;
         }
+        if let Some(others) = OTHERS.get() {
+            others.docker.stop_all().await;
+            others.ssh.stop_all().await;
+        }
     }
 
     #[cfg(test)]
@@ -385,6 +778,19 @@ mod host {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::time::Instant;
+
+        #[test]
+        fn a_choice_falls_back_to_the_pinned_image_and_drops_a_bad_host() {
+            let choice: Choice = serde_json::from_value(
+                json!({ "backend": "ssh", "dockerImage": " ", "sshHost": "-oProxyCommand=x" }),
+            )
+            .expect("choice");
+            assert_eq!(choice.backend, Backend::Ssh);
+            assert_eq!(choice.image(), docker::IMAGE);
+            assert_eq!(choice.host(), None);
+            let empty: Choice = serde_json::from_value(json!({})).expect("empty");
+            assert_eq!(empty.backend, Backend::Vm);
+        }
 
         #[test]
         fn a_sandbox_that_did_not_answer_is_not_called_missing() {
@@ -572,7 +978,10 @@ pub async fn prepare(
     host::prepare(data_dir, resource_dir, root, network).await
 }
 
-pub use host::{VmRun, cancel, cancel_all, run, stop_all};
+pub use host::{
+    Choice, Recorder, VmRun, backend, cancel, cancel_all, pull_docker, run, set_backend,
+    start_background, stop_all,
+};
 
 #[cfg(test)]
 mod tests {

@@ -56,7 +56,10 @@ jobs:
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Linux runners come with a Docker daemon, so the Docker sandbox tests must run there rather than skip.
       - run: cargo test --workspace --locked
+        env:
+          DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
 
   fixtures:
     name: Fixtures in vitest

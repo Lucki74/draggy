@@ -922,6 +922,48 @@ fn edit_now(
     }))
 }
 
+/// Checkpoints the files an SSH run changed under the chat that ran it.
+pub(crate) fn recorder(workspace: &str, chat_id: &str) -> crate::terminals::vm::Recorder {
+    let (workspace, chat_id) = (workspace.to_owned(), chat_id.to_owned());
+    Arc::new(
+        move |path: &Path, before: Option<&[u8]>, after: Option<&[u8]>| {
+            record_synced(&workspace, Some(&chat_id), path, before, after);
+        },
+    )
+}
+
+/// A file a sandbox run on another host changed and Draggy copied back, recorded as an edit so Undo and Rewind take
+/// it back. A failure only loses the checkpoint; the file is already in place.
+pub(crate) fn record_synced(
+    workspace: &str,
+    chat: Option<&str>,
+    path: &Path,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) {
+    let Ok(s) = services() else {
+        return;
+    };
+    let keep = |bytes: Option<&[u8]>| bytes.map(|bytes| s.store.keep(bytes)).transpose();
+    let (Ok(before_hash), Ok(after_hash)) = (keep(before), keep(after)) else {
+        return;
+    };
+    let action = if after.is_some() {
+        Action::Write
+    } else {
+        Action::Delete
+    };
+    let _ = s.store.add(&NewCheckpoint {
+        workspace_id: workspace.to_owned(),
+        chat_id: chat.map(str::to_owned),
+        path: path.to_path_buf(),
+        action,
+        detail: None,
+        before_hash,
+        after_hash,
+    });
+}
+
 fn store_text(error: StoreError) -> String {
     error.0
 }

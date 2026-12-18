@@ -265,6 +265,7 @@ fn registry_for(
         command_root.as_deref(),
         setup.commands,
         setup.project_root.is_some(),
+        &setup.workspace_id,
     )
     .with_text(text)
 }

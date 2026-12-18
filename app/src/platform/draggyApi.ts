@@ -345,6 +345,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
+      backend: () => ipc.invoke("sandbox:backend"),
+      setBackend: (choice) => ipc.invoke("sandbox:setBackend", choice),
+      pullDocker: () => ipc.invoke("sandbox:pullDocker"),
     },
     commands: {
       run: (workspaceId, runId, command, options) =>
