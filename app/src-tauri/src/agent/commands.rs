@@ -71,6 +71,7 @@ pub fn with_command_tools(
     root: Option<&Path>,
     commands: Commands,
     tasks: bool,
+    workspace_id: &str,
 ) -> ToolRegistry {
     if let Some(root) = root {
         let runtime = tauri::async_runtime::handle().inner().clone();
@@ -86,6 +87,7 @@ pub fn with_command_tools(
                 place,
                 elevated,
                 chat_id: run.chat_id.clone(),
+                workspace_id: workspace_id.to_owned(),
             })
         };
         let group = command_group(workspace, commands, Arc::clone(&backend), runner)
@@ -134,6 +136,7 @@ struct AppRunner {
     place: CommandPlace,
     elevated: bool,
     chat_id: String,
+    workspace_id: String,
 }
 
 impl AppRunner {
@@ -169,6 +172,10 @@ impl AppRunner {
             timeout: request.timeout_ms,
             network,
             on_output: live.output,
+            record: Some(crate::ipc::files::recorder(
+                &self.workspace_id,
+                &self.chat_id,
+            )),
         };
         vm::run(&data_dir, resource_dir.as_deref(), run).await
     }
@@ -240,6 +247,10 @@ impl CommandRunner for AppRunner {
             timeout: None,
             network,
             on_output: Arc::new(|_: &str| {}),
+            record: Some(crate::ipc::files::recorder(
+                &self.workspace_id,
+                &self.chat_id,
+            )),
         };
         let manager = tasks_manager(&self.app);
         let result = vm::start_background(

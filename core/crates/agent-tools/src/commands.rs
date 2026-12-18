@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 use crate::registry::{TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::tasks::TaskBackend;
-use draggy_tools::tasks::{TaskError, TaskInfo};
 use crate::workspace::{WorkspaceContext, flag, text};
 use crate::{js, patch_step};
+use draggy_tools::tasks::{TaskError, TaskInfo};
 
 /// A command in progress somewhere other than this process.
 pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<Ran, ShellError>> + Send + 'a>>;

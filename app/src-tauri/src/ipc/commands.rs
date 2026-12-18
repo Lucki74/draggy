@@ -28,6 +28,9 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
+    register!(registry, "sandbox:backend" => sandbox_backend);
+    register!(registry, "sandbox:setBackend" => sandbox_set_backend);
+    register!(registry, "sandbox:pullDocker" => sandbox_pull_docker);
 }
 
 /// Where the model's commands run: a project folder, or the chat's own folder for a chat with none.
@@ -76,6 +79,32 @@ async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
 async fn sandbox_set_tier(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let tier = text(args.first());
     Ok(vm::set_tier(&data_dir(&app), resource_dir(&app).as_deref(), &tier).await)
+}
+
+/// Where commands run, Docker's state and the hosts in `~/.ssh/config`, for Settings.
+async fn sandbox_backend(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::backend(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// Keeps the backend the user picked: `{ backend, dockerImage, sshHost }`.
+async fn sandbox_set_backend(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let choice = args
+        .first()
+        .cloned()
+        .and_then(|value| serde_json::from_value::<vm::Choice>(value).ok());
+    let Some(choice) = choice else {
+        return Ok(refused("That is not a sandbox backend."));
+    };
+    Ok(vm::set_backend(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        choice,
+    ))
+}
+
+/// Downloads the Docker image, only after the user clicked to download it.
+async fn sandbox_pull_docker(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::pull_docker(&data_dir(&app), resource_dir(&app).as_deref()).await)
 }
 
 /// Installs WSL on Windows, behind its administrator prompt. The renderer calls it only after the user agreed.
@@ -162,12 +191,19 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                     json!({ "runId": output_run, "chunk": chunk }),
                 );
             }),
+            record: Some(super::files::recorder(&workspace, &chat_id)),
         };
         if background {
             let data = data_dir(&app);
             let resources = resource_dir(&app);
             let tasks = tasks_manager(&app);
-            return Ok(vm::start_background(&data, resources.as_deref(), run, tasks, &chat_id));
+            return Ok(vm::start_background(
+                &data,
+                resources.as_deref(),
+                run,
+                tasks,
+                &chat_id,
+            ));
         }
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
