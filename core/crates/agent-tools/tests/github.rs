@@ -22,12 +22,14 @@ struct Recorded {
 
 impl Recorded {
     fn on(mut self, call: &str, status: u16, body: Value) -> Self {
-        self.replies.insert(call.to_owned(), (status, body.to_string()));
+        self.replies
+            .insert(call.to_owned(), (status, body.to_string()));
         self
     }
 
     fn on_text(mut self, call: &str, status: u16, body: &str) -> Self {
-        self.replies.insert(call.to_owned(), (status, body.to_owned()));
+        self.replies
+            .insert(call.to_owned(), (status, body.to_owned()));
         self
     }
 }
@@ -37,7 +39,11 @@ struct Shared(Arc<Recorded>);
 impl GithubApi for Shared {
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Reply, String> {
         let key = format!("{method} {path}");
-        self.0.calls.lock().unwrap().push((key.clone(), body.cloned()));
+        self.0
+            .calls
+            .lock()
+            .unwrap()
+            .push((key.clone(), body.cloned()));
         let (status, body) = self
             .0
             .replies
@@ -72,7 +78,11 @@ fn group(api: &Arc<Recorded>, branch: Option<&'static str>) -> GithubGroup {
 fn pr_create_opens_against_the_default_branch() {
     let api = Arc::new(
         Recorded::default()
-            .on("GET /repos/acme/app", 200, json!({ "default_branch": "main" }))
+            .on(
+                "GET /repos/acme/app",
+                200,
+                json!({ "default_branch": "main" }),
+            )
             .on(
                 "POST /repos/acme/app/pulls",
                 201,
@@ -98,11 +108,12 @@ fn pr_create_says_to_push_an_unknown_branch() {
         422,
         json!({ "message": "Validation Failed", "errors": [{ "message": "head invalid" }] }),
     ));
-    let out = group(&api, Some("wip")).call(
-        "pr_create",
-        &json!({ "title": "WIP", "base": "main" }),
+    let out =
+        group(&api, Some("wip")).call("pr_create", &json!({ "title": "WIP", "base": "main" }));
+    assert!(
+        out.starts_with("TOOL ERROR (pr_create): GitHub answered 422."),
+        "{out}"
     );
-    assert!(out.starts_with("TOOL ERROR (pr_create): GitHub answered 422."), "{out}");
     assert!(out.ends_with("Push branch wip first."), "{out}");
 }
 
@@ -154,9 +165,17 @@ fn pr_comments_finds_the_branch_pull_request() {
             ),
     );
     let out = group(&api, Some("fix-login")).call("pr_comments", &json!({}));
-    assert!(out.starts_with("TOOL RESULT (pr_comments):\n#7 Fix login (open, fix-login into main, by dana)"), "{out}");
+    assert!(
+        out.starts_with(
+            "TOOL RESULT (pr_comments):\n#7 Fix login (open, fix-login into main, by dana)"
+        ),
+        "{out}"
+    );
     assert!(out.contains("- lee (2026-01-02):\nLooks good"), "{out}");
-    assert!(out.contains("- lee on src/a.rs:4 (2026-01-02):\nRename this"), "{out}");
+    assert!(
+        out.contains("- lee on src/a.rs:4 (2026-01-02):\nRename this"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -184,7 +203,10 @@ fn ci_logs_reads_the_failing_step() {
             .on_text("GET /repos/acme/app/actions/jobs/11/logs", 200, log),
     );
     let out = group(&api, None).call("ci_logs", &json!({ "number": 7 }));
-    assert!(out.starts_with("TOOL RESULT (ci_logs):\n1 failing on #7: test."), "{out}");
+    assert!(
+        out.starts_with("TOOL RESULT (ci_logs):\n1 failing on #7: test."),
+        "{out}"
+    );
     assert!(out.contains("== test ==\nStep: Run npm test"), "{out}");
     assert!(out.contains("expected 2 received 3"), "{out}");
     assert!(!out.contains("fetched"), "{out}");
@@ -227,7 +249,10 @@ fn the_token_never_shows() {
         200,
         json!({ "error": "authorization_pending" }),
     ));
-    assert_eq!(device_poll(&Shared(signin), "client", "device"), DevicePoll::Pending);
+    assert_eq!(
+        device_poll(&Shared(signin), "client", "device"),
+        DevicePoll::Pending
+    );
 }
 
 #[test]
@@ -239,7 +264,11 @@ fn posting_asks_in_every_mode_but_yolo() {
         target: None,
     }];
     for name in ["pr_create", "pr_comment"] {
-        let spec = group.specs().iter().find(|spec| spec.name() == name).unwrap();
+        let spec = group
+            .specs()
+            .iter()
+            .find(|spec| spec.name() == name)
+            .unwrap();
         for (mode, want) in [
             (PermissionMode::Ask, Decision::Ask),
             (PermissionMode::AcceptEdits, Decision::Ask),
@@ -262,7 +291,11 @@ fn posting_asks_in_every_mode_but_yolo() {
         }
     }
     for name in ["pr_comments", "ci_logs", "issue_read"] {
-        let spec = group.specs().iter().find(|spec| spec.name() == name).unwrap();
+        let spec = group
+            .specs()
+            .iter()
+            .find(|spec| spec.name() == name)
+            .unwrap();
         assert!(spec.annotations.read_only, "{name}");
     }
 }

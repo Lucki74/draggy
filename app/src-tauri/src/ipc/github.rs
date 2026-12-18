@@ -117,7 +117,10 @@ async fn github_set_token(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     }
     let checked = token.clone();
     let found = blocking(move || {
-        github::whoami(&HttpApi::new(runtime(), Arc::new(move || Some(checked.clone()))))
+        github::whoami(&HttpApi::new(
+            runtime(),
+            Arc::new(move || Some(checked.clone())),
+        ))
     })
     .await
     .unwrap_or_else(|| Err("The check stopped.".to_owned()));
@@ -140,7 +143,9 @@ async fn github_sign_out(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
 /// `github:deviceStart []`: the code the user types on github.com.
 async fn github_device_start(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(client) = CLIENT_ID.filter(|id| !id.is_empty()) else {
-        return Ok(refused("This build has no GitHub sign-in. Paste a token instead."));
+        return Ok(refused(
+            "This build has no GitHub sign-in. Paste a token instead.",
+        ));
     };
     let started = blocking(move || github::device_start(&HttpApi::anonymous(runtime()), client))
         .await

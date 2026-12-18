@@ -240,7 +240,8 @@ fn api_error(reply: &Reply) -> String {
         .join(" ");
     let lead = match reply.status {
         401 => "GitHub refused the token. Sign in to GitHub again in Settings.".to_owned(),
-        403 => "GitHub refused this: the token lacks the permission, or the rate limit is reached.".to_owned(),
+        403 => "GitHub refused this: the token lacks the permission, or the rate limit is reached."
+            .to_owned(),
         404 => "GitHub found nothing there, or the token cannot see this repository.".to_owned(),
         status => format!("GitHub answered {status}."),
     };
@@ -600,13 +601,23 @@ fn comments_text(list: &Value, review: bool) -> Vec<String> {
 fn describe_pr(api: &dyn GithubApi, repo: &Repo, number: u64) -> Result<String, String> {
     let root = base(repo);
     let pr = get(api, &format!("{root}/pulls/{number}"))?;
-    let comments = get(api, &format!("{root}/issues/{number}/comments?per_page=100"))?;
+    let comments = get(
+        api,
+        &format!("{root}/issues/{number}/comments?per_page=100"),
+    )?;
     let reviews = get(api, &format!("{root}/pulls/{number}/comments?per_page=100"))?;
     let merged = pr.get("merged").and_then(Value::as_bool).unwrap_or(false);
-    let state = if merged { "merged" } else { str_of(&pr, "state") };
+    let state = if merged {
+        "merged"
+    } else {
+        str_of(&pr, "state")
+    };
     let from = pr.get("head").map(|h| str_of(h, "ref")).unwrap_or_default();
     let into = pr.get("base").map(|b| str_of(b, "ref")).unwrap_or_default();
-    let author = pr.get("user").map(|u| str_of(u, "login")).unwrap_or_default();
+    let author = pr
+        .get("user")
+        .map(|u| str_of(u, "login"))
+        .unwrap_or_default();
     let mut text = format!(
         "#{number} {} ({state}, {from} into {into}, by {author})\n{}\n\n{}",
         str_of(&pr, "title"),
@@ -630,7 +641,10 @@ fn describe_pr(api: &dyn GithubApi, repo: &Repo, number: u64) -> Result<String, 
 fn describe_issue(api: &dyn GithubApi, repo: &Repo, number: u64) -> Result<String, String> {
     let root = base(repo);
     let issue = get(api, &format!("{root}/issues/{number}"))?;
-    let comments = get(api, &format!("{root}/issues/{number}/comments?per_page=100"))?;
+    let comments = get(
+        api,
+        &format!("{root}/issues/{number}/comments?per_page=100"),
+    )?;
     let author = issue
         .get("user")
         .map(|u| str_of(u, "login"))
@@ -703,7 +717,9 @@ fn create_pr(api: &dyn GithubApi, repo: &Repo, args: &Value) -> Result<String, S
     let made = reply.json();
     Ok(format!(
         "Opened pull request #{} ({head} into {target}): {}",
-        made.get("number").and_then(Value::as_u64).unwrap_or_default(),
+        made.get("number")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
         str_of(&made, "html_url")
     ))
 }
