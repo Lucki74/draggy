@@ -147,8 +147,33 @@ fn run(file: &str, input: &Value) -> Value {
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
         "videoHandle.json" => video_handle(input),
+        "subagentTier.json" => subagent_tier(input),
+        "auxJob.json" => json!(draggy_agent::subagent::aux_job_model(
+            input["auxModel"].as_str().unwrap_or_default(),
+            input["placement"].as_str(),
+            input["weakTier"].as_str().unwrap_or_default(),
+            input["active"].as_str().unwrap_or_default(),
+        )),
         other => panic!("no runner for {other}"),
     }
+}
+
+fn subagent_tier(input: &Value) -> Value {
+    let tier = |name: &str| input["tiers"][name].as_str().map(str::to_owned);
+    let tiers = draggy_agent::subagent::TierModels {
+        weak: tier("weak"),
+        medium: tier("medium"),
+        strong: tier("strong"),
+    };
+    let asked = match &input["tier"] {
+        Value::Null => None,
+        value => draggy_agent::subagent::parse_subagent_tier(Some(value)).expect("a tier"),
+    };
+    json!(draggy_agent::subagent::subagent_model(
+        &tiers,
+        asked,
+        input["parent"].as_str().expect("a parent model")
+    ))
 }
 
 fn op(input: &Value) -> &str {

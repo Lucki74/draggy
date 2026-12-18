@@ -1,0 +1,31 @@
+{
+  "area": "agent",
+  "description": "The model a subagent tier runs (subagent.rs subagent_model, subagent.ts subagentModel). Input: the three tier settings, the tier asked for (or none) and the parent's model. A local model other than the parent's would swap the one engine, so it falls back; a cloud model or one the auxiliary engine serves (aux:<file>) stays.",
+  "cases": [
+    {
+      "name": "a cloud tier model runs",
+      "input": { "tiers": { "weak": "@cloud-1/mini", "medium": "", "strong": "" }, "tier": "weak", "parent": "parent.gguf" },
+      "expected": "@cloud-1/mini"
+    },
+    {
+      "name": "another local model falls back to the parent",
+      "input": { "tiers": { "weak": "other.gguf", "medium": "", "strong": "" }, "tier": "weak", "parent": "parent.gguf" },
+      "expected": "parent.gguf"
+    },
+    {
+      "name": "the auxiliary engine's model runs beside the parent",
+      "input": { "tiers": { "weak": "aux:small.gguf", "medium": "", "strong": "" }, "tier": "weak", "parent": "parent.gguf" },
+      "expected": "aux:small.gguf"
+    },
+    {
+      "name": "an unset tier runs the parent",
+      "input": { "tiers": { "weak": "aux:small.gguf", "medium": " ", "strong": "" }, "tier": "medium", "parent": "parent.gguf" },
+      "expected": "parent.gguf"
+    },
+    {
+      "name": "no tier runs the parent",
+      "input": { "tiers": { "weak": "aux:small.gguf", "medium": "", "strong": "" }, "tier": null, "parent": "parent.gguf" },
+      "expected": "parent.gguf"
+    }
+  ]
+}
