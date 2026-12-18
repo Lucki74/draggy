@@ -1439,6 +1439,16 @@ mod tests {
                 .flat_map(|group| group.specs())
                 .map(|spec| spec.name().to_owned())
                 .collect();
+            // `repo_map` and `code_search` mount wherever the file tools do, in their own group.
+            if group.is_some() {
+                offered.extend(
+                    draggy_agent_tools::parse_specs(include_str!(
+                        "../../../../shared/tools/repomap.json"
+                    ))
+                    .iter()
+                    .map(|spec| spec.name().to_owned()),
+                );
+            }
             offered.sort();
             let expected = &case["expected"];
             assert_eq!(
