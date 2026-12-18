@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent_loop::{
-    AgentResult, GenerationMetrics, Permission, TurnError, is_remote, merge_metrics,
+    AUX_PREFIX, AgentResult, GenerationMetrics, Permission, TurnError, is_aux, is_remote,
+    merge_metrics,
 };
 use crate::compaction::utf16_prefix;
 use crate::js::{is_js_space, trim_js, utf16_len, utf16_suffix};
@@ -208,16 +209,41 @@ pub fn parse_subagent_tier(raw: Option<&Value>) -> Result<Option<SubagentTier>, 
 }
 
 /// The model a child runs. A local model other than the parent's would swap the one engine out under the parent turn,
-/// so it falls back.
+/// so it falls back. The auxiliary engine runs beside the main one, so its model stays.
 pub fn subagent_model(tiers: &TierModels, tier: Option<SubagentTier>, parent: &str) -> String {
     let chosen = tier
         .and_then(|tier| tiers.of(tier))
         .map(trim_js)
         .unwrap_or_default();
-    if chosen.is_empty() || (!is_remote(chosen) && chosen != parent) {
+    if chosen.is_empty() || (!is_remote(chosen) && !is_aux(chosen) && chosen != parent) {
         return parent.to_string();
     }
     chosen.to_string()
+}
+
+/// The model auxiliary jobs run on: the auxiliary engine when it fits on the GPU or CPU, else the weak cloud
+/// tier when it fits nowhere, else none and the jobs stay on the main model. Mirrors `auxJobModel` in ai/aux.ts.
+pub fn aux_job_model(
+    aux_model: &str,
+    placement: Option<&str>,
+    weak_tier: &str,
+    active: &str,
+) -> Option<String> {
+    fn bare(model: &str) -> &str {
+        match model.get(..5) {
+            Some(head) if head.eq_ignore_ascii_case("gguf:") => &model[5..],
+            _ => model,
+        }
+    }
+    let file = trim_js(aux_model);
+    if file.is_empty() || bare(file) == bare(active) {
+        return None;
+    }
+    match placement {
+        Some("gpu" | "cpu") => Some(format!("{AUX_PREFIX}{file}")),
+        Some("cloud") if is_remote(trim_js(weak_tier)) => Some(trim_js(weak_tier).to_string()),
+        _ => None,
+    }
 }
 
 /// The most child runs at once, kept between 1 and 4.

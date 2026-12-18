@@ -1,5 +1,5 @@
 import type { ContextBreakdown } from "./agent/contextBreakdown";
-import { isRemote, parseRef, remoteModelInfo } from "./ai/providers";
+import { AUX_CONTEXT, AUX_PREFIX, isAux, isRemote, parseRef, remoteModelInfo } from "./ai/providers";
 import { safeJsonParse } from "./utils";
 import type { PromptProfile } from "./prompts";
 import { logSwallow, newCorrelationId, swallowed } from "./logger";
@@ -67,10 +67,11 @@ export interface InstalledModel {
   format?: "gguf" | "mlx";
 }
 
-/** A model identifier with any leading "gguf:" stripped, matching the filename the engine was
+/** A model identifier with any leading "aux:" and "gguf:" stripped, matching the filename the engine was
  * given when it was started. */
 function bareModelName(model: string): string {
-  return model.toLowerCase().startsWith("gguf:") ? model.slice(5) : model;
+  const name = isAux(model) ? model.slice(AUX_PREFIX.length) : model;
+  return name.toLowerCase().startsWith("gguf:") ? name.slice(5) : name;
 }
 
 /** The engine reports the full path of the file it serves; the app names models by file name. */
@@ -358,6 +359,8 @@ export function contextSizeFor(
 ): number {
   // A provider holds the whole window already: no buckets to grow through, and nothing to reload.
   if (isRemote(model)) return maxContext ?? FALLBACK_CONTEXT_LENGTH;
+  // The auxiliary engine runs at one window.
+  if (isAux(model)) return AUX_CONTEXT;
   syncFixedContext(fixedContext);
   if (fixedContext === "max") {
     const size = maxContext ?? FALLBACK_CONTEXT_LENGTH;
@@ -394,7 +397,7 @@ export function memoryCeilingFor(model: string): number | null {
 
 /** The next window above the one loaded, or null when the model cannot go higher. */
 export function nextContextSize(model: string, maxContext: number | null, from = 0): number | null {
-  if (isRemote(model)) return null;
+  if (isRemote(model) || isAux(model)) return null;
   const loaded = Math.max(from, loadedContextSizes.get(model) ?? 0);
   const cap = underCeiling(model, windowCeiling(maxContext));
   return CONTEXT_BUCKETS.find((bucket) => bucket > loaded && bucket <= cap) ?? null;
@@ -415,6 +418,7 @@ export function peekContextSize(
   maxContext: number | null,
   fixedContext?: number | "max" | null,
 ): number {
+  if (isAux(model)) return AUX_CONTEXT;
   if (isRemote(model) || fixedContext === "max") {
     return maxContext ?? FALLBACK_CONTEXT_LENGTH;
   }
@@ -647,7 +651,7 @@ export async function warmModel(
   charEstimate = 0,
   fixedContext?: number | "max" | null,
 ): Promise<void> {
-  if (typeof window === "undefined" || isRemote(name)) return;
+  if (typeof window === "undefined" || isRemote(name) || isAux(name)) return;
 
   const info = await getModelInfo(name);
   // Before a start there is no engine to count with, so the model's last real count stands in.

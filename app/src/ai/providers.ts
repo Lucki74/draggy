@@ -34,6 +34,16 @@ export function isRemote(model: string): boolean {
   return parseRef(model).kind === "remote";
 }
 
+/** The prefix of a model the auxiliary engine serves: `aux:<file>`. It has its own server next to the main one. */
+export const AUX_PREFIX = "aux:";
+/** The window the auxiliary engine loads its model at. Mirrors `AUX_CONTEXT` in core/crates/agent. */
+export const AUX_CONTEXT = 16384;
+
+/** The model runs on the auxiliary engine, so the main engine is never started or swapped for it. */
+export function isAux(model: string): boolean {
+  return String(model ?? "").startsWith(AUX_PREFIX);
+}
+
 /** The provider instance a remote model belongs to; null for the built-in engine. */
 export function providerOf(model: string): string | null {
   const ref = parseRef(model);

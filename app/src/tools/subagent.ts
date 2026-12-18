@@ -1,7 +1,8 @@
 import { registerTools } from "./registry";
 import type { SubagentTier, ToolDefinition, ToolEnvironment, ToolGroup, ToolParameter, ToolSpec } from "./registry";
 import type { AppSettings, SearchStep } from "../types";
-import { isRemote } from "../ai/providers";
+import { isAux, isRemote } from "../ai/providers";
+import { auxModelFor } from "../ai/auxEngine";
 
 /** The tool that runs a child agent with a fresh context and a restricted tool set. The child's
  * own reads stay out of this turn: only its final summary comes back. */
@@ -45,10 +46,11 @@ export function parseSubagentTier(raw: unknown): SubagentTier | undefined | null
 }
 
 /** The model a child runs. A local model other than the parent's would swap the one engine
- * out under the parent turn, so it falls back. */
-export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier]>>, tier: SubagentTier | undefined, parent: string): string {
-  const chosen = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
-  if (!chosen || (!isRemote(chosen) && chosen !== parent)) return parent;
+ * out under the parent turn, so it falls back. A blank weak tier runs on the auxiliary engine when one is routed. */
+export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier] | "auxModel">>, tier: SubagentTier | undefined, parent: string): string {
+  const set = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
+  const chosen = set || (tier === "weak" ? (auxModelFor(settings, parent) ?? "") : "");
+  if (!chosen || (!isRemote(chosen) && !isAux(chosen) && chosen !== parent)) return parent;
   return chosen;
 }
 

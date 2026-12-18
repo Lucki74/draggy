@@ -65,6 +65,7 @@ export const defaultSettings: AppSettings = {
   // One or two servers stay fully declared; past twenty the list costs thousands of tokens on every request.
   toolSearchThreshold: 20,
   summaryModel: "",
+  auxModel: "",
   codeInstructions: [],
   codeEffort: EFFORT_DEFAULT,
   codeDefaultEffort: EFFORT_DEFAULT,
@@ -214,7 +215,7 @@ export function loadSettings(): AppSettings {
   }
 
   // Claude's listing no longer offers `default`; `opus` is the model it named.
-  for (const key of ["modelName", "codeModel", "planModel", "summaryModel", "subagentModelWeak", "subagentModelMedium", "subagentModelStrong"] as const) {
+  for (const key of ["modelName", "codeModel", "planModel", "summaryModel", "auxModel", "subagentModelWeak", "subagentModelMedium", "subagentModelStrong"] as const) {
     // A model key that is not text cannot name a model, so it resets to blank.
     if (key in parsed && typeof parsed[key] !== "string") {
       parsed[key] = "";

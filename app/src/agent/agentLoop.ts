@@ -31,7 +31,7 @@ import {
   readMetrics,
   recalledCapabilities,
 } from "../llama";
-import { chatEndpoint, draggyRef, isRemote, providerOf, scopeToTarget } from "../ai/providers";
+import { chatEndpoint, draggyRef, isAux, isRemote, providerOf, scopeToTarget } from "../ai/providers";
 import type { DraggyRef, ProviderState } from "../ai/providers";
 import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
@@ -871,7 +871,7 @@ export async function measureTurn(
   input: TurnInput,
   options: { signal: AbortSignal; allowLoad: boolean },
 ): Promise<ContextMeasurement | null> {
-  if (isRemote(input.model) || llamaIsBusy()) return null;
+  if (isRemote(input.model) || isAux(input.model) || llamaIsBusy()) return null;
 
   const turn = await prepareTurn(input);
   const definitions = turn.definitionsAfter([]);
@@ -1577,7 +1577,7 @@ async function runTurn(
   let toolsText = nativeTools ? JSON.stringify(definitions) : "";
   let toolChars = toolsText.length;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
-  const autoWindow = settings.fixedContextSize == null && !isRemote(model);
+  const autoWindow = settings.fixedContextSize == null && !isRemote(model) && !isAux(model);
   // Wire entries from here on are this turn's own work; the one before is the user's request.
   let turnStart = wire.length;
   // What the tools returned, kept on the reply so later turns see it and not only a recap.
@@ -1866,8 +1866,9 @@ async function runTurn(
     logLlamaInference({ model, numCtx, stream: true, nativeThinking, nativeTools }, correlationId);
 
     try {
-      // A provider's model has no file to load; starting the engine for it fails as a missing model.
-      if (typeof window !== "undefined" && window.draggy?.gguf && !isRemote(model)) {
+      // A provider's model has no file to load; starting the engine for it fails as a missing model. The auxiliary
+      // engine starts itself on the request.
+      if (typeof window !== "undefined" && window.draggy?.gguf && !isRemote(model) && !isAux(model)) {
         const started = await window.draggy.gguf.start({
           modelPath: ggufModelName(model),
           contextSize: numCtx,

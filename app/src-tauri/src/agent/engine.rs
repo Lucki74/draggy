@@ -5,7 +5,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use draggy_agent::agent_loop::{Engine, EngineFailure, EngineStart, FixedContext, is_remote};
+use draggy_agent::agent_loop::{
+    AUX_CONTEXT, Engine, EngineFailure, EngineStart, FixedContext, is_aux, is_remote,
+};
 use draggy_agent::compaction::FALLBACK_CHARS_PER_TOKEN;
 use draggy_agent::context_fit::REPLY_HEADROOM_TOKENS;
 use draggy_agent::task_manager::CancelSignal;
@@ -102,6 +104,9 @@ impl Windows {
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64 {
+        if is_aux(model) {
+            return AUX_CONTEXT;
+        }
         if is_remote(model) {
             return max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH);
         }
@@ -128,6 +133,7 @@ impl Windows {
         fixed: Option<FixedContext>,
     ) -> i64 {
         match fixed {
+            _ if is_aux(model) => AUX_CONTEXT,
             _ if is_remote(model) => max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH),
             Some(FixedContext::Max) => max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH),
             Some(FixedContext::Tokens(tokens)) => tokens,
@@ -147,7 +153,7 @@ impl Windows {
 
     /// `nextContextSize`.
     pub fn next(&self, model: &str, max_context: Option<i64>, from: i64) -> Option<i64> {
-        if is_remote(model) {
+        if is_remote(model) || is_aux(model) {
             return None;
         }
         let loaded = from.max(self.loaded(model));
@@ -255,7 +261,8 @@ impl Engine for AppEngine {
     }
 
     fn is_loaded_at(&mut self, model: &str, num_ctx: i64) -> Option<bool> {
-        if is_remote(model) {
+        // The auxiliary engine starts itself on the first request the gateway sends it.
+        if is_remote(model) || is_aux(model) {
             return Some(true);
         }
         let served = self.local.served()?;
@@ -298,6 +305,11 @@ impl Engine for AppEngine {
         if is_remote(model) {
             return Ok(EngineStart::default());
         }
+        if is_aux(model) {
+            return Ok(EngineStart {
+                context_size: Some(AUX_CONTEXT),
+            });
+        }
         let started = self.local.start(engine_model_name(model), num_ctx, exact);
         let flag = |key: &str| started[key].as_bool().unwrap_or(false);
         if !flag("success") && !flag("alreadyRunning") {
@@ -329,7 +341,7 @@ impl Engine for AppEngine {
     }
 
     fn tokenize(&mut self, model: &str, text: &str) -> Option<usize> {
-        if is_remote(model) {
+        if is_remote(model) || is_aux(model) {
             return None;
         }
         let body = json!({ "model": engine_model_name(model), "content": text }).to_string();
@@ -383,6 +395,11 @@ mod tests {
         );
         assert_eq!(windows.size_for("@openai/gpt", 50, None, None), 8192);
         assert_eq!(windows.next("@openai/gpt", Some(1_000_000), 0), None);
+        assert_eq!(
+            windows.size_for("aux:small.gguf", 50, None, None),
+            AUX_CONTEXT
+        );
+        assert_eq!(windows.next("aux:small.gguf", None, 0), None);
     }
 
     struct Fake(Value);
@@ -406,7 +423,7 @@ mod tests {
             windows: Arc::default(),
             local: Box::new(Fake(start)),
             serve: Arc::new(|_, _, _, _| Ok(())),
-            port: Arc::new(|| Box::pin(async { 0 })),
+            port: Arc::new(|_| Box::pin(async { crate::chat_gateway::EngineRoute::at(0) })),
             cancel: CancelSignal::new(),
         }
     }
