@@ -144,7 +144,7 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 }
 
 /// The path the user picked in a Save dialog opened on Documents, or the e2e answer in a debug build.
-async fn pick_save_path(
+pub(super) async fn pick_save_path(
     app: &AppHandle,
     suggested: &str,
     label: &str,
@@ -312,7 +312,11 @@ async fn import_session(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 }
 
 /// The file the user picked in an Open dialog on Documents, or the e2e answer in a debug build.
-async fn pick_open_path(app: &AppHandle, label: &str, ext: &str) -> Option<std::path::PathBuf> {
+pub(super) async fn pick_open_path(
+    app: &AppHandle,
+    label: &str,
+    ext: &str,
+) -> Option<std::path::PathBuf> {
     if let Some(path) = super::e2e_dialog::answer() {
         return Some(path);
     }
@@ -383,7 +387,7 @@ fn decode_png(content: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Replaces the characters a file name cannot hold with spaces.
-fn safe_name(raw: &str) -> String {
+pub(super) fn safe_name(raw: &str) -> String {
     raw.chars()
         .map(|c| {
             if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
@@ -397,7 +401,7 @@ fn safe_name(raw: &str) -> String {
         .to_owned()
 }
 
-fn with_extension(path: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
+pub(super) fn with_extension(path: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
     let text = path.to_string_lossy().into_owned();
     if text.to_lowercase().ends_with(&format!(".{ext}")) {
         path

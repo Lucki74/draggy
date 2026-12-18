@@ -1609,6 +1609,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-recipe"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "draggy-repomap"
 version = "0.1.0"
 dependencies = [
@@ -1734,6 +1743,7 @@ dependencies = [
  "draggy-media",
  "draggy-models",
  "draggy-providers",
+ "draggy-recipe",
  "draggy-repomap",
  "draggy-research",
  "draggy-risk",

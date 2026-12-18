@@ -814,6 +814,7 @@ dependencies = [
  "draggy-mcp",
  "draggy-media",
  "draggy-providers",
+ "draggy-recipe",
  "draggy-repomap",
  "draggy-storage",
  "draggy-testkit",
@@ -1024,6 +1025,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
+ "url",
+]
+
+[[package]]
+name = "draggy-recipe"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "url",
 ]
 

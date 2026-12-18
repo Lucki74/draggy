@@ -490,6 +490,12 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       onStatus: (callback) => subscribe("browser-driver:status", callback),
     },
 
+    recipes: {
+      open: () => ipc.invoke("recipe:open"),
+      parse: (text) => ipc.invoke("recipe:parse", text),
+      render: (recipe, values) => ipc.invoke("recipe:render", recipe, values),
+      export: (request) => ipc.invoke("recipe:export", request),
+    },
     mcp: {
       catalogue: () => ipc.invoke("mcp:catalogue"),
       config: () => ipc.invoke("mcp:config"),

@@ -23,6 +23,7 @@ import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
+import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
 import { forkAt } from "../chat/fork";
 import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
@@ -1571,6 +1572,21 @@ export default function AppShell({
           onExportChat={(id, format) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
+            if (format === "recipe") {
+              const recipe = recipeFromChat(session, permissionMode);
+              if (!recipe) {
+                setViewToast(t("recipeExportEmpty"));
+                return;
+              }
+              window.draggy?.recipes
+                ?.export({ recipe })
+                .then((result) => {
+                  if (result.success && result.saved) setViewToast(t("recipeExported"));
+                  else if (!result.success) setViewToast(result.error ?? t("recipeExportFailed"));
+                })
+                .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
+              return;
+            }
             if (format === "session") {
               window.draggy
                 ?.exportSession({ chatId: id, defaultName: session.title })
