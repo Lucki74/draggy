@@ -6,7 +6,7 @@ import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
-import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats } from "../types";
+import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats, Workspace } from "../types";
 import { swallowed } from "../logger";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
@@ -253,14 +253,16 @@ export function ExtensionsPage({
   t,
   settings,
   onUpdate,
+  workspaces,
 }: {
   t: Translate;
   settings: AppSettings;
   onUpdate: (patch: Partial<AppSettings>) => void;
+  workspaces: Workspace[];
 }) {
   return (
     <Page title={t("extensions")}>
-      <ExtensionsPanel t={t} settings={settings} onUpdate={onUpdate} />
+      <ExtensionsPanel t={t} settings={settings} onUpdate={onUpdate} workspaces={workspaces} />
     </Page>
   );
 }

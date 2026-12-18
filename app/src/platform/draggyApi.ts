@@ -115,6 +115,17 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       hostReply: (reply) => ipc.invoke("agent:host-reply", reply),
       onTasks: (callback) => subscribe("agent:tasks", callback),
     },
+    remote: {
+      status: () => ipc.invoke("remote:status"),
+      configure: (relay) => ipc.invoke("remote:configure", { relay }),
+      pairStart: () => ipc.invoke("remote:pair-start"),
+      pairCancel: () => ipc.invoke("remote:pair-cancel"),
+      revoke: (deviceId) => ipc.invoke("remote:revoke", deviceId),
+      revokeAll: () => ipc.invoke("remote:revoke-all"),
+      send: (deviceId, message) => ipc.invoke("remote:send", { deviceId, message }),
+      onMessage: (callback) => subscribe("remote-message", callback),
+      onStatus: (callback) => subscribe("remote-status", callback),
+    },
     tier: {
       catalog: (contextTokens) => ipc.invoke("tier:catalog", contextTokens),
       record: (sample) => ipc.invoke("tier:record", sample),

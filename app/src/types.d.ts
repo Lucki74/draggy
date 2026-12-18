@@ -901,6 +901,38 @@ export type TurnCost = Pick<
   | "priceUpdatedAt"
 >;
 
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  pairedAt: number;
+  lastSeen: number | null;
+  online: boolean;
+}
+
+export interface RemoteStatus {
+  relay: string;
+  running: boolean;
+  connected: boolean;
+  error: string;
+  /** The QR code a phone scans, while a pairing is open. */
+  pairing: { url: string; qrSvg: string; expiresAt: number } | null;
+  devices: RemoteDevice[];
+}
+
+/** What a paired device sends, already decrypted and checked by the app. */
+export type RemoteDeviceMessage =
+  | { t: "prompt"; text: string }
+  | { t: "new"; text: string }
+  | { t: "stop" }
+  | { t: "answer"; id: string; allow: boolean };
+
+/** What the app sends a paired device. */
+export type RemoteAppMessage =
+  | { t: "reply"; text: string; more?: boolean }
+  | { t: "status"; working: boolean }
+  | { t: "approval"; id: string; text: string }
+  | { t: "notice"; text: string };
+
 export interface ApiServerStatus {
   success: boolean;
   enabled: boolean;
@@ -1868,6 +1900,9 @@ export interface AppSettings {
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
   routines: import("./routines/store").Routine[];
+  /** Project the chats of paired devices open in, and whether they start in Chat or Code. */
+  remoteWorkspaceId: string;
+  remoteMode: "chat" | "code";
   /** Digest of each project hooks file the user trusted, keyed by project root. */
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
@@ -2029,6 +2064,18 @@ declare global {
         /** The window's answer to what a turn asked of it on `agent:tasks`. */
         hostReply: (reply: { requestId: string; value?: unknown; error?: string }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         onTasks: (callback: (event: import("./agent/coreTasks").CoreTasksEvent) => void) => (() => void) & { ready?: Promise<void> };
+      };
+      remote: {
+        status: () => Promise<RemoteStatus>;
+        /** An empty relay address turns remote access off. */
+        configure: (relay: string) => Promise<RemoteStatus>;
+        pairStart: () => Promise<RemoteStatus>;
+        pairCancel: () => Promise<RemoteStatus>;
+        revoke: (deviceId: string) => Promise<RemoteStatus>;
+        revokeAll: () => Promise<RemoteStatus>;
+        send: (deviceId: string, message: RemoteAppMessage) => Promise<{ success: boolean }>;
+        onMessage: (callback: (message: { deviceId: string; message: RemoteDeviceMessage }) => void) => () => void;
+        onStatus: (callback: (status: RemoteStatus) => void) => () => void;
       };
       tier: {
         catalog: (contextTokens?: number) => Promise<{ hardware: HardwareReport; models: CatalogModel[] }>;

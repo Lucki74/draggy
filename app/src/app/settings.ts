@@ -82,6 +82,8 @@ export const defaultSettings: AppSettings = {
   budgets: DEFAULT_BUDGETS,
   hooks: [],
   routines: [],
+  remoteWorkspaceId: "",
+  remoteMode: "chat",
   hookTrust: {},
   priceRefresh: true,
   autoUpdate: true,
@@ -160,6 +162,10 @@ export function loadSettings(): AppSettings {
   }
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
+  }
+  if (parsed.remoteMode !== undefined && parsed.remoteMode !== "chat" && parsed.remoteMode !== "code") {
+    delete parsed.remoteMode;
+    migrated = true;
   }
   // The Telegram gateway is gone, with its settings and its map of chats.
   if ("telegramWorkspaceId" in parsed || "telegramMode" in parsed) {

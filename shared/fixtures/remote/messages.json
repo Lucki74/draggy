@@ -1,0 +1,17 @@
+{
+  "area": "remote",
+  "description": "What a device may send once the handshake is done. The web client builds the ok ones.",
+  "cases": [
+    { "name": "prompt", "input": "{\"t\":\"prompt\",\"text\":\"fix the failing test\"}", "expected": { "ok": true } },
+    { "name": "new chat with a request", "input": "{\"t\":\"new\",\"text\":\"summarise the diff\"}", "expected": { "ok": true } },
+    { "name": "new chat alone", "input": "{\"t\":\"new\"}", "expected": { "ok": true } },
+    { "name": "stop", "input": "{\"t\":\"stop\"}", "expected": { "ok": true } },
+    { "name": "allow", "input": "{\"t\":\"answer\",\"id\":\"a1\",\"allow\":true}", "expected": { "ok": true } },
+    { "name": "deny", "input": "{\"t\":\"answer\",\"id\":\"a1\",\"allow\":false}", "expected": { "ok": true } },
+    { "name": "empty prompt", "input": "{\"t\":\"prompt\",\"text\":\"  \"}", "expected": { "ok": false } },
+    { "name": "unknown kind", "input": "{\"t\":\"run\",\"text\":\"ls\"}", "expected": { "ok": false } },
+    { "name": "unknown field", "input": "{\"t\":\"stop\",\"force\":true}", "expected": { "ok": false } },
+    { "name": "answer without an id", "input": "{\"t\":\"answer\",\"id\":\"\",\"allow\":true}", "expected": { "ok": false } },
+    { "name": "not JSON", "input": "stop", "expected": { "ok": false } }
+  ]
+}

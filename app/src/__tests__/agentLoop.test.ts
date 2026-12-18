@@ -69,6 +69,8 @@ const SETTINGS = {
   hooks: [],
   hookTrust: {},
   routines: [],
+  remoteWorkspaceId: "",
+  remoteMode: "chat",
   researchModelStart: true,
   researchMaxDepth: "deep",
   researchKeep: "forever",
