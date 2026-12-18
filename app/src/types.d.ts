@@ -2007,6 +2007,17 @@ declare global {
         rate: (segment: string, shell: string | null) => Promise<{ success: boolean; band?: import("./agent/smart").Band; error?: string }>;
         onProgress: (callback: (progress: { done: number; total: number }) => void) => () => void;
       };
+      /** Language servers on this computer, which check the files the agent changes. */
+      lsp?: {
+        check: (
+          workspaceId: string,
+          paths: string[],
+          options: { sandboxed: boolean; tool: boolean },
+        ) => Promise<{ report: string | null; covered: boolean; path?: string; error?: string }>;
+        servers: () => Promise<LspServer[]>;
+        settings: () => Promise<{ warnings: boolean }>;
+        setWarnings: (on: boolean) => Promise<{ warnings: boolean }>;
+      };
       aux: {
         route: (model: string) => Promise<import("./ai/auxEngine").AuxRoute>;
       };
@@ -3013,4 +3024,13 @@ declare global {
       };
     };
   }
+}
+
+/** A language server the app looks for on PATH, and whether it was found. */
+export interface LspServer {
+  id: string;
+  program: string;
+  extensions: string[];
+  path: string | null;
+  runsProjectCode: boolean;
 }

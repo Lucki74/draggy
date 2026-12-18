@@ -15,6 +15,7 @@ import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "
 import SandboxTierRow from "./SandboxTierRow";
 import SandboxBackendRows from "./SandboxBackendRows";
 import SmartApprovalsGroup from "./SmartApprovalsGroup";
+import LanguageServersGroup from "./LanguageServersGroup";
 import { sandboxTierName } from "./sandboxTierText";
 import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
@@ -140,6 +141,8 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
+
+      <LanguageServersGroup t={t} />
 
       <Group title={t("defaultPermission")}>
         <Block>

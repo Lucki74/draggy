@@ -196,9 +196,15 @@ fn registry_for(
             setup.vision,
         ));
     }
-    if let Some(files) = files_group(setup, &run.chat_id, &runtime, |workspace, chat| {
+    if let Some(mut files) = files_group(setup, &run.chat_id, &runtime, |workspace, chat| {
         ChatFiles::new(app, workspace, chat)
     }) {
+        // As `lspCheck` in files.ts: a project's language servers, held off this computer's project code in the sandbox.
+        if let Some(root) = setup.project_root.as_ref().filter(|_| !setup.chat_folder) {
+            let sandboxed = setup.commands.place != super::commands::CommandPlace::Host;
+            files = files
+                .with_diagnostics(crate::ipc::lsp::diagnostics(app, root, &runtime, sandboxed));
+        }
         registry = registry.with_group(files);
     }
     if let Some(root) = &setup.project_root {
