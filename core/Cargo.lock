@@ -922,6 +922,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-lsp"
+version = "0.1.0"
+dependencies = [
+ "draggy-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "draggy-mcp"
 version = "0.1.0"
 dependencies = [

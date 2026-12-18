@@ -1,0 +1,332 @@
+//! Diagnostics from language servers: after an edit the agent hears about type errors in the files it touched,
+//! without running a build. Servers are found on PATH and started hidden, one per language and project folder, and
+//! stopped once idle.
+
+pub mod client;
+pub mod servers;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+
+pub use client::Client;
+pub use servers::{SERVERS, Server};
+
+/// How long an edit waits for diagnostics.
+pub const EDIT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long `lsp_diagnostics` waits, since the model asked for them.
+pub const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
+/// A server nobody asked for this long is stopped.
+pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
+/// A server that failed to start is not tried again for this long.
+const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+/// The most diagnostics a tool result carries.
+pub const MAX_REPORTED: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+    Hint,
+}
+
+impl Severity {
+    fn from_lsp(value: Option<i64>) -> Self {
+        match value {
+            Some(2) => Self::Warning,
+            Some(3) => Self::Info,
+            Some(4) => Self::Hint,
+            // The protocol leaves a missing severity to the client; an error is the safe reading.
+            _ => Self::Error,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+            Self::Hint => "hint",
+        }
+    }
+}
+
+/// One problem a language server found, with 1-based line and column.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diagnostic {
+    pub path: PathBuf,
+    pub line: u32,
+    pub column: u32,
+    pub severity: Severity,
+    pub message: String,
+    pub code: Option<String>,
+    pub source: String,
+}
+
+impl Diagnostic {
+    pub(crate) fn from_lsp(path: &Path, server: &str, raw: &Value) -> Option<Self> {
+        let start = raw.get("range")?.get("start")?;
+        let number = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0) as u32 + 1;
+        let code = match raw.get("code") {
+            Some(Value::String(code)) => Some(code.clone()),
+            Some(Value::Number(code)) => Some(code.to_string()),
+            _ => None,
+        };
+        Some(Self {
+            path: path.to_path_buf(),
+            line: number(start.get("line")),
+            column: number(start.get("character")),
+            severity: Severity::from_lsp(raw.get("severity").and_then(Value::as_i64)),
+            message: raw.get("message")?.as_str()?.trim().to_owned(),
+            code,
+            source: raw
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or(server)
+                .to_owned(),
+        })
+    }
+}
+
+/// The lines a tool result carries: errors, and warnings when asked, sorted by file and line, at most `cap`,
+/// paths relative to `root`. None when there is nothing to report.
+pub fn report(
+    diagnostics: &[Diagnostic],
+    root: &Path,
+    warnings: bool,
+    cap: usize,
+) -> Option<String> {
+    let mut shown: Vec<&Diagnostic> = diagnostics
+        .iter()
+        .filter(|found| {
+            found.severity == Severity::Error || (warnings && found.severity == Severity::Warning)
+        })
+        .collect();
+    if shown.is_empty() {
+        return None;
+    }
+    shown.sort_by(|a, b| {
+        (&a.path, a.line, a.column, a.severity).cmp(&(&b.path, b.line, b.column, b.severity))
+    });
+    shown.dedup_by(|a, b| {
+        a.path == b.path && a.line == b.line && a.column == b.column && a.message == b.message
+    });
+    let total = shown.len();
+    let mut lines: Vec<String> = shown
+        .iter()
+        .take(cap)
+        .map(|found| {
+            let path = found.path.strip_prefix(root).unwrap_or(&found.path);
+            let code = found
+                .code
+                .as_deref()
+                .map(|code| format!(" [{code}]"))
+                .unwrap_or_default();
+            // A message may span lines; the first carries the point.
+            let message = found.message.lines().next().unwrap_or_default();
+            format!(
+                "{}:{}:{} {}{code}: {message} ({})",
+                path.display().to_string().replace('\\', "/"),
+                found.line,
+                found.column,
+                found.severity.word(),
+                found.source
+            )
+        })
+        .collect();
+    if total > cap {
+        lines.push(format!("...and {} more.", total - cap));
+    }
+    Some(lines.join("\n"))
+}
+
+/// The heading a tool result puts before the report.
+pub const EDIT_HEADING: &str = "Language server diagnostics for the files just changed:";
+
+/// The files of one check that go to one server.
+type Files<'a> = Vec<&'a (PathBuf, String)>;
+
+/// What the manager knows of a server for one project folder.
+enum Slot {
+    Running(Arc<Client>),
+    Failed(Instant),
+}
+
+/// Language servers per project folder and language, started on first use.
+#[derive(Default)]
+pub struct Manager {
+    slots: tokio::sync::Mutex<HashMap<(PathBuf, &'static str), Slot>>,
+    programs: Mutex<HashMap<&'static str, Option<PathBuf>>>,
+}
+
+/// How a check runs: the sandbox keeps servers that run the project's own code from starting on this computer.
+#[derive(Debug, Clone, Copy)]
+pub struct Check {
+    pub sandboxed: bool,
+    pub timeout: Duration,
+}
+
+impl Manager {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn program(&self, server: &'static Server) -> Option<PathBuf> {
+        self.programs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(server.id)
+            .or_insert_with(|| servers::find_on_path(server.program))
+            .clone()
+    }
+
+    /// Forgets where servers were found, so one installed since is picked up.
+    pub fn rescan(&self) {
+        self.programs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    async fn client(&self, root: &Path, server: &'static Server) -> Option<Arc<Client>> {
+        let program = self.program(server)?;
+        let mut slots = self.slots.lock().await;
+        let key = (root.to_path_buf(), server.id);
+        match slots.get(&key) {
+            Some(Slot::Running(client)) if !client.stopped() => return Some(client.clone()),
+            Some(Slot::Failed(at)) if at.elapsed() < RETRY_AFTER => return None,
+            _ => {}
+        }
+        match Client::start(server, &program, root).await {
+            Ok(client) => {
+                slots.insert(key, Slot::Running(client.clone()));
+                Some(client)
+            }
+            Err(error) => {
+                tracing::warn!(server = server.id, %error, "language server did not start");
+                slots.insert(key, Slot::Failed(Instant::now()));
+                None
+            }
+        }
+    }
+
+    /// Sends each file's text to its language server and collects what the servers report, within the timeout.
+    /// Files with no server, or whose server is missing or held back by the sandbox, are skipped.
+    pub async fn check(
+        &self,
+        root: &Path,
+        files: &[(PathBuf, String)],
+        check: Check,
+    ) -> Vec<Diagnostic> {
+        self.stop_idle(IDLE_STOP).await;
+        let deadline = Instant::now() + check.timeout;
+        let mut by_server: HashMap<&'static str, (&'static Server, Files<'_>)> = HashMap::new();
+        for file in files {
+            let Some(server) = Server::for_path(&file.0) else {
+                continue;
+            };
+            if check.sandboxed && server.runs_project_code {
+                continue;
+            }
+            by_server
+                .entry(server.id)
+                .or_insert((server, Vec::new()))
+                .1
+                .push(file);
+        }
+        let mut found = Vec::new();
+        for (server, files) in by_server.into_values() {
+            let Some(client) = self.client(root, server).await else {
+                continue;
+            };
+            let mut paths = Vec::new();
+            for (path, text) in files {
+                if client.sync(path, text).await.is_ok() {
+                    paths.push(path.clone());
+                }
+            }
+            found.extend(client.diagnostics(&paths, deadline).await);
+        }
+        found
+    }
+
+    /// Stops the servers nobody used for `idle`.
+    pub async fn stop_idle(&self, idle: Duration) {
+        let mut slots = self.slots.lock().await;
+        let stale: Vec<_> = slots
+            .iter()
+            .filter(|(_, slot)| matches!(slot, Slot::Running(client) if client.idle_for() >= idle || client.stopped()))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in stale {
+            if let Some(Slot::Running(client)) = slots.remove(&key) {
+                client.stop().await;
+            }
+        }
+    }
+
+    pub async fn stop_all(&self) {
+        self.stop_idle(Duration::ZERO).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn found(path: &str, line: u32, severity: Severity, message: &str) -> Diagnostic {
+        Diagnostic {
+            path: PathBuf::from("/p").join(path),
+            line,
+            column: 1,
+            severity,
+            message: message.to_owned(),
+            code: None,
+            source: "ts".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_diagnostic_reads_from_the_protocol() {
+        let raw = json!({
+            "range": {"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 9}},
+            "severity": 1, "code": 2322, "source": "typescript",
+            "message": "Type 'string' is not assignable to type 'number'.\n  more",
+        });
+        let found = Diagnostic::from_lsp(Path::new("/p/a.ts"), "typescript-language-server", &raw)
+            .expect("parsed");
+        assert_eq!(
+            (found.line, found.column, found.severity),
+            (3, 5, Severity::Error)
+        );
+        assert_eq!(found.code.as_deref(), Some("2322"));
+        assert_eq!(found.source, "typescript");
+    }
+
+    #[test]
+    fn a_report_keeps_errors_sorted_and_capped() {
+        let all = [
+            found("b.ts", 9, Severity::Error, "late"),
+            found("a.ts", 3, Severity::Warning, "unused"),
+            found("a.ts", 2, Severity::Error, "first\nsecond line"),
+            found("a.ts", 2, Severity::Error, "first\nsecond line"),
+            found("c.ts", 1, Severity::Error, "third"),
+        ];
+        assert_eq!(
+            report(&all, Path::new("/p"), false, 2).as_deref(),
+            Some("a.ts:2:1 error: first (ts)\nb.ts:9:1 error: late (ts)\n...and 1 more.")
+        );
+        assert_eq!(
+            report(&all[1..2], Path::new("/p"), true, 5).as_deref(),
+            Some("a.ts:3:1 warning: unused (ts)")
+        );
+        assert_eq!(report(&all[1..2], Path::new("/p"), false, 5), None);
+    }
+}
