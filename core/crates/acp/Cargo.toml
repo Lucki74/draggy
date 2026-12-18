@@ -22,6 +22,7 @@ draggy-diagnostics = { path = "../diagnostics" }
 draggy-mcp = { path = "../mcp" }
 draggy-media = { path = "../media" }
 draggy-providers = { path = "../providers" }
+draggy-recipe = { path = "../recipe" }
 draggy-repomap = { path = "../repomap" }
 draggy-storage = { path = "../storage" }
 draggy-tools = { path = "../tools" }

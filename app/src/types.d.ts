@@ -1396,6 +1396,45 @@ export interface RegistryEntry {
   remote?: boolean;
 }
 
+/** A shared `.draggy-recipe` file: a prompt template with its parameters, skills, MCP servers without keys, a mode
+ * and a model tier. The Rust side checks every field both ways. */
+export interface RecipeParameter {
+  name: string;
+  description?: string;
+  default?: string;
+}
+
+export interface RecipeServer {
+  name?: string;
+  description?: string;
+  package?: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  /** Names of the variables the server needs, never their values. */
+  env?: string[];
+}
+
+export interface Recipe {
+  draggyRecipe: 1;
+  name: string;
+  description?: string;
+  prompt: string;
+  parameters?: RecipeParameter[];
+  skills?: string[];
+  mcpServers?: Record<string, RecipeServer>;
+  permissionMode?: "plan" | "ask" | "acceptEdits";
+  modelTier?: "weak" | "medium" | "strong";
+}
+
+export interface OpenedRecipe {
+  success: boolean;
+  error?: string;
+  recipe?: Recipe;
+  /** The parameter names the prompt uses, in order. */
+  placeholders?: string[];
+}
+
 export interface McpServerConfig {
   enabled: boolean;
   env: Record<string, string>;
@@ -2891,6 +2930,18 @@ declare global {
         onProgress: (callback: (progress: BrowserDriverProgress) => void) => Unsubscribe;
         /** A status the main process found without being asked, such as a launch that found no sandbox. */
         onStatus: (callback: (status: BrowserDriverStatus) => void) => Unsubscribe;
+      };
+
+      recipes: {
+        /** Reads a recipe the user picks in an Open dialog. Not successful, with no error, when they cancel. */
+        open: () => Promise<OpenedRecipe>;
+        parse: (text: string) => Promise<OpenedRecipe>;
+        render: (recipe: Recipe, values: Record<string, string>) => Promise<{ success: boolean; error?: string; prompt?: string }>;
+        /** Writes a recipe through the Save dialog. Each server named is reduced to its public part first. */
+        export: (request: {
+          recipe: Recipe;
+          servers?: Record<string, McpServerConfig>;
+        }) => Promise<{ success: boolean; error?: string; saved?: boolean; file?: string }>;
       };
 
       mcp: {

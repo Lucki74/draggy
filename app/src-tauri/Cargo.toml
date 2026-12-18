@@ -43,6 +43,7 @@ draggy-models = { path = "../../core/crates/models" }
 draggy-providers = { path = "../../core/crates/providers" }
 draggy-research = { path = "../../core/crates/research" }
 draggy-lsp = { path = "../../core/crates/lsp" }
+draggy-recipe = { path = "../../core/crates/recipe" }
 draggy-remote = { path = "../../core/crates/remote" }
 draggy-repomap = { path = "../../core/crates/repomap" }
 draggy-knowledge = { path = "../../core/crates/knowledge" }

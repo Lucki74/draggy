@@ -1,4 +1,4 @@
-import type { PermissionMode } from "../types";
+import type { PermissionMode, Recipe } from "../types";
 import { parseSchedule } from "./schedule";
 
 export type RoutineStatus = "running" | "done" | "failed";
@@ -20,6 +20,8 @@ export interface Routine {
   lastRunAt: number | null;
   lastStatus: RoutineStatus | null;
   lastChatId: string | null;
+  /** The recipe the routine was made from, kept so it exports with its parameters, skills and servers. */
+  recipe?: Recipe;
 }
 
 /** A routine without a chosen mode runs with Accept edits at most. */
@@ -30,6 +32,13 @@ const STATUSES: readonly RoutineStatus[] = ["running", "done", "failed"];
 
 const text = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
 const time = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** Only the shape is checked here; the Rust side checks every field again before a recipe is written. */
+function isRecipe(value: unknown): value is Recipe {
+  if (!value || typeof value !== "object") return false;
+  const recipe = value as Record<string, unknown>;
+  return recipe.draggyRecipe === 1 && typeof recipe.name === "string" && typeof recipe.prompt === "string";
+}
 
 /** Saved routines as they should be after loading: missing fields filled, a mode that is not one of the
  * five reset to the default, and a schedule that no longer parses switched off instead of lost. A run
@@ -61,6 +70,7 @@ export function sanitizeRoutines(value: unknown): Routine[] {
       lastRunAt: time(entry.lastRunAt),
       lastStatus: status === "running" ? "failed" : status,
       lastChatId: typeof entry.lastChatId === "string" ? entry.lastChatId : null,
+      ...(isRecipe(entry.recipe) ? { recipe: entry.recipe } : {}),
     });
   }
   return out;
