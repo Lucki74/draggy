@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 mod host {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
     use std::time::Duration;
 
-    use draggy_tools::shell::{CommandRequest, run_in_vm};
+    use draggy_tools::shell::{CommandRequest, NO_LIMIT_MS, run_in_vm};
     use draggy_tools::spawn::CancelToken;
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
@@ -22,6 +23,8 @@ mod host {
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
     use serde_json::{Value, json};
+
+    use crate::terminals::tasks::{Exit, Manager};
 
     /// One command for the project's VM, as `commands:run` hands it over.
     pub struct VmRun {
@@ -52,6 +55,8 @@ mod host {
     }
 
     static VMS: OnceLock<Vms> = OnceLock::new();
+    /// Names a background run the window did not name.
+    static NEXT_TASK: AtomicU64 = AtomicU64::new(1);
     static RUNS: LazyLock<Mutex<HashMap<String, CancelToken>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -277,8 +282,73 @@ mod host {
     }
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
-        let vms = vms(data_dir, resource_dir);
+        run_with(vms(data_dir, resource_dir), run, CancelToken::new()).await
+    }
+
+    /// Starts `run` in the project's VM as a background task of `chat_id`. The process stays in the guest, its output
+    /// goes to the task, and stopping the task kills it there.
+    pub fn start_background(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        run: VmRun,
+        tasks: &Manager,
+        chat_id: &str,
+    ) -> Value {
+        let run_id = if run.run_id.is_empty() {
+            format!("vm-task-{}", NEXT_TASK.fetch_add(1, Ordering::Relaxed))
+        } else {
+            run.run_id.clone()
+        };
+        let shell = run.shell.clone().unwrap_or_else(|| "bash".to_owned());
         let cancel = CancelToken::new();
+        // Registered before the task exists, so a Stop pressed while the VM boots is kept.
+        if let Ok(mut runs) = RUNS.lock() {
+            runs.insert(run_id.clone(), cancel.clone());
+        }
+        let kill_id = run_id.clone();
+        let adopted = match tasks.adopt(chat_id, &run.command, &shell, "", move || {
+            cancel(&kill_id);
+        }) {
+            Ok(adopted) => Arc::new(adopted),
+            Err(error) => {
+                cancel(&run_id);
+                return json!({ "success": false, "error": error });
+            }
+        };
+        let task = adopted.task.clone();
+        let sink = Arc::clone(&adopted);
+        let run = VmRun {
+            run_id,
+            timeout: Some(NO_LIMIT_MS),
+            on_output: Arc::new(move |chunk: &str| sink.push(chunk)),
+            ..run
+        };
+        let data_dir = data_dir.to_path_buf();
+        let resource_dir = resource_dir.map(Path::to_path_buf);
+        tauri::async_runtime::spawn(async move {
+            let vms = vms(&data_dir, resource_dir.as_deref());
+            let result = run_with(vms, run, cancel).await;
+            adopted.exit(exit_of(&result));
+        });
+        json!({
+            "success": true,
+            "background": true,
+            "taskId": task.get("id").cloned().unwrap_or(Value::Null),
+            "shell": shell,
+            "task": task,
+        })
+    }
+
+    /// How a background run ended, as the task manager records it.
+    fn exit_of(result: &Value) -> Exit {
+        Exit {
+            code: result["exitCode"].as_i64(),
+            signal: result["signal"].as_str().map(str::to_owned),
+            error: result["error"].as_str().map(str::to_owned),
+        }
+    }
+
+    async fn run_with(vms: &'static Vms, run: VmRun, cancel: CancelToken) -> Value {
         if let Err(refused) = ready_to_run(&run.run_id, &cancel, last(&vms.setup)).await {
             return refused;
         }
@@ -572,7 +642,7 @@ pub async fn prepare(
     host::prepare(data_dir, resource_dir, root, network).await
 }
 
-pub use host::{VmRun, cancel, cancel_all, run, stop_all};
+pub use host::{VmRun, cancel, cancel_all, run, start_background, stop_all};
 
 #[cfg(test)]
 mod tests {

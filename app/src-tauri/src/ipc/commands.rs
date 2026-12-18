@@ -145,11 +145,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let sandboxed = in_sandbox(from_chat, options);
     // The sandbox is the project's VM, or WSL container on Windows: the project read-write, the network as set.
     if sandboxed {
-        if flag(options, "background") {
-            return Ok(refused(
-                "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
-            ));
-        }
+        let background = flag(options, "background");
         let output_app = app.clone();
         let output_run = run_id.clone();
         let run = vm::VmRun {
@@ -167,6 +163,12 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                 );
             }),
         };
+        if background {
+            let data = data_dir(&app);
+            let resources = resource_dir(&app);
+            let tasks = tasks_manager(&app);
+            return Ok(vm::start_background(&data, resources.as_deref(), run, tasks, &chat_id));
+        }
         return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
     }
     let shell = opt_text(options, "shell");
