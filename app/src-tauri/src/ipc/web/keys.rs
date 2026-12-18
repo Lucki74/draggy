@@ -21,6 +21,9 @@ pub struct Slot {
 
 pub static OPENALEX: Slot = Slot::new("search:openalex");
 pub static GITHUB: Slot = Slot::new("search:github");
+/// The cloud embedder and the external vector store of a knowledge stack.
+pub static KNOWLEDGE_EMBEDDER: Slot = Slot::new("knowledge:embedder");
+pub static KNOWLEDGE_STORE: Slot = Slot::new("knowledge:store");
 
 /// Opened on first use. `None` when the keystore cannot start, so keys last for this run only.
 static STORE: OnceLock<Option<Mutex<Keystore>>> = OnceLock::new();
@@ -57,9 +60,9 @@ impl Slot {
             diag.info(
                 "settings.secrets",
                 if key.is_empty() {
-                    "search key removed"
+                    "key removed"
                 } else {
-                    "search key saved"
+                    "key saved"
                 },
                 Some(json!({ "owner": self.owner, "keystore": true })),
             );
@@ -68,7 +71,7 @@ impl Slot {
             *this_run = key;
             diag.warn(
                 "settings.secrets",
-                "search key kept for this run only",
+                "key kept for this run only",
                 Some(json!({ "owner": self.owner, "keystore": with_store(app, |_| ()).is_some() })),
             );
             json!({ "success": true, "kept": false })

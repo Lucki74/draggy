@@ -937,6 +937,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "draggy-knowledge"
+version = "0.1.0"
+dependencies = [
+ "draggy-web",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "draggy-lsp"
 version = "0.1.0"
 dependencies = [

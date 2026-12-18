@@ -303,6 +303,11 @@ export default function SettingsPage(props: SettingsPageProps) {
                 onRename={props.onRenameProject}
                 onSetPermissionMode={props.onSetPermissionMode}
                 onRemove={props.onRemoveProject}
+                library={
+                  settings.libraryEnabled
+                    ? { manager, embedModel: settings.embedModel, onChange: libraryChanged }
+                    : undefined
+                }
                 t={t}
               />
             )}

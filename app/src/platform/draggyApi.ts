@@ -319,6 +319,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       search: (query, limit, model, options) =>
         ipc.invoke("library:search", query, limit, model, options),
       onProgress: (callback) => subscribe("library-progress", callback),
+      stack: () => ipc.invoke("library:stack"),
+      setStack: (settings, keys, model) => ipc.invoke("library:set-stack", settings, keys, model),
+      passage: (id) => ipc.invoke("library:passage", id),
+      open: (id) => ipc.invoke("library:open", id),
     },
     research: {
       list: (workspaceId) => ipc.invoke("research:list", workspaceId),

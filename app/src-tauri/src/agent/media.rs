@@ -896,12 +896,20 @@ fn library_result(
     ));
     step.library_hits = Some(
         hits.iter()
-            .map(|hit| LibraryHit {
-                name: js_text(&hit["name"]),
-                extra: Map::from_iter([
+            .map(|hit| {
+                let mut extra = Map::from_iter([
                     ("path".to_owned(), hit["path"].clone()),
                     ("score".to_owned(), hit["score"].clone()),
-                ]),
+                ]);
+                for key in ["id", "line"] {
+                    if hit[key].is_number() {
+                        extra.insert(key.to_owned(), hit[key].clone());
+                    }
+                }
+                LibraryHit {
+                    name: js_text(&hit["name"]),
+                    extra,
+                }
             })
             .collect(),
     );
@@ -909,11 +917,16 @@ fn library_result(
         .iter()
         .enumerate()
         .map(|(index, hit)| {
+            let line = hit["line"]
+                .as_u64()
+                .filter(|line| *line > 0)
+                .map(|line| format!(" (line {line})"))
+                .unwrap_or_default();
             let heading = truthy(hit.get("heading"))
                 .map(|heading| format!(": {}", js_text(heading)))
                 .unwrap_or_default();
             format!(
-                "[Passage #{}] {}{heading}\n{}",
+                "[Passage #{}] {}{line}{heading}\n{}",
                 index + 1,
                 js_text(&hit["name"]),
                 js_text(&hit["text"])
@@ -921,7 +934,7 @@ fn library_result(
         })
         .collect();
     format!(
-        "TOOL RESULT (search_library):\n{}\n\nAnswer from these passages and name the file each fact came from. If they do not contain the answer, say so.",
+        "TOOL RESULT (search_library):\n{}\n\nAnswer from these passages. Cite each fact with its passage number in brackets, like [1], and name the file it came from. If they do not contain the answer, say so.",
         passages.join("\n\n")
     )
 }
@@ -1389,7 +1402,7 @@ mod tests {
         let said = library_result(&found, "deadline", None, &mut step, &EnglishText);
         assert_eq!(
             said,
-            "TOOL RESULT (search_library):\n[Passage #1] a.md: Terms\nDue in May.\n\n[Passage #2] b.md\nPaid.\n\nAnswer from these passages and name the file each fact came from. If they do not contain the answer, say so."
+            "TOOL RESULT (search_library):\n[Passage #1] a.md: Terms\nDue in May.\n\n[Passage #2] b.md\nPaid.\n\nAnswer from these passages. Cite each fact with its passage number in brackets, like [1], and name the file it came from. If they do not contain the answer, say so."
         );
         assert_eq!(
             step.content.as_deref(),
@@ -1419,6 +1432,39 @@ mod tests {
         let mut step = SearchStep::default();
         assert!(library_result(&json!({ "success": true, "results": [] }), "x", None, &mut step, &EnglishText)
             .starts_with("TOOL RESULT (search_library): Nothing in the user's document library matches \"x\"."));
+    }
+
+    /// shared/fixtures/tools/library-citations.json, also run against builtin.ts.
+    #[test]
+    fn library_citations_follow_the_shared_fixture() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/library-citations.json"
+        ))
+        .expect("the fixture parses");
+        for case in fixture["cases"].as_array().expect("cases") {
+            let (input, expected) = (&case["input"], &case["expected"]);
+            let mut step = SearchStep::default();
+            let said = library_result(
+                &input["reply"],
+                input["query"].as_str().unwrap_or_default(),
+                None,
+                &mut step,
+                &EnglishText,
+            );
+            assert_eq!(
+                said,
+                expected["output"].as_str().unwrap_or_default(),
+                "{}",
+                case["name"]
+            );
+            assert_eq!(step.content.as_deref(), expected["content"].as_str());
+            assert_eq!(
+                serde_json::to_value(&step.library_hits).expect("hits serialize"),
+                expected["libraryHits"],
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     #[test]

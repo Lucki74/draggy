@@ -45,6 +45,7 @@ draggy-research = { path = "../../core/crates/research" }
 draggy-lsp = { path = "../../core/crates/lsp" }
 draggy-recipe = { path = "../../core/crates/recipe" }
 draggy-repomap = { path = "../../core/crates/repomap" }
+draggy-knowledge = { path = "../../core/crates/knowledge" }
 draggy-risk = { path = "../../core/crates/risk", features = ["onnx"] }
 draggy-web = { path = "../../core/crates/web" }
 draggy-storage = { path = "../../core/crates/storage" }
