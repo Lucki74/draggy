@@ -55,6 +55,7 @@ pub mod pending;
 mod pricing;
 pub(crate) mod providers;
 mod recipes;
+pub(crate) mod remote;
 pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
@@ -140,6 +141,7 @@ impl Registry {
         risk::register_all(&mut registry);
         lsp::register_all(&mut registry);
         repomap::register_all(&mut registry);
+        remote::register_all(&mut registry);
         aux_engine::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);

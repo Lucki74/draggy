@@ -24,6 +24,8 @@ pub static GITHUB: Slot = Slot::new("search:github");
 /// The cloud embedder and the external vector store of a knowledge stack.
 pub static KNOWLEDGE_EMBEDDER: Slot = Slot::new("knowledge:embedder");
 pub static KNOWLEDGE_STORE: Slot = Slot::new("knowledge:store");
+/// The private key remote access answers devices with.
+pub static REMOTE: Slot = Slot::new("remote:identity");
 
 /// Opened on first use. `None` when the keystore cannot start, so keys last for this run only.
 static STORE: OnceLock<Option<Mutex<Keystore>>> = OnceLock::new();
