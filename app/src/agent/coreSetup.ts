@@ -6,6 +6,7 @@ import type { ProjectMemory } from "../project/memory";
 import { loadSkills } from "../skills/skills";
 import { translations } from "../translations";
 import { isRemote } from "../ai/providers";
+import { auxModelFor } from "../ai/auxEngine";
 import { errorPage } from "../ai/engineErrors";
 import { sanitizeHookEntries, type HookEntry } from "./hooks";
 import { turnProjectHooks } from "./projectHooks";
@@ -122,7 +123,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagents: settings.subagents,
       subagentConcurrency: settings.subagentConcurrency,
       subagentTurnLimit: settings.subagentTurnLimit,
-      subagentModelWeak: settings.subagentModelWeak,
+      subagentModelWeak: settings.subagentModelWeak || auxModelFor(settings, model) || "",
       subagentModelMedium: settings.subagentModelMedium,
       subagentModelStrong: settings.subagentModelStrong,
       smartApprovals: settings.smartApprovals,

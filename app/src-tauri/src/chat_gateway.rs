@@ -27,9 +27,11 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 
 use crate::AppState;
+use crate::engines::aux_server::aux_file;
 use crate::ipc::providers::account::claude_chat::{self, ClaudeChat};
 use crate::ipc::providers::account::codex_chat::{self as codex_chat_runtime, CodexChat};
 use crate::ipc::providers::adapters::{AppKeys, AppKv, GatewayHttp, Gone};
+use draggy_agent::agent_loop::is_aux;
 
 const GATEWAY_URL: &str = "draggy-ai://chat";
 const UNKNOWN_URL: &str = "draggy-ai://unknown";
@@ -53,8 +55,46 @@ pub struct GatewayInfo {
     pub token: String,
 }
 
-/// The engine's port, read for each request.
-pub type EnginePort = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = u16> + Send>> + Send + Sync>;
+/// Where a request's local model answers: its port, a hold that keeps an on-demand engine up until the reply
+/// ends, or why that engine could not start.
+pub struct EngineRoute {
+    pub port: u16,
+    pub hold: Option<Box<dyn Send>>,
+    pub error: Option<String>,
+}
+
+impl EngineRoute {
+    pub fn at(port: u16) -> Self {
+        Self {
+            port,
+            hold: None,
+            error: None,
+        }
+    }
+}
+
+/// The engine for each request: the main one, or for `Some(model)` the auxiliary engine serving that `aux:` model.
+pub type EnginePort =
+    Arc<dyn Fn(Option<String>) -> Pin<Box<dyn Future<Output = EngineRoute> + Send>> + Send + Sync>;
+
+/// The `aux:` model a request body names, with the body the engine is sent, where the model is its file name.
+pub fn aux_request(body: String) -> (Option<String>, String) {
+    if !body.contains("\"aux:") {
+        return (None, body);
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return (None, body);
+    };
+    let Some(model) = value["model"]
+        .as_str()
+        .filter(|model| is_aux(model))
+        .map(str::to_owned)
+    else {
+        return (None, body);
+    };
+    value["model"] = aux_file(&model).into();
+    (Some(model), value.to_string())
+}
 
 /// Answers one request into the sink. Arguments: the request, the engine port, the sink and a check that the reader
 /// has gone. Runs on a blocking thread, as `Gateway::serve` blocks.
@@ -237,10 +277,19 @@ async fn handle(State(core): State<Arc<Core>>, request: Request) -> Response {
         origin: header_text(&parts.headers, ORIGIN.as_str()),
         request_id: header_text(&parts.headers, "x-request-id"),
         content_type: header_text(&parts.headers, CONTENT_TYPE.as_str()),
-        body: String::from_utf8_lossy(&body).into_owned(),
+        body: String::new(),
+    };
+    let (aux, body) = aux_request(String::from_utf8_lossy(&body).into_owned());
+    let gateway_request = GatewayRequest {
+        body,
+        ..gateway_request
     };
 
-    let port = (core.engine_port)().await;
+    let route = (core.engine_port)(aux).await;
+    if let Some(error) = route.error {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, &error);
+    }
+    let (port, hold) = (route.port, route.hold);
     let (tx, mut rx) = mpsc::channel::<Event>(QUEUE);
     let reader = tx.clone();
     let serve = Arc::clone(&core.serve);
@@ -249,6 +298,7 @@ async fn handle(State(core): State<Arc<Core>>, request: Request) -> Response {
         let mut sink = ChannelSink(tx);
         // The gateway's own errors reach the reader as a cut or empty reply; nothing here logs the body.
         let _ = serve(&gateway_request, port, &mut sink, &gone);
+        drop(hold);
     });
 
     let Some(Event::Head { status, headers }) = rx.recv().await else {
@@ -304,16 +354,31 @@ fn refuse(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// The engine's port, read from the chat server's supervisor each time a request comes in.
+/// The engine's port, read from the chat server's supervisor each time a request comes in. An `aux:` model goes
+/// to the auxiliary engine, started where the memory left beside the main model allows.
 pub fn engine_port(app: AppHandle) -> EnginePort {
-    Arc::new(move || {
+    Arc::new(move |aux| {
         let app = app.clone();
         Box::pin(async move {
             let Some(state) = app.try_state::<AppState>() else {
-                return DEFAULT_ENGINE_PORT;
+                return EngineRoute::at(DEFAULT_ENGINE_PORT);
             };
-            let llama = state.engines.llama().await;
-            llama.status().port
+            let Some(model) = aux else {
+                let llama = state.engines.llama().await;
+                return EngineRoute::at(llama.status().port);
+            };
+            match crate::ipc::aux_engine::lease(&state.engines, &model).await {
+                Ok(lease) => EngineRoute {
+                    port: lease.port,
+                    hold: Some(Box::new(lease)),
+                    error: None,
+                },
+                Err(error) => EngineRoute {
+                    port: 0,
+                    hold: None,
+                    error: Some(error),
+                },
+            }
         })
     })
 }
@@ -413,7 +478,19 @@ mod tests {
     const TOKEN: &str = "draggy-test-token";
 
     fn engine() -> EnginePort {
-        Arc::new(|| Box::pin(async { 1 }))
+        Arc::new(|_| Box::pin(async { EngineRoute::at(1) }))
+    }
+
+    #[test]
+    fn an_aux_model_loses_its_prefix_on_the_way_to_the_engine() {
+        let (aux, body) = aux_request(r#"{"model":"aux:small.gguf","stream":true}"#.to_owned());
+        assert_eq!(aux.as_deref(), Some("aux:small.gguf"));
+        let sent: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(sent["model"], "small.gguf");
+        assert_eq!(sent["stream"], true);
+
+        let plain = r#"{"model":"big.gguf","messages":[{"content":"\"aux:x"}]}"#.to_owned();
+        assert_eq!(aux_request(plain.clone()), (None, plain));
     }
 
     /// Serves the router on a loopback port and returns its base URL.

@@ -95,6 +95,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       settings: () => ipc.invoke("lsp:settings"),
       setWarnings: (on) => ipc.invoke("lsp:setWarnings", on),
     },
+    aux: {
+      route: (model) => ipc.invoke("aux:route", model),
+    },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     agent: {

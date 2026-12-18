@@ -1876,6 +1876,8 @@ export interface AppSettings {
   toolSearchThreshold?: number;
   /** Cloud model that folds a long conversation. Blank means the active model. */
   summaryModel: string;
+  /** Local model for side jobs (summaries, the weak subagent tier) on a second engine. Blank keeps them on the main model. */
+  auxModel?: string;
   /** Instructions for every project, kept apart from the chat ones. */
   codeInstructions: string[];
   codeEffort: EffortLevel;
@@ -1994,6 +1996,9 @@ declare global {
         servers: () => Promise<LspServer[]>;
         settings: () => Promise<{ warnings: boolean }>;
         setWarnings: (on: boolean) => Promise<{ warnings: boolean }>;
+      };
+      aux: {
+        route: (model: string) => Promise<import("./ai/auxEngine").AuxRoute>;
       };
       colibri: {
         status: () => Promise<{ installed: boolean; state: { current: string | null; previous: string | null; variant: string | null }; engine: { kind: string | null; running: boolean; port: number | null; model: string | null; slow?: boolean } }>;

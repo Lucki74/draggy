@@ -26,6 +26,7 @@ mod agent;
 pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
+pub(crate) mod aux_engine;
 pub(crate) mod browser;
 mod call_log;
 mod chats;
@@ -132,6 +133,7 @@ impl Registry {
         pricing::register_all(&mut registry);
         risk::register_all(&mut registry);
         lsp::register_all(&mut registry);
+        aux_engine::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);
         skills::register_all(&mut registry);

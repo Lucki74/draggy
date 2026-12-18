@@ -186,7 +186,7 @@ fn first_user(body: &Value) -> String {
 }
 
 pub(super) fn no_port() -> EnginePort {
-    Arc::new(|| Box::pin(async { 0 }))
+    Arc::new(|_| Box::pin(async { crate::chat_gateway::EngineRoute::at(0) }))
 }
 
 pub(super) fn frame(payload: &Value) -> String {

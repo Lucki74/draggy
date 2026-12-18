@@ -1,0 +1,41 @@
+{
+  "area": "agent",
+  "description": "The model auxiliary jobs run on (subagent.rs aux_job_model, aux.ts auxJobModel). Input: the auxiliary model setting, where it fits beside the main model (gpu, cpu, cloud or null when unknown), the weak tier setting and the active model. GPU or CPU runs it on the auxiliary engine; cloud falls back to a cloud weak tier; anything else keeps the jobs on the main model.",
+  "cases": [
+    {
+      "name": "a blank setting keeps the jobs on the main model",
+      "input": { "auxModel": "", "placement": "gpu", "weakTier": "", "active": "main.gguf" },
+      "expected": null
+    },
+    {
+      "name": "the auxiliary model runs on the GPU beside the main one",
+      "input": { "auxModel": "small.gguf", "placement": "gpu", "weakTier": "", "active": "main.gguf" },
+      "expected": "aux:small.gguf"
+    },
+    {
+      "name": "the auxiliary model runs on the CPU when the GPU is full",
+      "input": { "auxModel": " small.gguf ", "placement": "cpu", "weakTier": "", "active": "main.gguf" },
+      "expected": "aux:small.gguf"
+    },
+    {
+      "name": "no room anywhere falls back to the cloud weak tier",
+      "input": { "auxModel": "small.gguf", "placement": "cloud", "weakTier": "@cloud-1/mini", "active": "main.gguf" },
+      "expected": "@cloud-1/mini"
+    },
+    {
+      "name": "no room and a local weak tier keeps the main model",
+      "input": { "auxModel": "small.gguf", "placement": "cloud", "weakTier": "other.gguf", "active": "main.gguf" },
+      "expected": null
+    },
+    {
+      "name": "the same model as the main one needs no second engine",
+      "input": { "auxModel": "main.gguf", "placement": "gpu", "weakTier": "", "active": "gguf:main.gguf" },
+      "expected": null
+    },
+    {
+      "name": "an unknown placement keeps the main model",
+      "input": { "auxModel": "small.gguf", "placement": null, "weakTier": "@cloud-1/mini", "active": "main.gguf" },
+      "expected": null
+    }
+  ]
+}

@@ -49,6 +49,9 @@ import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parall
 import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
+import { subagentModel } from "../../tools/subagent";
+import { auxJobModel, type AuxPlacement } from "../../ai/auxEngine";
+import type { SubagentTier } from "../../tools/registry";
 import { classifyTurnError, isTransient } from "../../agent/turnHistory";
 import { engineFailure, errorPage } from "../../ai/engineErrors";
 import { failureOf, type GatewayError } from "../../ai/llamaStream";
@@ -496,6 +499,13 @@ function run(file: string, input: Fixture): unknown {
       return runPrompts(input);
     case "promptProfile":
       return runProfile(input);
+    case "subagentTier": {
+      const tiers = input.tiers as Record<string, string>;
+      const settings = { subagentModelWeak: tiers.weak, subagentModelMedium: tiers.medium, subagentModelStrong: tiers.strong };
+      return subagentModel(settings, (input.tier as SubagentTier | null) ?? undefined, input.parent as string);
+    }
+    case "auxJob":
+      return auxJobModel(input.auxModel as string, (input.placement as AuxPlacement | null) ?? null, input.weakTier as string, input.active as string);
     default:
       throw new Error(`no runner for ${file}`);
   }
