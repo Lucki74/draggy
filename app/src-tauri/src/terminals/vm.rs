@@ -300,10 +300,10 @@ mod host {
             run.run_id.clone()
         };
         let shell = run.shell.clone().unwrap_or_else(|| "bash".to_owned());
-        let cancel = CancelToken::new();
+        let token = CancelToken::new();
         // Registered before the task exists, so a Stop pressed while the VM boots is kept.
         if let Ok(mut runs) = RUNS.lock() {
-            runs.insert(run_id.clone(), cancel.clone());
+            runs.insert(run_id.clone(), token.clone());
         }
         let kill_id = run_id.clone();
         let adopted = match tasks.adopt(chat_id, &run.command, &shell, "", move || {
@@ -327,7 +327,7 @@ mod host {
         let resource_dir = resource_dir.map(Path::to_path_buf);
         tauri::async_runtime::spawn(async move {
             let vms = vms(&data_dir, resource_dir.as_deref());
-            let result = run_with(vms, run, cancel).await;
+            let result = run_with(vms, run, token).await;
             adopted.exit(exit_of(&result));
         });
         json!({
