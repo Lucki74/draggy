@@ -516,6 +516,7 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
         if !is_change(&event) {
             return;
         }
+        draggy_repomap::changed(&event.paths);
         for changed in event.paths {
             let rel = changed
                 .strip_prefix(&root_path)

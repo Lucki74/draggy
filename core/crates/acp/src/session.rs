@@ -28,6 +28,7 @@ use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::github::GithubGroup;
 use draggy_agent_tools::mcp::{McpGroup, McpSession};
 use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::repomap::RepoMapGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::video::{
@@ -517,6 +518,13 @@ impl Session {
             ));
         }
         registry = registry.with_group(GitGroup::new(workspace));
+        // The same index the app keeps for this folder, in the same cache.
+        let cache = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA"))
+            .map(|dir| dir.join("cache"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("draggy-cache"));
+        if let Ok(index) = draggy_repomap::shared(&self.cwd, &cache) {
+            registry = registry.with_group(RepoMapGroup::new(index));
+        }
         if let Some((source, cache)) = &self.web {
             let mut web = WebGroup::new(source.clone(), self.runtime.clone())
                 .with_shared_cache(Arc::clone(cache));

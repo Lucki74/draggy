@@ -3,7 +3,6 @@ import type { ToolContext, ToolSpec } from "./registry";
 import { loadProjectMemory } from "../project/load";
 import { renderFolderRules } from "../project/memory";
 import { logRendererEvent } from "../logger";
-import { getRepoMap, queryRepoMap } from "../project/repoMap";
 import { sandboxOptions } from "./commands";
 
 /** The file tools. Each hands a path to the main process, the only side that knows which folders
@@ -302,37 +301,73 @@ const writeFile: ToolSpec = {
   },
 };
 
+const repoMapApi = () => (typeof window === "undefined" ? undefined : window.draggy?.repomap);
+
+const READ_ONLY = {
+  readOnly: true,
+  readOnlyHint: true,
+  destructive: false,
+  destructiveHint: false,
+  idempotent: true,
+  idempotentHint: true,
+  openWorld: false,
+  openWorldHint: false,
+};
+
+async function runRepoMap(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
+  const api = repoMapApi();
+  if (!api) return `TOOL ERROR (${name}): The repo map needs the desktop app.`;
+  try {
+    const result = await api.tool(workspaceOf(ctx), name, args);
+    logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: name });
+    return result;
+  } catch (error) {
+    return `TOOL ERROR (${name}): ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 const repoMap: ToolSpec = {
   name: "repo_map",
   group: "files",
   description:
-    "Find where a function, class, type or file lives in the project folder. Returns path, line and kind for each match. Use it before read_file when you do not know the file.",
+    "Map the project folder. Without a query it lists the functions, classes and types the rest of the code uses most, file by file, ranked to fit a token budget. With a query it finds where a symbol or file lives: path, line and kind for each match. Use it before read_file when you do not know the file.",
   parameters: {
     query: {
       type: "string",
-      description: "Part of a symbol or file name to match, for example useSession. Leave empty for the top of the map.",
+      description: "Part of a symbol or file name to match, for example useSession. Leave empty for the ranked map.",
+    },
+    tokens: {
+      type: "integer",
+      description: "About how many tokens the ranked map may take. 1024 if left out.",
     },
   },
   required: [],
   usage: '{"query": "useSession"} → src/app/useSession.ts:12 function useSession',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: READ_ONLY,
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
-  run: async (args, ctx) => {
-    const query = typeof args.query === "string" ? args.query : "";
-    const map = await getRepoMap(workspaceOf(ctx));
-    logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: "repo_map", symbols: map.symbols.length });
-    return `TOOL RESULT (repo_map):
-${queryRepoMap(map, query)}`;
+  run: (args, ctx) => runRepoMap("repo_map", args, ctx),
+};
+
+const codeSearch: ToolSpec = {
+  name: "code_search",
+  group: "files",
+  description:
+    "Search the project's code by words: definitions whose names match and lines of text that do, best first, with path and line. Use it when you know what the code does but not what it is called.",
+  parameters: {
+    query: {
+      type: "string",
+      description: "What to look for, for example refresh token expiry or parseHeader.",
+    },
+    limit: {
+      type: "integer",
+      description: "How many results at most. 20 if left out.",
+    },
   },
+  required: ["query"],
+  usage: '{"query": "refresh token expiry"} → src/auth/session.ts:40 function refreshToken',
+  annotations: READ_ONLY,
+  available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  run: (args, ctx) => runRepoMap("code_search", args, ctx),
 };
 
 const lspDiagnostics: ToolSpec = {
@@ -373,6 +408,7 @@ export const FILE_TOOLS: ToolSpec[] = [
   editFile,
   writeFile,
   repoMap,
+  codeSearch,
   lspDiagnostics,
 ];
 

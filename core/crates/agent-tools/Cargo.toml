@@ -16,6 +16,7 @@ draggy-documents = { path = "../documents" }
 draggy-lsp = { path = "../lsp" }
 draggy-mcp = { path = "../mcp" }
 draggy-media = { path = "../media" }
+draggy-repomap = { path = "../repomap" }
 draggy-research = { path = "../research" }
 draggy-storage = { path = "../storage" }
 draggy-tools = { path = "../tools" }

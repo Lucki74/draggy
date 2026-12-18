@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod memory;
 pub mod plan;
 pub mod registry;
+pub mod repomap;
 pub mod research;
 pub mod skills;
 pub mod spec;

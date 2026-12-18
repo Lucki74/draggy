@@ -95,6 +95,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       settings: () => ipc.invoke("lsp:settings"),
       setWarnings: (on) => ipc.invoke("lsp:setWarnings", on),
     },
+    repomap: {
+      tool: (workspaceId, name, args) => ipc.invoke("repomap:tool", workspaceId, name, args),
+    },
     aux: {
       route: (model) => ipc.invoke("aux:route", model),
     },

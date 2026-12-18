@@ -58,6 +58,48 @@ impl EngineEmbedder {
     }
 }
 
+/// The library's embedding model for `code_search`, which ranks its candidates by meaning when the model is on this
+/// computer and lexically when it is not.
+struct CodeEmbedder {
+    inner: EngineEmbedder,
+    runtime: tokio::runtime::Handle,
+}
+
+impl draggy_repomap::Embedder for CodeEmbedder {
+    fn embed(&self, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+        let work = async {
+            if !self.inner.available(DEFAULT_EMBED_MODEL).await {
+                return None;
+            }
+            let mut vectors = Vec::with_capacity(texts.len());
+            for batch in texts.chunks(EMBED_BATCH) {
+                vectors.extend(
+                    self.inner
+                        .embed(DEFAULT_EMBED_MODEL, batch.to_vec())
+                        .await
+                        .ok()?,
+                );
+            }
+            Some(vectors)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.runtime.block_on(work))
+        } else {
+            self.runtime.block_on(work)
+        }
+    }
+}
+
+pub(crate) fn code_embedder(
+    app: &AppHandle,
+    runtime: tokio::runtime::Handle,
+) -> Arc<dyn draggy_repomap::Embedder> {
+    Arc::new(CodeEmbedder {
+        inner: EngineEmbedder::new(app),
+        runtime,
+    })
+}
+
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 static INDEXING: AtomicBool = AtomicBool::new(false);
 
