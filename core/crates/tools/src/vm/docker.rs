@@ -237,17 +237,23 @@ pub fn find_program() -> Option<PathBuf> {
     on_path.into_iter().chain(known).find(|path| path.is_file())
 }
 
-/// The daemon's version, or why Docker cannot run commands now, worded for the model and the settings page.
+/// The daemon's version, or why Docker cannot run commands now, worded for the model and the settings page. The
+/// image is Linux, so a daemon set to Windows containers cannot run it.
 pub async fn daemon(program: &Path) -> Result<String, String> {
-    let args = ["version", "--format", "{{.Server.Version}}"];
+    let args = ["version", "--format", "{{.Server.Version}} {{.Server.Os}}"];
     let output = run_within(program, &args, DAEMON_ANSWER)
         .await
         .map_err(|_| "Docker did not answer.".to_owned())?;
-    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.success() && !version.is_empty() {
-        Ok(version)
-    } else {
-        Err("Docker is installed but its daemon is not running.".to_owned())
+    let answer = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    match answer.split_once(' ') {
+        Some((version, os)) if output.status.success() && !version.is_empty() => {
+            if os.eq_ignore_ascii_case("linux") {
+                Ok(version.to_owned())
+            } else {
+                Err("Docker runs Windows containers. Switch it to Linux containers to use it as the sandbox.".to_owned())
+            }
+        }
+        _ => Err("Docker is installed but its daemon is not running.".to_owned()),
     }
 }
 
