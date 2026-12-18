@@ -36,6 +36,19 @@ const SKIPPED: &str = ".git";
 
 static NEXT_RUN: AtomicU32 = AtomicU32::new(0);
 
+/// Called for each file a run changed that came back here: the project, the file, its bytes before (None when it
+/// was not there) and after (None when the run deleted it). The app records it as a checkpoint.
+pub type OnSync = dyn Fn(&Path, &Path, Option<&[u8]>, Option<&[u8]>) + Send + Sync;
+
+#[derive(Clone)]
+pub struct SyncHook(pub std::sync::Arc<OnSync>);
+
+impl std::fmt::Debug for SyncHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SyncHook")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SshConfig {
     pub vm: VmConfig,
@@ -45,6 +58,7 @@ pub struct SshConfig {
     pub tar: PathBuf,
     /// Where remote copies that lost to an edit here are saved.
     pub conflicts: PathBuf,
+    pub on_sync: Option<SyncHook>,
 }
 
 impl AsRef<VmConfig> for SshConfig {
@@ -86,7 +100,10 @@ impl Sandbox for SshSandbox {
         };
         // A fresh copy each start, so files a crashed session left there never come back.
         let fresh = format!("rm -rf {0} && mkdir -p {0}", sh_quote(&sandbox.work));
-        sandbox.remote(&fresh, ANSWER).await.map_err(SandboxError::Boot)?;
+        sandbox
+            .remote(&fresh, ANSWER)
+            .await
+            .map_err(SandboxError::Boot)?;
         let mut synced = sandbox.synced.lock().await;
         sandbox
             .push(&mut synced)
@@ -184,7 +201,9 @@ impl Sandbox for SshSandbox {
             let mut synced = self.synced.lock().await;
             self.pull(&mut synced, &mark).await
         };
-        let _ = self.remote(&format!("rm -f {}", sh_quote(&mark)), ANSWER).await;
+        let _ = self
+            .remote(&format!("rm -f {}", sh_quote(&mark)), ANSWER)
+            .await;
         match notes {
             Ok(notes) => {
                 for note in notes {
@@ -229,7 +248,10 @@ impl SshSandbox {
             .filter(|(path, stamp)| synced.get(*path) != Some(stamp))
             .map(|(path, _)| path)
             .collect();
-        let removed: Vec<&String> = synced.keys().filter(|path| !local.contains_key(*path)).collect();
+        let removed: Vec<&String> = synced
+            .keys()
+            .filter(|path| !local.contains_key(*path))
+            .collect();
         if !removed.is_empty() {
             let list: Vec<String> = removed.iter().map(|path| sh_quote(path)).collect();
             let script = format!("cd {} && rm -f -- {}", sh_quote(&self.work), list.join(" "));
@@ -238,12 +260,9 @@ impl SshSandbox {
         if !changed.is_empty() {
             let bytes = self.pack(&changed).await?;
             let script = format!("cd {} && tar -xmf -", sh_quote(&self.work));
-            let mut child = spawn::spawn_hidden_with_input(
-                &self.config.ssh,
-                &self.ssh_args(&script),
-                |_| {},
-            )
-            .map_err(|error| error.to_string())?;
+            let mut child =
+                spawn::spawn_hidden_with_input(&self.config.ssh, &self.ssh_args(&script), |_| {})
+                    .map_err(|error| error.to_string())?;
             if let Some(mut stdin) = child.stdin.take() {
                 tokio::spawn(async move {
                     let _ = stdin.write_all(&bytes).await;
@@ -316,9 +335,17 @@ impl SshSandbox {
         }
         let project = self.config.vm.project.clone();
         let conflicts = self.config.conflicts.clone();
+        let hook = self.config.on_sync.clone();
         let mut state = std::mem::take(synced);
         let result = tokio::task::spawn_blocking(move || {
-            let notes = apply(&project, &staging, &there, &conflicts, &mut state);
+            let notes = apply(
+                &project,
+                &staging,
+                &there,
+                &conflicts,
+                &mut state,
+                hook.as_ref(),
+            );
             (notes, state)
         })
         .await
@@ -337,7 +364,17 @@ fn apply(
     there: &BTreeSet<String>,
     conflicts: &Path,
     synced: &mut HashMap<String, Stamp>,
+    hook: Option<&SyncHook>,
 ) -> Vec<String> {
+    // Only read when someone records it.
+    let read = |path: &Path| hook.and_then(|_| std::fs::read(path).ok());
+    let record = |file: &Path, before: Option<Vec<u8>>, after: Option<Vec<u8>>| {
+        if let Some(hook) = hook
+            && before != after
+        {
+            (hook.0)(project, file, before.as_deref(), after.as_deref());
+        }
+    };
     let mut notes = Vec::new();
     for (path, _) in scan(staging) {
         let target = project.join(&path);
@@ -357,6 +394,7 @@ fn apply(
             }
             continue;
         }
+        let before = read(&target);
         let moved = target
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -365,6 +403,7 @@ fn apply(
             && let Some(stamp) = stamp(&target)
         {
             synced.insert(path, stamp);
+            record(&target, before, read(&target));
         }
     }
     let gone: Vec<String> = synced
@@ -374,8 +413,13 @@ fn apply(
         .collect();
     for path in gone {
         let target = project.join(&path);
-        if stamp(&target) == synced.get(&path).copied() && std::fs::remove_file(&target).is_ok() {
+        if stamp(&target) != synced.get(&path).copied() {
+            continue;
+        }
+        let before = read(&target);
+        if std::fs::remove_file(&target).is_ok() {
             synced.remove(&path);
+            record(&target, before, None);
         }
     }
     notes
@@ -601,7 +645,12 @@ mod tests {
     fn agreed(project: &Path, names: &[&str]) -> HashMap<String, Stamp> {
         names
             .iter()
-            .map(|name| ((*name).to_owned(), stamp(&project.join(name)).expect("file")))
+            .map(|name| {
+                (
+                    (*name).to_owned(),
+                    stamp(&project.join(name)).expect("file"),
+                )
+            })
             .collect()
     }
 
@@ -628,7 +677,38 @@ mod tests {
             .map(String::from)
             .into_iter()
             .collect();
-        let notes = apply(&project, &staging, &there, &aside, &mut synced);
+        type Seen = Vec<(String, Option<Vec<u8>>, Option<Vec<u8>>)>;
+        let seen: std::sync::Arc<std::sync::Mutex<Seen>> = std::sync::Arc::default();
+        let log = std::sync::Arc::clone(&seen);
+        let hook = SyncHook(std::sync::Arc::new(
+            move |_: &Path, file: &Path, before: Option<&[u8]>, after: Option<&[u8]>| {
+                let name = file
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                log.lock().expect("log").push((
+                    name,
+                    before.map(<[u8]>::to_vec),
+                    after.map(<[u8]>::to_vec),
+                ));
+            },
+        ));
+        let notes = apply(&project, &staging, &there, &aside, &mut synced, Some(&hook));
+        let mut seen = seen.lock().expect("seen").clone();
+        seen.sort();
+        assert_eq!(
+            seen,
+            vec![
+                ("gone.txt".to_owned(), Some(b"old".to_vec()), None),
+                ("new.txt".to_owned(), None, Some(b"made there".to_vec())),
+                (
+                    "run.txt".to_owned(),
+                    Some(b"old".to_vec()),
+                    Some(b"from the run".to_vec())
+                ),
+            ],
+            "each change that came back is recorded, the kept edit is not"
+        );
         let read = |name: &str| std::fs::read_to_string(project.join(name)).expect("read");
         assert_eq!(read("run.txt"), "from the run");
         assert_eq!(read("new.txt"), "made there");
@@ -639,7 +719,10 @@ mod tests {
         );
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("mine.txt"));
-        assert!(!project.join("gone.txt").exists(), "removed there, unchanged here");
+        assert!(
+            !project.join("gone.txt").exists(),
+            "removed there, unchanged here"
+        );
     }
 
     #[test]
@@ -652,7 +735,14 @@ mod tests {
         std::fs::write(project.join("keep.txt"), "old").expect("write");
         let mut synced = agreed(&project, &["keep.txt"]);
         std::fs::write(project.join("keep.txt"), "edited here, longer").expect("edit");
-        apply(&project, &staging, &BTreeSet::new(), dir.path(), &mut synced);
+        apply(
+            &project,
+            &staging,
+            &BTreeSet::new(),
+            dir.path(),
+            &mut synced,
+            None,
+        );
         assert!(project.join("keep.txt").exists());
     }
 

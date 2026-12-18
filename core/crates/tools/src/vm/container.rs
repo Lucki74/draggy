@@ -41,7 +41,6 @@ pub(super) const STARTED: char = '\u{1}';
 /// A command that clears its environment loses the mark, so it outlives cancel and dies at stop.
 pub(super) const KILL: &str = r#"while :; do n=0; for p in /proc/[0-9]*; do grep -qxz "DRAGGY_RUN=$1" "$p/environ" 2>/dev/null && kill -9 "${p#/proc/}" 2>/dev/null && n=1; done; [ $n = 0 ] && break; done"#;
 
-
 /// A folder of ours in the user's temp folder, removed when dropped.
 pub(super) struct HostDir(PathBuf);
 
@@ -64,7 +63,6 @@ impl Drop for HostDir {
     }
 }
 
-
 /// Runs `program` to the end, or gives up after `limit`.
 pub async fn run_within<S: AsRef<OsStr>>(
     program: &Path,
@@ -86,7 +84,6 @@ pub async fn run_within<S: AsRef<OsStr>>(
     }
 }
 
-
 /// Captures both streams and forwards each chunk to the caller as it arrives.
 pub(super) struct Sink<'a> {
     stdout: Capture,
@@ -99,7 +96,10 @@ pub(super) struct Sink<'a> {
 }
 
 impl<'a> Sink<'a> {
-    pub(super) fn new(limits: CaptureLimits, output: Option<&'a mpsc::Sender<(Stream, String)>>) -> Self {
+    pub(super) fn new(
+        limits: CaptureLimits,
+        output: Option<&'a mpsc::Sender<(Stream, String)>>,
+    ) -> Self {
         Self {
             stdout: Capture::new(limits),
             stderr: Capture::new(limits),
@@ -224,7 +224,6 @@ pub(super) fn host_path(path: &Path) -> Result<&str, SandboxError> {
     Ok(text.strip_prefix(r"\\?\").unwrap_or(text))
 }
 
-
 /// Like a shell, wslc folds a fatal signal into exit code 128 + N.
 pub(super) fn exit_from(code: Option<i32>) -> wire::Exit {
     match code {
@@ -235,4 +234,3 @@ pub(super) fn exit_from(code: Option<i32>) -> wire::Exit {
         code => wire::Exit { code, signal: None },
     }
 }
-

@@ -20,7 +20,8 @@ use super::{
 use crate::spawn::{self, CancelToken, CaptureLimits, Stream};
 
 /// Debian 12 slim for amd64 and arm64, pinned by its index digest so a pull always gets these exact bytes.
-pub const IMAGE: &str = "debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e";
+pub const IMAGE: &str =
+    "debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e";
 /// How long the daemon check waits: a stopped Docker Desktop answers at once, a hung one should not hold a command.
 pub const DAEMON_ANSWER: Duration = Duration::from_secs(3);
 /// One call that is not a pull: start, exec setup, kill or remove.
@@ -207,9 +208,17 @@ impl Drop for RunGuard {
 
 /// The docker CLI on PATH, or where Docker Desktop installs it, which a GUI app's PATH may miss.
 pub fn find_program() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "docker.exe" } else { "docker" };
+    let name = if cfg!(windows) {
+        "docker.exe"
+    } else {
+        "docker"
+    };
     let on_path = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).map(|dir| dir.join(name)).collect::<Vec<_>>())
+        .map(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let known: Vec<PathBuf> = if cfg!(windows) {
         let program_files = std::env::var_os("ProgramFiles")
@@ -328,9 +337,7 @@ fn start_args(
     for volume in git_volumes {
         args.extend(["--volume".into(), volume.clone()]);
     }
-    args.extend(
-        ["--entrypoint", "/bin/sh", &config.image, "-c", IDLE].map(String::from),
-    );
+    args.extend(["--entrypoint", "/bin/sh", &config.image, "-c", IDLE].map(String::from));
     Ok(args)
 }
 
@@ -413,7 +420,11 @@ mod tests {
         assert_eq!(after(&args, "--user"), ["1000:1000"]);
         assert!(args.contains(&"no-new-privileges".to_owned()));
         let image = args.iter().position(|arg| arg == IMAGE).expect("image");
-        assert_eq!(args[image - 1], "/bin/sh", "the entrypoint comes just before");
+        assert_eq!(
+            args[image - 1],
+            "/bin/sh",
+            "the entrypoint comes just before"
+        );
     }
 
     #[test]
@@ -504,7 +515,11 @@ mod tests {
             "bash -c 'exec 3<>/dev/tcp/1.1.1.1/80' 2>/dev/null && echo open || echo closed",
         )
         .await;
-        assert!(!output.stdout.head.contains("open"), "{}", output.stdout.head);
+        assert!(
+            !output.stdout.head.contains("open"),
+            "{}",
+            output.stdout.head
+        );
         sandbox.stop().await;
     }
 
