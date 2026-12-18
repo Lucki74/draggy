@@ -21,6 +21,8 @@ const EMBERS = [
 /** Gauge padding and the height each cell takes, in px, to place embers on the top lit cell. */
 const GAUGE_PAD = 6;
 const CELL_STEP = 9;
+/** Half the height of the level chip, to centre it on the top lit cell. */
+const LABEL_HALF = 10;
 
 export interface EffortGaugeProps {
     value: EffortLevel;
@@ -178,6 +180,16 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
 
     return (
         <div className="relative">
+            {shownAt > 0 && (
+                <span
+                    aria-hidden="true"
+                    data-testid="effort-label"
+                    className="effort-label"
+                    style={{ bottom: `${GAUGE_PAD + (shownAt - 1) * CELL_STEP + 4.5 - LABEL_HALF}px` }}
+                >
+                    {t(EFFORT_LABELS[shown])}
+                </span>
+            )}
             <div
                 role="slider"
                 tabIndex={disabled ? -1 : 0}

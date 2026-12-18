@@ -1377,6 +1377,26 @@ kbd {
 }
 
 /* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
+/* The level chip beside the gauge, in the accent and level with the top lit cell. */
+.effort-label {
+    position: absolute;
+    inset-inline-start: 100%;
+    margin-inline-start: 8px;
+    height: 20px;
+    padding-inline: 6px;
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 20px;
+    text-transform: uppercase;
+    color: #14161a;
+    background-color: var(--gauge-ember-2);
+    transition: bottom 150ms steps(3, end);
+    pointer-events: none;
+    white-space: nowrap;
+}
 .effort-cell {
     position: relative;
     display: block;

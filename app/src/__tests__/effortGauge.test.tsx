@@ -76,6 +76,16 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("title")).toMatch(/Medium/);
   });
 
+  it("names the level in a chip level with the top lit cell", () => {
+    renderGauge({ value: "low" });
+    const label = screen.getByTestId("effort-label");
+    expect(label.textContent).toBe("Low");
+    expect(label.style.bottom).toBe("0.5px");
+    click("high");
+    expect(label.textContent).toBe("High");
+    expect(label.style.bottom).toBe("18.5px");
+  });
+
   it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {
     renderGauge({ value: "low" });
     click("high");
