@@ -48,7 +48,7 @@ export function EffortBackdrop({ level, quiet }: EffortBackdropProps) {
     }, [level]);
 
     return (
-        <div aria-hidden="true" data-testid="effort-backdrop" className="pointer-events-none absolute inset-0 overflow-hidden rounded-lg">
+        <div aria-hidden="true" data-testid="effort-backdrop" className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-lg">
             <canvas ref={canvasRef} className="block h-full w-full [image-rendering:pixelated]" />
         </div>
     );
