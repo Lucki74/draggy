@@ -107,6 +107,12 @@ function palette(base: RGB, dark: boolean) {
     return { ...p, flame: [p.M, p.B, p.L, p.H, p.Y] };
 }
 
+/** Effect colours. The pale tones vanish on a light composer, so light mode steps each one down the ramp. */
+function inkOf(p: ReturnType<typeof palette>, dark: boolean): ReturnType<typeof palette> {
+    if (dark) return p;
+    return { ...p, Y: p.D, H: p.M, L: p.B, X: p.B, smoke: p.ash, flame: [p.L, p.B, p.B, p.M, p.D] };
+}
+
 /** Midpoint displacement: a jagged path from one point to another. */
 function bolt(x0: number, y0: number, x1: number, y1: number, d: number): Pt[] {
     let pts: Pt[] = [[x0, y0], [x1, y1]];
@@ -369,6 +375,7 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
     let dark = true;
     let base: RGB = [213, 94, 0];
     let pal = palette(base, dark);
+    let ink = inkOf(pal, dark);
 
     const resize = () => {
         const r = canvas.getBoundingClientRect();
@@ -433,17 +440,17 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
         const el = t - e.t0;
         const out = el > e.dur - 600 ? Math.max(0, (e.dur - el) / 600) : 1;
         const c = 2;
-        ctx.globalAlpha = dark ? 0.9 : 0.8;
+        ctx.globalAlpha = dark ? 0.9 : 1;
         e.links.forEach(([a, b], j) => {
             const st = j >= e.pts.length - 1 ? Math.max(a, b) * 150 + 260 : b * 150 + 40;
             const p = Math.min(1, Math.max(0, (el - st) / 220));
             if (p <= 0) return;
             const [x0, y0] = e.pts[a];
             const [x1, y1] = e.pts[b];
-            ctx.fillStyle = pal.B;
+            ctx.fillStyle = ink.B;
             cellLine(x0, y0, x1, y1, c, p, true, out * 0.85);
             if (p < 1) {
-                ctx.fillStyle = pal.Y;
+                ctx.fillStyle = ink.Y;
                 ctx.fillRect(Math.round(lerp(x0, x1, p) / c) * c - 1, Math.round(lerp(y0, y1, p) / c) * c - 1, 4, 4);
             }
         });
@@ -455,17 +462,17 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
             const X = Math.round(x / c) * c;
             const Y = Math.round(y / c) * c;
             if (out < 1 && out < bay(X / c, Y / c)) return;
-            ctx.fillStyle = pal.Y;
+            ctx.fillStyle = ink.Y;
             ctx.fillRect(X - 1, Y - 1, 4, 4);
             for (let k = 2; k <= arm + 1; k++) {
-                ctx.fillStyle = k > arm ? pal.L : pal.H;
+                ctx.fillStyle = k > arm ? ink.L : ink.H;
                 ctx.fillRect(X + k * c - 1, Y, c, c);
                 ctx.fillRect(X - k * c, Y, c, c);
                 ctx.fillRect(X, Y + k * c - 1, c, c);
                 ctx.fillRect(X, Y - k * c, c, c);
             }
             if (p >= 1 && p < 1.6) {
-                ctx.fillStyle = pal.L;
+                ctx.fillStyle = ink.L;
                 const r = Math.round((p - 1) * 12);
                 for (let q = 0; q < 8; q++) {
                     const aa = (q * Math.PI) / 4;
@@ -480,14 +487,14 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
         const c = 2;
         const on = el < 90 || (el > 150 && el < 270) || (el > 330 && el < 620);
         if (el < 270 && on) {
-            ctx.globalAlpha = dark ? 0.35 : 0.25;
-            ctx.fillStyle = pal.X;
+            ctx.globalAlpha = dark ? 0.35 : 0.45;
+            ctx.fillStyle = ink.X;
             for (let y = 0; y * c < H; y += 2) for (let x = 0; x * c < W; x += 2) if (bay(x / 2, y / 2) < 0.22 * (1 - el / 270)) ctx.fillRect(x * c, y * c, c, c);
         }
         if (!on && el < 620) return;
         const after = el >= 620 ? (el - 620) / (e.dur - 620) : 0;
-        const core = on ? pal.Y : after < 0.35 ? pal.H : after < 0.6 ? pal.L : after < 0.85 ? pal.B : pal.M;
-        const halo = on ? pal.L : pal.B;
+        const core = on ? ink.Y : after < 0.35 ? ink.H : after < 0.6 ? ink.L : after < 0.85 ? ink.B : ink.M;
+        const halo = on ? ink.L : ink.B;
         const fade = on ? 1 : 1 - after;
         const paths: [Pt[], number][] = [[e.main, 1], ...e.br.map((b): [Pt[], number] => [b, 0.7])];
         for (const [pts, wt] of paths) {
@@ -515,12 +522,12 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
     const drawRipple = (e: Ripple, t: number) => {
         const q = (t - e.t0) / e.dur;
         const r = 12 + ease(q) * e.r;
-        ctx.globalAlpha = dark ? 0.75 : 0.6;
+        ctx.globalAlpha = dark ? 0.75 : 1;
         for (let k = 0; k < 4; k++) {
             const rr = r - k * P;
             if (rr < 2) continue;
             const v = (1 - q) * (1 - k / 4.2);
-            const col = k === 0 ? pal.H : k < 2 ? pal.L : pal.B;
+            const col = k === 0 ? ink.H : k < 2 ? ink.L : ink.B;
             const n = Math.ceil(((Math.PI * rr) / P) * 1.2);
             for (let j = 0; j <= n; j++) {
                 const a = -Math.PI / 2 + (Math.PI * j) / n;
@@ -548,7 +555,7 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
         const ca = Math.cos(d.ha);
         const sa = Math.sin(d.ha);
         const gr = ctx.createRadialGradient(ox, oy, 2, ox + ca * len * 0.3, oy + sa * len * 0.3, Math.max(3, len * 0.55));
-        gr.addColorStop(0, `rgba(${base.join(",")},${dark ? 0.28 : 0.16})`);
+        gr.addColorStop(0, `rgba(${base.join(",")},${dark ? 0.28 : 0.3})`);
         gr.addColorStop(1, `rgba(${base.join(",")},0)`);
         ctx.globalAlpha = 1;
         ctx.fillStyle = gr;
@@ -575,7 +582,7 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
                 const q = lv - i > bay(cx, cy) ? i : i - 1;
                 if (q < 0) continue;
                 ctx.globalAlpha = q === 0 ? 0.75 : 1;
-                ctx.fillStyle = pal.flame[Math.min(4, q)];
+                ctx.fillStyle = ink.flame[Math.min(4, q)];
                 ctx.fillRect(cx * c, cy * c, c, c);
             }
         }
@@ -669,7 +676,7 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
         ctx.clearRect(0, 0, W, H);
         if (glow > 0.01) {
             const gr = ctx.createRadialGradient(W * 0.35, H * 0.4, 10, W * 0.35, H * 0.4, Math.max(11, W * 0.7));
-            gr.addColorStop(0, `rgba(${base.join(",")},${(dark ? 0.2 : 0.12) * glow})`);
+            gr.addColorStop(0, `rgba(${base.join(",")},${(dark ? 0.2 : 0.22) * glow})`);
             gr.addColorStop(1, `rgba(${base.join(",")},0)`);
             ctx.globalAlpha = 1;
             ctx.fillStyle = gr;
@@ -688,23 +695,23 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
                 const X = Math.round(p.x / 2);
                 const Y = Math.round(p.y / 2);
                 ctx.globalAlpha = r * (dark ? 0.5 : 0.6);
-                ctx.fillStyle = pal.smoke;
+                ctx.fillStyle = ink.smoke;
                 for (let yy = 0; yy < s; yy += 2) for (let xx = 0; xx < s; xx += 2) if (bay(X + xx / 2, Y + yy / 2) < 0.55) ctx.fillRect(X * 2 + xx - s / 2, Y * 2 + yy - s / 2, 2, 2);
                 continue;
             }
             if (p.kind === "mote") {
                 const ph = p.ph ?? 0;
                 ctx.globalAlpha = Math.min(1, r * 2) * (0.55 + 0.45 * Math.sin(ph * 1.7));
-                ctx.fillStyle = Math.sin(ph * 1.7) > 0.6 ? pal.Y : pal.L;
+                ctx.fillStyle = Math.sin(ph * 1.7) > 0.6 ? ink.Y : ink.L;
             } else if (p.kind === "fire") {
                 ctx.globalAlpha = Math.min(1, r * 1.6);
-                ctx.fillStyle = r > 0.6 ? pal.Y : r > 0.35 ? pal.H : pal.L;
+                ctx.fillStyle = r > 0.6 ? ink.Y : r > 0.35 ? ink.H : ink.L;
             } else if (p.kind === "ember") {
                 ctx.globalAlpha = Math.min(1, r * 1.5);
-                ctx.fillStyle = r > 0.6 ? pal.Y : pal.H;
+                ctx.fillStyle = r > 0.6 ? ink.Y : ink.H;
             } else {
                 ctx.globalAlpha = Math.min(1, p.l / 6) * 0.8;
-                ctx.fillStyle = pal.ash;
+                ctx.fillStyle = ink.ash;
             }
             ctx.fillRect(Math.round(p.x / S) * S, Math.round(p.y / S) * S, p.s, p.s);
         }
@@ -747,6 +754,7 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
         base = parseColor(th.base);
         dark = th.dark;
         pal = palette(base, dark);
+        ink = inkOf(pal, dark);
         gx = origin.x;
         gy = origin.y;
         const now = performance.now();
