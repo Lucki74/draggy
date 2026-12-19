@@ -1569,7 +1569,7 @@ export default function AppShell({
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
-          onExportChat={(id, format) => {
+          onExportChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
             if (format === "recipe") {
@@ -1597,18 +1597,18 @@ export default function AppShell({
               return;
             }
             const now = new Date();
-            const content = transcriptText(session, format === "md" ? "md" : "html", { now });
+            const content = transcriptText(session, format === "md" ? "md" : "html", { now, ...choices });
             window.draggy
               ?.exportChat({ defaultName: transcriptFilename(session, format, now), content, ext: format })
               ?.catch((error: unknown) => logSwallow("chat", error, "the export was not saved"));
           }}
-          onCopyChat={(id, format) => {
+          onCopyChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
             // The same text Export saves: the Markdown or HTML transcript, or the session archive's chat.json.
             const sessionJson = format === "session" ? window.draggy?.sessionJson({ chatId: id }) : undefined;
             const copied =
-              format !== "session" ? copyText(transcriptText(session, format)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
+              format !== "session" ? copyText(transcriptText(session, format, choices)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
           }}
           onImportSession={() => {

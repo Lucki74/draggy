@@ -57,9 +57,9 @@ describe("chatToMarkdown", () => {
   it("writes every message under its heading", () => {
     const markdown = chatToMarkdown(busy, { now: at });
     expect(markdown).toContain("# Refactor login");
-    expect(markdown).toContain("## You");
+    expect(markdown).toContain("**You**");
     expect(markdown).toContain("fix the token check");
-    expect(markdown).toContain("## Qwen 3 8B");
+    expect(markdown).toContain("**Qwen 3 8B**");
     expect(markdown).toContain("Done, the check is fixed.");
     expect(markdown).toContain("*Attached: auth.ts*");
   });
@@ -167,7 +167,16 @@ describe("chatToHtml", () => {
     expect(html).toContain('<pre class="del">');
     expect(html).toContain('<pre class="add">');
     expect(html).toContain("12 passed");
-    expect(html).toContain("<summary>Thinking</summary>");
+    expect(html).toContain('<span class="tn mono">thinking</span>');
+  });
+
+  it("renders the reply's Markdown and embeds the fonts", () => {
+    const html = chatToHtml(session({ messages: [message({ role: "assistant", content: "**bold** and `code`\n\n- one\n- two" })] }), { now: at });
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain("<code>code</code>");
+    expect(html).toContain("<li>one</li>");
+    expect(html).toContain("@font-face");
+    expect(html).toContain("data:font/woff2;base64,");
   });
 
   it("escapes a closing script tag and every special character in content and title", () => {
@@ -188,7 +197,7 @@ describe("chatToHtml", () => {
     expect(html).not.toContain("</script>");
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;/script&gt;");
-    expect(html).toContain("&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt; &amp; more");
+    expect(html).toMatch(/&lt;img src=x onerror=&quot;alert\(&#(39|x27);x&#(39|x27);\)&quot;&gt; &amp; more/);
     expect(html).toContain("<title>Bad &lt;/script&gt; title</title>");
   });
 

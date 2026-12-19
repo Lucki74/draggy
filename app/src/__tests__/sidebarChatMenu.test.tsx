@@ -77,21 +77,24 @@ function openMenu(props: Partial<SidebarProps> = {}) {
   return screen.getByRole("menu");
 }
 
+const en = translations.en;
+
 describe("Sidebar chat menu", () => {
-  it("puts Import session right after the session export", () => {
-    const onImportSession = vi.fn();
-    const items = within(openMenu({ onImportSession })).getAllByRole("menuitem").map((item) => item.textContent);
-    expect(items.indexOf(translations.en.importSession)).toBe(items.indexOf(translations.en.exportSession) + 1);
-    fireEvent.click(screen.getByRole("menuitem", { name: translations.en.importSession }));
-    expect(onImportSession).toHaveBeenCalledTimes(1);
+  it("keeps the row menu short: one Export item and one Move item", () => {
+    const items = within(openMenu({ onImportSession: () => {} })).getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items).toHaveLength(3);
+    expect(items.slice(0, 2)).toEqual([en.exportEllipsis, en.moveToGroupEllipsis]);
+    expect(items[2]).toContain(en.delete);
+    expect(items).not.toContain(en.importSession);
+    expect(items).not.toContain(en.newGroup);
   });
 
-  it("shows the whole session export label with no line under it", () => {
-    openMenu();
-    const item = screen.getByRole("menuitem", { name: translations.en.exportSession });
-    const label = screen.getByText(translations.en.exportSession);
-    expect(item.textContent).toBe(translations.en.exportSession);
-    expect(label.className).not.toMatch(/truncate|ellipsis|line-clamp/);
+  it("puts Import beside the view options, not in the row menu", () => {
+    const onImportSession = vi.fn();
+    openMenu({ onImportSession });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
+    expect(onImportSession).toHaveBeenCalledTimes(1);
   });
 
   it("has no exportSessionHint text left in any language", () => {
@@ -113,138 +116,41 @@ describe("Sidebar chat menu", () => {
   });
 });
 
-const en = translations.en;
-const TEXT_ROWS = [
-  [en.exportMarkdown, "md"],
-  [en.exportHtml, "html"],
-  [en.exportSession, "session"],
-] as const;
-
-describe("Copy and Export on the text export rows", () => {
+describe("the Export dialog", () => {
   const onExportChat = vi.fn();
   const onCopyChat = vi.fn();
-  const openWithCopy = () => openMenu({ onExportChat, onCopyChat });
 
   beforeEach(() => {
     onExportChat.mockReset();
     onCopyChat.mockReset();
   });
 
-  it("puts separate squareish Copy and Export buttons on Markdown, HTML and session, never on PDF", () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const menu = openWithCopy();
-    for (const [name] of TEXT_ROWS) {
-      const row = within(menu).getByRole("menuitem", { name });
-      expect(row.tagName).toBe("DIV");
-      const buttons = within(row).getAllByRole("button");
-      expect(buttons.map((button) => button.textContent)).toEqual([en.copy, en.exportChat]);
-      for (const button of buttons) {
-        expect(button.className).toContain("rounded-xs");
-        expect(button.className).not.toContain("rounded-pill");
-      }
-      expect(buttons[0].parentElement?.className).toContain("gap-1.5");
-    }
-    const pdf = within(menu).getByRole("menuitem", { name: en.exportPdf });
-    expect(pdf.tagName).toBe("BUTTON");
-    expect(within(pdf).queryAllByRole("button")).toHaveLength(0);
-    expect(menu.querySelector("button button")).toBeNull();
-    expect(errors.mock.calls.flat().join(" ")).not.toMatch(/descendant|nested|validateDOMNesting/);
+  function openDialog() {
+    const menu = openMenu({ onExportChat, onCopyChat });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: en.exportEllipsis }));
+    return screen.getByRole("dialog");
+  }
+
+  it("saves Markdown with everything in it by default", () => {
+    const dialog = openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: en.save }));
+    expect(onExportChat).toHaveBeenCalledWith("s1", "md", { steps: true, thinking: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("names each row by its label alone, so a reader hears the row and then its buttons", () => {
-    const menu = openWithCopy();
-    const row = within(menu).getByRole("menuitem", { name: en.exportSession });
-    expect(screen.getByText(en.exportSession).className).not.toMatch(/truncate|ellipsis|line-clamp/);
-    expect(row.querySelector(".menu-actions-label")).toBeTruthy();
-  });
-
-  it("lights a row and shows its buttons for keyboard focus only, so they clear when the pointer leaves", () => {
-    const menu = openWithCopy();
-    const row = within(menu).getByRole("menuitem", { name: en.exportMarkdown });
-    const actions = within(row).getAllByRole("button")[0].parentElement!;
-    expect(row.className).not.toMatch(/focus-within/);
-    expect(actions.className).not.toMatch(/focus-within/);
-    expect(row.className).toContain("focus-visible:bg-surface-raised");
-    expect(row.className).toContain("has-[:focus-visible]:bg-surface-raised");
-    expect(actions.className).toContain("group-focus-visible/menuitem:opacity-100");
-    expect(actions.className).toContain("group-has-[:focus-visible]/menuitem:opacity-100");
-  });
-
-  it.each(TEXT_ROWS)("copies %s without saving a file, and closes the menu", (name, format) => {
-    const menu = openWithCopy();
-    const row = within(menu).getByRole("menuitem", { name });
-    fireEvent.click(within(row).getByRole("button", { name: en.copy }));
-    expect(onCopyChat).toHaveBeenCalledWith("s1", format);
+  it("copies HTML without the tool calls when they are unticked", () => {
+    const dialog = openDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "HTML" }));
+    fireEvent.click(within(dialog).getByLabelText(en.exportIncludeSteps));
+    fireEvent.click(within(dialog).getByRole("button", { name: en.copy }));
+    expect(onCopyChat).toHaveBeenCalledWith("s1", "html", { steps: false, thinking: true });
     expect(onExportChat).not.toHaveBeenCalled();
-    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it.each(TEXT_ROWS)("exports %s from the Export button", (name, format) => {
-    const menu = openWithCopy();
-    const row = within(menu).getByRole("menuitem", { name });
-    fireEvent.click(within(row).getByRole("button", { name: en.exportChat }));
-    expect(onExportChat).toHaveBeenCalledTimes(1);
-    expect(onExportChat).toHaveBeenCalledWith("s1", format);
-    expect(onCopyChat).not.toHaveBeenCalled();
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it.each(TEXT_ROWS)("exports %s from a click anywhere else on the row", (name, format) => {
-    openWithCopy();
-    fireEvent.click(screen.getByText(name));
-    expect(onExportChat).toHaveBeenCalledWith("s1", format);
-    expect(onCopyChat).not.toHaveBeenCalled();
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("exports PDF from its plain row", () => {
-    const menu = openWithCopy();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: en.exportPdf }));
-    expect(onExportChat).toHaveBeenCalledWith("s1", "pdf");
-  });
-
-  it("keeps the keyboard working: arrows, Enter, digits and stepping into the buttons", () => {
-    const menu = openWithCopy();
-    const markdown = within(menu).getByRole("menuitem", { name: en.exportMarkdown });
-    const html = within(menu).getByRole("menuitem", { name: en.exportHtml });
-    expect(document.activeElement).toBe(markdown);
-
-    fireEvent.keyDown(markdown, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(html);
-    fireEvent.keyDown(html, { key: "ArrowUp" });
-    expect(document.activeElement).toBe(markdown);
-
-    const [copy, exportButton] = within(markdown).getAllByRole("button");
-    fireEvent.keyDown(markdown, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(copy);
-    fireEvent.keyDown(copy, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(exportButton);
-    fireEvent.keyDown(exportButton, { key: "ArrowLeft" });
-    fireEvent.keyDown(copy, { key: "ArrowLeft" });
-    expect(document.activeElement).toBe(markdown);
-
-    // Enter on a focused button is the button's own click, not the row's.
-    fireEvent.keyDown(copy, { key: "Enter" });
-    expect(onExportChat).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(markdown, { key: "Enter" });
-    expect(onExportChat).toHaveBeenCalledWith("s1", "md");
-    expect(onCopyChat).not.toHaveBeenCalled();
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("picks the export row by its digit, as the default export", () => {
-    const menu = openWithCopy();
-    fireEvent.keyDown(menu, { key: "2" });
-    expect(onExportChat).toHaveBeenCalledWith("s1", "html");
-  });
-
-  it("closes on Escape without exporting or copying", () => {
-    const menu = openWithCopy();
-    fireEvent.keyDown(within(menu).getByRole("menuitem", { name: en.exportMarkdown }), { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(onExportChat).not.toHaveBeenCalled();
-    expect(onCopyChat).not.toHaveBeenCalled();
+  it("keeps the recipe and the session file under More", () => {
+    const dialog = openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: en.exportSessionFile }));
+    expect(onExportChat).toHaveBeenCalledWith("s1", "session", undefined);
   });
 });
 
@@ -280,17 +186,20 @@ describe("copying an export from the chat menu in the app", () => {
     Reflect.deleteProperty(window.navigator, "clipboard");
   });
 
-  async function rowOf(name: string) {
+  async function openExport() {
     render(<App />);
     fireEvent.contextMenu(await screen.findByText("Refactor", {}, FIRST_LOAD));
-    return within(screen.getByRole("menu")).getByRole("menuitem", { name });
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: en.exportEllipsis }));
+    return screen.getByRole("dialog");
   }
 
   it.each([
-    [en.exportMarkdown, "md", "# Refactor"],
-    [en.exportHtml, "html", "<!doctype html>"],
-  ] as const)("copies the same %s text that Export saves", async (name, ext, start) => {
-    fireEvent.click(within(await rowOf(name)).getByRole("button", { name: en.copy }));
+    ["Markdown", "md", "# Refactor"],
+    ["HTML", "html", "<!doctype html>"],
+  ] as const)("copies the same %s text that Save writes", async (name, ext, start) => {
+    let dialog = await openExport();
+    fireEvent.click(within(dialog).getByRole("radio", { name }));
+    fireEvent.click(within(dialog).getByRole("button", { name: en.copy }));
     await screen.findByText(en.exportCopied);
     expect(bridge.exportChat).not.toHaveBeenCalled();
     expect(writeText).toHaveBeenCalledTimes(1);
@@ -299,27 +208,12 @@ describe("copying an export from the chat menu in the app", () => {
     expect(copied).toContain("renamed");
 
     fireEvent.contextMenu(screen.getAllByText("Refactor")[0]);
-    const row = within(screen.getByRole("menu")).getByRole("menuitem", { name });
-    fireEvent.click(within(row).getByRole("button", { name: en.exportChat }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: en.exportEllipsis }));
+    dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name }));
+    fireEvent.click(within(dialog).getByRole("button", { name: en.save }));
     const saved = (bridge.exportChat as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(saved).toMatchObject({ ext, content: copied });
-  });
-
-  it("copies the session archive's chat.json from main, with no save dialog", async () => {
-    fireEvent.click(within(await rowOf(en.exportSession)).getByRole("button", { name: en.copy }));
-    await screen.findByText(en.exportCopied);
-    expect(bridge.sessionJson).toHaveBeenCalledWith({ chatId: "c1" });
-    expect(writeText).toHaveBeenCalledWith('{"id":"c1","title":"Refactor","messages":[]}');
-    expect(bridge.exportSession).not.toHaveBeenCalled();
-    expect(bridge.exportChat).not.toHaveBeenCalled();
-  });
-
-  it("says the copy failed when main cannot read the session", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    bridge.sessionJson = vi.fn(async () => Promise.reject(new Error("That chat is not saved yet.")));
-    fireEvent.click(within(await rowOf(en.exportSession)).getByRole("button", { name: en.copy }));
-    await screen.findByText(en.exportCopyFailed);
-    expect(writeText).not.toHaveBeenCalled();
   });
 
   it("imports a picked session as a new chat beside the old ones and opens it", async () => {
@@ -331,7 +225,9 @@ describe("copying an export from the chat menu in the app", () => {
       isGenerating: false,
     };
     bridge.importSession = vi.fn(async () => ({ imported: true, chat: imported }));
-    fireEvent.click(await rowOf(en.importSession));
+    render(<App />);
+    await screen.findByText("Refactor", {}, FIRST_LOAD);
+    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
     await waitFor(() => expect(bridge.importSession).toHaveBeenCalledWith({ workspaceId: expect.any(String) }));
     expect((await screen.findAllByText("Imported plan")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Refactor").length).toBeGreaterThan(0);
@@ -340,12 +236,15 @@ describe("copying an export from the chat menu in the app", () => {
 
   it("says why a refused session was not imported", async () => {
     bridge.importSession = vi.fn(async () => ({ imported: false, reason: "newer" }));
-    fireEvent.click(await rowOf(en.importSession));
+    render(<App />);
+    await screen.findByText("Refactor", {}, FIRST_LOAD);
+    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
     expect(await screen.findByText(en.importSessionNewer)).toBeTruthy();
   });
 
-  it("still exports the session through the save dialog from the row", async () => {
-    fireEvent.click(await rowOf(en.exportSession));
+  it("still exports the session through the save dialog", async () => {
+    const dialog = await openExport();
+    fireEvent.click(within(dialog).getByRole("button", { name: en.exportSessionFile }));
     await waitFor(() => expect(bridge.exportSession).toHaveBeenCalledWith({ chatId: "c1", defaultName: "Refactor" }));
     expect(writeText).not.toHaveBeenCalled();
   });
