@@ -203,7 +203,7 @@ export function Transcript({
         className="flex-1 overflow-y-auto p-6 pt-10"
       >
         <div ref={contentRef} className="space-y-6">
-        {chat.messages.map((msg, idx) => (
+        {chat.messages.map((msg, idx) => msg.notice === "skill_draft" ? null : (
           <InView
             key={msg.id}
             estimatedHeight={100}
@@ -227,6 +227,7 @@ export function Transcript({
                 idx={idx}
                 isGenerating={chat.isGenerating}
                 isLast={idx === chat.messages.length - 1}
+                skillOffer={chat.messages[idx + 1]?.notice === "skill_draft" ? chat.messages[idx + 1] : undefined}
                 onRegenerate={onRegenerate}
                 onResume={onResume}
                 onSwitchVersion={onSwitchVersion}

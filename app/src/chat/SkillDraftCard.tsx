@@ -6,25 +6,28 @@ import { SKILL_DRAFT_DONE_EVENT, requestSkillDraft, type SkillDraft } from "../a
 import type { Message } from "../types";
 import { logRendererError, logRendererEvent } from "../logger";
 
-type Phase = "offer" | "drafting" | "failed" | "editing" | "saved";
+type Phase = "drafting" | "failed" | "editing" | "saved";
 
-/** The card after a long Code task: offers a skill, writes a draft on request, and saves only when the user clicks Save. */
-export function SkillDraftCard({ msg, t }: { msg: Message; t: (key: string) => string }) {
+/** Opened from the lightbulb under a long Code task's reply: writes a skill draft at once and saves only when the user clicks Save. */
+export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: string) => string; onClose: () => void }) {
   const source = msg.skillDraft;
-  const [phase, setPhase] = useState<Phase>("offer");
+  const [phase, setPhase] = useState<Phase>("drafting");
   const [draft, setDraft] = useState<SkillDraft | null>(null);
   const [savedId, setSavedId] = useState("");
   const abort = useRef<AbortController | null>(null);
 
-  useEffect(() => () => abort.current?.abort(), []);
-
-  if (!source) return null;
+  useEffect(() => {
+    void write();
+    return () => abort.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drafts once when opened
+  }, []);
 
   const finish = () => {
     window.dispatchEvent(new CustomEvent(SKILL_DRAFT_DONE_EVENT, { detail: { chatId: source.chatId, messageId: msg.id } }));
   };
 
-  const write = async () => {
+  async function write() {
+    if (!source) return;
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -45,7 +48,9 @@ export function SkillDraftCard({ msg, t }: { msg: Message; t: (key: string) => s
         setPhase("failed");
       }
     }
-  };
+  }
+
+  if (!source) return null;
 
   return (
     <div data-testid="skill-draft" className="w-full space-y-2 rounded-md bg-surface-raised/60 px-3 py-2 text-[0.8125rem] text-text-secondary">
@@ -60,12 +65,12 @@ export function SkillDraftCard({ msg, t }: { msg: Message; t: (key: string) => s
                 ? `${t("skillSaved")} ${savedId}`
                 : phase === "editing"
                   ? t("skillDraftReview")
-                  : t("skillOfferText")}
+                  : null}
         </span>
-        {(phase === "offer" || phase === "failed") && (
+        {phase === "failed" && (
           <>
             <Button size="dense" onClick={() => void write()}>
-              {phase === "failed" ? t("retry") : t("skillOfferDraft")}
+              {t("retry")}
             </Button>
             <Button size="dense" variant="ghost" onClick={finish}>
               {t("dismiss")}
@@ -78,7 +83,7 @@ export function SkillDraftCard({ msg, t }: { msg: Message; t: (key: string) => s
             variant="ghost"
             onClick={() => {
               abort.current?.abort();
-              setPhase("offer");
+              onClose();
             }}
           >
             {t("cancel")}
