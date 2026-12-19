@@ -1,8 +1,10 @@
 import { useProviderGroups } from "../providers/modelOptions";
 import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { WorkTab } from "./WorkTab";
+import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
 import { RAIL_BUTTON } from "./railButton";
+import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
 import ModelChoices from "../providers/ModelChoices";
@@ -625,8 +627,9 @@ export function Composer({
                     onSubmit={handleSubmit}
                     className="relative flex rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
+                    <EffortBackdrop level={settings.effort} quiet={chat.isGenerating || thinkingUnavailable} />
                     {/* The rail holds what shapes a turn; it never clips, so the Ignition spark can rise past the top cell. */}
-                    <div data-testid="composer-rail" className="flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
+                    <div data-testid="composer-rail" className="relative flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
                         <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
                         <Menu
                             label={t("composerAdd")}
@@ -639,17 +642,13 @@ export function Composer({
                                 </button>
                             )}
                         />
-                        <button
-                            type="button"
-                            aria-label={t("webAccess")}
-                            aria-pressed={webMode === "on"}
-                            title={webTitle}
+                        <WebSwitch
+                            on={webMode === "on"}
                             disabled={toolsUnavailable}
-                            onClick={() => onPatchSettings({ webMode: webMode === "on" ? "off" : "on" })}
-                            className={`${RAIL_BUTTON} aria-pressed:text-text-primary aria-pressed:bg-surface-raised`}
-                        >
-                            <Icon name="globe-simple" size={20} />
-                        </button>
+                            label={t("webAccess")}
+                            title={webTitle}
+                            onToggle={() => onPatchSettings({ webMode: webMode === "on" ? "off" : "on" })}
+                        />
                         {showPermission && (
                             <PermissionPicker
                                 mode={permissionMode!}

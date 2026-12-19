@@ -134,9 +134,9 @@
     --effort-high: #ca8a04;
     --effort-max: #ea580c;
     /* Effort gauge on the composer rail: ember cells, unlit cell, and the edge on a steady Max. */
-    --gauge-ember-1: #e49659;
-    --gauge-ember-2: #d55e00;
-    --gauge-ember-3: #a04700;
+    --gauge-ember-1: var(--ember-1);
+    --gauge-ember-2: var(--ember-2);
+    --gauge-ember-3: var(--ember-3);
     --gauge-off: rgba(26, 30, 36, 0.12);
     --gauge-max-edge: rgba(255, 255, 255, 0.35);
 }
@@ -210,9 +210,9 @@ body.dark,
     --effort-mid: #60a5fa;
     --effort-high: #fbbf24;
     --effort-max: #fb923c;
-    --gauge-ember-1: #e49659;
-    --gauge-ember-2: #d55e00;
-    --gauge-ember-3: #a04700;
+    --gauge-ember-1: var(--ember-1);
+    --gauge-ember-2: var(--ember-2);
+    --gauge-ember-3: var(--ember-3);
     --gauge-off: rgba(231, 234, 237, 0.14);
     --gauge-max-edge: rgba(255, 236, 214, 0.3);
 }
@@ -1377,6 +1377,41 @@ kbd {
 }
 
 /* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
+/* The level chip crosses the line between the button rail and the message box, level with the top lit cell.
+   The line is 9px past the gauge's edge; the chip starts 4px after the gauge so it never covers a cell. */
+.effort-label {
+    position: absolute;
+    z-index: 10;
+    inset-inline-start: calc(100% + 4px);
+    height: 20px;
+    padding-inline: 6px;
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    text-transform: uppercase;
+    color: #14161a;
+    background-color: var(--ember-2);
+    transition:
+        bottom 150ms steps(3, end),
+        background-color 150ms steps(3, end);
+    pointer-events: none;
+    white-space: nowrap;
+}
+/* Each level has its own shade of the accent, light at Low and dark at Max. */
+.effort-label[data-level="low"] {
+    background-color: color-mix(in oklab, var(--ember-2) 40%, #fff);
+}
+.effort-label[data-level="medium"] {
+    background-color: color-mix(in oklab, var(--ember-2) 70%, #fff);
+}
+.effort-label[data-level="max"] {
+    background-color: color-mix(in oklab, var(--ember-2) 60%, #000);
+    color: #fff;
+}
 .effort-cell {
     position: relative;
     display: block;
@@ -1384,9 +1419,19 @@ kbd {
     height: 6px;
     border-radius: 2px;
     background-color: var(--gauge-off);
+    background-size: 2px 2px;
     transition:
-        background-color 150ms ease-out,
-        box-shadow 150ms ease-out;
+        background-color 150ms steps(3, end),
+        box-shadow 150ms steps(3, end);
+}
+.effort-cell[data-tone="1"] {
+    --lit: var(--gauge-ember-1);
+}
+.effort-cell[data-tone="2"] {
+    --lit: var(--gauge-ember-2);
+}
+.effort-cell[data-tone="3"] {
+    --lit: var(--gauge-ember-3);
 }
 .effort-cell[data-lit][data-tone="1"] {
     background-color: var(--gauge-ember-1);
@@ -1410,12 +1455,11 @@ kbd {
     position: absolute;
     inset-inline: 0;
     top: -2px;
-    width: 4px;
-    height: 4px;
+    width: 2px;
+    height: 2px;
     margin-inline: auto;
-    border-radius: 9999px;
     background-color: var(--gauge-ember-1);
-    box-shadow: 0 -1px 6px 1px var(--gauge-ember-1);
+    box-shadow: 0 0 0 1px var(--ember-glow);
     opacity: 0;
     pointer-events: none;
 }
@@ -1430,7 +1474,72 @@ kbd {
         gauge-flare 220ms cubic-bezier(0.23, 1, 0.32, 1) 280ms;
 }
 .effort-gauge.is-igniting .effort-cell[data-lit][data-level="max"]::after {
-    animation: gauge-spark 380ms cubic-bezier(0.23, 1, 0.32, 1) 300ms both;
+    animation: gauge-spark 380ms steps(6, end) 300ms both;
+}
+/* A rise below Max: each new cell dithers in, 50% then 75% of its pixels, 60ms after the one under it. */
+.effort-gauge:not(.is-igniting) .effort-cell[data-lit][data-fresh] {
+    animation: gauge-dither 210ms steps(1, end) calc((var(--cell) - var(--from)) * 60ms) both;
+}
+@keyframes gauge-dither {
+    0% {
+        background-color: var(--gauge-off);
+        background-image: none;
+    }
+    33% {
+        background-color: var(--gauge-off);
+        background-image: repeating-conic-gradient(var(--lit) 0 25%, transparent 0 50%);
+    }
+    66% {
+        background-color: var(--gauge-off);
+        background-image: conic-gradient(var(--lit) 0 75%, transparent 0);
+    }
+    100% {
+        background-color: var(--lit);
+        background-image: none;
+    }
+}
+/* Embers: 2px pixels off the top lit cell, two per level, rising in pixel steps and blinking out. */
+.gauge-embers {
+    position: absolute;
+    left: 50%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+.gauge-ember {
+    position: absolute;
+    bottom: 0;
+    left: var(--x);
+    width: 2px;
+    height: 2px;
+    background-color: var(--gauge-ember-1);
+    opacity: 0;
+    animation: gauge-ember 560ms steps(8, end) calc(80ms + var(--i) * 45ms) both;
+}
+.gauge-ember[data-tone="2"] {
+    background-color: var(--gauge-ember-2);
+}
+.gauge-ember[data-tone="3"] {
+    background-color: var(--gauge-ember-3);
+}
+@keyframes gauge-ember {
+    0% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    60% {
+        opacity: 1;
+    }
+    70% {
+        opacity: 0;
+    }
+    80% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0;
+        transform: translateY(calc(var(--rise) * -1));
+    }
 }
 @keyframes gauge-light {
     from {
@@ -1456,8 +1565,111 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
     .effort-cell,
     .effort-gauge.is-igniting .effort-cell[data-lit],
-    .effort-gauge.is-igniting .effort-cell[data-lit]::after {
+    .effort-gauge.is-igniting .effort-cell[data-lit]::after,
+    .effort-gauge .effort-cell[data-fresh] {
         animation: none !important;
         transition: none;
+    }
+    .gauge-embers {
+        display: none;
+    }
+}
+
+/* Web switch. Off: a muted globe struck through. On: a filled accent globe on accent wash with a lit pixel under it. */
+.web-switch:not([data-on]):not(:hover) {
+    color: var(--text-tertiary);
+}
+.web-switch[data-on] {
+    color: var(--accent-ink);
+    background-color: var(--accent-soft);
+}
+.web-switch::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2px;
+    height: 22px;
+    margin: -11px 0 0 -1px;
+    border-radius: 1px;
+    background-color: currentColor;
+    box-shadow: 0 0 0 1.5px var(--surface-base);
+    transform: rotate(-45deg);
+    transform-origin: 50% 50%;
+    pointer-events: none;
+}
+.web-switch[data-on]::before {
+    transform: rotate(-45deg) scaleY(0);
+}
+.web-switch-pip {
+    position: absolute;
+    bottom: 2px;
+    left: 50%;
+    width: 6px;
+    height: 2px;
+    margin-left: -3px;
+    background-color: var(--ember-2);
+    box-shadow: 0 0 4px var(--ember-glow);
+    opacity: 0;
+    pointer-events: none;
+}
+.web-switch[data-on] .web-switch-pip {
+    opacity: 1;
+}
+.web-switch::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    border: 2px dotted var(--ember-2);
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+}
+/* Switching on, 420ms: the slash retracts in three steps, the globe pops, a dotted ring pings out and the pip dithers in. */
+.web-switch[data-fresh="on"]::before {
+    animation: web-unstrike 150ms steps(3, end) both;
+}
+.web-switch[data-fresh="on"] svg {
+    animation: web-pop 180ms steps(3, end) 60ms both;
+}
+.web-switch[data-fresh="on"]::after {
+    animation: web-ping 420ms steps(5, end) 80ms both;
+}
+.web-switch[data-fresh="on"] .web-switch-pip {
+    animation: web-pip 240ms steps(1, end) 120ms both;
+}
+/* Switching off, 150ms: the slash draws back across in three steps. */
+.web-switch[data-fresh="off"]::before {
+    animation: web-strike 150ms steps(3, end) both;
+}
+@keyframes web-unstrike {
+    from { transform: rotate(-45deg) scaleY(1); }
+    to { transform: rotate(-45deg) scaleY(0); }
+}
+@keyframes web-strike {
+    from { transform: rotate(-45deg) scaleY(0); }
+    to { transform: rotate(-45deg) scaleY(1); }
+}
+@keyframes web-pop {
+    from { transform: scale(0.8); }
+    60% { transform: scale(1.12); }
+    to { transform: scale(1); }
+}
+@keyframes web-ping {
+    from { transform: scale(0.6); opacity: 1; }
+    to { transform: scale(1.45); opacity: 0; }
+}
+@keyframes web-pip {
+    0% { opacity: 0; }
+    33% { opacity: 0.5; }
+    66% { opacity: 0.75; background-color: var(--ember-1); }
+    100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .web-switch[data-fresh]::before,
+    .web-switch[data-fresh]::after,
+    .web-switch[data-fresh] svg,
+    .web-switch[data-fresh] .web-switch-pip {
+        animation: none;
     }
 }
