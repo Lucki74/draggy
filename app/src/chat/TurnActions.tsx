@@ -122,6 +122,8 @@ export interface TurnActionsProps {
   showMetrics: boolean;
   chatId?: string;
   isFailed?: boolean;
+  /** Set after a long task: drafts a reusable skill from it. */
+  onDraftSkill?: () => void;
   t: (key: string) => string;
 }
 
@@ -144,6 +146,7 @@ export function TurnActions({
   showMetrics,
   chatId,
   isFailed,
+  onDraftSkill,
   t,
 }: TurnActionsProps) {
   if (isGenerating) {
@@ -157,7 +160,7 @@ export function TurnActions({
   return (
     <div
       className={`mt-1.5 -ms-1.5 flex flex-wrap items-center gap-x-1 gap-y-1 transition-opacity ${
-        isLast
+        isLast || onDraftSkill
           ? "opacity-50 hover:opacity-100 focus-within:opacity-100 group-hover/msg:opacity-100"
           : "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100"
       }`}
@@ -175,6 +178,7 @@ export function TurnActions({
       {onFork && (
         <IconButton name="git-branch" size="sm" label={forkDisabled ? t("forkBusy") : t("forkChat")} disabled={forkDisabled} onClick={() => onFork(idx)} />
       )}
+      {onDraftSkill && <IconButton name="lightbulb" size="sm" label={t("skillOfferDraft")} onClick={onDraftSkill} />}
       {showMetrics && metrics && (
         <div className="ms-2">
           <MetricsFooter metrics={metrics} t={t} />
