@@ -23,6 +23,7 @@ export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: str
   }, []);
 
   const finish = () => {
+    if (!source) return;
     window.dispatchEvent(new CustomEvent(SKILL_DRAFT_DONE_EVENT, { detail: { chatId: source.chatId, messageId: msg.id } }));
   };
 
