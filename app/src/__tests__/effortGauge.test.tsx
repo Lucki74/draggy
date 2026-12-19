@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { BURST_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
+import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
@@ -76,15 +76,27 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("title")).toMatch(/Medium/);
   });
 
-  it("names the level in a chip level with the top lit cell", () => {
-    renderGauge({ value: "low" });
+  it("names a new level in a chip level with the top lit cell, then takes it away", () => {
+    renderGauge({ value: "off" });
+    expect(screen.queryByTestId("effort-label")).toBeNull();
+    click("low");
     const label = screen.getByTestId("effort-label");
     expect(label.textContent).toBe("Low");
     expect(label.style.bottom).toBe("0.5px");
+    act(() => vi.advanceTimersByTime(LABEL_MS - 1));
     click("high");
     expect(label.textContent).toBe("High");
     expect(label.style.bottom).toBe("18.5px");
     expect(label.dataset.level).toBe("high");
+    act(() => vi.advanceTimersByTime(LABEL_MS - 1));
+    expect(screen.getByTestId("effort-label")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByTestId("effort-label")).toBeNull();
+  });
+
+  it("shows no chip for a saved level on first render", () => {
+    renderGauge({ value: "max" });
+    expect(screen.queryByTestId("effort-label")).toBeNull();
   });
 
   it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {

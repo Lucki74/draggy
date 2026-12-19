@@ -23,6 +23,8 @@ const GAUGE_PAD = 6;
 const CELL_STEP = 9;
 /** Half the height of the level chip, to centre it on the top lit cell. */
 const LABEL_HALF = 10;
+/** How long the chip naming a new level stays up. */
+export const LABEL_MS = 2000;
 
 export interface EffortGaugeProps {
     value: EffortLevel;
@@ -58,6 +60,8 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
     const [last, setLast] = useState(value);
+    /** Counts level changes while the chip is up, so a second change restarts its time. */
+    const [flash, setFlash] = useState(0);
     /** A rise in level: new cells dither in and the top one sheds embers, more the higher it goes. */
     const [burst, setBurst] = useState<{ n: number; from: number; to: number } | null>(null);
 
@@ -66,6 +70,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
         const from = indexOf(last);
         const to = indexOf(value);
         setLast(value);
+        setFlash((n) => n + 1);
         if (to > from && !generating && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
         else setBurst(null);
         if (value === "max" && !capped && !generating && !disabled) {
@@ -87,6 +92,12 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
         // t changes identity on every render of some callers; the sequence only restarts on a new ignition.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ignition]);
+
+    useEffect(() => {
+        if (!flash) return;
+        const timer = window.setTimeout(() => setFlash(0), LABEL_MS);
+        return () => window.clearTimeout(timer);
+    }, [flash]);
 
     useEffect(() => {
         if (!burst) return;
@@ -180,7 +191,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
 
     return (
         <div className="relative">
-            {shownAt > 0 && (
+            {shownAt > 0 && (flash > 0 || drag?.moved) && (
                 <span
                     aria-hidden="true"
                     data-testid="effort-label"
