@@ -32,7 +32,6 @@ export interface EffortGaugeProps {
     sent: EffortLevel;
     mode: AppMode;
     allowMaxInChat: boolean;
-    generating: boolean;
     /** Why the model cannot think. The gauge then shows nothing lit and takes no input. */
     unavailable?: string;
     onChange: (level: EffortLevel) => void;
@@ -50,7 +49,7 @@ interface Drag {
 const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
 
 /** The rail's effort control: five cells that fill from the bottom, Off to Max. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
+export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
@@ -71,9 +70,9 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
         const to = indexOf(value);
         setLast(value);
         setFlash((n) => n + 1);
-        if (to > from && !generating && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
+        if (to > from && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
         else setBurst(null);
-        if (value === "max" && !capped && !generating && !disabled) {
+        if (value === "max" && !capped && !disabled) {
             setIgniting(true);
             setIgnition((n) => n + 1);
         } else {

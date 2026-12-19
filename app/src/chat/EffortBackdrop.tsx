@@ -5,7 +5,7 @@ import { createEffortBackdrop, type EffortBackdrop as Engine } from "./effortFx"
 
 export interface EffortBackdropProps {
     level: EffortLevel;
-    /** While a turn runs or the model cannot think, a change plays nothing. */
+    /** While the model cannot think, a change plays nothing. */
     quiet: boolean;
 }
 

@@ -19,11 +19,10 @@ interface Options {
   value?: EffortLevel;
   mode?: "chat" | "code";
   allowMaxInChat?: boolean;
-  generating?: boolean;
   unavailable?: string;
 }
 
-function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, generating = false, unavailable }: Options = {}) {
+function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, unavailable }: Options = {}) {
   const onChange = vi.fn();
   const onAllowMax = vi.fn();
   let setOutside: (level: EffortLevel) => void = () => {};
@@ -36,7 +35,6 @@ function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, g
         sent={level}
         mode={mode}
         allowMaxInChat={allowMaxInChat}
-        generating={generating}
         unavailable={unavailable}
         onChange={(next) => {
           onChange(next);
@@ -226,12 +224,6 @@ describe("Ignition", () => {
     const { onChange } = renderGauge({ value: "max" });
     click("max");
     expect(onChange).toHaveBeenLastCalledWith("high");
-    expect(igniting()).toBe(false);
-  });
-
-  it("does not play while a reply is generating", () => {
-    renderGauge({ value: "high", generating: true });
-    click("max");
     expect(igniting()).toBe(false);
   });
 

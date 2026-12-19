@@ -627,7 +627,7 @@ export function Composer({
                     onSubmit={handleSubmit}
                     className="relative flex rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
-                    <EffortBackdrop level={settings.effort} quiet={chat.isGenerating || thinkingUnavailable} />
+                    <EffortBackdrop level={settings.effort} quiet={thinkingUnavailable} />
                     {/* The rail holds what shapes a turn; it never clips, so the Ignition spark can rise past the top cell. */}
                     <div data-testid="composer-rail" className="relative flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
                         <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
@@ -664,7 +664,6 @@ export function Composer({
                             sent={sentLevel}
                             mode={surface}
                             allowMaxInChat={settings.allowMaxInChat}
-                            generating={chat.isGenerating}
                             unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
                             onChange={(effort) => onPatchSettings({ effort })}
                             onAllowMax={() => onOpenSettings("chat")}

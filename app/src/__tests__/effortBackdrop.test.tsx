@@ -44,7 +44,7 @@ describe("EffortBackdrop", () => {
     expect(play).toHaveBeenLastCalledWith(3, 0, expect.anything());
   });
 
-  it("stays still while a turn runs", () => {
+  it("stays still while quiet", () => {
     const set = mount("low", true);
     set("max", true);
     expect(play).not.toHaveBeenCalled();
