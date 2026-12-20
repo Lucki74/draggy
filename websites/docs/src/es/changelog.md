@@ -18,6 +18,15 @@ Cada compilación de Draggy es una release en GitHub, con sus notas e instalador
 - **Documentos**, en los ajustes de un proyecto, añade carpetas que solo consultan los chats de ese proyecto, con las fuentes citadas en las respuestas. Los embeddings se calculan por defecto en el motor de Draggy, o con una API compatible con OpenAI, y el índice puede guardarse en Qdrant o Chroma.
 - El acceso remoto permite que un teléfono u otro ordenador chatee con Draggy. Se empareja con un código QR en `Ajustes → Extensiones → Dispositivos`. El relé solo pasa mensajes cifrados, y las aprobaciones vuelven al dispositivo que envió el prompt. El bot de Telegram ya no existe.
 - Las recetas reúnen un prompt, sus skills, sus servidores MCP y sus ajustes en un archivo `.draggy-recipe`. **Importar receta** y **Exportar receta** están en la página Rutinas, una receta puede ejecutarse como rutina y `draggy acp --recipe` abre una sesión de editor a partir de una.
+- En macOS y Linux, el navegador del agente funciona con Chrome for Testing, que la configuración ofrece descargar. El panel del navegador tiene pestañas, **Abrir en el navegador del sistema**, y **Pausar**, **Detener** y **Tomar el control** mientras el agente lo maneja.
+- **Sin límites** en el compositor pide respuestas sin negativas. Los modelos en la nube solo reciben el prompt, y un modelo local puede usar una versión sin restricciones de Hugging Face o una que Draggy crea en tu ordenador.
+- **Exportar…** abre un diálogo con un formato y opciones para las llamadas a herramientas y el razonamiento. **Importar una sesión** está arriba de la barra lateral.
+- Un proveedor puede tener varias claves de API. **Añadir otra clave** guarda una, y **Usar** elige cuál se ejecuta.
+- **Añadir a favoritos** muestra un modelo bajo **Favoritos** en el menú de modelos.
+- Una tarjeta de subagente abre la conversación del subagente, y puedes escribirle mientras se ejecuta.
+- `Ajustes → Actualizaciones` tiene un canal: Versiones publicadas, o Main para las versiones de desarrollo.
+- `Ajustes → Memoria` activa o desactiva la memoria y decide si Draggy guarda notas por su cuenta.
+- `draggy acp` acepta `--recipe`, `--recipe-value` y `--recipe-servers`.
 
 ## Compilación 19
 

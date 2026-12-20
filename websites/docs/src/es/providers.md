@@ -10,6 +10,8 @@ Draggy ejecuta modelos en este ordenador por sí mismo. `Ajustes → Proveedores
 
 Pulsa **Añadir proveedor** y elige uno: OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Mistral, Groq, Nebius, Novita, SambaNova, SiliconFlow, OpenRouter y otros, o Custom para cualquier servidor compatible con OpenAI. **Conseguir una clave** abre la página del proveedor para crear una. Pégala en **Clave de API** y pulsa **Probar**.
 
+La página tiene dos paneles: los proveedores a la izquierda, y el que elegiste a la derecha. Un proveedor puede tener varias claves. **Añadir otra clave** añade una, con un nombre opcional, y **Usar** elige la clave que envía Draggy.
+
 La clave se cifra antes de guardarse. Windows protege la clave de cifrado con tu cuenta de usuario; en macOS y Linux está en `secrets.key`, en la carpeta de datos de Draggy, y solo funciona en el mismo equipo.
 
 ## Cuentas

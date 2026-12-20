@@ -29,6 +29,12 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | L'utilisation d'un forfait Claude ou ChatGPT connecté | Anthropic ou OpenAI, par l'outil de ce fournisseur, quand le forfait est affiché |
 | Les icônes des modèles dans Statistiques | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
 | La liste des fournisseurs | draggy.org, au plus une fois par jour, une fois un fournisseur cloud activé |
+| L'agent browser sur macOS et Linux | Google (storage.googleapis.com), le téléchargement de Chrome for Testing, après votre accord |
+| La connexion avec GitHub | github.com pour le code de connexion, puis api.github.com pour les pull requests, issues et CI |
+| Approbations intelligentes | Hugging Face pour le modèle de risque, et GitHub pour ONNX Runtime, après votre accord |
+| Sans limites | GitHub (uv et llama.cpp), PyPI et Hugging Face, quand vous créez un modèle sur votre ordinateur |
+| Commandes dans Docker | Docker Hub, l'image Debian, après votre accord |
+| Accès à distance | L'adresse du relais que vous saisissez. Il n'y en a pas par défaut |
 
 Le tableau liste les requêtes faites par Draggy. Le blocage des publicités reste actif tant que vous ne le désactivez pas dans le volet du navigateur. Draggy fait aussi une vérification de connexion à la première configuration, quand aucun modèle n'est installé. Pour envoyer moins de requêtes, mettez la recherche web sur **Désactivé**, laissez les extensions éteintes, n'ajoutez aucun fournisseur cloud, voix cloud ni modèle d'image cloud. La vérification des mises à jour n'a aucun interrupteur. Les téléchargements de modèles et les modèles vocaux utilisés pour la première fois ont toujours besoin du réseau.
 

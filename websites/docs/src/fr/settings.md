@@ -11,13 +11,15 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 | Page | Contient |
 | --- | --- |
 | Général | Thème, taille du texte, langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp) |
-| Modèles | Chaque modèle installé, le navigateur Hugging Face pour en ajouter, [la fenêtre de contexte](doc:glossary#context-window), [la limite de compactage](doc:glossary#compaction) et un bouton Décharger, ainsi que le modèle (local ou cloud) et la taille des images |
+| Mises à jour | La version de Draggy et de ses composants, **Rechercher des mises à jour**, **Mise à jour automatique au démarrage**, et le **Canal** : **Versions publiées**, ou **Main (versions de développement)** pour la dernière build de développement dès sa sortie |
+| Modèles | Chaque modèle installé, le navigateur Hugging Face pour en ajouter, [la fenêtre de contexte](doc:glossary#context-window), [la limite de compactage](doc:glossary#compaction) et un bouton Décharger, ainsi que le modèle d'image (local ou cloud), la taille des images et le **Modèle annexe** |
 | Fournisseurs | Serveurs sur cet ordinateur, clés d'API et connexions avec un abonnement |
 | Recherche web | Automatique, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo ou Startpage |
 | Statistiques | Coût, tokens et réponses dans le temps, part utilisée des limites de chaque abonnement, vitesse par modèle, budgets et prix modifiables. Les réponses locales sont facturées au tarif OpenRouter du modèle sur lequel elles reposent |
+| Mémoire | **Utiliser la mémoire**, **Enregistrer de lui-même**, et ce que l'assistant retient de vous et de vos projets, que vous pouvez ajouter, modifier et supprimer |
 | Données | Ce qui est stocké, et l'effacement de l'historique |
 | Diagnostics | Le dossier des journaux, et Exporter les diagnostics pour un signalement de bug. L'export remplace votre dossier personnel et votre nom d'utilisateur |
-| Extensions | Serveurs, serveurs distants et compétences |
+| Extensions | Serveurs, serveurs distants, compétences et appareils associés |
 | API locale | Une API compatible OpenAI sur cet ordinateur, désactivée par défaut |
 
 ![Les paramètres généraux de Draggy : thème clair ou sombre, taille du texte, langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)

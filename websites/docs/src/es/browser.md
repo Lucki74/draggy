@@ -10,7 +10,11 @@ section: use
 
 El panel del navegador se abre en Windows, macOS y Linux, así que puedes navegar junto a un chat en los tres. Usa WebView2 en Windows, WKWebView en macOS y WebKitGTK en Linux. En Windows, su bloqueador de anuncios usa listas de filtros de uBlock Origin, EasyList y AdGuard sobre el motor adblock-rust, y puedes desactivar el bloqueo en el panel.
 
-Para sitios en los que hay que hacer clic, el agente controla el panel con sus herramientas de navegador interactivas, y el panel se abre para mostrar cada página que visita. Por ahora estas herramientas solo funcionan en Windows. En macOS y Linux el agente usa `search_web` y `read_url`, que funcionan en los tres sistemas.
+El panel tiene pestañas. **Nueva pestaña** abre una, y **Abrir en el navegador del sistema** envía la página a tu navegador habitual.
+
+Para sitios en los que hay que hacer clic, el agente maneja un navegador con sus herramientas interactivas, y el panel muestra cada página que visita en su propia pestaña **Agente**. Una barra en esa pestaña dice lo que hace el agente, con **Pausar**, **Reanudar**, **Detener** y **Tomar el control**. Cuando una página necesita un inicio de sesión, una verificación o un campo sensible, la pestaña se marca como **Te necesita** y el agente espera a que intervengas.
+
+En Windows el agente maneja el panel por sí mismo. En macOS y Linux maneja Chrome for Testing, una copia de Chrome separada de tu Chrome, sus cookies y su historial. Draggy lo ofrece durante la configuración, en una pestaña **Configurar agente** del panel, y en **Navegador del agente** en `Ajustes → Chat → Preferencias`, y no descarga nada hasta que aceptas. La descarga se verifica con un SHA-256 fijado en Draggy. El navegador arranca en el primer paso de navegación del agente y se cierra cuando cierras el panel del navegador, unos cinco minutos después de su último paso, o cuando lo quitas en los ajustes. Draggy nunca ejecuta Chrome sin su sandbox, así que donde ese sandbox no puede arrancar, por ejemplo dentro de un contenedor, no se ofrece el navegador del agente y el agente lee las páginas con `search_web` y `read_url`.
 
 ![Una página de prueba de bloqueo de anuncios abierta en la ventana de navegación de Draggy, con su puntuación de protección visible.](shot:app-browser)
 

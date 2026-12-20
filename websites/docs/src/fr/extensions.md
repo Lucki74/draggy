@@ -41,3 +41,11 @@ description: Writes the Friday status report from the week's notes. Use when the
 ```
 
 La description est la seule partie que le modèle voit au moment de choisir : faites-lui dire quand utiliser la compétence. Mettez les vôtres dans le dossier des compétences de Draggy, ou dans `.draggy/skills/` à l'intérieur d'un projet pour pouvoir les versionner. `/skill-creator` en rédige une avec vous.
+
+## Accès à distance {#remote-access}
+
+Un téléphone ou un autre ordinateur peut discuter avec Draggy par un relais. Dans `Paramètres → Extensions → Appareils`, saisissez l'adresse d'un relais : faites tourner le vôtre avec `draggy-relay`, ou utilisez-en un de confiance, car le relais sert aussi la page que votre téléphone ouvre. **Associer un appareil** affiche un QR code valable une seule fois, qui expire après quelques minutes. Le relais ne transmet que des messages chiffrés, et les approbations reviennent à l'appareil qui a envoyé l'invite. **Révoquer** retire un appareil associé, et laisser l'adresse vide désactive l'accès à distance.
+
+## Recettes
+
+Une recette regroupe une invite avec ses compétences, ses serveurs MCP et ses réglages, dans un fichier `.draggy-recipe`. **Importer une recette** et **Exporter la recette** sont sur la page Routines. Un import liste tout ce que la recette ajoute avant d'ajouter quoi que ce soit, puis la recette peut tourner comme une routine. `draggy acp --recipe` démarre une session d'éditeur à partir d'une recette.
