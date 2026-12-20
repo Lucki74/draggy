@@ -92,11 +92,18 @@ impl Relay {
     }
 
     pub fn with_dist(dist: PathBuf) -> Self {
-        Self { dist: Some(dist), ..Self::default() }
+        Self {
+            dist: Some(dist),
+            ..Self::default()
+        }
     }
 
     pub fn with_tap_and_dist(tap: Tap, dist: PathBuf) -> Self {
-        Self { tap: Some(tap), dist: Some(dist), ..Self::default() }
+        Self {
+            tap: Some(tap),
+            dist: Some(dist),
+            ..Self::default()
+        }
     }
 
     fn dist(&self) -> PathBuf {
@@ -149,8 +156,16 @@ fn secure(mut response: Response) -> Response {
 
 async fn page(State(relay): State<Relay>) -> Response {
     match std::fs::read_to_string(relay.dist().join("remote.html")) {
-        Ok(page) => secure(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response()),
-        Err(_) => secure(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], FALLBACK_PAGE).into_response()),
+        Ok(page) => {
+            secure(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response())
+        }
+        Err(_) => secure(
+            (
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                FALLBACK_PAGE,
+            )
+                .into_response(),
+        ),
     }
 }
 
@@ -158,7 +173,13 @@ async fn entry_script(State(relay): State<Relay>) -> Response {
     let Ok(body) = std::fs::read(relay.dist().join("remote.js")) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    secure(([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], body).into_response())
+    secure(
+        (
+            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+            body,
+        )
+            .into_response(),
+    )
 }
 
 async fn asset(Path(path): Path<String>, State(relay): State<Relay>) -> Response {
@@ -171,19 +192,27 @@ async fn sound(Path(path): Path<String>, State(relay): State<Relay>) -> Response
 
 fn serve_asset(directory: &str, relative: &str, dist: &FsPath) -> Response {
     if relative.is_empty()
-        || relative.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || relative
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
         || relative.contains(['\\', '\0', ':'])
         || relative.starts_with('/')
     {
         return StatusCode::NOT_FOUND.into_response();
     }
     let root = dist.join(directory);
-    let Ok(root) = root.canonicalize() else { return StatusCode::NOT_FOUND.into_response() };
-    let Ok(file) = root.join(relative).canonicalize() else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(root) = root.canonicalize() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(file) = root.join(relative).canonicalize() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     if !file.starts_with(&root) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Ok(body) = std::fs::read(file) else { return StatusCode::NOT_FOUND.into_response() };
+    let Ok(body) = std::fs::read(file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let content_type = match relative.rsplit('.').next() {
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -264,13 +293,17 @@ struct Rate {
 
 impl Rate {
     fn new() -> Self {
-        Self { tokens: RATE_BURST, at: Instant::now() }
+        Self {
+            tokens: RATE_BURST,
+            at: Instant::now(),
+        }
     }
 
     async fn take(&mut self) {
         loop {
             let now = Instant::now();
-            self.tokens = (self.tokens + now.duration_since(self.at).as_secs_f64() * RATE_PER_SECOND)
+            self.tokens = (self.tokens
+                + now.duration_since(self.at).as_secs_f64() * RATE_PER_SECOND)
                 .min(RATE_BURST);
             self.at = now;
             if self.tokens >= 1.0 {
@@ -366,7 +399,9 @@ async fn run_app(socket: WebSocket, room: String, relay: Relay) {
                         })
                     };
                     if let Some(app) = app {
-                        let _ = app.send(Out::Bytes(Frame::close(frame.conn).encode())).await;
+                        let _ = app
+                            .send(Out::Bytes(Frame::close(frame.conn).encode()))
+                            .await;
                     }
                 }
             }

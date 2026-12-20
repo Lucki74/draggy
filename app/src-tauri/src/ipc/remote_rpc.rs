@@ -34,7 +34,9 @@ fn needs_root(channel: &str) -> bool {
 }
 
 fn as_object(value: &Value) -> Result<&Map<String, Value>, String> {
-    value.as_object().ok_or_else(|| "Expected an object".to_owned())
+    value
+        .as_object()
+        .ok_or_else(|| "Expected an object".to_owned())
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
@@ -100,32 +102,58 @@ fn display_relative(path: &Path) -> String {
 fn project_value(channel: &str, value: Value, root: Option<&Path>) -> Result<Value, String> {
     match channel {
         "workspace:list" => project_workspaces(&value),
-        "gguf:status" => Ok(pick(as_object(&value)?, &[
-            "success", "running", "hasBinary", "ready", "runnerType", "contextSize", "engineBuild",
-        ])),
+        "gguf:status" => Ok(pick(
+            as_object(&value)?,
+            &[
+                "success",
+                "running",
+                "hasBinary",
+                "ready",
+                "runnerType",
+                "contextSize",
+                "engineBuild",
+            ],
+        )),
         "gguf:models" => project_models(&value),
-        "gguf:start" => Ok(pick(as_object(&value)?, &[
-            "success", "port", "contextSize", "alreadyRunning", "projectorRefused",
-        ])),
+        "gguf:start" => Ok(pick(
+            as_object(&value)?,
+            &[
+                "success",
+                "port",
+                "contextSize",
+                "alreadyRunning",
+                "projectorRefused",
+            ],
+        )),
         "gguf:stop" | "gguf:delete" => Ok(pick(as_object(&value)?, &["success"])),
-        "gguf:download" => Ok(pick(as_object(&value)?, &["success", "filename", "cancelled"])),
+        "gguf:download" => Ok(pick(
+            as_object(&value)?,
+            &["success", "filename", "cancelled"],
+        )),
         "fs:list" => project_fs_list(&value, root),
         "fs:read" => project_fs_read(&value, root),
         "fs:write" | "fs:edit" | "fs:move" | "fs:delete" => project_fs_write(value, root),
         "fs:search" => project_fs_search(&value, root),
         "git:status" => project_git_status(&value, root),
-        "git:diff" | "git:show" => Ok(pick(as_object(&value)?, &[
-            "success", "diff", "truncated", "files", "skipped", "staged",
-        ])),
+        "git:diff" | "git:show" => Ok(pick(
+            as_object(&value)?,
+            &["success", "diff", "truncated", "files", "skipped", "staged"],
+        )),
         // The desktop response uses `files` as a count, not a list of paths.
         "git:log" => project_git_log(&value),
         "git:branches" => project_git_branches(&value),
-        "git:stage" | "git:unstage" | "git:commit" | "git:checkout" => {
-            Ok(pick(as_object(&value)?, &["success", "files", "hash", "branch"]))
-        }
+        "git:stage" | "git:unstage" | "git:commit" | "git:checkout" => Ok(pick(
+            as_object(&value)?,
+            &["success", "files", "hash", "branch"],
+        )),
         "shell:list" => Ok(pick(as_object(&value)?, &["success", "shells"])),
-        "shell:open" => Ok(pick(as_object(&value)?, &["success", "id", "shell", "notice"])),
-        "shell:write" | "shell:resize" | "shell:close" => Ok(pick(as_object(&value)?, &["success"])),
+        "shell:open" => Ok(pick(
+            as_object(&value)?,
+            &["success", "id", "shell", "notice"],
+        )),
+        "shell:write" | "shell:resize" | "shell:close" => {
+            Ok(pick(as_object(&value)?, &["success"]))
+        }
         "mcp:remote" => project_mcp_remote(&value),
         "mcp:start" | "mcp:stop" => Ok(pick(as_object(&value)?, &["success"])),
         "skills:list" => project_skills_list(&value),
@@ -150,7 +178,12 @@ fn project_models(value: &Value) -> Result<Value, String> {
         .as_array()
         .ok_or_else(|| "Expected a model list".to_owned())?
         .iter()
-        .map(|model| Ok(pick(as_object(model)?, &["name", "filename", "size", "architecture"])))
+        .map(|model| {
+            Ok(pick(
+                as_object(model)?,
+                &["name", "filename", "size", "architecture"],
+            ))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(json!(models))
 }
@@ -188,7 +221,10 @@ fn project_fs_read(value: &Value, root: Option<&Path>) -> Result<Value, String> 
 
 fn project_fs_write(value: Value, root: Option<&Path>) -> Result<Value, String> {
     let object = as_object(&value)?;
-    let mut out = pick(object, &["success", "checkpointId", "created", "bytes", "replaced"]);
+    let mut out = pick(
+        object,
+        &["success", "checkpointId", "created", "bytes", "replaced"],
+    );
     out["path"] = json!(relative(root, text(object, "path")?)?);
     if let Some(from) = object.get("from").and_then(Value::as_str) {
         out["from"] = json!(relative(root, from)?);
@@ -214,9 +250,20 @@ fn project_fs_search(value: &Value, root: Option<&Path>) -> Result<Value, String
 
 fn project_git_status(value: &Value, root: Option<&Path>) -> Result<Value, String> {
     let object = as_object(value)?;
-    let mut out = pick(object, &[
-        "success", "available", "isRepo", "branch", "detached", "upstream", "ahead", "behind", "truncated",
-    ]);
+    let mut out = pick(
+        object,
+        &[
+            "success",
+            "available",
+            "isRepo",
+            "branch",
+            "detached",
+            "upstream",
+            "ahead",
+            "behind",
+            "truncated",
+        ],
+    );
     if let Some(files) = object.get("files").and_then(Value::as_array) {
         let files = files
             .iter()
@@ -240,7 +287,12 @@ fn project_git_log(value: &Value) -> Result<Value, String> {
     let mut out = pick(object, &["success"]);
     let commits = array(value, "commits")?
         .iter()
-        .map(|commit| Ok(pick(as_object(commit)?, &["short", "author", "date", "subject"])))
+        .map(|commit| {
+            Ok(pick(
+                as_object(commit)?,
+                &["short", "author", "date", "subject"],
+            ))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     out["commits"] = json!(commits);
     Ok(out)
@@ -348,7 +400,8 @@ mod tests {
 
     #[test]
     fn model_and_skill_projections_omit_local_paths() {
-        let status = json!({"running": true, "modelsDir": "C:/models", "model": "C:/models/a.gguf"});
+        let status =
+            json!({"running": true, "modelsDir": "C:/models", "model": "C:/models/a.gguf"});
         let out = project_value("gguf:status", status, None).unwrap();
         assert!(out.get("modelsDir").is_none());
         assert!(out.get("model").is_none());
@@ -357,7 +410,10 @@ mod tests {
             "id": "one", "name": "One", "enabled": true, "path": "C:/private/one"
         }]});
         let out = project_value("skills:list", skills, None).unwrap();
-        assert_eq!(out["skills"][0], json!({"id": "one", "name": "One", "enabled": true}));
+        assert_eq!(
+            out["skills"][0],
+            json!({"id": "one", "name": "One", "enabled": true})
+        );
     }
 
     #[test]

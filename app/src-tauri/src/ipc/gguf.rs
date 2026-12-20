@@ -550,7 +550,9 @@ async fn fetch_family_draft(app: &AppHandle, model_path: &std::path::Path) {
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
-    state.diag.info("gguf", "gguf:cancel-download requested", None);
+    state
+        .diag
+        .info("gguf", "gguf:cancel-download requested", None);
     if let Some(downloader) = state.engines.models_dl.as_ref() {
         downloader.cancel(&state.engines.models_dir, &filename, false);
     }

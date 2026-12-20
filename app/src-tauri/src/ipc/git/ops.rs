@@ -823,7 +823,6 @@ pub fn clip_diff(text: &str) -> String {
     }
 }
 
-
 /// The first line of git's message, with a fixed fallback when git said nothing.
 fn first_line(text: &str) -> String {
     text.trim()

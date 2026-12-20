@@ -521,7 +521,6 @@ fn disk_json(disk: &OnDisk) -> Value {
     }
 }
 
-
 pub(crate) async fn workspace_root(app: &AppHandle, workspace: &str) -> Option<PathBuf> {
     let db = Arc::clone(&app.state::<AppState>().storage);
     let storage = db.handle()?;

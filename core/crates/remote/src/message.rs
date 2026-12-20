@@ -82,7 +82,10 @@ pub enum AppMessage {
         more: bool,
     },
     /// One app event the device asked to receive.
-    Event { channel: String, value: serde_json::Value },
+    Event {
+        channel: String,
+        value: serde_json::Value,
+    },
     /// Ask once before a mutating RPC call.
     Confirm { id: String, channel: String },
 }
@@ -99,12 +102,18 @@ impl DeviceMessage {
             Self::Prompt { text, .. } | Self::New { text, .. } if text.len() > MAX_PROMPT => {
                 Err("The request is too long.".into())
             }
-            Self::Prompt { text, .. } if text.trim().is_empty() => Err("The request is empty.".into()),
-            Self::New { text, .. } if !text.is_empty() && text.trim().is_empty() => Err("The request is empty.".into()),
+            Self::Prompt { text, .. } if text.trim().is_empty() => {
+                Err("The request is empty.".into())
+            }
+            Self::New { text, .. } if !text.is_empty() && text.trim().is_empty() => {
+                Err("The request is empty.".into())
+            }
             Self::Answer { id, .. } if id.is_empty() || id.len() > 200 => {
                 Err("The answer names no approval.".into())
             }
-            Self::Rpc { id, channel, .. } if id.is_empty() || id.len() > 200 || channel.is_empty() || channel.len() > 128 => {
+            Self::Rpc { id, channel, .. }
+                if id.is_empty() || id.len() > 200 || channel.is_empty() || channel.len() > 128 =>
+            {
                 Err("The request names no command.".into())
             }
             Self::Rpc { args, .. } if args.len() > 32 => Err("Too many arguments.".into()),
@@ -119,7 +128,10 @@ impl DeviceMessage {
 
     /// Whether it counts against the device's rate limit: requests do, stops and answers never wait.
     pub fn is_request(&self) -> bool {
-        matches!(self, Self::Prompt { .. } | Self::New { .. } | Self::Rpc { .. } | Self::Listen { .. })
+        matches!(
+            self,
+            Self::Prompt { .. } | Self::New { .. } | Self::Rpc { .. } | Self::Listen { .. }
+        )
     }
 }
 
@@ -127,7 +139,10 @@ impl AppMessage {
     /// A complete reply snapshot, split into pieces when it is too large for one message.
     pub fn reply_snapshot(text: &str, reset: bool) -> Vec<Self> {
         let mut pieces = Self::reply_snapshot_pieces(text);
-        if let Some(Self::ReplySnapshot { reset: first_reset, .. }) = pieces.first_mut() {
+        if let Some(Self::ReplySnapshot {
+            reset: first_reset, ..
+        }) = pieces.first_mut()
+        {
             *first_reset = reset;
         }
         pieces
@@ -137,7 +152,11 @@ impl AppMessage {
         Self::reply(text)
             .into_iter()
             .map(|piece| match piece {
-                Self::Reply { text, more } => Self::ReplySnapshot { text, reset: false, more },
+                Self::Reply { text, more } => Self::ReplySnapshot {
+                    text,
+                    reset: false,
+                    more,
+                },
                 other => other,
             })
             .collect()
@@ -189,7 +208,11 @@ impl AppMessage {
         if encoded.len() <= REPLY_PIECE {
             return vec![serde_json::from_slice(&encoded).expect("a message serialises")];
         }
-        chunks(id, "result", &String::from_utf8(encoded).expect("JSON is UTF-8"))
+        chunks(
+            id,
+            "result",
+            &String::from_utf8(encoded).expect("JSON is UTF-8"),
+        )
     }
 
     /// An event too large for one Noise message.
@@ -202,7 +225,11 @@ impl AppMessage {
         if encoded.len() <= REPLY_PIECE {
             return vec![serde_json::from_slice(&encoded).expect("a message serialises")];
         }
-        chunks(channel, channel, &String::from_utf8(encoded).expect("JSON is UTF-8"))
+        chunks(
+            channel,
+            channel,
+            &String::from_utf8(encoded).expect("JSON is UTF-8"),
+        )
     }
 }
 

@@ -121,8 +121,18 @@ async fn remote_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
     let enabled = enabled_ids(&app).await;
     let stored = read_object(&app, CONFIG_KEY).await;
     let mut servers = Vec::new();
-    for entry in catalogue_list(app.clone(), Vec::new()).await?.get("servers").and_then(Value::as_array).cloned().unwrap_or_default() {
-        let id = entry.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+    for entry in catalogue_list(app.clone(), Vec::new())
+        .await?
+        .get("servers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         if id.is_empty() {
             continue;
         }

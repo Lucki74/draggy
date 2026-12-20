@@ -328,10 +328,7 @@ impl Host {
             if self.newest.get(&device) == Some(&conn) {
                 self.newest.remove(&device);
             }
-            events.push(Event::Disconnected {
-                device,
-                conn,
-            });
+            events.push(Event::Disconnected { device, conn });
             return events;
         };
         let message = match DeviceMessage::parse(&plain) {

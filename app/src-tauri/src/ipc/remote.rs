@@ -200,17 +200,33 @@ fn assigned_workspaces() -> std::collections::HashMap<String, String> {
 
 fn default_workspace(app: &AppHandle) -> Option<String> {
     let storage = app.state::<AppState>().storage.handle()?;
-    storage.get_value("draggy_settings").ok().flatten().and_then(|text| {
-        serde_json::from_str::<Value>(&text).ok()?.get("remoteWorkspaceId")?.as_str().map(str::to_owned)
-    }).filter(|workspace| !workspace.is_empty())
+    storage
+        .get_value("draggy_settings")
+        .ok()
+        .flatten()
+        .and_then(|text| {
+            serde_json::from_str::<Value>(&text)
+                .ok()?
+                .get("remoteWorkspaceId")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .filter(|workspace| !workspace.is_empty())
 }
 
 fn assigned_workspace(app: &AppHandle, device: &str) -> Option<String> {
-    let workspace = assigned_workspaces().get(device).cloned().or_else(|| default_workspace(app))?;
+    let workspace = assigned_workspaces()
+        .get(device)
+        .cloned()
+        .or_else(|| default_workspace(app))?;
     let storage = app.state::<AppState>().storage.handle()?;
     let found = storage.get_workspace(&workspace).ok().flatten()?;
-    (found.kind == draggy_storage::WorkspaceKind::Project && found.root_path.as_deref().is_some_and(|root| !root.is_empty()))
-        .then_some(workspace)
+    (found.kind == draggy_storage::WorkspaceKind::Project
+        && found
+            .root_path
+            .as_deref()
+            .is_some_and(|root| !root.is_empty()))
+    .then_some(workspace)
 }
 
 fn remote_workspace(app: &AppHandle, workspace: &str) -> Option<Value> {
@@ -280,7 +296,11 @@ fn apply(app: &AppHandle, out: &mpsc::UnboundedSender<Frame>, events: Vec<Event>
                 disconnect_device(app, &device, Some(conn));
                 changed = true;
             }
-            Event::Message { device, conn, message } => {
+            Event::Message {
+                device,
+                conn,
+                message,
+            } => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if remote_message(&app, device, conn, message).await.is_err() {
@@ -428,7 +448,10 @@ async fn authorize_workspace(
     if !needs_workspace(channel) {
         return Ok(());
     }
-    let assigned = assigned_workspaces().get(device).cloned().or_else(|| default_workspace(app));
+    let assigned = assigned_workspaces()
+        .get(device)
+        .cloned()
+        .or_else(|| default_workspace(app));
     let Some(assigned) = assigned else {
         return Err("Choose a project on the desktop and try again.".to_owned());
     };
@@ -441,22 +464,24 @@ async fn authorize_workspace(
 
 async fn project_workspace(app: &AppHandle, workspace: &str) -> bool {
     let db = Arc::clone(&app.state::<AppState>().storage);
-    let Some(storage) = db.handle() else { return false };
+    let Some(storage) = db.handle() else {
+        return false;
+    };
     let workspace = workspace.to_owned();
     super::storage::blocking(move || {
-        storage.get_workspace(&workspace).ok().flatten().is_some_and(|found| {
-            found.kind == draggy_storage::WorkspaceKind::Project && found.root_path.is_some()
-        })
+        storage
+            .get_workspace(&workspace)
+            .ok()
+            .flatten()
+            .is_some_and(|found| {
+                found.kind == draggy_storage::WorkspaceKind::Project && found.root_path.is_some()
+            })
     })
     .await
     .unwrap_or(false)
 }
 
-async fn check_rpc_arguments(
-    device: &str,
-    channel: &str,
-    args: &[Value],
-) -> Result<(), String> {
+async fn check_rpc_arguments(device: &str, channel: &str, args: &[Value]) -> Result<(), String> {
     if matches!(channel, "shell:write" | "shell:resize" | "shell:close") {
         let id = args.first().and_then(Value::as_str).unwrap_or_default();
         if !lock(&SHELLS).get(id).is_some_and(|owner| owner == device) {
@@ -515,20 +540,30 @@ async fn confirm(app: &AppHandle, device: String, channel: String) -> Result<boo
 
 fn subscribe(app: &AppHandle, device: String, conn: u32, channel: String) {
     if !policy::event_allowed(&channel) {
-        return send_messages(app, &device, vec![AppMessage::Notice {
-            text: "This event is not available on a phone.".to_owned(),
-        }]);
+        return send_messages(
+            app,
+            &device,
+            vec![AppMessage::Notice {
+                text: "This event is not available on a phone.".to_owned(),
+            }],
+        );
     }
     let full = {
         let mut subscriptions = lock(&SUBSCRIPTIONS);
         let entries = subscriptions.entry(channel.clone()).or_default();
-        entries.iter().any(|entry| entry.device == device && entry.conn == conn)
+        entries
+            .iter()
+            .any(|entry| entry.device == device && entry.conn == conn)
             || entries.len() >= MAX_SUBSCRIPTIONS
     };
     if full {
-        return send_messages(app, &device, vec![AppMessage::Notice {
-            text: "This event is already being watched or the limit was reached.".to_owned(),
-        }]);
+        return send_messages(
+            app,
+            &device,
+            vec![AppMessage::Notice {
+                text: "This event is already being watched or the limit was reached.".to_owned(),
+            }],
+        );
     }
     let mut subscriptions = lock(&SUBSCRIPTIONS);
     let entries = subscriptions.entry(channel.clone()).or_default();
@@ -548,7 +583,11 @@ fn subscribe(app: &AppHandle, device: String, conn: u32, channel: String) {
             send_to(&listener_app, &listener_device, conn, message);
         }
     });
-    entries.push(Subscription { device: device.clone(), conn, id });
+    entries.push(Subscription {
+        device: device.clone(),
+        conn,
+        id,
+    });
     drop(subscriptions);
     if !socket_active(&device, conn) {
         app.unlisten(id);
@@ -565,7 +604,9 @@ fn subscribe(app: &AppHandle, device: String, conn: u32, channel: String) {
 fn unsubscribe(app: &AppHandle, device: String, conn: u32, channel: String) {
     let removed = {
         let mut subscriptions = lock(&SUBSCRIPTIONS);
-        let Some(entries) = subscriptions.get_mut(&channel) else { return };
+        let Some(entries) = subscriptions.get_mut(&channel) else {
+            return;
+        };
         let mut kept = Vec::new();
         let mut removed = Vec::new();
         for entry in entries.drain(..) {
@@ -619,11 +660,13 @@ fn socket_active(device: &str, conn: u32) -> bool {
 }
 
 fn send_to(app: &AppHandle, device: &str, conn: u32, message: AppMessage) {
-    let (Some(host), Some(out)) = (host(), out()) else { return };
+    let (Some(host), Some(out)) = (host(), out()) else {
+        return;
+    };
     for event in lock(&host).send_to(device, conn, &message) {
-            if let Event::Send(frame) = event {
-                let _ = out.send(frame);
-            }
+        if let Event::Send(frame) = event {
+            let _ = out.send(frame);
+        }
     }
     let _ = app;
 }
@@ -635,14 +678,18 @@ fn remove_subscriptions(app: &AppHandle, device: &str, conn: Option<u32>) {
         subscriptions.retain(|_, entries| {
             entries.retain(|entry| {
                 let matches = entry.device == device && conn.is_none_or(|conn| entry.conn == conn);
-                if matches { removed.push(entry.id); }
+                if matches {
+                    removed.push(entry.id);
+                }
                 !matches
             });
             !entries.is_empty()
         });
         removed
     };
-    for id in removed { app.unlisten(id); }
+    for id in removed {
+        app.unlisten(id);
+    }
 }
 
 fn replace_device(_app: &AppHandle, _device: &str, _conn: u32) {
@@ -675,7 +722,7 @@ fn revoke_device(app: &AppHandle, device: &str) {
     disconnect_device(app, device, None);
 }
 
- pub(super) fn terminal_exited(id: &str) {
+pub(super) fn terminal_exited(id: &str) {
     // The exit event is emitted first; a close RPC may already have released ownership.
     lock(&SHELLS).remove(id);
 }
@@ -713,7 +760,10 @@ fn disconnect_all(app: &AppHandle) {
     for id in subscriptions {
         app.unlisten(id);
     }
-    let requests: Vec<_> = lock(&RPC_CANCEL).drain().map(|(_, token)| token).collect::<Vec<_>>();
+    let requests: Vec<_> = lock(&RPC_CANCEL)
+        .drain()
+        .map(|(_, token)| token)
+        .collect::<Vec<_>>();
     for token in requests {
         token.cancel();
     }
@@ -726,7 +776,11 @@ fn stop_live() {
             return;
         };
         session.cancel.cancel();
-        let devices = lock(&session.host).devices().iter().map(|device| device.id.clone()).collect::<Vec<_>>();
+        let devices = lock(&session.host)
+            .devices()
+            .iter()
+            .map(|device| device.id.clone())
+            .collect::<Vec<_>>();
         (session.app, devices)
     };
     for device in devices {
@@ -789,7 +843,7 @@ fn start(app: &AppHandle) {
                     }
                     log(&app, "relay connected", None);
                     report(&app);
-                                    let (mut sink, mut stream) = socket.split();
+                    let (mut sink, mut stream) = socket.split();
                     loop {
                         tokio::select! {
                             () = cancel.cancelled() => {
@@ -939,7 +993,10 @@ fn out() -> Option<mpsc::UnboundedSender<Frame>> {
 
 async fn assign_workspace(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let input = first(&args);
-    let device = input.get("deviceId").and_then(Value::as_str).unwrap_or_default();
+    let device = input
+        .get("deviceId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if device.is_empty() {
         return Err(IpcError::Failed("A paired device is required.".to_owned()));
     }
@@ -949,7 +1006,9 @@ async fn assign_workspace(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
                 return Err(IpcError::Failed("The project is unavailable.".to_owned()));
             }
             with_config(|config| {
-                config.workspaces.insert(device.to_owned(), workspace.to_owned());
+                config
+                    .workspaces
+                    .insert(device.to_owned(), workspace.to_owned());
             });
         }
         _ => {
@@ -965,7 +1024,9 @@ async fn assign_workspace(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 async fn revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = first(&args).as_str().unwrap_or_default().to_owned();
     revoke_device(&app, &id);
-    with_config(|config| { config.workspaces.remove(&id); });
+    with_config(|config| {
+        config.workspaces.remove(&id);
+    });
     match (host(), out()) {
         (Some(host), Some(out)) => {
             let events = lock(&host).revoke(&id);
@@ -982,7 +1043,13 @@ async fn revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 /// Forgets every device and makes a new key and room, so no old QR code or device key works again.
 async fn revoke_all(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let devices = with_config(|config| config.devices.iter().map(|device| device.id.clone()).collect::<Vec<_>>());
+    let devices = with_config(|config| {
+        config
+            .devices
+            .iter()
+            .map(|device| device.id.clone())
+            .collect::<Vec<_>>()
+    });
     for device in devices {
         revoke_device(&app, &device);
     }

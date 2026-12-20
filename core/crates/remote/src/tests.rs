@@ -140,7 +140,10 @@ fn rate_limits_requests() {
     let mut notices = 0;
     for _ in 0..20 {
         let sealed = session
-            .seal(&DeviceMessage::Prompt { text: "go".into(), code: None })
+            .seal(&DeviceMessage::Prompt {
+                text: "go".into(),
+                code: None,
+            })
             .unwrap();
         for event in host.handle(Frame::data(1, sealed), 0.0) {
             match event {
@@ -193,7 +196,10 @@ fn messages_parse_strictly() {
     assert!(DeviceMessage::parse(br#"{"t":"new","text":"  "}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"prompt","text":"hi","x":1}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"shell","text":"rm"}"#).is_err());
-    assert!(DeviceMessage::parse(br#"{"t":"rpc","id":"r1","channel":"fs:read","args":["p","a.txt"]}"#).is_ok());
+    assert!(
+        DeviceMessage::parse(br#"{"t":"rpc","id":"r1","channel":"fs:read","args":["p","a.txt"]}"#)
+            .is_ok()
+    );
     assert!(DeviceMessage::parse(br#"{"t":"rpc","id":"","channel":"fs:read","args":[]}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"listen","channel":"shell:data"}"#).is_ok());
     assert!(DeviceMessage::parse(br#"{"t":"unlisten","channel":"shell:data"}"#).is_ok());
@@ -246,7 +252,13 @@ fn rpc_results_keep_their_correlation_id_when_chunked() {
     let mut encoded = String::new();
     let count = pieces.len();
     for (index, piece) in pieces.into_iter().enumerate() {
-        let AppMessage::Chunk { id, channel, text, more } = piece else {
+        let AppMessage::Chunk {
+            id,
+            channel,
+            text,
+            more,
+        } = piece
+        else {
             panic!("expected chunks")
         };
         assert_eq!(id, "rpc-1");
@@ -255,7 +267,12 @@ fn rpc_results_keep_their_correlation_id_when_chunked() {
         encoded.push_str(&text);
     }
     let complete: AppMessage = serde_json::from_str(&encoded).unwrap();
-    let AppMessage::RpcResult { id, result: found, error } = complete else {
+    let AppMessage::RpcResult {
+        id,
+        result: found,
+        error,
+    } = complete
+    else {
         panic!("expected an RPC result")
     };
     assert_eq!(id, "rpc-1");
@@ -265,8 +282,14 @@ fn rpc_results_keep_their_correlation_id_when_chunked() {
 
 #[test]
 fn large_events_have_unique_chunk_ids() {
-    let first = AppMessage::event("shell:data", serde_json::json!({"data": "x".repeat(REPLY_PIECE * 2)}));
-    let second = AppMessage::event("shell:data", serde_json::json!({"data": "y".repeat(REPLY_PIECE * 2)}));
+    let first = AppMessage::event(
+        "shell:data",
+        serde_json::json!({"data": "x".repeat(REPLY_PIECE * 2)}),
+    );
+    let second = AppMessage::event(
+        "shell:data",
+        serde_json::json!({"data": "y".repeat(REPLY_PIECE * 2)}),
+    );
     let id = |pieces: &[AppMessage]| match &pieces[0] {
         AppMessage::Chunk { id, .. } => id.clone(),
         other => panic!("{other:?}"),
