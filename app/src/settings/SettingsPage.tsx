@@ -13,6 +13,7 @@ import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages"
 import HooksPage from "./HooksPage";
 import MemoryPage from "./MemoryPage";
 import RoutinesPage from "./RoutinesPage";
+import RemoteAccessPage from "./RemoteAccessPage";
 import ApiServerField from "./ApiServerField";
 import StatisticsTab from "../stats/StatisticsTab";
 import BudgetsGroup from "./BudgetsGroup";
@@ -261,7 +262,11 @@ export default function SettingsPage(props: SettingsPageProps) {
             )}
 
             {tab === "extensions" && (
-              <ExtensionsPage t={t} settings={settings} onUpdate={onUpdate} workspaces={props.runWorkspaces ?? props.projects} />
+              <ExtensionsPage t={t} settings={settings} onUpdate={onUpdate} />
+            )}
+
+            {tab === "remote" && (
+              <RemoteAccessPage t={t} settings={settings} onUpdate={onUpdate} workspaces={props.runWorkspaces ?? props.projects} />
             )}
 
             {tab === "routines" && (

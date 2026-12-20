@@ -229,6 +229,10 @@ function start(root) {
     log.replaceChildren();
     show("This device forgot its pairing. Revoke it in Draggy too.");
   });
+  // A new link opened in this tab only changes what follows the #, which reloads nothing by itself.
+  addEventListener("hashchange", () => {
+    if (readOffer(location.hash)) location.reload();
+  });
   dial().catch(() => show("Could not connect. This browser may lack X25519 in WebCrypto."));
 }
 

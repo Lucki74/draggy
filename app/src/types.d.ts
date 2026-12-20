@@ -910,11 +910,14 @@ export interface RemoteDevice {
 }
 
 export interface RemoteStatus {
+  /** The user's own relay, or empty for the default one. */
   relay: string;
+  defaultRelay: string;
+  enabled: boolean;
   running: boolean;
   connected: boolean;
   error: string;
-  /** The QR code a phone scans, while a pairing is open. */
+  /** The QR code a phone scans, while a pairing is open. It stays once expired, so a new one can be offered. */
   pairing: { url: string; qrSvg: string; expiresAt: number } | null;
   devices: RemoteDevice[];
 }
@@ -2107,7 +2110,7 @@ declare global {
       remote: {
         status: () => Promise<RemoteStatus>;
         /** An empty relay address turns remote access off. */
-        configure: (relay: string) => Promise<RemoteStatus>;
+        configure: (patch: { relay?: string; enabled?: boolean }) => Promise<RemoteStatus>;
         pairStart: () => Promise<RemoteStatus>;
         pairCancel: () => Promise<RemoteStatus>;
         revoke: (deviceId: string) => Promise<RemoteStatus>;

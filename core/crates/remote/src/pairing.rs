@@ -7,6 +7,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::{decode, encode};
 
+/// The relay the app uses unless the user names their own.
+pub const DEFAULT_RELAY: &str = "wss://relay.draggy.org";
+
+/// The relay address to dial: the user's own, or [`DEFAULT_RELAY`] when they have none.
+pub fn relay_or_default(custom: &str) -> &str {
+    let custom = custom.trim().trim_end_matches('/');
+    if custom.is_empty() {
+        DEFAULT_RELAY
+    } else {
+        custom
+    }
+}
+
+/// Whether the app should hold a relay connection: remote access is on, and a device is paired or a QR code is
+/// still good.
+pub fn needs_relay(enabled: bool, paired: usize, expires: Option<u64>, now: u64) -> bool {
+    enabled && (paired > 0 || expires.is_some_and(|expires| expires > now))
+}
+
 /// How long a QR code stays good, in seconds.
 pub const LIFETIME: u64 = 10 * 60;
 

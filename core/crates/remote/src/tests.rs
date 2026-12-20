@@ -222,6 +222,24 @@ fn frames_round_trip() {
 }
 
 #[test]
+fn the_relay_is_dialled_only_for_a_device_or_a_live_code() {
+    use crate::pairing::{DEFAULT_RELAY, needs_relay, relay_or_default};
+
+    assert!(!needs_relay(true, 0, None, 100));
+    assert!(!needs_relay(true, 0, Some(100), 100));
+    assert!(needs_relay(true, 0, Some(101), 100));
+    assert!(needs_relay(true, 1, None, 100));
+    assert!(!needs_relay(false, 1, Some(101), 100));
+
+    assert_eq!(relay_or_default("  "), DEFAULT_RELAY);
+    assert_eq!(
+        relay_or_default("wss://relay.example.org/"),
+        "wss://relay.example.org"
+    );
+    assert!(crate::pairing::page_of(DEFAULT_RELAY).is_ok());
+}
+
+#[test]
 fn offers_round_trip_and_refuse_bad_relays() {
     let offer = Offer::new(RELAY, &[1; 16], &[2; 32], &[3; 32]);
     let url = offer.url().unwrap();

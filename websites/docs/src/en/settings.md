@@ -34,6 +34,12 @@ Custom instructions are added to every conversation on that side.
 
 Code's Preferences also holds **Subagents** and **Subagent models**. [Subagents](doc:chat-and-code#subagents) explains both.
 
+## Remote access
+
+Open **Settings > Remote access**, click **Pair a device**, then scan the QR code or open the link on your phone. **Revoke all** cuts off every device.
+
+Messages are end-to-end encrypted and the relay only sees ciphertext. Draggy uses `relay.draggy.org`, or a relay you host yourself, set under **Advanced**.
+
 ## The local API
 
 On `127.0.0.1:11500`, loopback only, Bearer key required, and requests carrying an `Origin` header are refused outright so a web page cannot reach it. It serves `/v1/models` and `/v1/chat/completions`.
