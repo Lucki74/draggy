@@ -420,11 +420,12 @@ function ordersCsv() {
   const rows = ["order_id,date,product,qty,unit_price,status"];
   let seed = 7;
   const next = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
-  for (let i = 0; i < 160; i += 1) {
-    const day = 1 + Math.floor(next() * 31);
-    const [product, price] = products[Math.floor(next() * products.length)];
-    const hot = product === "Enamel teapot" && day >= 13 && day <= 19;
-    const status = next() < (hot ? 0.55 : 0.06) ? "returned" : "delivered";
+  for (let i = 0; i < 48; i += 1) {
+    // Short enough for a small model to read through, with the spike planted so it stays obvious.
+    const spike = i % 8 === 3;
+    const day = spike ? 13 + Math.floor(next() * 7) : 1 + Math.floor(next() * 31);
+    const [product, price] = spike ? products[5] : products[Math.floor(next() * products.length)];
+    const status = spike || next() < 0.06 ? "returned" : "delivered";
     rows.push(`${10400 + i},2026-10-${String(day).padStart(2, "0")},${product},${1 + Math.floor(next() * 3)},${price}.00,${status}`);
   }
   return `${rows.join("\n")}\n`;
