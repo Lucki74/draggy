@@ -12,6 +12,19 @@ const CAP_NOTE_MS = 6000;
 const CELLS = EFFORT_ORDER.slice(1);
 /** Ember tone per cell: the two lowest, the two middle, then Max. */
 const TONES = [1, 1, 2, 2, 3];
+/** How long a rise keeps its dither and embers on screen. */
+export const BURST_MS = 900;
+/** Where each ember leaves from, in px off the gauge's middle, and how far it rises. */
+const EMBERS = [
+    [-6, 12], [5, 16], [-1, 10], [7, 18], [-4, 14], [2, 11], [-7, 17], [4, 13],
+] as const;
+/** Gauge padding and the height each cell takes, in px, to place embers on the top lit cell. */
+const GAUGE_PAD = 6;
+const CELL_STEP = 9;
+/** Half the height of the level chip, to centre it on the top lit cell. */
+const LABEL_HALF = 10;
+/** How long the chip naming a new level stays up. */
+export const LABEL_MS = 2000;
 
 export interface EffortGaugeProps {
     value: EffortLevel;
@@ -19,7 +32,6 @@ export interface EffortGaugeProps {
     sent: EffortLevel;
     mode: AppMode;
     allowMaxInChat: boolean;
-    generating: boolean;
     /** Why the model cannot think. The gauge then shows nothing lit and takes no input. */
     unavailable?: string;
     onChange: (level: EffortLevel) => void;
@@ -37,7 +49,7 @@ interface Drag {
 const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
 
 /** The rail's effort control: five cells that fill from the bottom, Off to Max. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
+export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
@@ -47,11 +59,20 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
     const [last, setLast] = useState(value);
+    /** Counts level changes while the chip is up, so a second change restarts its time. */
+    const [flash, setFlash] = useState(0);
+    /** A rise in level: new cells dither in and the top one sheds embers, more the higher it goes. */
+    const [burst, setBurst] = useState<{ n: number; from: number; to: number } | null>(null);
 
     // Ignition plays on a change into Max only, never on the first render with a saved Max.
     if (last !== value) {
+        const from = indexOf(last);
+        const to = indexOf(value);
         setLast(value);
-        if (value === "max" && !capped && !generating && !disabled) {
+        setFlash((n) => n + 1);
+        if (to > from && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
+        else setBurst(null);
+        if (value === "max" && !capped && !disabled) {
             setIgniting(true);
             setIgnition((n) => n + 1);
         } else {
@@ -70,6 +91,18 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
         // t changes identity on every render of some callers; the sequence only restarts on a new ignition.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ignition]);
+
+    useEffect(() => {
+        if (!flash) return;
+        const timer = window.setTimeout(() => setFlash(0), LABEL_MS);
+        return () => window.clearTimeout(timer);
+    }, [flash]);
+
+    useEffect(() => {
+        if (!burst) return;
+        const timer = window.setTimeout(() => setBurst(null), BURST_MS);
+        return () => window.clearTimeout(timer);
+    }, [burst]);
 
     useEffect(() => {
         if (!capNote) return;
@@ -157,6 +190,17 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
 
     return (
         <div className="relative">
+            {shownAt > 0 && (flash > 0 || drag?.moved) && (
+                <span
+                    aria-hidden="true"
+                    data-testid="effort-label"
+                    className="effort-label"
+                    data-level={shown}
+                    style={{ bottom: `${GAUGE_PAD + (shownAt - 1) * CELL_STEP + 4.5 - LABEL_HALF}px` }}
+                >
+                    {t(EFFORT_LABELS[shown])}
+                </span>
+            )}
             <div
                 role="slider"
                 tabIndex={disabled ? -1 : 0}
@@ -191,7 +235,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                                 // A touch keeps the pointer on the cell it started on; let the others see it pass.
                                 const target = event.currentTarget;
                                 if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
-                                (target.parentElement as HTMLElement | null)?.focus();
+                                (target.parentElement as HTMLElement | null)?.focus({ focusVisible: false } as FocusOptions);
                                 setDrag({ start: level, current: level, moved: false });
                             }}
                             onPointerOver={() => {
@@ -206,12 +250,31 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, generating, una
                                 data-lit={lit || undefined}
                                 data-skipped={skipped || undefined}
                                 data-locked={!pickable || undefined}
-                                style={{ "--cell": i } as CSSProperties}
+                                data-fresh={(lit && burst && at > burst.from && at <= burst.to) || undefined}
+                                style={{ "--cell": i, "--from": burst?.from ?? 0 } as CSSProperties}
                             />
                         </span>
                     );
                 })}
             </div>
+            {burst && (
+                <span
+                    key={burst.n}
+                    aria-hidden="true"
+                    data-testid="effort-embers"
+                    className="gauge-embers"
+                    style={{ bottom: `${GAUGE_PAD + burst.to * CELL_STEP - 2}px` }}
+                >
+                    {EMBERS.slice(0, burst.to * 2).map(([x, rise], i) => (
+                        <span
+                            key={i}
+                            className="gauge-ember"
+                            data-tone={TONES[burst.to - 1]}
+                            style={{ "--i": i, "--x": `${x}px`, "--rise": `${rise}px` } as CSSProperties}
+                        />
+                    ))}
+                </span>
+            )}
             {capNote && (
                 <div
                     role="status"

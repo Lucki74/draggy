@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
+import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
@@ -19,11 +19,10 @@ interface Options {
   value?: EffortLevel;
   mode?: "chat" | "code";
   allowMaxInChat?: boolean;
-  generating?: boolean;
   unavailable?: string;
 }
 
-function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, generating = false, unavailable }: Options = {}) {
+function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, unavailable }: Options = {}) {
   const onChange = vi.fn();
   const onAllowMax = vi.fn();
   let setOutside: (level: EffortLevel) => void = () => {};
@@ -36,7 +35,6 @@ function renderGauge({ value = "medium", mode = "code", allowMaxInChat = true, g
         sent={level}
         mode={mode}
         allowMaxInChat={allowMaxInChat}
-        generating={generating}
         unavailable={unavailable}
         onChange={(next) => {
           onChange(next);
@@ -67,6 +65,59 @@ describe("the effort gauge", () => {
     expect(lit()).toEqual(["low", "medium"]);
     expect(gauge().getAttribute("aria-valuetext")).toBe("Medium");
     expect(gauge().getAttribute("aria-orientation")).toBe("vertical");
+  });
+
+  it("names the level and its shortcut in the tooltip, with no flyout", () => {
+    renderGauge({ value: "medium" });
+    fireEvent.pointerEnter(gauge().parentElement!);
+    expect(screen.queryByTestId("effort-flyout")).toBeNull();
+    expect(gauge().getAttribute("title")).toMatch(/Medium/);
+  });
+
+  it("names a new level in a chip level with the top lit cell, then takes it away", () => {
+    renderGauge({ value: "off" });
+    expect(screen.queryByTestId("effort-label")).toBeNull();
+    click("low");
+    const label = screen.getByTestId("effort-label");
+    expect(label.textContent).toBe("Low");
+    expect(label.style.bottom).toBe("0.5px");
+    act(() => vi.advanceTimersByTime(LABEL_MS - 1));
+    click("high");
+    expect(label.textContent).toBe("High");
+    expect(label.style.bottom).toBe("18.5px");
+    expect(label.dataset.level).toBe("high");
+    act(() => vi.advanceTimersByTime(LABEL_MS - 1));
+    expect(screen.getByTestId("effort-label")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByTestId("effort-label")).toBeNull();
+  });
+
+  it("shows no chip for a saved level on first render", () => {
+    renderGauge({ value: "max" });
+    expect(screen.queryByTestId("effort-label")).toBeNull();
+  });
+
+  it("dithers in the new cells and sheds two embers per level on a rise, then clears", () => {
+    renderGauge({ value: "low" });
+    click("high");
+    const fresh = [...gauge().querySelectorAll<HTMLElement>(".effort-cell[data-fresh]")].map((el) => el.dataset.level);
+    expect(fresh).toEqual(["medium", "high"]);
+    expect(screen.getByTestId("effort-embers").children).toHaveLength(6);
+    act(() => vi.advanceTimersByTime(BURST_MS));
+    expect(screen.queryByTestId("effort-embers")).toBeNull();
+    expect(gauge().querySelector(".effort-cell[data-fresh]")).toBeNull();
+  });
+
+  it("plays nothing on a drop", () => {
+    renderGauge({ value: "high" });
+    click("low");
+    expect(screen.queryByTestId("effort-embers")).toBeNull();
+    expect(gauge().querySelector(".effort-cell[data-fresh]")).toBeNull();
+  });
+
+  it("names why in the tooltip when the model cannot think", () => {
+    renderGauge({ unavailable: "qwen cannot think" });
+    expect(gauge().getAttribute("title")).toBe("qwen cannot think");
   });
 
   it("sets the level a cell is clicked at", () => {
@@ -173,12 +224,6 @@ describe("Ignition", () => {
     const { onChange } = renderGauge({ value: "max" });
     click("max");
     expect(onChange).toHaveBeenLastCalledWith("high");
-    expect(igniting()).toBe(false);
-  });
-
-  it("does not play while a reply is generating", () => {
-    renderGauge({ value: "high", generating: true });
-    click("max");
     expect(igniting()).toBe(false);
   });
 
