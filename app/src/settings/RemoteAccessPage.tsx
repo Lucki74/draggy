@@ -120,7 +120,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
                   </Button>
                 </>
               ) : !status?.connected ? (
-                <p className={NOTE}>{state}</p>
+                !status?.error && <p className={NOTE}>{state}</p>
               ) : (
                 <>
                   <img src={qrSource(pairing.qrSvg)} alt={t("remoteQrAlt")} className="h-48 w-48 rounded-md bg-white p-2" />
