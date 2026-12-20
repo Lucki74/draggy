@@ -18,6 +18,15 @@ Every build of Draggy is a release on GitHub, with its notes and installers: [Dr
 - **Documents** in a project's settings adds folders that only that project's chats search, with sources cited in answers. Embeddings run on Draggy's engine by default, or through an OpenAI-compatible API, and the index can live in Qdrant or Chroma.
 - Remote access lets a phone or another computer chat with Draggy. Pair it with a QR code in `Settings → Extensions → Devices`. The relay passes only encrypted messages, and approvals still come back to the device that sent the prompt. The Telegram bot is gone.
 - Recipes bundle a prompt, its skills, MCP servers and settings into a `.draggy-recipe` file. **Import recipe** and **Export recipe** are on the Routines page, a recipe can run as a routine, and `draggy acp --recipe` starts an editor session from one.
+- On macOS and Linux the agent browser runs in Chrome for Testing, which setup offers to download. The browser pane has tabs, **Open in system browser**, and **Pause**, **Stop** and **Take over** while the agent drives it.
+- **No limits** in the composer asks for answers without refusals. Cloud models get only the prompt, and a local model can use an unrestricted build from Hugging Face or one Draggy builds on your computer.
+- **Export…** opens a dialog with a format and options for tool calls and thinking. **Import session** is at the top of the sidebar.
+- A provider can hold several API keys. **Add another key** saves one, and **Use** picks which one runs.
+- **Add to favorites** lists a model under **Favorites** in the model menu.
+- A subagent card opens the subagent's conversation, and you can message it while it runs.
+- `Settings → Updates` has a channel: Releases, or Main for dev builds.
+- `Settings → Memory` turns memory on or off and decides whether Draggy saves notes on its own.
+- `draggy acp` takes `--recipe`, `--recipe-value` and `--recipe-servers`.
 
 ## Build 19
 

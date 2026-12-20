@@ -219,7 +219,6 @@ Draggy writes normal events to `app.log` in its data folder and detailed traces 
 - Answers are only as good as the model you pick, its size and its quantization.
 - Speed depends on how much CPU and GPU memory bandwidth you have.
 - Large models depend on your drive. A hard disk or a USB drive is usually too slow to be useful.
-- Background tasks don't run in the sandbox yet.
 
 </details>
 

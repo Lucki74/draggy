@@ -18,6 +18,15 @@ Chaque build de Draggy est une release sur GitHub, avec ses notes et ses install
 - **Documents**, dans les paramètres d'un projet, ajoute des dossiers que seules les discussions de ce projet consultent, avec les sources citées dans les réponses. Les embeddings tournent par défaut sur le moteur de Draggy, ou passent par une API compatible OpenAI, et l'index peut vivre dans Qdrant ou Chroma.
 - L'accès à distance permet à un téléphone ou à un autre ordinateur de discuter avec Draggy. On l'associe avec un QR code dans `Paramètres → Extensions → Appareils`. Le relais ne transmet que des messages chiffrés, et les approbations reviennent à l'appareil qui a envoyé l'invite. Le bot Telegram n'existe plus.
 - Les recettes regroupent une invite, ses skills, ses serveurs MCP et ses réglages dans un fichier `.draggy-recipe`. **Importer une recette** et **Exporter la recette** sont sur la page Routines, une recette peut tourner comme routine, et `draggy acp --recipe` ouvre une session d'éditeur à partir d'une recette.
+- Sur macOS et Linux, le navigateur de l'agent tourne dans Chrome for Testing, que la configuration propose de télécharger. Le panneau du navigateur a des onglets, **Ouvrir dans le navigateur du système**, et **Mettre en pause**, **Arrêter** et **Reprendre la main** pendant que l'agent le pilote.
+- **Sans limites** dans la zone de saisie demande des réponses sans refus. Les modèles cloud ne reçoivent que l'invite, et un modèle local peut utiliser une version sans restriction depuis Hugging Face, ou une version que Draggy construit sur votre ordinateur.
+- **Exporter…** ouvre une fenêtre avec un format et des options pour les appels d'outils et la réflexion. **Importer une session** est en haut de la barre latérale.
+- Un fournisseur peut avoir plusieurs clés API. **Ajouter une autre clé** en enregistre une, et **Utiliser** choisit celle qui sert.
+- **Ajouter aux favoris** liste un modèle sous **Favoris** dans le menu des modèles.
+- Une carte de sous-agent ouvre la conversation du sous-agent, et vous pouvez lui écrire pendant qu'il tourne.
+- `Paramètres → Mises à jour` a un canal : **Versions publiées**, ou **Main (versions de développement)**.
+- `Paramètres → Mémoire` active ou désactive la mémoire, et décide si Draggy enregistre des notes de lui-même.
+- `draggy acp` accepte `--recipe`, `--recipe-value` et `--recipe-servers`.
 
 ## Build 19
 

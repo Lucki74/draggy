@@ -14,7 +14,19 @@ Les types de fichiers exécutables et de scripts sont refusés lors de la créat
 
 ## Exécuter du code
 
-L'agent exécute les commandes et scripts dans le dossier du projet via le volet de terminal. Sous Windows, sous Linux et sur les Mac Apple silicon, ils s'exécutent dans un [bac à sable](doc:permissions#sandbox). Chaque commande suit le mode d'autorisation actif. Une commande longue passe en tâche d'arrière-plan, que le modèle peut lire, attendre ou arrêter.
+L'agent exécute les commandes et scripts dans le dossier du projet via le volet de terminal. Sous Windows, sous Linux et sur les Mac Apple silicon, ils s'exécutent dans un [bac à sable](doc:permissions#sandbox). Chaque commande suit le mode d'autorisation actif. Une commande longue passe en tâche d'arrière-plan, que le modèle peut lire, attendre ou arrêter. Les commandes peuvent aussi tourner dans un conteneur Docker ou sur un hôte SSH ; [le bac à sable](doc:permissions#sandbox) explique comment.
+
+Après une modification, l'agent demande à son serveur de langage les erreurs, et corrige celles qu'il trouve. Draggy trouve les serveurs dans votre `PATH`, et **Serveurs de langage** dans les réglages de Code les liste ; installez-en un pour l'activer. **Signaler les avertissements** envoie aussi les avertissements à l'agent.
+
+La carte du dépôt connaît les symboles du projet et ce qui les appelle, et l'agent peut s'en servir pour chercher dans le code.
+
+## Worktrees
+
+**Nouvelle tâche dans un worktree** donne à une tâche son propre worktree git et sa branche, donc elle travaille à part de votre copie. Quand la tâche se termine, une carte propose **Squash et fusionner**, **Avance rapide** ou **Abandonner**.
+
+## GitHub
+
+`Paramètres → Code → Préférences` a **Se connecter** pour GitHub. Il ouvre github.com, où vous saisissez le code que Draggy affiche. L'agent peut alors ouvrir des pull requests et lire les commentaires de revue, les issues et les journaux de CI, et la carte d'une pull request a un bouton **Corriger la CI**.
 
 ## Le dossier du chat
 
@@ -23,6 +35,8 @@ Sous Windows, chaque conversation de Chat a son propre dossier. Les fichiers que
 ## Vos propres documents
 
 Indiquez un dossier dans `Paramètres → Chat → Bibliothèque` et son contenu est indexé sur votre machine, puis cherché par le sens.
+
+**Documents**, dans les réglages d'un projet, ajoute des dossiers que seules les discussions de ce projet consultent. Le chat et les autres projets ne les voient jamais, et les réponses citent les sources utilisées. Les embeddings tournent par défaut sur le moteur de Draggy, ou passent par une API compatible OpenAI, et l'index peut vivre dans Qdrant ou Chroma.
 
 ## Désactiver des outils
 

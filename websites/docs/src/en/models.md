@@ -82,6 +82,10 @@ A loaded model gets an **Unload** button there, which frees the video memory wit
 
 The trash button deletes a model, even one a role is using. That role then falls back to a model that is left.
 
+## The side model {#side-model}
+
+**Side model**, in `Settings → Models`, runs summaries, titles and quick subagents on a second engine beside the main model. Draggy places it on the GPU or the CPU where it fits, and says when there is no room. **Off** leaves that work to the main model.
+
 ## The [talk](doc:glossary#talk) model
 
 [Voice mode](doc:voice) answers with the chat model. To give it another one, pick it in `Settings → Chat → Talk`.

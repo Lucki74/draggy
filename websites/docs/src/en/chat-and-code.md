@@ -22,12 +22,15 @@ Nothing set on one side reaches the other. Code works inside one folder and show
 | --- | --- |
 | Off / Low / Medium / High / Max | How hard the model thinks. Off turns reasoning off rather than asking for less. |
 | On / Off | Whether it may use the web. |
-| Model name | The model answering. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> on macOS) opens the model menu. |
+| Model name | The model answering. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> on macOS) opens the model menu. **Add to favorites** lists a model under **Favorites** in that menu. |
+| No limits | Removes the safety rules from this chat's system prompt. See below. |
 | Context wheel | How full the window is. Click for the breakdown. |
 
 Type `/` for slash commands: `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, or any enabled [skill](doc:glossary#skill). `/permissions`, `/memory` and `/init` work in Code only.
 
 An image you paste or attach shows as a card in the composer, and you can remove it before you send.
+
+**No limits** asks you to confirm first, because replies can then be harmful, offensive or false. It removes the safety rules from that chat's system prompt only. With a cloud model, the model or its provider can still refuse. With a local model, Draggy also looks on Hugging Face for a build of it with its refusals removed and offers to download it. When there is none, **Build** makes one on this computer with Heretic: it downloads the model's full weights and several GB of Python tools, needs a GPU that can hold the full model, and can take an hour or more. **Use the prompt only** skips the download.
 
 ## Interactive questions
 
@@ -41,7 +44,7 @@ A turn has no limit on tool calls. It runs until the model answers or you stop i
 
 ## Subagents {#subagents}
 
-The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files unless the model allows it, and it sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it.
+The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files unless the model allows it, and it sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it. **Open conversation** on the card shows what the subagent is doing. While it runs you can type a message to it there, and it reads the message after its current step. Once it ends, its conversation is read only.
 
 `Settings → Code → Preferences → Subagents` turns them off, and sets how many run at once and how many one reply may start, with no limit by default. With a model on this computer they run one at a time.
 
@@ -65,9 +68,9 @@ Saving an edit to a message you sent also rewinds to it: the file changes made a
 
 ## Exporting chats
 
-The session menu in the sidebar exports a conversation as Markdown (`.md`), HTML (`.html`) or PDF (`.pdf`). The file holds the reasoning, the tool calls, the code diffs and the generation metrics.
+**Export…** in the session menu in the sidebar opens **Export chat**. Pick a **Format**, Markdown (`.md`), HTML (`.html`) or PDF (`.pdf`), and whether to **Include tool calls** and **Include thinking**. The file also holds the code diffs and the generation metrics.
 
-**Export whole session (.draggy-session)** saves one archive with everything the chat shows: every message and its earlier versions, the tool results, attachments, and the contents of files the agent read or changed. It leaves out API keys, settings, permissions you granted and the copies kept for Undo. Check the archive before you share it, because it holds what those files held.
+**Session file**, under **More**, saves one archive with everything the chat shows: every message and its earlier versions, the tool results, attachments, and the contents of files the agent read or changed. It leaves out API keys, settings, permissions you granted and the copies kept for Undo. Check the archive before you share it, because it holds what those files held. **Import session (.draggy-session)**, a button at the top of the sidebar, opens one.
 
 ## When a conversation gets long {#long-conversations}
 

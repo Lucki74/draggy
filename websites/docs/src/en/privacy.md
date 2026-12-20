@@ -29,6 +29,12 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Usage of a signed-in Claude or ChatGPT plan | Anthropic or OpenAI, through that provider's tool, when the plan is shown |
 | Model icons in Statistics | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
 | The list of providers | draggy.org, at most once a day, once a cloud provider is turned on |
+| The agent browser on macOS and Linux | Google (storage.googleapis.com), the Chrome for Testing download, after you agree |
+| Signing in with GitHub | github.com for the sign-in code, then api.github.com for pull requests, issues and CI |
+| Smart approvals | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
+| No limits | GitHub (uv and llama.cpp), PyPI and Hugging Face, when you build a model on your computer |
+| Commands in Docker | Docker Hub, the Debian image, after you agree |
+| Remote access | The relay address you enter. There is none by default |
 
 The table lists the requests Draggy makes. Ad-block lists stay on until you switch ad blocking off in the browser pane. Draggy also makes one connection check at first setup, when no model is installed. To send fewer requests, set web search to **Off**, leave extensions off, add no cloud provider, cloud voice or cloud image model. Update checks have no switch. Model downloads and first-use speech models still need the network.
 
