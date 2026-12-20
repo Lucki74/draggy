@@ -236,15 +236,16 @@ async fn shell_open(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
             emit(&data_app, "shell:data", json!({ "id": id, "data": data }));
         },
         move |id, code| {
-            exit_app.state::<AppState>().diag.info(
-                "proc.pty",
-                "terminal closed",
-                Some(json!({ "id": id, "exitCode": code })),
-            );
             emit(
                 &exit_app,
                 "shell:exit",
                 json!({ "id": id, "exitCode": code }),
+            );
+            super::remote::terminal_exited(id);
+            exit_app.state::<AppState>().diag.info(
+                "proc.pty",
+                "terminal closed",
+                Some(json!({ "id": id, "exitCode": code })),
             );
         },
     );
@@ -289,10 +290,11 @@ async fn shell_list(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
 
 /// Keystrokes and pastes. Only text reaches the shell.
 async fn shell_write(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    if let Some(Value::String(data)) = args.get(1) {
-        TERMINALS.write(&text(args.first()), data);
-    }
-    Ok(Value::Null)
+    let written = args
+        .get(1)
+        .and_then(Value::as_str)
+        .is_some_and(|data| TERMINALS.write(&text(args.first()), data));
+    Ok(json!({ "success": written }))
 }
 
 async fn shell_resize(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

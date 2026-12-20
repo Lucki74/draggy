@@ -56,6 +56,7 @@ mod pricing;
 pub(crate) mod providers;
 mod recipes;
 pub(crate) mod remote;
+pub(crate) mod remote_rpc;
 pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
@@ -174,6 +175,19 @@ impl Registry {
     fn first_miss(&self, channel: &str) -> bool {
         let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
         warned.len() < MAX_WARNED && warned.insert(channel.to_owned())
+    }
+
+    /// A remote call uses the same handler without putting its arguments in the call log.
+    pub(crate) async fn dispatch_unlogged(
+        &self,
+        app: AppHandle,
+        channel: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, IpcError> {
+        let Some(handler) = self.handlers.get(channel) else {
+            return Err(IpcError::NotImplemented(channel.to_owned()));
+        };
+        handler(app, args).await
     }
 
     async fn dispatch(

@@ -521,7 +521,7 @@ fn disk_json(disk: &OnDisk) -> Value {
     }
 }
 
-/// The first folder of a workspace, for terminals and commands. None when the store is closed or there is none.
+
 pub(crate) async fn workspace_root(app: &AppHandle, workspace: &str) -> Option<PathBuf> {
     let db = Arc::clone(&app.state::<AppState>().storage);
     let storage = db.handle()?;

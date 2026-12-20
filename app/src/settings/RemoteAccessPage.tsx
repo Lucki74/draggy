@@ -29,14 +29,14 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
   const [copied, setCopied] = useState("");
   const [failure, setFailure] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  const accept = (next: RemoteStatus) => {
+    setNow(Date.now());
+    setStatus(next);
+  };
 
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
-    const accept = (next: RemoteStatus) => {
-      setNow(Date.now());
-      setStatus(next);
-    };
     api
       .status()
       .then((next) => {
@@ -160,9 +160,27 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
                 label={device.name}
                 description={device.online ? t("remoteOnline") : t("remotePairedOn").replace("{date}", new Date(device.pairedAt).toLocaleDateString())}
               >
-                <Button tone="danger" onClick={() => run(api.revoke(device.id))}>
-                  {t("remoteRevoke")}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    label={`${t("remoteProject")} ${device.name}`}
+                    value={device.workspaceId ?? ""}
+                    options={[
+                      { id: "", label: t("remoteProjectHelp") },
+                      ...workspaces.filter((one) => one.kind === "project" && Boolean(one.rootPath)).map((one) => ({ id: one.id, label: workspaceLabel(one, t) })),
+                    ]}
+                    onChange={(workspaceId) => {
+                      void api
+                        .assignWorkspace(device.id, workspaceId || undefined)
+                        .then(accept)
+                        .catch((error: unknown) =>
+                          setFailure(error instanceof Error ? error.message : String(error)),
+                        );
+                    }}
+                  />
+                  <Button tone="danger" onClick={() => run(api.revoke(device.id))}>
+                    {t("remoteRevoke")}
+                  </Button>
+                </div>
               </Row>
             ))}
             <Block>
@@ -179,7 +197,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
           <Select
             label={t("remoteProject")}
             value={settings.remoteWorkspaceId}
-            options={workspaces.map((one) => ({ id: one.id, label: workspaceLabel(one, t) }))}
+            options={workspaces.filter((one) => one.kind === "project" && Boolean(one.rootPath)).map((one) => ({ id: one.id, label: workspaceLabel(one, t) }))}
             onChange={(remoteWorkspaceId) => onUpdate({ remoteWorkspaceId })}
           />
         </Row>

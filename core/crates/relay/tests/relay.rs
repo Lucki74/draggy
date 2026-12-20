@@ -19,9 +19,18 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const MARKER: &str = "plaintext-marker-7f3a";
 
 async fn start(tap: Option<Tap>) -> String {
+    start_with_dist(tap, None).await
+}
+
+async fn start_with_dist(tap: Option<Tap>, dist: Option<std::path::PathBuf>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let relay = tap.map(Relay::tapped).unwrap_or_default();
+    let relay = match (tap, dist) {
+        (Some(tap), Some(dist)) => Relay::with_tap_and_dist(tap, dist),
+        (Some(tap), None) => Relay::tapped(tap),
+        (None, Some(dist)) => Relay::with_dist(dist),
+        (None, None) => Relay::default(),
+    };
     tokio::spawn(async move { axum::serve(listener, router(relay)).await });
     format!("ws://{address}")
 }
@@ -86,6 +95,7 @@ async fn forwards_only_ciphertext_between_app_and_device() {
 
     let prompt = DeviceMessage::Prompt {
         text: format!("say {MARKER}"),
+        code: None,
     };
     device
         .send(Message::Binary(session.seal(&prompt).unwrap().into()))
@@ -93,7 +103,7 @@ async fn forwards_only_ciphertext_between_app_and_device() {
         .unwrap();
     let events = pump(&mut app, &mut host).await;
     assert!(
-        matches!(&events[..], [Event::Message { device, message }] if *device == id && *message == prompt)
+        matches!(&events[..], [Event::Message { device, conn: 1, message }] if *device == id && *message == prompt)
     );
 
     for event in host.send(
@@ -165,21 +175,51 @@ async fn the_app_hears_when_a_device_leaves() {
     assert_eq!((close.kind, close.conn), (Kind::Close, open.conn));
 }
 
-#[tokio::test]
-async fn serves_the_web_client_with_a_strict_policy() {
-    let base = start(None).await.replace("ws://", "");
-    let mut stream = TcpStream::connect(&base).await.unwrap();
+async fn get_response(base: &str, path: &str) -> String {
+    let address = base.strip_prefix("ws://").unwrap();
+    let mut stream = TcpStream::connect(address).await.unwrap();
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream
         .write_all(
-            format!("GET / HTTP/1.1\r\nHost: {base}\r\nConnection: close\r\n\r\n").as_bytes(),
+            format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes(),
         )
         .await
         .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
-    let lower = response.to_ascii_lowercase();
-    assert!(lower.starts_with("http/1.1 200"));
-    assert!(lower.contains("content-security-policy: default-src 'none'"));
-    assert!(response.contains("draggy-remote"));
+    response
+}
+
+#[tokio::test]
+async fn serves_the_web_client_with_a_strict_policy() {
+    let dist = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/remote");
+    let base = start_with_dist(None, Some(dist.clone())).await;
+    for (path, expected) in [
+        ("/", "Draggy remote"),
+        ("/remote.js", "createRoot"),
+        ("/assets/remote.css", "--surface-canvas"),
+        ("/assets/font.woff2", "font"),
+        ("/assets/image.png", "image"),
+        ("/assets/sound.wav", "sound"),
+        ("/assets/nested/asset.txt", "nested asset"),
+    ] {
+        let response = get_response(&base, path).await;
+        let lower = response.to_ascii_lowercase();
+        assert!(lower.starts_with("http/1.1 200"), "{path}: {lower}");
+        assert!(lower.contains("content-security-policy: default-src 'none'"));
+        assert!(response.contains(expected), "{path}");
+    }
+    let refused = get_response(&base, "/assets/..%2fCargo.toml").await;
+    assert!(refused.starts_with("HTTP/1.1 404"), "{refused}");
+    let outside = dist.join("outside.txt");
+    std::fs::write(&outside, "outside").unwrap();
+    #[cfg(unix)]
+    {
+        let link = dist.join("assets/escape.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let escaped = get_response(&base, "/assets/escape.txt").await;
+        assert!(escaped.starts_with("HTTP/1.1 404"), "{escaped}");
+        let _ = std::fs::remove_file(link);
+    }
+    let _ = std::fs::remove_file(outside);
 }

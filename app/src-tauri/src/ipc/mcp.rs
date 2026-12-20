@@ -21,6 +21,7 @@ const SAVE_FAILED: &str = "Draggy could not save the MCP settings.";
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "mcp:catalogue" => catalogue_list);
+    register!(registry, "mcp:remote" => remote_list);
     register!(registry, "mcp:config" => config_list);
     register!(registry, "mcp:save" => save);
     register!(registry, "mcp:forget" => forget);
@@ -112,6 +113,38 @@ async fn catalogue_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         servers.push(to_value(entry)?);
     }
     servers.extend(config::custom_entries(&config, &ids));
+    Ok(json!({ "success": true, "servers": servers }))
+}
+
+/// The phone gets configuration metadata and live state, never stored values or keystore secrets.
+async fn remote_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let enabled = enabled_ids(&app).await;
+    let stored = read_object(&app, CONFIG_KEY).await;
+    let mut servers = Vec::new();
+    for entry in catalogue_list(app.clone(), Vec::new()).await?.get("servers").and_then(Value::as_array).cloned().unwrap_or_default() {
+        let id = entry.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if id.is_empty() {
+            continue;
+        }
+        servers.push(json!({
+            "id": id,
+            "name": entry.get("name"),
+            "description": entry.get("description"),
+            "source": entry.get("source"),
+            "enabled": enabled.contains(&id),
+            "configured": stored.contains_key(&id),
+        }));
+    }
+    for state in host(&app).list().await {
+        let id = state.id.clone();
+        if let Some(server) = servers.iter_mut().find(|server| server["id"] == id) {
+            server["status"] = json!(state.status);
+            server["tools"] = json!(state.tools.len());
+            if let Some(error) = state.error {
+                server["error"] = json!(error);
+            }
+        }
+    }
     Ok(json!({ "success": true, "servers": servers }))
 }
 

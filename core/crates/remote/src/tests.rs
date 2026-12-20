@@ -58,11 +58,12 @@ fn pairs_then_reconnects_and_exchanges_messages() {
     let sealed = session
         .seal(&DeviceMessage::Prompt {
             text: "fix the build".into(),
+            code: None,
         })
         .unwrap();
     let events = host.handle(Frame::data(1, sealed), 11.0);
     assert!(
-        matches!(&events[..], [Event::Message { device, message: DeviceMessage::Prompt { text } }]
+        matches!(&events[..], [Event::Message { device, conn: 1, message: DeviceMessage::Prompt { text, .. } }]
         if *device == id && text == "fix the build")
     );
 
@@ -139,7 +140,7 @@ fn rate_limits_requests() {
     let mut notices = 0;
     for _ in 0..20 {
         let sealed = session
-            .seal(&DeviceMessage::Prompt { text: "go".into() })
+            .seal(&DeviceMessage::Prompt { text: "go".into(), code: None })
             .unwrap();
         for event in host.handle(Frame::data(1, sealed), 0.0) {
             match event {
@@ -186,9 +187,16 @@ fn caps_paired_devices() {
 #[test]
 fn messages_parse_strictly() {
     assert!(DeviceMessage::parse(br#"{"t":"prompt","text":"hi"}"#).is_ok());
+    assert!(DeviceMessage::parse(br#"{"t":"new"}"#).is_ok());
+    assert!(DeviceMessage::parse(br#"{"t":"new","text":""}"#).is_ok());
     assert!(DeviceMessage::parse(br#"{"t":"prompt","text":""}"#).is_err());
+    assert!(DeviceMessage::parse(br#"{"t":"new","text":"  "}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"prompt","text":"hi","x":1}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"shell","text":"rm"}"#).is_err());
+    assert!(DeviceMessage::parse(br#"{"t":"rpc","id":"r1","channel":"fs:read","args":["p","a.txt"]}"#).is_ok());
+    assert!(DeviceMessage::parse(br#"{"t":"rpc","id":"","channel":"fs:read","args":[]}"#).is_err());
+    assert!(DeviceMessage::parse(br#"{"t":"listen","channel":"shell:data"}"#).is_ok());
+    assert!(DeviceMessage::parse(br#"{"t":"unlisten","channel":"shell:data"}"#).is_ok());
     let long = format!(
         r#"{{"t":"prompt","text":"{}"}}"#,
         "a".repeat(MAX_PROMPT + 1)
@@ -211,6 +219,59 @@ fn long_replies_split_on_char_boundaries() {
         joined.push_str(text);
     }
     assert_eq!(joined, text);
+}
+
+#[test]
+fn reply_snapshots_keep_reset_on_the_first_piece() {
+    let text = "é".repeat(REPLY_PIECE);
+    let pieces = AppMessage::reply_snapshot(&text, true);
+    assert!(pieces.len() > 1);
+    let mut joined = String::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        let AppMessage::ReplySnapshot { text, reset, more } = piece else {
+            panic!("expected a snapshot")
+        };
+        assert_eq!(*reset, index == 0);
+        assert_eq!(*more, index + 1 < pieces.len());
+        joined.push_str(text);
+    }
+    assert_eq!(joined, text);
+}
+
+#[test]
+fn rpc_results_keep_their_correlation_id_when_chunked() {
+    let result = serde_json::json!({"text": "x".repeat(REPLY_PIECE * 2)});
+    let pieces = AppMessage::rpc_result("rpc-1", Ok(result.clone()));
+    assert!(pieces.len() > 1);
+    let mut encoded = String::new();
+    let count = pieces.len();
+    for (index, piece) in pieces.into_iter().enumerate() {
+        let AppMessage::Chunk { id, channel, text, more } = piece else {
+            panic!("expected chunks")
+        };
+        assert_eq!(id, "rpc-1");
+        assert_eq!(channel, "result");
+        assert_eq!(more, index + 1 < count);
+        encoded.push_str(&text);
+    }
+    let complete: AppMessage = serde_json::from_str(&encoded).unwrap();
+    let AppMessage::RpcResult { id, result: found, error } = complete else {
+        panic!("expected an RPC result")
+    };
+    assert_eq!(id, "rpc-1");
+    assert_eq!(found, Some(result));
+    assert_eq!(error, None);
+}
+
+#[test]
+fn large_events_have_unique_chunk_ids() {
+    let first = AppMessage::event("shell:data", serde_json::json!({"data": "x".repeat(REPLY_PIECE * 2)}));
+    let second = AppMessage::event("shell:data", serde_json::json!({"data": "y".repeat(REPLY_PIECE * 2)}));
+    let id = |pieces: &[AppMessage]| match &pieces[0] {
+        AppMessage::Chunk { id, .. } => id.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_ne!(id(&first), id(&second));
 }
 
 #[test]

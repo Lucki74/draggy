@@ -125,6 +125,8 @@ export interface ChatContext {
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
+  /** The current reply text changed while the turn is running. */
+  onUpdate?: (text: string) => void;
   /** The turn is over, stopped or not. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean }) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
@@ -660,7 +662,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn that was replaced or stopped and replaced may still be unwinding; its writes are dropped.
     const live = () => latest.get(chatId) === controller;
     const patch = (change: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
-      if (live()) host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
+      if (!live()) return;
+      host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
+      if (change.textContent !== undefined) context?.onUpdate?.(change.textContent);
     };
 
     const history = modelHistory(options.isContinuation ? laid.messages : laid.messages.slice(0, -1));
