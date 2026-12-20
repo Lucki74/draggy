@@ -117,7 +117,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     remote: {
       status: () => ipc.invoke("remote:status"),
-      configure: (relay) => ipc.invoke("remote:configure", { relay }),
+      configure: (patch) => ipc.invoke("remote:configure", patch),
       pairStart: () => ipc.invoke("remote:pair-start"),
       pairCancel: () => ipc.invoke("remote:pair-cancel"),
       revoke: (deviceId) => ipc.invoke("remote:revoke", deviceId),

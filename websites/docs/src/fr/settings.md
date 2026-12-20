@@ -34,6 +34,12 @@ Les instructions personnalisées sont ajoutées à chaque conversation de ce cô
 
 Les Préférences de Code contiennent aussi **Sous-agents** et **Modèles des sous-agents**. [Sous-agents](doc:chat-and-code#subagents) explique les deux.
 
+## Accès à distance
+
+Ouvrez **Paramètres > Accès à distance**, cliquez sur **Associer un appareil**, puis scannez le code QR ou ouvrez le lien sur votre téléphone. **Tout révoquer** coupe l'accès à tous les appareils.
+
+Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**.
+
 ## L'API locale
 
 Sur `127.0.0.1:11500`, en boucle locale uniquement, avec une clé Bearer obligatoire, et les requêtes portant un en-tête `Origin` sont refusées d'emblée pour qu'une page web ne puisse pas l'atteindre. Elle sert `/v1/models` et `/v1/chat/completions`.

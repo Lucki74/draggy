@@ -34,6 +34,12 @@ Las instrucciones personalizadas se añaden a cada conversación de ese lado.
 
 Las Preferencias de Code también tienen **Subagentes** y **Modelos de los subagentes**. [Subagentes](doc:chat-and-code#subagents) explica ambos.
 
+## Acceso remoto
+
+Abre **Ajustes > Acceso remoto**, pulsa **Vincular un dispositivo** y escanea el código QR o abre el enlace en tu teléfono. **Revocar todos** corta el acceso de todos los dispositivos.
+
+Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**.
+
 ## La API local
 
 En `127.0.0.1:11500`, solo bucle local, se requiere clave Bearer, y las solicitudes con cabecera `Origin` se rechazan directamente para que una página web no pueda llegar a ella. Sirve `/v1/models` y `/v1/chat/completions`.

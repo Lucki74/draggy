@@ -2,14 +2,17 @@
 //! list live in `draggy_remote::host::Host`; this module moves its frames over the socket, keeps its state on disk
 //! and its key in the keystore, and passes device messages to the renderer, where each device has a chat.
 //!
-//! It stays off until the user sets a relay address, and a device gets in only after scanning a QR code shown here.
+//! No relay is dialled until the user starts pairing or has a paired device, and a device gets in only after
+//! scanning a QR code or opening a link shown here.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_remote::host::{Device, Event, Host, Identity};
 use draggy_remote::message::AppMessage;
-use draggy_remote::pairing::{page_of, qr_svg};
+use draggy_remote::pairing::{
+    DEFAULT_RELAY, LIFETIME, needs_relay, page_of, qr_svg, relay_or_default,
+};
 use draggy_remote::wire::Frame;
 use draggy_remote::{decode, encode};
 use futures_util::{SinkExt, StreamExt};
@@ -31,8 +34,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    /// The user's own relay, or empty for the default one.
     #[serde(default)]
     relay: String,
+    #[serde(default)]
+    enabled: Option<bool>,
     #[serde(default)]
     room: String,
     #[serde(default)]
@@ -93,6 +99,7 @@ fn with_config<T>(change: impl FnOnce(&mut Config) -> T) -> T {
         config_path()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
+            .map(migrate)
             .unwrap_or_default()
     });
     let out = change(config);
@@ -100,6 +107,38 @@ fn with_config<T>(change: impl FnOnce(&mut Config) -> T) -> T {
         let _ = std::fs::write(path, text);
     }
     out
+}
+
+/// Before there was a default relay, clearing the address turned remote access off. Keep it off for someone who
+/// did that and still has devices listed.
+fn migrate(mut config: Config) -> Config {
+    if config.enabled.is_none() {
+        config.enabled = Some(!config.relay.is_empty() || config.devices.is_empty());
+    }
+    if config.relay == DEFAULT_RELAY {
+        config.relay.clear();
+    }
+    config
+}
+
+fn enabled() -> bool {
+    with_config(|config| config.enabled.unwrap_or(true))
+}
+
+fn wanted() -> bool {
+    let paired = match host() {
+        Some(host) => lock(&host).devices().len(),
+        None => with_config(|config| config.devices.len()),
+    };
+    let expires = lock(&INFO).pairing.as_ref().map(|(_, expires)| *expires);
+    needs_relay(enabled(), paired, expires, now())
+}
+
+/// Closes the relay socket once nothing needs it.
+fn settle() {
+    if !wanted() {
+        stop_live();
+    }
 }
 
 fn log(app: &AppHandle, message: &str, detail: Option<Value>) {
@@ -138,15 +177,17 @@ fn status_value() -> Value {
         None => (with_config(|config| config.devices.clone()), Vec::new()),
     };
     let info = lock(&INFO);
+    // An expired code is still reported, so the page can offer a new one.
     let pairing = info
         .pairing
         .as_ref()
-        .filter(|(_, expires)| *expires > now())
         .map(|(url, expires)| {
             json!({ "url": url, "qrSvg": qr_svg(url).unwrap_or_default(), "expiresAt": expires * 1000 })
         });
     json!({
         "relay": with_config(|config| config.relay.clone()),
+        "defaultRelay": DEFAULT_RELAY,
+        "enabled": enabled(),
         "running": lock(&LIVE).is_some(),
         "connected": info.connected,
         "error": info.error,
@@ -210,7 +251,7 @@ fn stop_live() {
     }
     let mut info = lock(&INFO);
     info.connected = false;
-    info.pairing = None;
+    info.error.clear();
 }
 
 /// Stops the relay socket. Called on exit.
@@ -218,18 +259,17 @@ pub fn stop() {
     stop_live();
 }
 
-/// Starts the relay socket at launch when a relay is set.
+/// Starts the relay socket at launch when a device is paired.
 pub fn start_saved(app: &AppHandle) {
-    start(app);
+    if wanted() {
+        start(app);
+    }
 }
 
 fn start(app: &AppHandle) {
     stop_live();
     lock(&INFO).error.clear();
-    let relay = with_config(|config| config.relay.clone());
-    if relay.is_empty() {
-        return;
-    }
+    let relay = with_config(|config| relay_or_default(&config.relay).to_owned());
     if let Err(message) = page_of(&relay) {
         lock(&INFO).error = message;
         return;
@@ -270,6 +310,12 @@ fn start(app: &AppHandle) {
                     loop {
                         tokio::select! {
                             () = cancel.cancelled() => {
+                                // What is already queued, such as a revoke, still goes out.
+                                while let Ok(frame) = frames.try_recv() {
+                                    if sink.send(Message::Binary(frame.encode().into())).await.is_err() {
+                                        break;
+                                    }
+                                }
                                 let _ = sink.close().await;
                                 break;
                             }
@@ -328,26 +374,52 @@ async fn status(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(status_value())
 }
 
-/// Sets the relay address. An empty one turns remote access off.
+/// Turns remote access on or off, or names another relay. An empty relay means the default one.
 async fn configure(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let relay = text_of(&first(&args), "relay")
-        .trim()
-        .trim_end_matches('/')
-        .to_owned();
-    if !relay.is_empty() {
-        page_of(&relay).map_err(IpcError::Failed)?;
+    let input = first(&args);
+    let relay = input.get("relay").and_then(Value::as_str).map(|relay| {
+        let relay = relay.trim().trim_end_matches('/');
+        if relay == DEFAULT_RELAY {
+            String::new()
+        } else {
+            relay.to_owned()
+        }
+    });
+    if let Some(relay) = relay.as_deref().filter(|relay| !relay.is_empty()) {
+        page_of(relay).map_err(IpcError::Failed)?;
     }
-    with_config(|config| config.relay = relay);
-    start(&app);
+    let on = input.get("enabled").and_then(Value::as_bool);
+    with_config(|config| {
+        if let Some(relay) = relay {
+            config.relay = relay;
+        }
+        if let Some(on) = on {
+            config.enabled = Some(on);
+        }
+    });
+    stop_live();
+    lock(&INFO).pairing = None;
+    if wanted() {
+        start(&app);
+    }
     Ok(status_value())
 }
 
-async fn pair_start(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+async fn pair_start(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    if !enabled() {
+        return Err(IpcError::Failed("Remote access is off.".to_owned()));
+    }
+    // Two clicks at once must not leave the screen showing a code the host has already replaced.
+    static PAIRING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = lock(&PAIRING);
+    if lock(&LIVE).is_none() {
+        start(&app);
+    }
     let (host, relay) = {
         let live = lock(&LIVE);
-        let live = live
-            .as_ref()
-            .ok_or_else(|| IpcError::Failed("Set a relay address first.".to_owned()))?;
+        let live = live.as_ref().ok_or_else(|| {
+            IpcError::Failed("The relay address must start with wss://.".to_owned())
+        })?;
         (Arc::clone(&live.host), live.relay.clone())
     };
     let now = now();
@@ -355,7 +427,17 @@ async fn pair_start(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
         .start_pairing(&relay, now)
         .map_err(IpcError::Failed)?;
     let url = offer.url().map_err(IpcError::Failed)?;
-    lock(&INFO).pairing = Some((url, now + draggy_remote::pairing::LIFETIME));
+    let expires = now + LIFETIME;
+    lock(&INFO).pairing = Some((url, expires));
+    let watcher = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Short sleeps against the wall clock: one long sleep does not count time the computer was asleep.
+        while self::now() <= expires {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        settle();
+        report(&watcher);
+    });
     Ok(status_value())
 }
 
@@ -364,6 +446,7 @@ async fn pair_cancel(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
         lock(&host).cancel_pairing();
     }
     lock(&INFO).pairing = None;
+    settle();
     Ok(status_value())
 }
 
@@ -383,6 +466,7 @@ async fn revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         _ => with_config(|config| config.devices.retain(|device| device.id != id)),
     }
     log(&app, "device revoked", Some(json!({ "device": id })));
+    settle();
     Ok(status_value())
 }
 
@@ -392,8 +476,8 @@ async fn revoke_all(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     let identity = Identity::new();
     save_identity(&app, &identity);
     with_config(|config| config.devices.clear());
+    lock(&INFO).pairing = None;
     log(&app, "every device revoked", None);
-    start(&app);
     Ok(status_value())
 }
 
