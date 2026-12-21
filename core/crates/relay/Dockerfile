@@ -1,6 +1,6 @@
 # Build from the repository root: the relay serves the React phone client.
 #   docker build -f core/crates/relay/Dockerfile -t draggy-relay .
-FROM node:24-slim-bookworm AS web
+FROM node:24-bookworm-slim AS web
 WORKDIR /src
 COPY app/package.json app/package-lock.json app/.nvmrc ./app/
 COPY app/tsconfig.json app/tsconfig.app.json app/tsconfig.node.json ./app/
