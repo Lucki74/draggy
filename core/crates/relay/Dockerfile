@@ -3,11 +3,13 @@
 FROM node:24-bookworm-slim AS web
 WORKDIR /src
 COPY app/package.json app/package-lock.json app/.nvmrc ./app/
-COPY app/tsconfig.json app/tsconfig.app.json app/tsconfig.node.json ./app/
+COPY app/tsconfig.json app/tsconfig.app.json app/tsconfig.node.json app/tsconfig.remote.json ./app/
 COPY app/vite.remote.config.ts app/remote.html app/postcss.config.js ./app/
 COPY app/src ./app/src
 COPY app/public ./app/public
 COPY shared/remote-client ./shared/remote-client
+COPY shared/errors ./shared/errors
+COPY shared/strings ./shared/strings
 RUN cd app && npm ci --ignore-scripts --no-audit --no-fund && npm run build:remote
 
 FROM rust:1-slim-bookworm AS build
