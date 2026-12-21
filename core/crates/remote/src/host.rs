@@ -63,13 +63,16 @@ pub enum Event {
     Paired(Device),
     Connected {
         device: String,
+        conn: u32,
         at: u64,
     },
     Disconnected {
         device: String,
+        conn: u32,
     },
     Message {
         device: String,
+        conn: u32,
         message: DeviceMessage,
     },
     /// A connection the app turned away, and why, for the log.
@@ -95,6 +98,7 @@ pub struct Host {
     devices: Vec<Device>,
     pending: Option<Pending>,
     sessions: HashMap<u32, Session>,
+    newest: HashMap<String, u32>,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +114,7 @@ impl Host {
             devices,
             pending: None,
             sessions: HashMap::new(),
+            newest: HashMap::new(),
         }
     }
 
@@ -164,12 +169,18 @@ impl Host {
     pub fn handle(&mut self, frame: Frame, now: f64) -> Vec<Event> {
         match frame.kind {
             Kind::Open => Vec::new(),
-            Kind::Close => match self.sessions.remove(&frame.conn) {
-                Some(session) => vec![Event::Disconnected {
+            Kind::Close => {
+                let Some(session) = self.sessions.remove(&frame.conn) else {
+                    return Vec::new();
+                };
+                if self.newest.get(&session.device) == Some(&frame.conn) {
+                    self.newest.remove(&session.device);
+                }
+                vec![Event::Disconnected {
                     device: session.device,
-                }],
-                None => Vec::new(),
-            },
+                    conn: frame.conn,
+                }]
+            }
             Kind::Data if self.sessions.contains_key(&frame.conn) => {
                 self.message(frame.conn, &frame.payload, now)
             }
@@ -274,8 +285,24 @@ impl Host {
         events.push(Event::Send(Frame::data(conn, reply)));
         events.push(Event::Connected {
             device: device.clone(),
+            conn,
             at: seconds,
         });
+        let previous: Vec<u32> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.device == device)
+            .map(|(connection, _)| *connection)
+            .collect();
+        for old in previous {
+            self.sessions.remove(&old);
+            events.push(Event::Send(Frame::close(old)));
+            events.push(Event::Disconnected {
+                device: device.clone(),
+                conn: old,
+            });
+        }
+        self.newest.insert(device.clone(), conn);
         self.sessions.insert(
             conn,
             Session {
@@ -291,11 +318,17 @@ impl Host {
         let Some(session) = self.sessions.get_mut(&conn) else {
             return Vec::new();
         };
+        if self.newest.get(&session.device) != Some(&conn) {
+            return Vec::new();
+        }
         let Ok(plain) = noise::open(&mut session.transport, payload) else {
             let device = session.device.clone();
             self.sessions.remove(&conn);
             let mut events = Self::refuse(conn, "a message did not decrypt");
-            events.push(Event::Disconnected { device });
+            if self.newest.get(&device) == Some(&conn) {
+                self.newest.remove(&device);
+            }
+            events.push(Event::Disconnected { device, conn });
             return events;
         };
         let message = match DeviceMessage::parse(&plain) {
@@ -307,6 +340,7 @@ impl Host {
         }
         vec![Event::Message {
             device: session.device.clone(),
+            conn,
             message,
         }]
     }
@@ -318,6 +352,18 @@ impl Host {
                 text: text.to_string(),
             },
         )
+    }
+
+    pub fn is_newest(&self, device: &str, conn: u32) -> bool {
+        self.newest.get(device) == Some(&conn) && self.sessions.contains_key(&conn)
+    }
+
+    /// Sends only to the named socket, and only while it is that device's current connection.
+    pub fn send_to(&mut self, device: &str, conn: u32, message: &AppMessage) -> Vec<Event> {
+        if !self.is_newest(device, conn) {
+            return Vec::new();
+        }
+        self.send_conn(conn, message)
     }
 
     fn send_conn(&mut self, conn: u32, message: &AppMessage) -> Vec<Event> {
@@ -334,19 +380,12 @@ impl Host {
         }
     }
 
-    /// A message for every live session of one device.
+    /// A message only to the device's newest live session.
     pub fn send(&mut self, device: &str, message: &AppMessage) -> Vec<Event> {
-        let mut conns: Vec<u32> = self
-            .sessions
-            .iter()
-            .filter(|(_, session)| session.device == device)
-            .map(|(conn, _)| *conn)
-            .collect();
-        conns.sort_unstable();
-        conns
-            .into_iter()
-            .flat_map(|conn| self.send_conn(conn, message))
-            .collect()
+        let Some(conn) = self.newest.get(device).copied() else {
+            return Vec::new();
+        };
+        self.send_to(device, conn, message)
     }
 
     /// Forgets one device and drops its sessions.
@@ -374,9 +413,13 @@ impl Host {
         let mut events = Vec::new();
         for conn in conns {
             if let Some(session) = self.sessions.remove(&conn) {
+                if self.newest.get(&session.device) == Some(&conn) {
+                    self.newest.remove(&session.device);
+                }
                 events.push(Event::Send(Frame::close(conn)));
                 events.push(Event::Disconnected {
                     device: session.device,
+                    conn,
                 });
             }
         }
@@ -385,10 +428,12 @@ impl Host {
 
     /// The relay connection dropped: every session with it.
     pub fn relay_lost(&mut self) -> Vec<Event> {
+        self.newest.clear();
         self.sessions
             .drain()
-            .map(|(_, session)| Event::Disconnected {
+            .map(|(conn, session)| Event::Disconnected {
                 device: session.device,
+                conn,
             })
             .collect()
     }

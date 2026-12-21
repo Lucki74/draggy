@@ -907,6 +907,7 @@ export interface RemoteDevice {
   pairedAt: number;
   lastSeen: number | null;
   online: boolean;
+  workspaceId?: string | null;
 }
 
 export interface RemoteStatus {
@@ -924,14 +925,15 @@ export interface RemoteStatus {
 
 /** What a paired device sends, already decrypted and checked by the app. */
 export type RemoteDeviceMessage =
-  | { t: "prompt"; text: string }
-  | { t: "new"; text: string }
+  | { t: "prompt"; text: string; code?: boolean }
+  | { t: "new"; text?: string; code?: boolean }
   | { t: "stop" }
   | { t: "answer"; id: string; allow: boolean };
 
 /** What the app sends a paired device. */
 export type RemoteAppMessage =
   | { t: "reply"; text: string; more?: boolean }
+  | { t: "replySnapshot"; text: string; reset?: boolean; more?: boolean }
   | { t: "status"; working: boolean }
   | { t: "approval"; id: string; text: string }
   | { t: "notice"; text: string };
@@ -2115,6 +2117,7 @@ declare global {
         pairCancel: () => Promise<RemoteStatus>;
         revoke: (deviceId: string) => Promise<RemoteStatus>;
         revokeAll: () => Promise<RemoteStatus>;
+        assignWorkspace: (deviceId: string, workspaceId?: string) => Promise<RemoteStatus>;
         send: (deviceId: string, message: RemoteAppMessage) => Promise<{ success: boolean }>;
         onMessage: (callback: (message: { deviceId: string; message: RemoteDeviceMessage }) => void) => () => void;
         onStatus: (callback: (status: RemoteStatus) => void) => () => void;
@@ -2951,6 +2954,17 @@ declare global {
         catalogue: () => Promise<{
           success: boolean;
           servers: McpCatalogueEntry[];
+        }>;
+        remote: () => Promise<{
+          success: boolean;
+          servers: {
+            id: string;
+            name?: string | null;
+            enabled: boolean;
+            configured: boolean;
+            status?: string;
+            tools?: number;
+          }[];
         }>;
         config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig> }>;
         save: (

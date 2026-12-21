@@ -233,6 +233,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const context = contexts.get(event.chatId);
     if (event.revision !== undefined) {
       sessions.applyTurnPatch(event);
+      if (event.type === "patch") context?.onUpdate?.(event.textContent);
       return;
     }
     switch (event.type) {

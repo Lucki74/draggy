@@ -67,6 +67,12 @@ describe("web client messages", () => {
     stop: () => deviceMessage("stop"),
     allow: () => deviceMessage("answer", { id: "a1", allow: true }),
     deny: () => deviceMessage("answer", { id: "a1", allow: false }),
+    "code prompt": () => deviceMessage("prompt", { text: "fix the failing test", code: true }),
+    "chat prompt": () => deviceMessage("prompt", { text: "fix the failing test", code: false }),
+    "code new chat": () => deviceMessage("new", { code: true }),
+    rpc: () => deviceMessage("rpc", { id: "r1", channel: "fs:read", args: ["p", "a.txt"] }),
+    listen: () => deviceMessage("listen", { channel: "shell:data" }),
+    unlisten: () => deviceMessage("unlisten", { channel: "shell:data" }),
   };
   it("builds every message the app accepts, exactly as the fixture has it", () => {
     const ok = fixture("messages.json").cases.filter((one) => one.expected.ok);

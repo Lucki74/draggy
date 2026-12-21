@@ -10,14 +10,27 @@ const decoder = new TextDecoder();
 /** The JSON for one message to the app. Each shape is in shared/fixtures/remote/messages.json. */
 export function deviceMessage(kind, fields = {}) {
   switch (kind) {
-    case "prompt":
-      return JSON.stringify({ t: "prompt", text: fields.text });
-    case "new":
-      return JSON.stringify(fields.text ? { t: "new", text: fields.text } : { t: "new" });
+    case "prompt": {
+      const explicit = Object.prototype.hasOwnProperty.call(fields, "code");
+      return JSON.stringify(explicit
+        ? { t: "prompt", text: fields.text, code: Boolean(fields.code) }
+        : { t: "prompt", text: fields.text });
+    }
+    case "new": {
+      const explicit = Object.prototype.hasOwnProperty.call(fields, "code");
+      const base = fields.text ? { t: "new", text: fields.text } : { t: "new" };
+      return JSON.stringify(explicit ? { ...base, code: Boolean(fields.code) } : base);
+    }
     case "stop":
       return JSON.stringify({ t: "stop" });
     case "answer":
       return JSON.stringify({ t: "answer", id: fields.id, allow: Boolean(fields.allow) });
+    case "rpc":
+      return JSON.stringify({ t: "rpc", id: fields.id, channel: fields.channel, args: fields.args ?? [] });
+    case "listen":
+      return JSON.stringify({ t: "listen", channel: fields.channel });
+    case "unlisten":
+      return JSON.stringify({ t: "unlisten", channel: fields.channel });
     default:
       throw new Error(`unknown message ${kind}`);
   }
