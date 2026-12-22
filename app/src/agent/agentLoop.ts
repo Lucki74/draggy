@@ -110,7 +110,7 @@ import {
   pathsFromArgs,
   modeChangeNote,
 } from "./permissions";
-import type { Grant, Verdict } from "./permissions";
+import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { describeEdit, describePlan, samePlan } from "../plan/plan";
@@ -1343,8 +1343,11 @@ async function runTurn(
     // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
     const noSandbox = command && (place === "notSetUp" || place === "failed" || place === "unavailable") ? place : undefined;
     const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
-    // A direct request to leave a sandbox that is not ready gets the same per-command card.
-    const hostFallback = hostPlace !== undefined || (mode !== "auto" && name === "request_outside_sandbox" && place !== "vm");
+    // Typing into a task is a command in all but name: the user is asked about the text itself.
+    const typing = name === "task_input";
+    // A direct request to leave a sandbox that is not ready gets the same per-command card. So does typing, wherever
+    // commands run: a task in the sandbox takes no input, so the text goes to one on this computer.
+    const hostFallback = hostPlace !== undefined || (mode !== "auto" && (typing || (name === "request_outside_sandbox" && place !== "vm")));
     const asked = { name, args };
     if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";
@@ -1352,9 +1355,6 @@ async function runTurn(
     }
     toolCalls[name] = (toolCalls[name] ?? 0) + 1;
 
-    // Typing into a task is a command in all but name: the user is asked about the text itself, and
-    // a plain y/n or a key press is let through.
-    const typing = name === "task_input";
     // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
     const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const declared = declaredArgs(args, parametersFor(name));
@@ -1365,10 +1365,9 @@ async function runTurn(
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    let verdict: Verdict =
-      typing && isHarmlessInput(args)
-        ? { decision: "allow", reason: "An answer to a prompt." }
-        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
+    if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };
     // Only a command the rules would ask about waits for the risk model.
     if (verdict.rateable && host.rateCommand) {
       verdict = await smartVerdict(verdict, target, shell, host.rateCommand);

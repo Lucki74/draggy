@@ -3486,19 +3486,9 @@ impl<'a> Turn<'a> {
             };
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
-        // Typing into a task keeps the earlier behaviour; the card shows the text.
+        // A task in the sandbox takes no input, so typed text goes to one on this computer; the card shows the text.
         let typing = name == TASK_INPUT;
-        let typing_here = typing
-            && self.mode != PermissionMode::Auto
-            && matches!(
-                self.command_sandbox,
-                Some(
-                    CommandSandbox::NotSetUp
-                        | CommandSandbox::Failed
-                        | CommandSandbox::Unavailable
-                        | CommandSandbox::Mac
-                )
-            );
+        let typing_here = typing && self.mode != PermissionMode::Auto;
         // A host whose every command is asked about, as an editor's outside its sandbox.
         let host_fallback =
             host_fallback || typing_here || (self.host_commands && annotations.executes);
