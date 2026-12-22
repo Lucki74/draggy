@@ -726,6 +726,7 @@ mod tests {
     async fn an_install_deletes_the_files_of_earlier_pins() {
         let dir = tempfile::tempdir().expect("temp dir");
         let setup = setup(dir.path(), true);
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
         let wanted = setup.wanted().expect("pinned");
         for file in &wanted {
             std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
@@ -777,7 +778,9 @@ mod tests {
             sha256: hex::encode(sha2::Sha256::digest(&packed)),
         };
         let setup = setup(dir.path(), true).with_images(
-            Catalog::pinned(ImageKind::Disk).with(SandboxTier::Standard, Some(standard)),
+            Catalog::pinned(ImageKind::Disk)
+                .with(SandboxTier::Standard, Some(standard))
+                .with(SandboxTier::Full, None),
         );
         assert_eq!(
             setup.tier(),
