@@ -384,6 +384,31 @@ fn damage(dir: &Path, sql: &str) {
         .expect("damage");
 }
 
+/// Overwrites the start of a table's first page, so nothing in it can be read.
+fn make_unreadable(dir: &Path, table: &str) {
+    let file = dir.join("draggy.db");
+    let (root, page) = {
+        let conn = rusqlite::Connection::open(&file).expect("open file");
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .expect("checkpoint");
+        let root: i64 = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .expect("root page");
+        let page: i64 = conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .expect("page size");
+        (root, page)
+    };
+    let mut bytes = fs::read(&file).expect("read file");
+    let start = usize::try_from((root - 1) * page).expect("offset");
+    bytes[start..start + 100].fill(0xEE);
+    fs::write(&file, bytes).expect("scribble the table");
+}
+
 /// Every row of every table a person's data lives in, as text, by table. A search index's inner tables are left out.
 fn rows(file: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
     let conn = rusqlite::Connection::open(file).expect("open file");
@@ -538,27 +563,7 @@ fn a_rebuild_keeps_the_video_index_queues_and_statistics() {
 fn a_table_that_cannot_be_read_is_dropped_and_the_rest_kept() {
     let dir = tempfile::tempdir().expect("temp dir");
     drop(filled(dir.path()));
-    let file = dir.path().join("draggy.db");
-    let (root, page) = {
-        let conn = rusqlite::Connection::open(&file).expect("open file");
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
-            .expect("checkpoint");
-        let root: i64 = conn
-            .query_row(
-                "SELECT rootpage FROM sqlite_master WHERE name = 'metrics'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("root page");
-        let page: i64 = conn
-            .query_row("PRAGMA page_size", [], |row| row.get(0))
-            .expect("page size");
-        (root, page)
-    };
-    let mut bytes = fs::read(&file).expect("read file");
-    let start = usize::try_from((root - 1) * page).expect("offset");
-    bytes[start..start + 100].fill(0xEE);
-    fs::write(&file, bytes).expect("scribble the statistics table");
+    make_unreadable(dir.path(), "metrics");
 
     let store = Storage::open(dir.path()).expect("open rebuilds");
 
@@ -574,4 +579,77 @@ fn a_table_that_cannot_be_read_is_dropped_and_the_rest_kept() {
     assert!(store.load_chat("keep").expect("read").is_some());
     assert!(store.get_value("providers").expect("read").is_some());
     assert_eq!(store.list_research_runs(None, 10).expect("list").len(), 2);
+}
+
+#[test]
+fn a_lost_settings_table_leaves_the_passes_marked_done_for_the_tables_that_came_back() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    make_unreadable(dir.path(), "kv");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(store.get_value("providers").expect("read"), None);
+    assert_eq!(store.list_metrics(0.0).expect("statistics").len(), 1);
+    for key in ["metrics_backfilled", "research_library_migrated_v1"] {
+        assert_eq!(
+            store.get_value(key).expect("read").as_deref(),
+            Some("done"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_pass_stays_done_when_the_old_file_never_had_its_table() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(
+        dir.path(),
+        "PRAGMA foreign_keys = OFF; DROP TABLE research_runs; DROP TABLE message_search_data",
+    );
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(
+        store
+            .get_value("research_library_migrated_v1")
+            .expect("read")
+            .as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn a_chat_whose_project_was_lost_moves_to_the_default_workspace() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    make_unreadable(dir.path(), "workspaces");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert!(store.get_workspace("proj").expect("read").is_none());
+    let chat = store.load_chat("keep").expect("read").expect("the chat");
+    assert!(
+        store
+            .get_workspace(&chat.workspace_id)
+            .expect("read")
+            .is_some(),
+        "{} exists",
+        chat.workspace_id
+    );
+}
+
+#[test]
+fn one_message_that_cannot_be_read_leaves_the_others_in_the_search_index() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(
+        dir.path(),
+        "UPDATE messages SET payload = '{' WHERE id = 'm2'; DROP TABLE message_search_data",
+    );
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(store.search_chats("important").len(), 1);
 }

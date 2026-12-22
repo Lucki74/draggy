@@ -49,6 +49,7 @@ fn damaged(error: StorageError) -> Result<bool, StorageError> {
 
 /// Settings keys that record a one-off pass, with the table it fills. Each is kept only when that table came back,
 /// so the pass runs again when it did not. The library copy skips runs already present, so only their table counts.
+/// If the settings table itself was lost, a table that came back marks its pass as done, or it would fill it twice.
 const PASS_MARKERS: [(&str, &str); 2] = [
     ("metrics_backfilled", "metrics"),
     ("research_library_migrated_v1", "research_runs"),
@@ -91,16 +92,32 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
     }
     for (key, table) in PASS_MARKERS {
         // A table the old file never had held nothing that could be lost.
-        if !copied.contains(table) && !had(conn, table).is_ok_and(|had| !had) {
+        let had = had(conn, table).unwrap_or(true);
+        if had && !copied.contains(table) {
             continue;
         }
-        let kept = conn.execute(
-            "INSERT OR IGNORE INTO main.kv (key, value) SELECT key, value FROM damaged.kv WHERE key = ?1",
-            [key],
-        );
+        let kept = if copied.contains("kv") {
+            conn.execute(
+                "INSERT OR IGNORE INTO main.kv (key, value) SELECT key, value FROM damaged.kv WHERE key = ?1",
+                [key],
+            )
+        } else if had {
+            conn.execute(
+                "INSERT OR IGNORE INTO main.kv (key, value) VALUES (?1, 'done')",
+                [key],
+            )
+        } else {
+            continue;
+        };
         if let Err(error) = kept {
             tracing::warn!(target: "storage.recover", key, error = %error, "could not rescue a setting");
         }
+    }
+    // A chat whose project was lost goes to the default workspace, which adopts every chat that names none.
+    let homeless = "UPDATE main.chats SET workspace_id = NULL
+          WHERE workspace_id NOT IN (SELECT id FROM main.workspaces)";
+    if let Err(error) = conn.execute_batch(homeless) {
+        tracing::warn!(target: "storage.recover", error = %error, "could not move chats out of a lost project");
     }
     // Saved chats and other tables name rows by id, so new rows count on from the old file's counters.
     let counters = "DELETE FROM main.sqlite_sequence WHERE name IN (SELECT name FROM damaged.sqlite_sequence);

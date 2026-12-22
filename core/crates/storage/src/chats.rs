@@ -431,30 +431,35 @@ pub(crate) fn insert_message(
 }
 
 /// Fills the search index from the stored messages as their saves wrote it, for a rebuilt file that has none.
+/// Reads one message at a time, since a file can hold more text than fits in memory.
 pub(crate) fn reindex(conn: &Connection) -> Result<(), StorageError> {
     let tx = conn.unchecked_transaction()?;
-    let stored = tx
-        .prepare("SELECT row_id, chat_id, id, payload FROM messages")?
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<rusqlite::Result<Vec<(i64, Option<String>, String, String)>>>()?;
-    for (row_id, chat_id, id, payload) in stored {
-        let mut message: Message = parse_any(&payload)?;
-        message.attachments = tx
-            .prepare_cached(
-                "SELECT name FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
-            )?
-            .query_map([row_id], |row| row.get(0))?
-            .map(|name| {
-                name.map(|name| Attachment {
-                    name,
-                    ..Attachment::default()
-                })
-            })
-            .collect::<rusqlite::Result<_>>()?;
-        tx.prepare_cached(INSERT_SEARCH)?
-            .execute(params![chat_id, id, search_body(&message)])?;
+    {
+        let mut stored = tx.prepare("SELECT row_id, chat_id, id, payload FROM messages")?;
+        let mut names = tx.prepare(
+            "SELECT name FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
+        )?;
+        let mut insert = tx.prepare(INSERT_SEARCH)?;
+        let mut rows = stored.query([])?;
+        while let Some(row) = rows.next()? {
+            // A message that cannot be read stays out of the index, and the rest still go in.
+            let Ok(mut message) = parse_any::<Message>(&row.get::<_, String>(3)?) else {
+                continue;
+            };
+            message.attachments = names
+                .query_map([row.get::<_, i64>(0)?], |row| {
+                    Ok(Attachment {
+                        name: row.get(0)?,
+                        ..Attachment::default()
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            insert.execute(params![
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                search_body(&message)
+            ])?;
+        }
     }
     tx.commit()?;
     Ok(())
