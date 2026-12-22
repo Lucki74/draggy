@@ -64,9 +64,9 @@ function artifacts(skip = "") {
 }
 
 describe("sandbox files in a build release", () => {
-  it("names all nine files of the real pins, each with a size and a SHA-256", () => {
+  it("names every file of the real pins, all three image tiers included, each with a size and a SHA-256", () => {
     const files = pinnedFiles(path.join(__dirname, "../../scripts"));
-    expect(files).toHaveLength(9);
+    expect(files).toHaveLength(17);
     expect(files.map((f: { file: string }) => f.file)).toContain("Image");
     for (const { size, sha256 } of files) {
       expect(size).toBeGreaterThan(0);

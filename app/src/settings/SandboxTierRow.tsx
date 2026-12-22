@@ -1,5 +1,5 @@
-import { Row, Select } from "./Controls";
-import { formatBytes } from "../formatBytes";
+import { Choice } from "../onboarding/steps/Choice";
+import { Block, Row } from "./Controls";
 import { sandboxTierDescription, sandboxTierName } from "./sandboxTierText";
 import type { SandboxTierId, SandboxTierInfo } from "../types";
 
@@ -8,35 +8,38 @@ export default function SandboxTierRow({
   tiers,
   value,
   onChange,
-  description,
+  note,
   language,
   t,
 }: {
   tiers: SandboxTierInfo[];
   value: SandboxTierId;
   onChange: (tier: SandboxTierId) => void;
-  /** In place of the chosen tier's own description, as while it downloads. Null shows none. */
-  description?: string | null;
+  /** Shown under the label, as while a tier downloads. */
+  note?: string;
   language: string;
   t: (key: string) => string;
 }) {
-  const chosen = tiers.find((tier) => tier.id === value);
   return (
-    <Row label={t("sandboxTier")} description={description === undefined ? chosen && sandboxTierDescription(chosen, language, t) : (description ?? undefined)}>
-      <Select
-        label={t("sandboxTier")}
-        value={value}
-        options={tiers.map((tier) => ({
-          id: tier.id,
-          label: sandboxTierName(tier.id, t),
-          hint: tier.downloadBytes === null ? t("sandboxTierNotPublished") : formatBytes(tier.downloadBytes, language),
-          disabled: !tier.pinned,
-        }))}
-        onChange={(id) => {
-          const picked = tiers.find((tier) => tier.id === id);
-          if (picked?.pinned && picked.id !== value) onChange(picked.id);
-        }}
-      />
-    </Row>
+    <>
+      <Row label={t("sandboxTier")} description={note} />
+      <Block>
+        <div role="radiogroup" aria-label={t("sandboxTier")} className="space-y-2">
+          {tiers.map((tier) => (
+            <Choice
+              key={tier.id}
+              selected={tier.id === value}
+              disabled={!tier.pinned}
+              onSelect={() => {
+                if (tier.id !== value) onChange(tier.id);
+              }}
+              title={sandboxTierName(tier.id, t)}
+            >
+              {sandboxTierDescription(tier, language, t)}
+            </Choice>
+          ))}
+        </div>
+      </Block>
+    </>
   );
 }
