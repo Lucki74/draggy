@@ -322,14 +322,15 @@ impl StateFilter {
 
     /// For a stream that ends, or moves on to a task, before any report: what is held. At an end all of it, since a
     /// report line is written whole and read to the end. On a move the rest goes elsewhere, so text starting a new line
-    /// may be a report's first line cut between two reads, and stays back.
+    /// may be a report's first line cut between two reads, and stays back. A piece pushed after this shows nothing.
     pub fn release(&mut self, moved: bool) -> String {
         let held = std::mem::take(&mut self.held);
         let after_break = held
             .strip_prefix("\r\n")
             .or_else(|| held.strip_prefix('\n'));
         let starts_line = after_break.map_or(!self.passed, |line| !line.is_empty());
-        if self.hidden || (moved && starts_line) {
+        let hidden = std::mem::replace(&mut self.hidden, true);
+        if hidden || (moved && starts_line) {
             return String::new();
         }
         held
@@ -401,5 +402,7 @@ mod tests {
         let mut moved = StateFilter::new("DG01");
         assert_eq!(moved.push("last\nDG"), "last");
         assert_eq!(moved.release(true), "");
+        // The read under way at the move belongs to the task, so nothing of it comes out here.
+        assert_eq!(moved.push("rest:env:A=1\n"), "");
     }
 }

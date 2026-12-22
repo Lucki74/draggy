@@ -834,9 +834,9 @@ mod run_tests {
         );
     }
 
-    /// Bytes of output before the report, so one 8192-byte read ends eight bytes into the report's first line.
+    /// Bytes of output before the report, so one full read ends eight bytes into the report's first line.
     #[cfg(target_os = "linux")]
-    const BEFORE_REPORT: usize = 8192 - 8;
+    const BEFORE_REPORT: usize = pipe::READ_BYTES - 8;
 
     /// Runs a command whose shell has exited, report and all, before its output after "A" is read: the next read then
     /// ends inside the report's first line. `cut` runs on the reader with that read, as the pane is handed it.
