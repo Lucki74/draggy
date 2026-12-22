@@ -30,8 +30,18 @@
         "python3-numpy", "python3-pandas", "python3-scipy", "python3-matplotlib", "python3-pil", "python3-openpyxl",
         "python3-docx", "python3-pypdf", "python3-reportlab"
       ],
-      "amd64": { "file": "", "size": 0, "sha256": "", "disk": { "file": "", "size": 0, "sha256": "" } },
-      "arm64": { "file": "", "size": 0, "sha256": "", "disk": { "file": "", "size": 0, "sha256": "" } }
+      "amd64": {
+        "file": "draggy-sandbox-standard-trixie-20261209-amd64.tar.zst",
+        "size": 467441075,
+        "sha256": "7df29e0ffed93f5fb1fb94225e340ca9cd345062fa3eaa70b17677eab877f088",
+        "disk": { "file": "draggy-sandbox-standard-trixie-20261209-amd64.ext4.zst", "size": 468453354, "sha256": "e962e05acf43afa9eac64fce69fa931429c3a9939e2626982e00e308a36a5d68" }
+      },
+      "arm64": {
+        "file": "draggy-sandbox-standard-trixie-20261209-arm64.tar.zst",
+        "size": 450927715,
+        "sha256": "f3a01b29a0619f30b1247bbcdbb868c4194baf88955d9483e9182fc02dd6335d",
+        "disk": { "file": "draggy-sandbox-standard-trixie-20261209-arm64.ext4.zst", "size": 451769625, "sha256": "a07604a1a9529b1fe9edbc8cdf9b4050ef86407b3d18f48e8254fe99eadfb0a8" }
+      }
     },
     "full": {
       "packages": [
@@ -42,8 +52,18 @@
         "libreoffice-writer-nogui", "libreoffice-calc-nogui", "libreoffice-impress-nogui", "fonts-liberation", "fonts-noto-core",
         "graphviz"
       ],
-      "amd64": { "file": "", "size": 0, "sha256": "", "disk": { "file": "", "size": 0, "sha256": "" } },
-      "arm64": { "file": "", "size": 0, "sha256": "", "disk": { "file": "", "size": 0, "sha256": "" } }
+      "amd64": {
+        "file": "draggy-sandbox-full-trixie-20261209-amd64.tar.zst",
+        "size": 592685211,
+        "sha256": "01674815b383bfc75bbd3e0fa43d1e0ba7c8bd0b384b97c1e8ebb2e2f9b3a5d4",
+        "disk": { "file": "draggy-sandbox-full-trixie-20261209-amd64.ext4.zst", "size": 593785344, "sha256": "6b2bcb3fddc820d021c9b83bd0dfeb5583e1c0a57772928ea3f202910a0171ee" }
+      },
+      "arm64": {
+        "file": "draggy-sandbox-full-trixie-20261209-arm64.tar.zst",
+        "size": 572416300,
+        "sha256": "3a560bf74e1537b87cce28dca239f490c8d9601f620097dc1d3ccc28f296fabe",
+        "disk": { "file": "draggy-sandbox-full-trixie-20261209-arm64.ext4.zst", "size": 573400297, "sha256": "edf90550dc7f6ffa84b56f172cba92b2d8e6e6f7ddcb0fa39b134c3da0b34523" }
+      }
     }
   }
 }

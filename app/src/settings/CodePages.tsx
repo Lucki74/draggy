@@ -214,7 +214,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
             const tier = tiers.find((info) => info.id === id);
             if (tier && !installing) pick(tier);
           }}
-          description={busy ?? null}
+          note={busy}
           language={language}
           t={t}
         />
