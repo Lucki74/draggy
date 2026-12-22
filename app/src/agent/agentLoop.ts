@@ -1345,9 +1345,8 @@ async function runTurn(
     const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
     // Typing into a task is a command in all but name: the user is asked about the text itself.
     const typing = name === "task_input";
-    // A direct request to leave a sandbox that is not ready gets the same per-command card. So does typing, wherever
-    // commands run: a task in the sandbox takes no input, so the text goes to one on this computer.
-    const hostFallback = hostPlace !== undefined || (mode !== "auto" && (typing || (name === "request_outside_sandbox" && place !== "vm")));
+    // A direct request to leave a sandbox that is not ready gets the same per-command card, and so does typing.
+    const hostFallback = hostPlace !== undefined || (mode !== "auto" && (typing || name === "request_outside_sandbox") && place !== "vm");
     const asked = { name, args };
     if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";

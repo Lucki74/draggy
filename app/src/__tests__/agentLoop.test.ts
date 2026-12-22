@@ -3932,6 +3932,12 @@ describe("typing into a background task", () => {
     },
   );
 
+  it("follows an Always allow rule only while a sandbox is ready, as a command outside it does", async () => {
+    const always: PermissionRule[] = [{ effect: "allow", kind: "tool", value: "task_input" }];
+    expect(await type("vm", "turbo", { text: "npm test" }, always)).toEqual({ asked: [], typed: ["npm test\r"] });
+    expect(await type("failed", "turbo", { text: "npm test" }, always)).toEqual({ asked: ["npm test"], typed: [] });
+  });
+
   it("in YOLO types without asking", async () => {
     expect(await type("host", "auto", { text: "npm test" })).toEqual({ asked: [], typed: ["npm test\r"] });
   });
