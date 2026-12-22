@@ -269,9 +269,6 @@ fn quarantined(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Settings rows that record a one-off pass over another table; the rebuild does not carry them.
-const UNCOPIED_KEYS: [&str; 2] = ["metrics_backfilled", "research_library_migrated_v1"];
-
 /// A database with one of everything the app stores: a project with a grant and a chat in it, a message with an
 /// attachment, settings, a provider, a memory, a finished and an interrupted research run, a video, a queue, a
 /// statistics row and a checkpoint.
@@ -417,13 +414,6 @@ fn rows(file: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
                 .expect("rows")
                 .collect::<rusqlite::Result<_>>()
                 .expect("rows");
-            if table == "kv" {
-                found.retain(|row| {
-                    !UNCOPIED_KEYS
-                        .iter()
-                        .any(|key| row.contains(&format!("\"{key}\"")))
-                });
-            }
             found.sort();
             (table, found)
         })
@@ -574,6 +564,13 @@ fn a_table_that_cannot_be_read_is_dropped_and_the_rest_kept() {
 
     assert_eq!(quarantined(dir.path()).len(), 1, "it was rebuilt");
     assert!(store.list_metrics(0.0).expect("statistics").is_empty());
+    assert_eq!(store.get_value("metrics_backfilled").expect("read"), None);
+    assert!(
+        store
+            .get_value("research_library_migrated_v1")
+            .expect("read")
+            .is_some()
+    );
     assert!(store.load_chat("keep").expect("read").is_some());
     assert!(store.get_value("providers").expect("read").is_some());
     assert_eq!(store.list_research_runs(None, 10).expect("list").len(), 2);

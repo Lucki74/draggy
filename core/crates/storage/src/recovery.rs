@@ -1,5 +1,6 @@
 //! Checks a database before it is trusted, and rebuilds one that is damaged. The damaged file is kept aside.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -46,8 +47,12 @@ fn damaged(error: StorageError) -> Result<bool, StorageError> {
     Ok(false)
 }
 
-/// Settings keys that record a one-off pass over another table. Not copied: see `salvage`.
-const UNCOPIED_KEYS: [&str; 2] = ["metrics_backfilled", "research_library_migrated_v1"];
+/// Settings keys that record a one-off pass, with the table it fills. Each is kept only when that table came back,
+/// so the pass runs again when it did not. The library copy skips runs already present, so only their table counts.
+const PASS_MARKERS: [(&str, &str); 2] = [
+    ("metrics_backfilled", "metrics"),
+    ("research_library_migrated_v1", "research_runs"),
+];
 
 /// Copies what the damaged file still holds into `conn`: every table, by the columns both files have, and the id
 /// counters. A table that cannot be read is left empty with a warning. Returns the row count across the tables.
@@ -72,12 +77,29 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
     }
 
     let mut rescued = 0;
+    let mut copied = HashSet::new();
     for table in copied_tables(conn) {
         match copy_table(conn, &table) {
-            Ok(total) => rescued += total,
+            Ok(total) => {
+                rescued += total;
+                copied.insert(table);
+            }
             Err(error) => {
                 tracing::warn!(target: "storage.recover", table, error = %error, "could not rescue a table")
             }
+        }
+    }
+    for (key, table) in PASS_MARKERS {
+        // A table the old file never had held nothing that could be lost.
+        if !copied.contains(table) && !had(conn, table).is_ok_and(|had| !had) {
+            continue;
+        }
+        let kept = conn.execute(
+            "INSERT OR IGNORE INTO main.kv (key, value) SELECT key, value FROM damaged.kv WHERE key = ?1",
+            [key],
+        );
+        if let Err(error) = kept {
+            tracing::warn!(target: "storage.recover", key, error = %error, "could not rescue a setting");
         }
     }
     // Saved chats and other tables name rows by id, so new rows count on from the old file's counters.
@@ -145,9 +167,9 @@ fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
         .map(|column| format!("\"{column}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    // A pass a settings key records is run again rather than trusted, since its table may not have come back.
     let skipped = if table == "kv" {
-        format!(" WHERE key NOT IN ('{}')", UNCOPIED_KEYS.join("', '"))
+        let keys = PASS_MARKERS.map(|(key, _)| key);
+        format!(" WHERE key NOT IN ('{}')", keys.join("', '"))
     } else {
         String::new()
     };

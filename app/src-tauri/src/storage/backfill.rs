@@ -299,6 +299,44 @@ mod tests {
         assert_eq!(storage.list_metrics(0.0).expect("rows").len(), 1);
     }
 
+    /// A logged turn without a chat id, which a second pass cannot match to its row, backfilled once.
+    fn backfilled_once(dir: &Path, diag: &Diagnostics) {
+        let storage = Storage::open(dir).expect("open");
+        write_log(
+            dir,
+            &[event(
+                "2026-03-01T10:00:02.000Z",
+                "turn summary",
+                json!({ "model": "m", "durMs": 2000 }),
+            )],
+        );
+        backfill_metrics(&storage, dir, diag);
+        assert_eq!(storage.list_metrics(0.0).expect("rows").len(), 1);
+    }
+
+    #[test]
+    fn a_rebuild_that_keeps_the_statistics_does_not_backfill_them_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        backfilled_once(dir.path(), &diag);
+
+        let storage = crate::storage::rebuilt(dir.path(), None);
+        backfill_metrics(&storage, dir.path(), &diag);
+        assert_eq!(storage.list_metrics(0.0).expect("rows").len(), 1);
+    }
+
+    #[test]
+    fn a_rebuild_that_loses_the_statistics_backfills_them_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        backfilled_once(dir.path(), &diag);
+
+        let storage = crate::storage::rebuilt(dir.path(), Some("metrics"));
+        assert!(storage.list_metrics(0.0).expect("rows").is_empty());
+        backfill_metrics(&storage, dir.path(), &diag);
+        assert_eq!(storage.list_metrics(0.0).expect("rows").len(), 1);
+    }
+
     #[test]
     fn an_aborted_or_modelless_turn_is_skipped() {
         let dir = tempfile::tempdir().expect("tempdir");
