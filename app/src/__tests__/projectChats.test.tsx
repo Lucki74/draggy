@@ -131,6 +131,7 @@ describe("chats of a project other than the one on screen", () => {
 
     await waitFor(() => expect(screen.getAllByText("first words in gamma").length).toBeGreaterThan(1));
   });
+
   it("keeps an always-allow with the project the turn ran in", async () => {
     stored = [betaChat];
     await openOn("alpha");
@@ -154,4 +155,3 @@ describe("chats of a project other than the one on screen", () => {
     expect(await screen.findByText("hello from beta")).toBeTruthy();
   });
 });
-
