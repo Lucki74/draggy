@@ -247,7 +247,7 @@ mod tests {
     fn write_log(dir: &Path, lines: &[String]) {
         let logs = dir.join("logs");
         std::fs::create_dir_all(&logs).expect("logs");
-        std::fs::write(logs.join("events.jsonl"), lines.join("\n")).expect("log");
+        std::fs::write(logs.join("events.jsonl"), format!("{}\n", lines.join("\n"))).expect("log");
     }
 
     #[test]
