@@ -74,7 +74,7 @@ pub struct SetupRequest {
     pub is_continuation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_research_run_id: Option<String>,
-    /// The chat has its own context in Rust (a compare column, a routine, a Telegram chat), so a window that holds none
+    /// The chat has its own context in Rust (a compare column or a routine), so a window that holds none
     /// for it must refuse the setup rather than run it with what is on screen.
     pub has_context: bool,
     /// The cut a continuation grows from, so the window loads the next size before it builds the setup.

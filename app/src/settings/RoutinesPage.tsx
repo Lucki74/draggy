@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { Block, Button, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
 import { FrequencyDialog } from "./FrequencyDialog";
+import { RecipeImportDialog } from "./RecipeImportDialog";
 import PermissionChoice from "./PermissionChoice";
 import { describeFrequency, readFrequency } from "../routines/frequency";
 import { parseSchedule } from "../routines/schedule";
+import { recipeFromRoutine } from "../routines/recipes";
 import { DEFAULT_ROUTINE_MODE, type Routine } from "../routines/store";
+import { swallowed } from "../logger";
 import { workspaceLabel } from "../workspaces";
 import { generateId } from "../utils";
-import type { AppSettings, PermissionMode, Workspace } from "../types";
+import type { AppSettings, PermissionMode, Recipe, Workspace } from "../types";
 
 type Translate = (key: string) => string;
 
@@ -46,6 +49,10 @@ interface Draft {
   enabled: boolean;
   /** When the scheduler counts the next run from; a new routine counts from its save. */
   since: number | null;
+  /** The recipe the routine came from, kept so it exports again; dropped once its prompt is rewritten. */
+  recipe?: Recipe;
+  /** The prompt the recipe gave, to tell whether the user rewrote it. */
+  recipePrompt?: string;
 }
 
 const blank = (workspaceId: string): Draft => ({
@@ -59,11 +66,19 @@ const blank = (workspaceId: string): Draft => ({
   since: null,
 });
 
+/** A routine without the recipe it came from, for when an edit rewrites its prompt. */
+function withoutRecipe(routine: Routine): Routine {
+  const { recipe: _recipe, ...rest } = routine;
+  return rest;
+}
+
 /** Code > Routines: prompts that run on a schedule, each in its own project and permission mode. */
 export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow, onOpenChat, t }: RoutinesPageProps) {
   const routines = settings.routines;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picking, setPicking] = useState(false);
+  const [importing, setImporting] = useState<Recipe | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   const nameOf = (id: string) => workspaceLabel(workspaces.find((one) => one.id === id), t);
 
   const save = (next: Routine[]) => onUpdate({ routines: next });
@@ -73,12 +88,14 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
     const parsed = parseSchedule(draft.schedule);
     if (!parsed.ok || !draft.prompt.trim() || !draft.workspaceId) return;
     const name = draft.name.trim() || t("routineUntitled");
+    const recipe = draft.recipe && draft.prompt === draft.recipePrompt ? draft.recipe : undefined;
     if (draft.id) {
       save(
         routines.map((routine) =>
           routine.id === draft.id
             ? {
-                ...routine,
+                ...withoutRecipe(routine),
+                ...(recipe ? { recipe } : {}),
                 name,
                 prompt: draft.prompt,
                 schedule: draft.schedule.trim(),
@@ -106,11 +123,40 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
           lastRunAt: null,
           lastStatus: null,
           lastChatId: null,
+          ...(recipe ? { recipe } : {}),
         },
       ]);
     }
     setDraft(null);
   };
+
+  const importRecipe = async () => {
+    setNotice(null);
+    try {
+      const opened = await window.draggy?.recipes?.open();
+      if (!opened) return;
+      if (opened.success && opened.recipe) setImporting(opened.recipe);
+      else if (opened.error) setNotice({ text: opened.error, error: true });
+    } catch (error) {
+      setNotice({ text: swallowed("settings", "the recipe shows as unread", String(error))(error), error: true });
+    }
+  };
+
+  const exportRecipe = async (routine: Routine) => {
+    setNotice(null);
+    try {
+      const result = await window.draggy?.recipes?.export({ recipe: recipeFromRoutine(routine) });
+      if (!result) return;
+      if (result.success && result.saved) setNotice({ text: t("recipeExported"), error: false });
+      else if (!result.success) setNotice({ text: result.error ?? t("recipeExportFailed"), error: true });
+    } catch (error) {
+      setNotice({ text: swallowed("settings", "the export shows as failed", String(error))(error), error: true });
+    }
+  };
+
+  const importButton = (
+    <Button onClick={() => void importRecipe()}>{t("recipeImport")}</Button>
+  );
 
   const statusText = (routine: Routine) => {
     if (!routine.lastRunAt) return t("routineNeverRun");
@@ -130,10 +176,11 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
           <Block>
             <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("routinesNone")}</p>
             {!draft && (
-              <div className="mt-3">
+              <div className="mt-3 flex gap-2">
                 <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
                   {t("routineAdd")}
                 </Button>
+                {importButton}
               </div>
             )}
           </Block>
@@ -184,11 +231,14 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
                       permissionMode: routine.permissionMode,
                       enabled: routine.enabled,
                       since: routine.lastRunAt ?? routine.createdAt,
+                      recipe: routine.recipe,
+                      recipePrompt: routine.prompt,
                     })
                   }
                 >
                   {t("routineEdit")}
                 </Button>
+                <Button onClick={() => void exportRecipe(routine)}>{t("recipeExport")}</Button>
                 <Button tone="danger" onClick={() => save(routines.filter((one) => one.id !== routine.id))}>
                   {t("routineDelete")}
                 </Button>
@@ -197,6 +247,32 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
           ))
         )}
       </Group>
+
+      {notice && (
+        <p role="status" className={`text-[0.8125rem] leading-5 ${notice.error ? "text-danger" : "text-text-secondary"}`}>
+          {notice.text}
+        </p>
+      )}
+
+      {importing && (
+        <RecipeImportDialog
+          recipe={importing}
+          onClose={() => setImporting(null)}
+          onImported={(imported) => {
+            setImporting(null);
+            setNotice({ text: t("recipeImported"), error: false });
+            setDraft({
+              ...blank(defaultWorkspace),
+              name: imported.name,
+              prompt: imported.prompt,
+              permissionMode: imported.permissionMode,
+              recipe: imported.recipe,
+              recipePrompt: imported.prompt,
+            });
+          }}
+          t={t}
+        />
+      )}
 
       {draft ? (
         <Group title={draft.id ? t("routineEdit") : t("routineAdd")}>
@@ -283,10 +359,11 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
         </Group>
       ) : (
         routines.length > 0 && (
-          <div>
+          <div className="flex gap-2">
             <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
               {t("routineAdd")}
             </Button>
+            {importButton}
           </div>
         )
       )}

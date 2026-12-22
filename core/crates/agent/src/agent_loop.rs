@@ -45,8 +45,8 @@ use crate::skills::{
 };
 use crate::subagent::{
     ChildRunSpec, MAX_SUBAGENT_LOOPS, RUN_SUBAGENT, SubagentConfig, SubagentHost, SubagentStatus,
-    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, read_spawn,
-    subagent_slots, tool_result,
+    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, offer_worktree,
+    read_spawn, subagent_slots, tool_result,
 };
 use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
@@ -624,6 +624,16 @@ pub fn is_remote(model: &str) -> bool {
     model.starts_with('@')
 }
 
+/// The prefix of a model the auxiliary engine serves: `aux:<file>`. It has its own server next to the main one.
+pub const AUX_PREFIX: &str = "aux:";
+/// The window the auxiliary engine loads its model at. Summaries and small subagent turns fit in it.
+pub const AUX_CONTEXT: i64 = 16384;
+
+/// `isAux`: the model runs on the auxiliary engine, so the main engine is never started or swapped for it.
+pub fn is_aux(model: &str) -> bool {
+    model.starts_with(AUX_PREFIX)
+}
+
 /// `providerOf`: the instance a provider's model belongs to, or none for the built-in engine.
 pub fn provider_of(model: &str) -> Option<&str> {
     let rest = model.strip_prefix('@')?;
@@ -1096,6 +1106,8 @@ pub struct Permission {
     pub rules: Vec<PermissionRule>,
     /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
     pub host_commands: bool,
+    /// Smart approvals: the risk model that may let a low-rated sandboxed command run unasked. None when off.
+    pub rater: Option<crate::smart::SharedRater>,
 }
 
 /// The context the last pass ended at, as the model counted it. The meter starts from it.
@@ -1180,6 +1192,8 @@ pub struct TurnRequest {
     pub auto_memory: Option<String>,
     /// What carries the model on with a research run the app was closed during. It goes on the last user message.
     pub resume_research_prompt: Option<String>,
+    /// The chat has No limits on: the prompt leaves Draggy's own content rules out.
+    pub no_limits: bool,
 }
 
 /// The time notes a conversation has already stamped, by message id. A stamp stays put so the cached prefix holds.
@@ -1324,8 +1338,9 @@ pub fn prepare_turn(
             .iter()
             .filter(|definition| spawns || definition.function.name != RUN_SUBAGENT)
             .map(|definition| {
-                let tiers = &request.subagent.settings.tier_models;
-                offer_tier(definition.clone(), tiers, &profile.model)
+                let settings = &request.subagent.settings;
+                let offered = offer_tier(definition.clone(), &settings.tier_models, &profile.model);
+                offer_worktree(offered, settings.worktrees)
             })
             .collect()
     };
@@ -1372,6 +1387,7 @@ pub fn prepare_turn(
             native_tools,
             native_thinking,
             profile: Some(profile.prompt_profile),
+            no_limits: request.no_limits,
         },
         environment: &environment,
         tools: &prompt_tools,
@@ -1550,10 +1566,14 @@ fn build_wire(
         .compaction
         .as_ref()
         .filter(|state| state.through_index < history.len());
-    let carried: &[Message] = match compaction {
+    // A skill offer is for the user to read: it stays in the chat but is never sent.
+    let carried: Vec<&Message> = match compaction {
         Some(state) => &history[state.through_index..],
         None => history,
-    };
+    }
+    .iter()
+    .filter(|message| message.extra.get("notice").and_then(Value::as_str) != Some("skill_draft"))
+    .collect();
 
     let mut wire = vec![WireMessage::text("system", system)];
     if let Some(state) = compaction {
@@ -1561,7 +1581,7 @@ fn build_wire(
     }
     let offset = wire.len();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
-    for message in carried {
+    for message in &carried {
         let mut entry =
             to_wire_message_with_videos(message, profile.native_vision, native_thinking, &videos);
         if remote {
@@ -1754,6 +1774,7 @@ struct Turn<'a> {
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
     host_commands: bool,
+    rater: Option<crate::smart::SharedRater>,
     /// Where commands run as the turn started, which `TurnHost::command_places` updates before each command.
     command_sandbox: Option<CommandSandbox>,
     no_sandbox: bool,
@@ -1906,14 +1927,15 @@ impl<'a> Turn<'a> {
         parser: ToolParser,
         ports: Ports<'a>,
     ) -> Self {
-        let (mode, grants, rules, host_commands) = match &request.permission {
+        let (mode, grants, rules, host_commands, rater) = match &request.permission {
             Some(permission) => (
                 permission.mode,
                 permission.grants.clone(),
                 permission.rules.clone(),
                 permission.host_commands,
+                permission.rater.clone(),
             ),
-            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false),
+            None => (PermissionMode::Auto, Vec::new(), Vec::new(), false, None),
         };
         let steps = request
             .seed
@@ -1975,6 +1997,7 @@ impl<'a> Turn<'a> {
             grants,
             rules,
             host_commands,
+            rater,
             command_sandbox: request.environment.command_sandbox,
             no_sandbox: request.environment.no_sandbox,
             project_root: request
@@ -2212,6 +2235,8 @@ impl<'a> Turn<'a> {
     /// PreToolUse hooks, before the call is checked or run. A deny, or a hook that never answered, keeps the call from
     /// running; a hook that failed lets it run and says so.
     fn pre_tool_hook(&mut self, name: &str, args: &Value) -> PreTool {
+        // Every call starts here, so what is queued shows before the hook and the call are waited on.
+        self.flush_events();
         // A call with no readable name matches no tool, so tool hooks skip it.
         if !self.hooks_on() || name.is_empty() {
             return PreTool::Run(None);
@@ -2307,6 +2332,8 @@ impl<'a> Turn<'a> {
                     .extra
                     .insert("startedAt".into(), json!(self.ports.clock.wall_ms()));
                 self.push_step(loading);
+                // The row has to be on screen before the load is awaited.
+                self.flush_events();
                 pass.load_step_id = Some(load_id);
                 pass.loading = true;
             }
@@ -3485,6 +3512,7 @@ impl<'a> Turn<'a> {
             rules: &self.rules,
             paths: &paths,
             host_fallback,
+            rater: self.rater.as_ref().map(|shared| &*shared.0),
         });
         // A command on this computer is agreed to one at a time, so no answer leaves a grant behind.
         let remembered = if typing || host_fallback {
@@ -3775,9 +3803,11 @@ impl<'a> Turn<'a> {
                 grants: self.grants.clone(),
                 rules: self.rules.clone(),
                 host_commands: self.host_commands,
+                rater: self.rater.clone(),
             },
             cancel: self.ports.cancel.child(),
             parent_spent: self.metrics.clone(),
+            worktree: request.worktree,
         };
         let child_model = spec.model.clone();
         let ended = host.run(spec, &mut |update| {
@@ -3958,6 +3988,7 @@ impl<'a> Turn<'a> {
             }
         }
         self.sync_steps();
+        self.flush_events();
     }
 
     /// Ends the load and retry waits, which last only until the first real output.

@@ -8,6 +8,7 @@ import { fill } from "../onboarding/text";
 import { Badge, Block, ConfirmDialog, Group, Page, Row, Select, Toggle } from "./Controls";
 import ModelSearch from "./ModelSearch";
 import CompactLimitField from "./CompactLimitField";
+import AuxModelRow from "./AuxModelRow";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
 import { useImageEngine } from "../images/useImageEngine";
@@ -188,6 +189,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         <Row label={t("summaryModel")} description={t("summaryModelHint")}>
           <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel)} onChange={(summaryModel) => onUpdate({ summaryModel })} />
         </Row>
+        <AuxModelRow value={settings.auxModel ?? ""} installed={manager.installed} chatModel={chatModel} onChange={(auxModel) => onUpdate({ auxModel })} t={t} />
       </Group>
 
       <Group title={t("library")}>

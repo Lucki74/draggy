@@ -14,6 +14,11 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "agent/coreTaskManager.ts", reason: "the fold's answer to Rust, which shows only that the fold failed", literals: ['"fold failed"'] },
   { file: "agent/taskManager.ts", reason: "an AbortError, which is never shown", literals: ['"aborted"'] },
   {
+    file: "agent/riskModel.ts",
+    reason: "a failed rating, which only turns into an approval card",
+    literals: ['"The risk model is not available"', '"The risk model could not rate this command"'],
+  },
+  {
     file: "api/answer.ts",
     reason: "the local API's answer to the program that called it",
     literals: ['"No model is selected in Draggy yet."', '"The request was cancelled."'],

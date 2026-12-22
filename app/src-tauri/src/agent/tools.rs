@@ -13,6 +13,7 @@ use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
 use draggy_agent_tools::memory::{MemoryGroup, SaveMemory, StorageChatSearch, StorageMemoryStore};
 use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::repomap::RepoMapGroup;
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
 use draggy_agent_tools::video::{ChatVideo, VideoGroup};
@@ -196,9 +197,15 @@ fn registry_for(
             setup.vision,
         ));
     }
-    if let Some(files) = files_group(setup, &run.chat_id, &runtime, |workspace, chat| {
+    if let Some(mut files) = files_group(setup, &run.chat_id, &runtime, |workspace, chat| {
         ChatFiles::new(app, workspace, chat)
     }) {
+        // As `lspCheck` in files.ts: a project's language servers, held off this computer's project code in the sandbox.
+        if let Some(root) = setup.project_root.as_ref().filter(|_| !setup.chat_folder) {
+            let sandboxed = setup.commands.place != super::commands::CommandPlace::Host;
+            files = files
+                .with_diagnostics(crate::ipc::lsp::diagnostics(app, root, &runtime, sandboxed));
+        }
         registry = registry.with_group(files);
     }
     if let Some(root) = &setup.project_root {
@@ -206,6 +213,31 @@ fn registry_for(
             root.clone(),
             runtime.clone(),
         )));
+        registry = registry.with_group(draggy_agent_tools::github::GithubGroup::for_project(
+            root.clone(),
+            runtime.clone(),
+            crate::ipc::github::token_source(app),
+        ));
+    }
+    // `repo_map` and `code_search`, as files.ts offers them: a project's folder or a chat's own.
+    let place = if setup.chat_folder {
+        let workspace = format!("chat:{}", run.chat_id);
+        ChatFiles::new(app, &workspace, &run.chat_id)
+            .folder()
+            .map(|root| (workspace, root))
+    } else {
+        setup
+            .project_root
+            .clone()
+            .map(|root| (setup.workspace_id.clone(), root))
+    };
+    if let Some((workspace, root)) = place
+        && let Some(index) = crate::ipc::repomap::index(app, &workspace, &root)
+    {
+        registry = registry.with_group(
+            RepoMapGroup::new(index)
+                .with_embedder(crate::ipc::library::code_embedder(app, runtime.clone())),
+        );
     }
     let output = media::Output::of(
         setup.project_root.is_some(),
@@ -265,6 +297,7 @@ fn registry_for(
         command_root.as_deref(),
         setup.commands,
         setup.project_root.is_some(),
+        &setup.workspace_id,
     )
     .with_text(text)
 }

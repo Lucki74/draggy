@@ -3,12 +3,15 @@
 //! Child processes start through core: `draggy_tools::spawn` sets CREATE_NO_WINDOW, so no extra spawn helper is needed
 //! here. Engines bind 127.0.0.1 only, and nothing downloads until the renderer asks.
 
+pub mod aux_server;
 pub mod colibri;
 pub mod colibri_catalog;
 pub mod embed_server;
+pub mod heretic;
 pub mod image_models;
 pub mod load_stage;
 pub mod net;
+pub mod risk;
 pub mod sd;
 pub mod sd_install;
 pub mod sd_server;
@@ -99,6 +102,7 @@ pub struct Engines {
     pub colibri: colibri::ColibriServer,
     pub sd: sd_server::SdServer,
     pub embed: embed_server::EmbedServer,
+    pub aux: aux_server::AuxServer,
     /// Set once a model start has tried to repair the engine; the next app run tries again.
     pub repair_tried: AtomicBool,
 }
@@ -155,6 +159,7 @@ impl Engines {
             colibri: colibri::ColibriServer::new(),
             sd: sd_server::SdServer::new(),
             embed: embed_server::EmbedServer::new(),
+            aux: aux_server::AuxServer::new(),
             repair_tried: AtomicBool::new(false),
         }
     }
@@ -260,6 +265,7 @@ impl Engines {
         self.colibri.stop().await;
         self.sd.stop().await;
         self.embed.stop().await;
+        self.aux.stop().await;
     }
 }
 

@@ -2,7 +2,7 @@ import { commandRanges } from "../../chat/slashCommands";
 import { useState } from "react";
 import { Composer, type ComposerProps, type WorkContext } from "../../chat/Composer";
 import { translations } from "../../translations";
-import type { AppSettings, ChatSession, PermissionMode } from "../../types";
+import type { AppSettings, ChatSession, EffortLevel, PermissionMode } from "../../types";
 import type { ContextWindowView } from "../../agent/contextBreakdown";
 
 const noop = () => {};
@@ -43,6 +43,11 @@ export function ComposerPreview({
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
+    noLimits,
+    onNoLimits,
+    effort = "medium",
+    toolsUnavailable = false,
+    surface = "code",
 }: {
     generating?: boolean;
     variant?: "home" | "dock";
@@ -58,17 +63,24 @@ export function ComposerPreview({
     onStopGeneration?: () => void;
     clearAttachments?: () => void;
     attachedFiles?: ComposerProps["attachedFiles"];
+    noLimits?: boolean;
+    onNoLimits?: (on: boolean) => void;
     pickFiles?: ComposerProps["pickFiles"];
+    /** The level the gauge starts at; Max shows the steady lit edge. */
+    effort?: EffortLevel;
+    /** A model without tools, which turns the Code tab to its warning. */
+    toolsUnavailable?: boolean;
+    surface?: "chat" | "code";
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
     const [input, setInput] = useState("");
-    const [settings, setSettings] = useState({ effort: "medium", webMode: "on", language } as AppSettings);
+    const [settings, setSettings] = useState({ effort, webMode: "on", language, allowMaxInChat: true } as AppSettings);
     const [mode, setMode] = useState<PermissionMode>("acceptEdits");
 
     const props = {
         model,
         chat: { id: "preview", title: "", messages: [], updatedAt: 0, isGenerating: generating } as ChatSession,
-        surface: "code",
+        surface,
         settings,
         input,
         setInput,
@@ -82,12 +94,12 @@ export function ComposerPreview({
         modelInfo: null,
         modelProvider: null,
         thinkingUnavailable: false,
-        toolsUnavailable: false,
+        toolsUnavailable,
         permissionMode: mode,
         contextView: VIEW,
         compacting: false,
         acceptAttribute: "*",
-        tightToolbar: false,
+        tightToolbar: narrow,
         speechSupported: true,
         variant,
         t,
@@ -109,7 +121,9 @@ export function ComposerPreview({
         processFiles: async () => {},
         pickFiles,
         setCompactLimit: () => false,
-        workContext,
+        workContext: surface === "code" ? workContext : undefined,
+        noLimits,
+        onNoLimits,
     } as unknown as ComposerProps;
 
     return narrow ? (

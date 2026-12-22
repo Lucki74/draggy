@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Expected: the request the tool sends (path as given, contents, find, replace, expected, without the workspace and chat), the step and the text. fromApp: false marks a reply the main process never gives, which only the runtimes check. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
+  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). diagnostics, when set, is the report the language servers give for the changed file. The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Expected: the request the tool sends (path as given, contents, find, replace, expected, without the workspace and chat), the step and the text. fromApp: false marks a reply the main process never gives, which only the runtimes check. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
   "cases": [
     {
       "name": "a read names the file and counts its lines",
@@ -1076,6 +1076,91 @@
           }
         ],
         "text": "TOOL RESULT (read_file): The file tools are not available in this build."
+      }
+    },
+    {
+      "name": "an edit that leaves a type error gets the server's report",
+      "fromApp": false,
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "app.ts",
+          "find": "1",
+          "replace": "\"one\""
+        },
+        "file": "const a = 1;\nconst b: number = 1;\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/app.ts",
+          "checkpointId": 4,
+          "replaced": 1,
+          "before": "const b: number = 1;",
+          "after": "const b: number = \"one\";",
+          "bytes": 42
+        },
+        "disk": null,
+        "diagnostics": "app.ts:2:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
+      },
+      "expected": {
+        "request": {
+          "path": "app.ts",
+          "find": "1",
+          "replace": "\"one\"",
+          "expected": 1
+        },
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **app.ts**",
+            "isComplete": true,
+            "filename": "app.ts",
+            "filepath": "{root}/app.ts",
+            "checkpointId": 4,
+            "before": "const b: number = 1;",
+            "after": "const b: number = \"one\";"
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/app.ts.\n\nLanguage server diagnostics for the files just changed:\napp.ts:2:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
+      }
+    },
+    {
+      "name": "a write that leaves a type error gets the server's report",
+      "fromApp": false,
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "app.ts",
+          "content": "const b: number = \"one\";\n"
+        },
+        "file": null,
+        "reply": {
+          "success": true,
+          "path": "{root}/app.ts",
+          "created": true,
+          "checkpointId": 5,
+          "bytes": 25
+        },
+        "disk": null,
+        "diagnostics": "app.ts:1:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
+      },
+      "expected": {
+        "request": {
+          "path": "app.ts",
+          "contents": "const b: number = \"one\";\n"
+        },
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "createdFile **app.ts**",
+            "isComplete": true,
+            "filename": "app.ts",
+            "filepath": "{root}/app.ts",
+            "fileContent": "const b: number = \"one\";\n",
+            "change": "created",
+            "checkpointId": 5
+          }
+        ],
+        "text": "TOOL RESULT (write_file): Created {root}/app.ts.\n\nLanguage server diagnostics for the files just changed:\napp.ts:1:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
       }
     }
   ]

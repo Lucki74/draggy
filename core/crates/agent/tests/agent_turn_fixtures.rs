@@ -1250,6 +1250,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
         grants,
         rules,
         host_commands: flag(value, "hostCommands"),
+        rater: None,
     })
 }
 
@@ -1271,6 +1272,7 @@ fn turn_request(input: &Value) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
+        no_limits: false,
         profile: ModelProfile {
             // The engine lists no local model the probe could not identify, so its window has no known maximum.
             max_context: (model.starts_with('@') || tool_access != ToolAccess::Text)

@@ -1,0 +1,137 @@
+//! Task worktrees against a real git: two sessions edit one file apart and both merge back, a clash leaves
+//! conflicts for the diff view, and pruning leaves nothing in `git worktree list`.
+
+use std::fs;
+use std::path::Path;
+
+use draggy_tools::git::{GitRunner, SpawnRunner};
+use draggy_tools::worktree::{MergeMode, MergeOutcome, Worktrees};
+
+async fn git(cwd: &Path, args: &[&str]) -> String {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let run = SpawnRunner.run(&args, cwd).await;
+    assert_eq!(run.code, 0, "git {args:?}: {}", run.stderr);
+    run.stdout
+}
+
+async fn repo() -> Option<tempfile::TempDir> {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = SpawnRunner
+        .run(&["--version".to_string()], dir.path())
+        .await;
+    if probe.missing {
+        return None;
+    }
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]).await;
+    git(root, &["config", "user.email", "test@example.com"]).await;
+    git(root, &["config", "user.name", "Test"]).await;
+    git(root, &["config", "core.autocrlf", "false"]).await;
+    fs::write(root.join("notes.txt"), "one\ntwo\nthree\nfour\nfive\nsix\n").unwrap();
+    git(root, &["add", "."]).await;
+    git(root, &["commit", "-q", "-m", "start"]).await;
+    Some(dir)
+}
+
+#[tokio::test]
+async fn two_sessions_edit_one_file_and_both_merge_back() {
+    let Some(dir) = repo().await else { return };
+    let root = dir.path();
+    let trees = Worktrees::new(SpawnRunner);
+    let first = trees.create(root, "first").await.unwrap();
+    let second = trees.create(root, "second").await.unwrap();
+    assert_eq!(first.base_branch, "main");
+    assert!(first.path.join("notes.txt").is_file());
+
+    fs::write(
+        first.path.join("notes.txt"),
+        "ONE\ntwo\nthree\nfour\nfive\nsix\n",
+    )
+    .unwrap();
+    fs::write(
+        second.path.join("notes.txt"),
+        "one\ntwo\nthree\nfour\nfive\nSIX\n",
+    )
+    .unwrap();
+    fs::write(second.path.join("added.txt"), "new\n").unwrap();
+    let diff = trees.diff(&second).await.unwrap();
+    assert!(
+        diff.contains("+SIX") && diff.contains("added.txt"),
+        "{diff}"
+    );
+
+    // The parent never sees the worktrees folder.
+    assert_eq!(git(root, &["status", "--porcelain"]).await.trim(), "");
+
+    let landed = trees
+        .merge_back(root, &first, MergeMode::FastForward, "First task")
+        .await
+        .unwrap();
+    assert!(matches!(landed, MergeOutcome::Merged { .. }), "{landed:?}");
+    // The base moved, so the second lands as a squash.
+    let landed = trees
+        .merge_back(root, &second, MergeMode::FastForward, "Second task")
+        .await
+        .unwrap();
+    assert!(matches!(landed, MergeOutcome::Merged { .. }), "{landed:?}");
+    let merged = fs::read_to_string(root.join("notes.txt")).unwrap();
+    assert_eq!(merged, "ONE\ntwo\nthree\nfour\nfive\nSIX\n");
+    assert!(root.join("added.txt").is_file());
+
+    trees.prune(root, &first).await.unwrap();
+    trees.prune(root, &second).await.unwrap();
+    assert!(trees.list(root).await.unwrap().is_empty());
+    let listed = git(root, &["worktree", "list", "--porcelain"]).await;
+    assert!(!listed.contains(".draggy"), "{listed}");
+    assert!(
+        !git(root, &["branch", "--list", "draggy/*"])
+            .await
+            .contains("draggy/")
+    );
+}
+
+#[tokio::test]
+async fn a_clash_leaves_conflicts_for_the_diff_view() {
+    let Some(dir) = repo().await else { return };
+    let root = dir.path();
+    let trees = Worktrees::new(SpawnRunner);
+    let first = trees.create(root, "a").await.unwrap();
+    let second = trees.create(root, "b").await.unwrap();
+    fs::write(first.path.join("notes.txt"), "uno\n").unwrap();
+    fs::write(second.path.join("notes.txt"), "eins\n").unwrap();
+    trees
+        .merge_back(root, &first, MergeMode::Squash, "A")
+        .await
+        .unwrap();
+    let clash = trees
+        .merge_back(root, &second, MergeMode::Squash, "B")
+        .await
+        .unwrap();
+    assert_eq!(
+        clash,
+        MergeOutcome::Conflicts {
+            files: vec!["notes.txt".to_string()]
+        }
+    );
+    assert!(
+        fs::read_to_string(root.join("notes.txt"))
+            .unwrap()
+            .contains("<<<<<<<")
+    );
+}
+
+#[tokio::test]
+async fn an_untouched_task_has_nothing_to_merge() {
+    let Some(dir) = repo().await else { return };
+    let root = dir.path();
+    let trees = Worktrees::new(SpawnRunner);
+    let task = trees.create(root, "idle").await.unwrap();
+    assert_eq!(
+        trees
+            .merge_back(root, &task, MergeMode::Squash, "Idle")
+            .await
+            .unwrap(),
+        MergeOutcome::Nothing
+    );
+    assert!(trees.create(root, "Bad Id").await.is_err());
+}

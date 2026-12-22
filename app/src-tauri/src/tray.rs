@@ -1,4 +1,4 @@
-//! The tray icon, so routines and the Telegram gateway keep a visible handle while the window is shut.
+//! The tray icon, so routines keep a visible handle while the window is shut.
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

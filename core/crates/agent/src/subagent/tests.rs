@@ -196,6 +196,7 @@ fn request(groups: &[&str]) -> SpawnRequest {
         groups: groups.iter().map(|group| group.to_string()).collect(),
         allow_edits: false,
         tier: None,
+        worktree: false,
     }
 }
 
@@ -433,8 +434,10 @@ fn spec() -> ChildRunSpec {
             grants: Vec::new(),
             rules: Vec::new(),
             host_commands: false,
+            rater: None,
         },
         cancel: CancelSignal::new(),
+        worktree: false,
         parent_spent: Some(GenerationMetrics {
             prompt_tokens: 50.0,
             model: "parent".to_string(),

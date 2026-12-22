@@ -77,6 +77,30 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       setMirrors: (modelId, paths) => ipc.invoke("largemodel:mirrors-set", modelId, paths),
       onProgress: (callback) => subscribe("largemodel-progress", callback),
     },
+    heretic: {
+      build: (options) => ipc.invoke("heretic:build", options),
+      cancel: () => ipc.invoke("heretic:cancel"),
+      onProgress: (callback) => subscribe("heretic-progress", callback),
+    },
+    risk: {
+      status: () => ipc.invoke("risk:status"),
+      install: () => ipc.invoke("risk:install"),
+      remove: () => ipc.invoke("risk:remove"),
+      rate: (segment, shell) => ipc.invoke("risk:rate", segment, shell),
+      onProgress: (callback) => subscribe("risk-progress", callback),
+    },
+    lsp: {
+      check: (workspaceId, paths, options) => ipc.invoke("lsp:check", workspaceId, paths, options),
+      servers: () => ipc.invoke("lsp:servers"),
+      settings: () => ipc.invoke("lsp:settings"),
+      setWarnings: (on) => ipc.invoke("lsp:setWarnings", on),
+    },
+    repomap: {
+      tool: (workspaceId, name, args) => ipc.invoke("repomap:tool", workspaceId, name, args),
+    },
+    aux: {
+      route: (model) => ipc.invoke("aux:route", model),
+    },
     notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     agent: {
@@ -91,18 +115,17 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       hostReply: (reply) => ipc.invoke("agent:host-reply", reply),
       onTasks: (callback) => subscribe("agent:tasks", callback),
     },
-    telegram: {
-      status: () => ipc.invoke("telegram:status"),
-      // Write-only: the status says whether a token is saved, never what it is.
-      setToken: (token) => ipc.invoke("telegram:set-token", token),
-      setEnabled: (enabled) => ipc.invoke("telegram:set-enabled", enabled),
-      pairStart: () => ipc.invoke("telegram:pair-start"),
-      unpair: (chatId) => ipc.invoke("telegram:unpair", chatId),
-      send: (chatId, text) => ipc.invoke("telegram:send", { chatId, text }),
-      askApproval: (chatId, approvalId, text) => ipc.invoke("telegram:ask-approval", { chatId, approvalId, text }),
-      onMessage: (callback) => subscribe("telegram-message", callback),
-      onApproval: (callback) => subscribe("telegram-approval", callback),
-      onStatus: (callback) => subscribe("telegram-status", callback),
+    remote: {
+      status: () => ipc.invoke("remote:status"),
+      configure: (patch) => ipc.invoke("remote:configure", patch),
+      pairStart: () => ipc.invoke("remote:pair-start"),
+      pairCancel: () => ipc.invoke("remote:pair-cancel"),
+      revoke: (deviceId) => ipc.invoke("remote:revoke", deviceId),
+      revokeAll: () => ipc.invoke("remote:revoke-all"),
+      assignWorkspace: (deviceId, workspaceId) => ipc.invoke("remote:assign-workspace", { deviceId, workspaceId }),
+      send: (deviceId, message) => ipc.invoke("remote:send", { deviceId, message }),
+      onMessage: (callback) => subscribe("remote-message", callback),
+      onStatus: (callback) => subscribe("remote-status", callback),
     },
     tier: {
       catalog: (contextTokens) => ipc.invoke("tier:catalog", contextTokens),
@@ -208,6 +231,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("checkpoint:list", workspaceId),
       revert: (id) => ipc.invoke("checkpoint:revert", id),
       checkpointStatus: (ids) => ipc.invoke("checkpoint:status", ids),
+      checkpointsHeld: (ids) => ipc.invoke("checkpoint:held", ids),
       onChanged: (callback) => subscribe("file-changed", callback),
     },
 
@@ -257,6 +281,26 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       checkout: (workspaceId, branch) => ipc.invoke("git:checkout", workspaceId, branch),
     },
 
+    github: {
+      status: () => ipc.invoke("github:status"),
+      setToken: (token) => ipc.invoke("github:setToken", token),
+      signOut: () => ipc.invoke("github:signOut"),
+      deviceStart: () => ipc.invoke("github:deviceStart"),
+      devicePoll: (deviceCode) => ipc.invoke("github:devicePoll", deviceCode),
+      tool: (workspaceId, name, args) => ipc.invoke("github:tool", workspaceId, name, args),
+      pr: (workspaceId) => ipc.invoke("github:pr", workspaceId),
+      ciLog: (workspaceId, number) => ipc.invoke("github:ciLog", workspaceId, number),
+    },
+
+    worktree: {
+      create: (parentId, label, session) => ipc.invoke("worktree:create", parentId, label, session),
+      diff: (workspaceId) => ipc.invoke("worktree:diff", workspaceId),
+      merge: (workspaceId, mode, message) => ipc.invoke("worktree:merge", workspaceId, mode, message),
+      discard: (workspaceId) => ipc.invoke("worktree:discard", workspaceId),
+      lock: (workspaceId, session) => ipc.invoke("worktree:lock", workspaceId, session),
+      release: (workspaceId, session) => ipc.invoke("worktree:release", workspaceId, session),
+    },
+
     skills: {
       list: (workspaceId) => ipc.invoke("skills:list", workspaceId),
       read: (workspaceId, id, options) => ipc.invoke("skills:read", workspaceId, id, options),
@@ -287,6 +331,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       search: (query, limit, model, options) =>
         ipc.invoke("library:search", query, limit, model, options),
       onProgress: (callback) => subscribe("library-progress", callback),
+      stack: () => ipc.invoke("library:stack"),
+      setStack: (settings, keys, model) => ipc.invoke("library:set-stack", settings, keys, model),
+      passage: (id) => ipc.invoke("library:passage", id),
+      open: (id) => ipc.invoke("library:open", id),
     },
     research: {
       list: (workspaceId) => ipc.invoke("research:list", workspaceId),
@@ -345,6 +393,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
+      backend: () => ipc.invoke("sandbox:backend"),
+      setBackend: (choice) => ipc.invoke("sandbox:setBackend", choice),
+      pullDocker: () => ipc.invoke("sandbox:pullDocker"),
     },
     commands: {
       run: (workspaceId, runId, command, options) =>
@@ -353,6 +404,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       detach: (runId) => ipc.invoke("commands:detach", runId),
       resetState: (chatId) => ipc.invoke("commands:resetState", chatId),
       onOutput: (callback) => subscribe("commands:output", callback),
+      onBlockStart: (callback) => subscribe("commands:blockStart", callback),
+      onBlockEnd: (callback) => subscribe("commands:blockEnd", callback),
     },
 
     tasks: {
@@ -449,8 +502,15 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       onStatus: (callback) => subscribe("browser-driver:status", callback),
     },
 
+    recipes: {
+      open: () => ipc.invoke("recipe:open"),
+      parse: (text) => ipc.invoke("recipe:parse", text),
+      render: (recipe, values) => ipc.invoke("recipe:render", recipe, values),
+      export: (request) => ipc.invoke("recipe:export", request),
+    },
     mcp: {
       catalogue: () => ipc.invoke("mcp:catalogue"),
+      remote: () => ipc.invoke("mcp:remote"),
       config: () => ipc.invoke("mcp:config"),
       save: (id, entry) => ipc.invoke("mcp:save", id, entry),
       forget: (id) => ipc.invoke("mcp:forget", id),

@@ -1683,6 +1683,98 @@
       }
     },
     {
+      "name": "retrying a failed reply that kept only tool output carries on from it",
+      "input": {
+        "model": "qwen3:8b",
+        "sessions": [
+          {
+            "id": "chat-1",
+            "title": "chat-1",
+            "messages": [
+              {
+                "id": "m1",
+                "role": "user",
+                "content": "Stage notes.md."
+              },
+              {
+                "id": "m2",
+                "role": "assistant",
+                "content": "",
+                "failed": true,
+                "error": "The connection failed.",
+                "errorKind": "network",
+                "toolResults": [
+                  "TOOL RESULT (git_stage): Staged 1 path(s)."
+                ]
+              }
+            ],
+            "updatedAt": 0,
+            "isGenerating": false
+          }
+        ],
+        "ops": [
+          {
+            "op": "regenerate",
+            "chatId": "chat-1"
+          },
+          {
+            "op": "seen",
+            "chatId": "chat-1"
+          }
+        ]
+      },
+      "expected": {
+        "sessions": [
+          {
+            "id": "chat-1",
+            "workspaceId": null,
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Stage notes.md.",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "chat-1"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "chat-1",
+            "contents": [
+              "Stage notes.md.",
+              ""
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "a finished turn writes its reply onto the message",
       "input": {
         "model": "qwen3:8b",

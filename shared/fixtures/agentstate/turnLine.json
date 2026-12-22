@@ -6026,7 +6026,7 @@
           },
           {
             "op": "context",
-            "chatId": "telegram",
+            "chatId": "routine",
             "context": {
               "model": "local-c",
               "permissionMode": "ask"
@@ -6049,12 +6049,12 @@
           },
           {
             "op": "send",
-            "chatId": "telegram",
+            "chatId": "routine",
             "content": "hello"
           },
           {
             "op": "enqueue",
-            "chatId": "telegram",
+            "chatId": "routine",
             "content": "still there?"
           },
           {
@@ -6081,7 +6081,7 @@
           },
           {
             "op": "finish",
-            "chatId": "telegram",
+            "chatId": "routine",
             "result": {
               "textContent": "done",
               "steps": []
@@ -6108,7 +6108,7 @@
             "growFrom": null
           },
           {
-            "chatId": "telegram",
+            "chatId": "routine",
             "model": "local-c",
             "agent": null,
             "growFrom": null
@@ -6126,7 +6126,7 @@
             "growFrom": null
           },
           {
-            "chatId": "telegram",
+            "chatId": "routine",
             "model": "local-c",
             "agent": null,
             "growFrom": null
@@ -6134,7 +6134,7 @@
         ],
         "finished": [
           "col-1",
-          "telegram"
+          "routine"
         ],
         "folds": [],
         "sessions": [
@@ -6327,7 +6327,7 @@
             ]
           },
           {
-            "id": "telegram",
+            "id": "routine",
             "workspaceId": "default",
             "isGenerating": true,
             "isOutOfContext": false,
@@ -6424,7 +6424,7 @@
         "running": [
           "col-1",
           "col-2",
-          "telegram"
+          "routine"
         ],
         "granted": [],
         "answers": {},

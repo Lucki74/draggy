@@ -167,6 +167,8 @@ export interface SubagentRequest {
   allowEdits: boolean;
   /** Which of the user's subagent models runs the child. Unset runs the parent's model. */
   tier?: SubagentTier;
+  /** Run the child in a git worktree of its own, on a new branch the user merges back. */
+  worktree?: boolean;
 }
 
 export type SubagentTier = "weak" | "medium" | "strong";
@@ -412,7 +414,12 @@ export async function runTool(
   let result: string;
   let failed: boolean;
   try {
-    const output = await spec.run(args, context);
+    // Each step names the tool behind it, which is how a skill offer lists what the turn did.
+    // A proxy, not a copy: tools write back to the shared context, as the image tool does with `images`.
+    const stamped = new Proxy(context, {
+      get: (target, key) => (key === "pushStep" ? (step: SearchStep) => target.pushStep({ tool: name, ...step }) : Reflect.get(target, key)),
+    });
+    const output = await spec.run(args, stamped);
     if (typeof output === "string") {
       result = output;
       // Only a tool that returns plain text is read by its wording.

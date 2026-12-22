@@ -54,7 +54,7 @@ impl Default for EmbedServer {
 }
 
 /// A free loopback port, picked by the OS.
-fn free_port() -> Option<u16> {
+pub(super) fn free_port() -> Option<u16> {
     TcpListener::bind(("127.0.0.1", 0))
         .and_then(|l| l.local_addr())
         .map(|a| a.port())
@@ -62,7 +62,7 @@ fn free_port() -> Option<u16> {
 }
 
 /// The `.gguf` files in a folder, by name. Empty when the folder cannot be read.
-fn gguf_names(dir: &Path) -> Vec<String> {
+pub(crate) fn gguf_names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -137,7 +137,7 @@ pub fn server_args(file: &str, port: u16, cores: CpuTopology, cache_ram: bool) -
 }
 
 /// The last non-blank line of the engine's output, as the reason a start failed.
-fn failure_reason(output: &str) -> Option<String> {
+pub(super) fn failure_reason(output: &str) -> Option<String> {
     output
         .lines()
         .rev()

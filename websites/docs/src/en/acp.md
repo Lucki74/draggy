@@ -88,6 +88,9 @@ To use the app's models, turn on **Serve an OpenAI-compatible API on this comput
 | `--network` | Let commands in the sandbox VM reach the public internet through a proxy | off |
 | `--max-turns <n>` | Most model requests in one prompt | |
 | `--system <text>` | Extra instructions, added to Draggy's own | |
+| `--recipe <file>` | Start from a `.draggy-recipe` file: its prompt, mode and MCP servers | |
+| `--recipe-value <name=value>` | A value for the recipe's prompt, once per value | |
+| `--recipe-servers` | Also start the recipe's MCP servers, with the variables they name taken from this shell | |
 | `--max-tokens <n>` | Limit each answer's length | |
 | `--temperature <x>` | Sampling temperature, 0 to 2 | |
 | `--timeout <secs>` | Stop each prompt after this long | 600 |

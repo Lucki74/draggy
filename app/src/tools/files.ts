@@ -3,7 +3,7 @@ import type { ToolContext, ToolSpec } from "./registry";
 import { loadProjectMemory } from "../project/load";
 import { renderFolderRules } from "../project/memory";
 import { logRendererEvent } from "../logger";
-import { getRepoMap, queryRepoMap } from "../project/repoMap";
+import { sandboxOptions } from "./commands";
 
 /** The file tools. Each hands a path to the main process, the only side that knows which folders
  * this conversation was given. */
@@ -31,6 +31,30 @@ function bytesOf(text: string): number {
 function workspaceOf(ctx: ToolContext): string {
   if (ctx.environment?.chatFolder && ctx.chatId) return `chat:${ctx.chatId}`;
   return ctx.workspaceId || "default";
+}
+
+/** What the main process heads diagnostics with after an edit, as `EDIT_HEADING` in the lsp crate. */
+export const LSP_EDIT_HEADING = "Language server diagnostics for the files just changed:";
+
+/** Language servers run only for a project, and those that run its own code stay off this computer while commands
+ * go to the sandbox. */
+const lspApi = () => (typeof window === "undefined" ? undefined : window.draggy?.lsp);
+
+async function lspCheck(ctx: ToolContext, paths: string[], tool: boolean) {
+  const lsp = lspApi();
+  if (!lsp || ctx.environment?.chatFolder) return undefined;
+  const sandboxed = "sandbox" in sandboxOptions(ctx.permissionMode, ctx.environment?.commandSandbox, false);
+  try {
+    return await lsp.check(workspaceOf(ctx), paths, { sandboxed, tool });
+  } catch {
+    return undefined;
+  }
+}
+
+/** The report a just-changed file gains, as `edit_suffix` in agent-tools. */
+async function lspSuffix(ctx: ToolContext, target: string): Promise<string> {
+  const found = await lspCheck(ctx, [target], false);
+  return found?.report ? `\n\n${LSP_EDIT_HEADING}\n${found.report}` : "";
 }
 
 /** A deeper folder's rules, given the first time something in it is touched. The root file is
@@ -198,8 +222,9 @@ const editFile: ToolSpec = {
     logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: "edit_file", replaced: result.replaced ?? 0 });
 
     const rules = await folderRules(ctx, result.path || target);
+    const checked = await lspSuffix(ctx, result.path || target);
 
-    return `TOOL RESULT (edit_file): Replaced ${result.replaced} occurrence(s) in ${result.path}.${rules}`;
+    return `TOOL RESULT (edit_file): Replaced ${result.replaced} occurrence(s) in ${result.path}.${rules}${checked}`;
   },
 };
 
@@ -270,24 +295,91 @@ const writeFile: ToolSpec = {
     });
 
     const rules = await folderRules(ctx, result.path || target);
+    const checked = await lspSuffix(ctx, result.path || target);
 
-    return `TOOL RESULT (write_file): ${result.created ? "Created" : "Replaced"} ${result.path}.${rules}`;
+    return `TOOL RESULT (write_file): ${result.created ? "Created" : "Replaced"} ${result.path}.${rules}${checked}`;
   },
 };
+
+const repoMapApi = () => (typeof window === "undefined" ? undefined : window.draggy?.repomap);
+
+const READ_ONLY = {
+  readOnly: true,
+  readOnlyHint: true,
+  destructive: false,
+  destructiveHint: false,
+  idempotent: true,
+  idempotentHint: true,
+  openWorld: false,
+  openWorldHint: false,
+};
+
+async function runRepoMap(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
+  const api = repoMapApi();
+  if (!api) return `TOOL ERROR (${name}): The repo map needs the desktop app.`;
+  try {
+    const result = await api.tool(workspaceOf(ctx), name, args);
+    logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: name });
+    return result;
+  } catch (error) {
+    return `TOOL ERROR (${name}): ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
 
 const repoMap: ToolSpec = {
   name: "repo_map",
   group: "files",
   description:
-    "Find where a function, class, type or file lives in the project folder. Returns path, line and kind for each match. Use it before read_file when you do not know the file.",
+    "Map the project folder. Without a query it lists the functions, classes and types the rest of the code uses most, file by file, ranked to fit a token budget. With a query it finds where a symbol or file lives: path, line and kind for each match. Use it before read_file when you do not know the file.",
   parameters: {
     query: {
       type: "string",
-      description: "Part of a symbol or file name to match, for example useSession. Leave empty for the top of the map.",
+      description: "Part of a symbol or file name to match, for example useSession. Leave empty for the ranked map.",
+    },
+    tokens: {
+      type: "integer",
+      description: "About how many tokens the ranked map may take. 1024 if left out.",
     },
   },
   required: [],
   usage: '{"query": "useSession"} → src/app/useSession.ts:12 function useSession',
+  annotations: READ_ONLY,
+  available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  run: (args, ctx) => runRepoMap("repo_map", args, ctx),
+};
+
+const codeSearch: ToolSpec = {
+  name: "code_search",
+  group: "files",
+  description:
+    "Search the project's code by words: definitions whose names match and lines of text that do, best first, with path and line. Use it when you know what the code does but not what it is called.",
+  parameters: {
+    query: {
+      type: "string",
+      description: "What to look for, for example refresh token expiry or parseHeader.",
+    },
+    limit: {
+      type: "integer",
+      description: "How many results at most. 20 if left out.",
+    },
+  },
+  required: ["query"],
+  usage: '{"query": "refresh token expiry"} → src/auth/session.ts:40 function refreshToken',
+  annotations: READ_ONLY,
+  available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  run: (args, ctx) => runRepoMap("code_search", args, ctx),
+};
+
+const lspDiagnostics: ToolSpec = {
+  name: "lsp_diagnostics",
+  group: "files",
+  description:
+    "Ask the project's language server what errors it finds in a file: type errors, unknown names, syntax errors. Errors in a file you just changed already come back with the edit; use this one for a file you did not change or to check again. Read-only.",
+  parameters: {
+    path: { type: "string", description: "Path to the file." },
+  },
+  required: ["path"],
+  usage: '{"path": "src/App.tsx"} → the errors the language server reports',
   annotations: {
     readOnly: true,
     readOnlyHint: true,
@@ -298,13 +390,16 @@ const repoMap: ToolSpec = {
     openWorld: false,
     openWorldHint: false,
   },
-  available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  available: (environment) => Boolean(environment.hasFolder && !environment.chatFolder && lspApi()),
   run: async (args, ctx) => {
-    const query = typeof args.query === "string" ? args.query : "";
-    const map = await getRepoMap(workspaceOf(ctx));
-    logRendererEvent("tools.files", "DEBUG", "file tool ok", { tool: "repo_map", symbols: map.symbols.length });
-    return `TOOL RESULT (repo_map):
-${queryRepoMap(map, query)}`;
+    const target = String(args.path);
+    const found = await lspCheck(ctx, [target], true);
+    if (!found) return "TOOL RESULT (lsp_diagnostics): Language servers are not available here.";
+    if (found.error) return `TOOL RESULT (lsp_diagnostics): ${found.error}`;
+    const path = found.path || target;
+    if (found.report) return `TOOL RESULT (lsp_diagnostics):\n${found.report}`;
+    if (found.covered) return `TOOL RESULT (lsp_diagnostics): No problems reported in ${path}.`;
+    return `TOOL RESULT (lsp_diagnostics): No language server checks ${path} on this computer.`;
   },
 };
 
@@ -313,6 +408,8 @@ export const FILE_TOOLS: ToolSpec[] = [
   editFile,
   writeFile,
   repoMap,
+  codeSearch,
+  lspDiagnostics,
 ];
 
 export function registerFileTools(): void {

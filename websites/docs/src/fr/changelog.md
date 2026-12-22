@@ -6,6 +6,28 @@ section: reference
 
 Chaque build de Draggy est une release sur GitHub, avec ses notes et ses installateurs : [versions de Draggy](https://github.com/Lucki74/draggy/releases).
 
+## Build 20
+
+- **Approbations intelligentes**, dans les paramètres Code, laisse un petit modèle de risque sur votre ordinateur lancer sans demander les commandes peu risquées du bac à sable. Ce qu'il signale ou ne sait pas évaluer demande toujours. C'est désactivé tant que vous ne l'activez pas et n'acceptez pas de télécharger le modèle.
+- Les commandes peuvent tourner dans le bac à sable de Draggy, dans un conteneur Docker ou sur un hôte SSH de `~/.ssh/config`. Les commandes longues continuent en arrière-plan pendant que l'agent travaille, et les fichiers modifiés sur un hôte SSH reviennent sur votre ordinateur, avec annulation.
+- Après une modification, les serveurs de langage présents dans le `PATH` signalent les erreurs à l'agent, et **Signaler les avertissements** ajoute les avertissements. **Serveurs de langage**, dans les paramètres Code, liste ceux que Draggy a trouvés.
+- Un **Modèle annexe** fait les résumés, les titres et les sous-agents rapides sur un second moteur, à côté du modèle principal. Draggy le place sur le GPU ou le CPU selon la place, et prévient quand il n'y en a pas.
+- **Nouvelle tâche dans un worktree** donne à une tâche son propre worktree git et sa branche. À la fin, une carte propose **Squash et fusionner**, **Avance rapide** ou **Abandonner**.
+- **Se connecter avec GitHub** ouvre github.com, où vous saisissez un code. L'agent peut alors ouvrir des pull requests et lire les commentaires de revue, les issues et les journaux de CI, et la carte d'une pull request a un bouton **Corriger la CI**.
+- La carte du dépôt connaît les symboles et leurs appelants, et l'agent peut s'en servir pour chercher dans le code.
+- **Documents**, dans les paramètres d'un projet, ajoute des dossiers que seules les discussions de ce projet consultent, avec les sources citées dans les réponses. Les embeddings tournent par défaut sur le moteur de Draggy, ou passent par une API compatible OpenAI, et l'index peut vivre dans Qdrant ou Chroma.
+- L'accès à distance permet à un téléphone ou à un autre ordinateur de discuter avec Draggy. On l'associe avec un QR code dans `Paramètres → Extensions → Appareils`. Le relais ne transmet que des messages chiffrés, et les approbations reviennent à l'appareil qui a envoyé l'invite. Le bot Telegram n'existe plus.
+- Les recettes regroupent une invite, ses skills, ses serveurs MCP et ses réglages dans un fichier `.draggy-recipe`. **Importer une recette** et **Exporter la recette** sont sur la page Routines, une recette peut tourner comme routine, et `draggy acp --recipe` ouvre une session d'éditeur à partir d'une recette.
+- Sur macOS et Linux, le navigateur de l'agent tourne dans Chrome for Testing, que la configuration propose de télécharger. Le panneau du navigateur a des onglets, **Ouvrir dans le navigateur du système**, et **Mettre en pause**, **Arrêter** et **Reprendre la main** pendant que l'agent le pilote.
+- **Sans limites** dans la zone de saisie demande des réponses sans refus. Les modèles cloud ne reçoivent que l'invite, et un modèle local peut utiliser une version sans restriction depuis Hugging Face, ou une version que Draggy construit sur votre ordinateur.
+- **Exporter…** ouvre une fenêtre avec un format et des options pour les appels d'outils et la réflexion. **Importer une session** est en haut de la barre latérale.
+- Un fournisseur peut avoir plusieurs clés API. **Ajouter une autre clé** en enregistre une, et **Utiliser** choisit celle qui sert.
+- **Ajouter aux favoris** liste un modèle sous **Favoris** dans le menu des modèles.
+- Une carte de sous-agent ouvre la conversation du sous-agent, et vous pouvez lui écrire pendant qu'il tourne.
+- `Paramètres → Mises à jour` a un canal : **Versions publiées**, ou **Main (versions de développement)**.
+- `Paramètres → Mémoire` active ou désactive la mémoire, et décide si Draggy enregistre des notes de lui-même.
+- `draggy acp` accepte `--recipe`, `--recipe-value` et `--recipe-servers`.
+
 ## Build 19
 
 - Les commandes de l'agent passent par un bac à sable qui ne voit que le dossier du projet, dans tous les modes sauf YOLO. Il n'a pas de réseau, sauf si vous activez **Réseau dans le bac à sable**, et n'atteint alors que l'internet public, par un proxy que Draggy fait tourner sur votre ordinateur.

@@ -6,7 +6,9 @@ import { parseDiff, type ParsedFileDiff } from "./diffParser";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 import { SplitDiffView } from "./SplitDiffView";
 import { GitGraph } from "./GitGraph";
-import type { GitBranch, GitCommit, GitDiff, GitStatus } from "../types";
+import { TaskBar } from "./TaskBar";
+import { PrCard } from "./PrCard";
+import type { GitBranch, GitCommit, GitDiff, GitStatus, TaskWorktree } from "../types";
 import { logRendererError, logRendererEvent, logSwallow } from "../logger";
 
 export interface DiffPaneProps {
@@ -18,6 +20,11 @@ export interface DiffPaneProps {
   onOpenFile?: (path: string) => void;
   onClose?: () => void;
   width?: number;
+  /** Set when the project is a task worktree, to merge it back or drop it. */
+  task?: TaskWorktree | null;
+  onTaskDone?: () => void;
+  onOpenParent?: () => void;
+  onSendMessage?: (prompt: string) => void;
 }
 
 /** Split needs room for two columns of code. */
@@ -98,7 +105,19 @@ function FileRow({
 }
 
 /** The working changes, or one commit's, as a list of files that open into their diffs, over the graph. */
-export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initialGitStatus, t, onOpenFile, width = 600 }: DiffPaneProps) {
+export function DiffPane({
+  workspaceId,
+  rootPath,
+  initialFile,
+  gitStatus: initialGitStatus,
+  t,
+  onOpenFile,
+  width = 600,
+  task,
+  onTaskDone,
+  onOpenParent,
+  onSendMessage,
+}: DiffPaneProps) {
   const [liveGitStatus, setLiveGitStatus] = useState<GitStatus | null>(null);
   const gitStatus = liveGitStatus ?? initialGitStatus ?? null;
 
@@ -316,6 +335,19 @@ export function DiffPane({ workspaceId, rootPath, initialFile, gitStatus: initia
           </button>
         </div>
       </div>
+
+      {task && (
+        <TaskBar
+          workspaceId={workspaceId}
+          task={task}
+          t={t}
+          onDone={() => onTaskDone?.()}
+          onOpenParent={() => onOpenParent?.()}
+          onSendMessage={onSendMessage}
+        />
+      )}
+
+      <PrCard workspaceId={workspaceId} branch={gitStatus?.branch} t={t} onSendMessage={onSendMessage} />
 
       {searching && (
         <div className="px-2 py-1.5 border-b border-rule bg-surface-base flex-shrink-0">

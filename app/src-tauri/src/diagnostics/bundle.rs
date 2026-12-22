@@ -24,6 +24,7 @@ const SETTINGS_ALLOWLIST: &[&str] = &[
     "effort",
     "allowMaxInChat",
     "slowModelThinking",
+    "smartApprovals",
     "colibriLossy",
     "webMode",
     "browserActions",

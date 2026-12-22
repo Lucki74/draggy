@@ -328,6 +328,15 @@ function Gallery() {
           <div className="rounded-lg bg-surface-canvas pt-4 max-w-[560px]">
             <ComposerPreview narrow language="fr" />
           </div>
+          <div className="rounded-lg bg-surface-canvas pt-4" data-gallery="composer-max">
+            <ComposerPreview effort="max" />
+          </div>
+          <div className="rounded-lg bg-surface-canvas pt-4" data-gallery="composer-tab-warning">
+            <ComposerPreview toolsUnavailable />
+          </div>
+          <div className="rounded-lg bg-surface-canvas pt-4" data-gallery="composer-chat">
+            <ComposerPreview surface="chat" effort="high" />
+          </div>
           <div className="rounded-lg bg-surface-canvas pt-4" data-gallery="composer-no-model">
             <ComposerPreview model="" />
           </div>

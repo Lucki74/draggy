@@ -1,7 +1,8 @@
 import { registerTools } from "./registry";
 import type { SubagentTier, ToolDefinition, ToolEnvironment, ToolGroup, ToolParameter, ToolSpec } from "./registry";
 import type { AppSettings, SearchStep } from "../types";
-import { isRemote } from "../ai/providers";
+import { isAux, isRemote } from "../ai/providers";
+import { auxModelFor } from "../ai/auxEngine";
 
 /** The tool that runs a child agent with a fresh context and a restricted tool set. The child's
  * own reads stay out of this turn: only its final summary comes back. */
@@ -45,10 +46,11 @@ export function parseSubagentTier(raw: unknown): SubagentTier | undefined | null
 }
 
 /** The model a child runs. A local model other than the parent's would swap the one engine
- * out under the parent turn, so it falls back. */
-export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier]>>, tier: SubagentTier | undefined, parent: string): string {
-  const chosen = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
-  if (!chosen || (!isRemote(chosen) && chosen !== parent)) return parent;
+ * out under the parent turn, so it falls back. A blank weak tier runs on the auxiliary engine when one is routed. */
+export function subagentModel(settings: Partial<Pick<AppSettings, (typeof TIER_SETTING)[SubagentTier] | "auxModel">>, tier: SubagentTier | undefined, parent: string): string {
+  const set = tier ? (settings[TIER_SETTING[tier]] ?? "").trim() : "";
+  const chosen = set || (tier === "weak" ? (auxModelFor(settings, parent) ?? "") : "");
+  if (!chosen || (!isRemote(chosen) && !isAux(chosen) && chosen !== parent)) return parent;
   return chosen;
 }
 
@@ -146,12 +148,37 @@ const runSubagent: ToolSpec = {
     if (tier === null) {
       return `TOOL ERROR (run_subagent): tier must be one of ${SUBAGENT_TIERS.join(", ")}.`;
     }
-    const allowEdits = args.allow_edits === true || args.allow_edits === "true";
-    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits, ...(tier ? { tier } : {}) });
+    const allowEdits = flagOn(args.allow_edits);
+    const worktree = wantsWorktree(args, context.settings.subagentWorktrees === true);
+    const outcome = await context.spawnSubagent({ task, label, groups, allowEdits, ...(tier ? { tier } : {}), ...(worktree ? { worktree } : {}) });
     const header = `Subagent ${outcome.status} after ${outcome.toolCount} tool call${outcome.toolCount === 1 ? "" : "s"}.`;
     return `TOOL RESULT (run_subagent): ${header}\n${outcome.summary}`;
   },
 };
+
+const WORKTREE_PARAMETER: ToolParameter = {
+  type: "boolean",
+  description: "With allow_edits, run the child in a git worktree of its own on a new branch, which the user merges back. Default false.",
+};
+
+const flagOn = (value: unknown): boolean => value === true || value === "true";
+
+/** The line a child's summary ends with when it worked in a worktree of its own. */
+export function worktreeNote(branch: string): string {
+  return `Its changes are on branch ${branch} in a worktree of their own. The user reviews them and merges them back.`;
+}
+
+/** Whether a child runs in its own worktree: it asked, it may edit and the setting is on. */
+export function wantsWorktree(args: Record<string, unknown>, enabled: boolean): boolean {
+  return enabled && flagOn(args.allow_edits) && flagOn(args.worktree);
+}
+
+/** Offers `worktree` only when the setting is on, so the call's grammar stays as it was otherwise. */
+export function offerWorktree(definition: ToolDefinition, enabled: boolean): ToolDefinition {
+  if (definition.function.name !== runSubagent.name || !enabled) return definition;
+  const parameters = definition.function.parameters;
+  return { ...definition, function: { ...definition.function, parameters: { ...parameters, properties: { ...parameters.properties, worktree: WORKTREE_PARAMETER } } } };
+}
 
 const TIER_PARAMETER: ToolParameter = {
   type: "string",

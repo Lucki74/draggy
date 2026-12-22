@@ -42,6 +42,10 @@ export interface FakeApi {
   ggufProgress: Channel<Record<string, unknown>>;
   /** Chats whose stored state changed outside the window. */
   chatState: Channel<ChatStateEvent>;
+  /** What Rust tells the window about the commands a core turn runs: started, printed, ended. */
+  commandStart: Channel<{ runId: string; command: string; shell: string | null }>;
+  commandOutput: Channel<{ runId: string; chunk: string }>;
+  commandEnd: Channel<{ runId: string; status: "done" | "failed" | "stopped"; exitCode: number | null; shell: string | null }>;
   /** What the pane told main, in order: rectangles and visibility. */
   paneCalls: unknown[];
   updaterState: Record<string, unknown>;
@@ -90,6 +94,9 @@ export function installFakeDraggyApi(): FakeApi {
   const browserDriverStatus = new Channel<BrowserDriverStatus>();
   const ggufProgress = new Channel<Record<string, unknown>>();
   const chatState = new Channel<ChatStateEvent>();
+  const commandStart: FakeApi["commandStart"] = new Channel();
+  const commandOutput: FakeApi["commandOutput"] = new Channel();
+  const commandEnd: FakeApi["commandEnd"] = new Channel();
   const agentEvents = new Channel<CoreAgentEvent>();
   const agentTasks = new Channel<CoreTasksEvent>();
   const fake: FakeApi = {
@@ -100,6 +107,9 @@ export function installFakeDraggyApi(): FakeApi {
     browserDriverStatus,
     ggufProgress,
     chatState,
+    commandStart,
+    commandOutput,
+    commandEnd,
     paneCalls: [],
     updaterState: { status: "idle", version: null, percent: 0, error: null },
     install: vi.fn(async () => ({})),
@@ -140,6 +150,10 @@ export function installFakeDraggyApi(): FakeApi {
     },
     // No sandbox image is set up and the sandbox reads ready; the rest of the sandbox bridge answers like any other stub.
     sandbox: new Proxy({ image: async () => null, status: async () => ({ state: "ready" }) } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
+    // The core runtime's command events, sent through the fake's own channels.
+    commands: new Proxy({ onOutput: commandOutput.subscribe, onBlockStart: commandStart.subscribe, onBlockEnd: commandEnd.subscribe } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
     providers: {
@@ -279,6 +293,7 @@ export function installFakeDraggyApi(): FakeApi {
     library: {
       stats: async () => ({ stats: null }),
       list: async () => ({ success: true, sources: [] }),
+      stack: async () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } }, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
       onProgress: () => () => {},
     },
     db: { stats: async () => ({ stats: null }) },

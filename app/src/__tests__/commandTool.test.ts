@@ -242,21 +242,37 @@ describe("running one", () => {
 
 /** A command's step and result as `shared/fixtures/tools/command-steps.json` pins them; app/src-tauri/src/agent/commands.rs
  * runs the same cases through the Rust command tools. */
-export async function driveCommand(input: { tool: string; args: Record<string, unknown>; place: string; mode: string; reply: unknown }) {
-  stubCommands(async () => input.reply as CommandResult);
+export async function driveCommand(input: {
+  tool: string;
+  args: Record<string, unknown>;
+  place: string;
+  mode: string;
+  chunks?: string[];
+  reply: unknown;
+}) {
   const { context, steps } = harness();
+  let running: Record<string, unknown> | undefined;
+  const { calls } = stubCommands(async (_command, emit) => {
+    if (input.chunks) {
+      for (const chunk of input.chunks) emit(calls[calls.length - 1].runId, chunk);
+      running = { ...shape(steps[0]), ...(steps[0].runId ? { runId: true } : {}) };
+    }
+    return input.reply as CommandResult;
+  });
   const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"] };
   const text = await runTool(input.tool, input.args, { ...context, permissionMode: input.mode as never, environment }, environment);
+  const limit = input.args.timeout_seconds !== undefined ? { timeoutMs: (calls[0].options as { timeoutMs: number }).timeoutMs } : {};
+  return { ...(running ? { running } : {}), steps: steps.map(shape), text: String(text), ...limit };
+}
+
+function shape(step: SearchStep) {
   return {
-    steps: steps.map((step) => ({
-      type: step.type,
-      content: step.content,
-      isComplete: step.isComplete,
-      ...(step.failed ? { failed: true } : {}),
-      ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
-      ...(step.taskId ? { taskId: step.taskId } : {}),
-    })),
-    text: String(text),
+    type: step.type,
+    content: step.content,
+    isComplete: step.isComplete,
+    ...(step.failed ? { failed: true } : {}),
+    ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
+    ...(step.taskId ? { taskId: step.taskId } : {}),
   };
 }
 

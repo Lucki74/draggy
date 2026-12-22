@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
 import StreamingMarkdown from "./StreamingMarkdown";
@@ -18,10 +18,12 @@ import SubagentChat from "./SubagentChat";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import TurnActions from "./TurnActions";
+import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { normalizeMath, sanitizeContent } from "../utils";
 import { continuesBody } from "./continuation";
+import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
   REHYPE_PLUGINS,
@@ -87,6 +89,7 @@ export interface AssistantTurnProps {
   live: boolean;
   isGenerating: boolean;
   isLast: boolean;
+  skillOffer?: Message;
   onRegenerate: (index: number) => void;
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
@@ -113,6 +116,7 @@ export function AssistantTurn({
   live,
   isGenerating,
   isLast,
+  skillOffer,
   onRegenerate,
   onResume,
   onSwitchVersion,
@@ -129,6 +133,7 @@ export function AssistantTurn({
   t,
 }: AssistantTurnProps) {
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
+  const [draftingSkill, setDraftingSkill] = useState(false);
   const [viewedSubagent, setViewedSubagent] = useState<string | null>(null);
   const isFailed = Boolean(displayMsg.failed) && !isGenerating;
   const errorMessage = displayMsg.error || (isFailed ? text : "");
@@ -141,8 +146,28 @@ export function AssistantTurn({
       ? t(ERROR_KIND_KEYS[displayMsg.errorKind])
       : null;
   const view = useTranscriptView();
-  // Changes put back this session, leaving message text as the historical record.
+  // Changes put back, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
+  const canUndo = Boolean(onRevert);
+  const checkpoints = steps.flatMap((step) => (step.checkpointId === undefined ? [] : [step.checkpointId])).join(",");
+  // Only an undo deletes a change's checkpoint, so one the store no longer holds was undone before, in an earlier run too.
+  useEffect(() => {
+    const held = window.draggy?.files?.checkpointsHeld;
+    if (isGenerating || !canUndo || !checkpoints || !held) return;
+    const ids = checkpoints.split(",").map(Number);
+    let current = true;
+    held(ids)
+      .then((result) => {
+        if (!current || !result?.success || !result.held) return;
+        const kept = new Set(result.held);
+        const undone = ids.filter((id) => !kept.has(id));
+        if (undone.length) setReverted((prev) => new Set([...prev, ...undone]));
+      })
+      .catch((error: unknown) => logSwallow("chat", error, "the rows keep offering Undo"));
+    return () => {
+      current = false;
+    };
+  }, [isGenerating, canUndo, checkpoints]);
 
   const revert = async (checkpointId: number) => {
     if (!onRevert || reverted.has(checkpointId)) return;
@@ -526,9 +551,12 @@ export function AssistantTurn({
           showMetrics={settings.showMetrics}
           chatId={chatId}
           isFailed={isFailed}
+          onDraftSkill={skillOffer && !draftingSkill ? () => setDraftingSkill(true) : undefined}
           t={t}
         />
       )}
+
+      {skillOffer && draftingSkill && <SkillDraftCard msg={skillOffer} t={t} onClose={() => setDraftingSkill(false)} />}
 
       {msg.fold && <FoldLine fold={msg.fold} t={t} />}
 

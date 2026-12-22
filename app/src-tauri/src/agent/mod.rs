@@ -117,6 +117,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             unattended: options.tools.unattended,
             profiles: options.tier_profiles.clone(),
             spend: options.spend.clone(),
+            place: crate::ipc::worktree::child_place(&app, &options.tools),
         };
         TurnParts {
             model: Box::new(GatewayModelClient {
@@ -209,32 +210,39 @@ fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
         text: options.text.clone(),
         page: options.error_page.clone(),
     };
-    Arc::new(move |run: &RunContext| {
-        let serve = crate::chat_gateway::production_serve(app.clone());
-        let port = crate::chat_gateway::engine_port(app.clone());
-        ChildParts {
-            model: Box::new(GatewayModelClient {
-                serve: Arc::clone(&serve),
-                port: Arc::clone(&port),
-                cancel: run.cancel.clone(),
-                sampling: sampling.clone(),
-                errors: errors.clone(),
-            }),
-            engine: Box::new(AppEngine {
-                windows: Arc::clone(&run.windows),
-                local: Box::new(AppLocalEngine { app: app.clone() }),
-                serve,
-                port,
-                cancel: run.cancel.clone(),
-            }),
-            skills: Box::new(AppSkillReader(tools::skill_source(
-                &app,
-                setup.project_root.clone(),
-            ))),
-            tools: tools::app_registry_for_child(&app, &setup, run, text.clone()),
-            refs: Box::new(AppMessageRefs),
-        }
-    })
+    Arc::new(
+        move |run: &RunContext, place: Option<&subagent::ChildPlace>| {
+            let serve = crate::chat_gateway::production_serve(app.clone());
+            let port = crate::chat_gateway::engine_port(app.clone());
+            let mut setup = setup.clone();
+            if let Some(place) = place {
+                setup.workspace_id = place.workspace_id.clone();
+                setup.project_root = Some(place.root.clone());
+            }
+            ChildParts {
+                model: Box::new(GatewayModelClient {
+                    serve: Arc::clone(&serve),
+                    port: Arc::clone(&port),
+                    cancel: run.cancel.clone(),
+                    sampling: sampling.clone(),
+                    errors: errors.clone(),
+                }),
+                engine: Box::new(AppEngine {
+                    windows: Arc::clone(&run.windows),
+                    local: Box::new(AppLocalEngine { app: app.clone() }),
+                    serve,
+                    port,
+                    cancel: run.cancel.clone(),
+                }),
+                skills: Box::new(AppSkillReader(tools::skill_source(
+                    &app,
+                    setup.project_root.clone(),
+                ))),
+                tools: tools::app_registry_for_child(&app, &setup, run, text.clone()),
+                refs: Box::new(AppMessageRefs),
+            }
+        },
+    )
 }
 
 struct Active {

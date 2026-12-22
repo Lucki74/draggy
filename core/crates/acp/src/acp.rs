@@ -486,7 +486,9 @@ impl Server<'_> {
     /// Sets up a session in the folder `method` names.
     fn open(&self, params: &Value, method: &str) -> Result<Session, (i64, String)> {
         let cwd = folder(params, method)?;
-        let servers = mcp::parse(&params["mcpServers"]).map_err(|error| (INVALID_PARAMS, error))?;
+        let mut servers =
+            mcp::parse(&params["mcpServers"]).map_err(|error| (INVALID_PARAMS, error))?;
+        mcp::add_recipe(&mut servers, &self.options.recipe_servers);
         Session::open(self.options, cwd, self.runtime.clone(), servers).map_err(|refused| {
             match refused {
                 Refused::AuthRequired(message) => (AUTH_REQUIRED, message),

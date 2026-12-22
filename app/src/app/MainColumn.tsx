@@ -85,6 +85,8 @@ export interface MainColumnProps {
     onLeaveTalk: () => void;
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
+    noLimits?: boolean;
+    onNoLimits?: (on: boolean) => void;
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
@@ -141,6 +143,8 @@ export function MainColumn({
     onLeaveTalk,
     onSeedUsed,
     patchFromComposer,
+    noLimits,
+    onNoLimits,
     onPermissionMode,
     onOpenDiff,
     dockNode,
@@ -233,6 +237,8 @@ export function MainColumn({
                             onSeedUsed={onSeedUsed}
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
+                            noLimits={noLimits}
+                            onNoLimits={onNoLimits}
                             permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}

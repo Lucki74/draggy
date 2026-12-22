@@ -14,7 +14,19 @@ Executable and script file types are refused when a document is made or a file i
 
 ## Running code
 
-The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows, Linux and Apple silicon Macs they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop.
+The agent runs shell commands and scripts in the project folder through the terminal pane. On Windows, Linux and Apple silicon Macs they run in a [sandbox](doc:permissions#sandbox). Every command runs under the active permission mode, with output streamed into the terminal and transcript. A long one moves to a background task, which the model can read, wait for or stop. Commands can also run in a Docker container or on an SSH host; [the sandbox](doc:permissions#sandbox) explains how.
+
+After an edit, the agent asks the file's language server for errors and fixes what it finds. Draggy finds the servers on your `PATH`, and **Language servers** in the Code settings lists them; install one to turn it on. **Report warnings** sends warnings to the agent as well as errors.
+
+The repo map knows the project's symbols and what calls them, and the agent can search code with it.
+
+## Worktrees
+
+**New task in a worktree** gives a task its own git worktree and branch, so it works apart from your checkout. When the task ends, a card offers **Squash and merge**, **Fast-forward** or **Discard**.
+
+## GitHub
+
+`Settings → Code → Preferences` has **Sign in** for GitHub. It opens github.com, where you enter the code Draggy shows. The agent can then open pull requests and read review comments, issues and CI logs, and a pull request card has a **Fix CI** button.
 
 ## The chat folder
 
@@ -23,6 +35,8 @@ On Windows, each conversation in Chat has its own folder. Files the model create
 ## Your own documents
 
 Point `Settings → Chat → Library` at a folder and its contents are indexed on your machine, then searched by meaning.
+
+**Documents**, in a project's settings, adds folders that only that project's chats search. Chat and other projects never see them, and answers cite the sources they used. Embeddings run on Draggy's engine by default, or through an OpenAI-compatible API, and the index can live in Qdrant or Chroma.
 
 ## Turning things off
 

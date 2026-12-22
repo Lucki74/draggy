@@ -10,7 +10,11 @@ section: use
 
 The browser pane opens on Windows, macOS and Linux, so you can browse beside a chat on all three. It uses WebView2 on Windows, WKWebView on macOS and WebKitGTK on Linux. On Windows, its ad blocker runs filter lists from uBlock Origin, EasyList and AdGuard on the adblock-rust engine, and you can switch blocking off in the pane.
 
-For sites that need clicking through, the agent drives the pane with its interactive browser tools, and the pane opens to show each page it visits. For now these tools run on Windows only. On macOS and Linux the agent uses `search_web` and `read_url`, which work on all three systems.
+The pane has tabs. **New tab** opens one, and **Open in system browser** sends the page to your usual browser.
+
+For sites that need clicking through, the agent drives a browser with its interactive tools, and the pane shows each page it visits in its own **Agent** tab. A bar on that tab says what the agent is doing, with **Pause**, **Resume**, **Stop** and **Take over**. When a page needs a sign-in, a verification or a sensitive field, the tab is marked **Needs you** and the agent waits for you.
+
+On Windows the agent drives the pane itself. On macOS and Linux it drives Chrome for Testing, a copy of Chrome kept apart from your own Chrome, its cookies and its history. Draggy offers it during setup, in an **Agent setup** tab in the pane, and under **Agent browser** in `Settings → Chat → Preferences`, and downloads nothing until you agree. The download is checked against a SHA-256 pinned in Draggy. The browser starts at the agent's first browser step and quits when you close the Browser pane, about five minutes after its last step, or when you remove it in Settings. Draggy never runs Chrome without its sandbox, so where that sandbox cannot start, inside a container for example, the agent browser is not offered and the agent reads pages with `search_web` and `read_url` instead.
 
 ![An ad blocker test page open in Draggy's own browser window, with its protection score shown.](shot:app-browser)
 

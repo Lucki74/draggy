@@ -1,0 +1,156 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "pr_create",
+      "description": "Open a pull request on GitHub for this project's repository. The branch must already be pushed. The user is asked before every pull request.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The pull request title."
+          },
+          "body": {
+            "type": "string",
+            "description": "The description. Leave out for none."
+          },
+          "head": {
+            "type": "string",
+            "description": "The branch to merge. Leave out for the current branch."
+          },
+          "base": {
+            "type": "string",
+            "description": "The branch to merge into. Leave out for the repository's default branch."
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Open it as a draft."
+          }
+        },
+        "required": [
+          "title"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false,
+      "outsideSandbox": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "pr_comment",
+      "description": "Post a comment on a GitHub pull request or issue of this project's repository. The user is asked before every comment.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "The pull request or issue number."
+          },
+          "body": {
+            "type": "string",
+            "description": "The comment, in Markdown."
+          }
+        },
+        "required": [
+          "number",
+          "body"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false,
+      "outsideSandbox": true
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "pr_comments",
+      "description": "Read a GitHub pull request of this project's repository: its state, description, comments and review comments. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "The pull request number. Leave out for the open pull request of the current branch."
+          }
+        },
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "ci_logs",
+      "description": "Read why GitHub Actions failed on a pull request: the failing checks and the log of each failing step, cut to that step. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "The pull request number. Leave out for the open pull request of the current branch."
+          }
+        },
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "issue_read",
+      "description": "Read a GitHub issue of this project's repository with its comments. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "The issue number."
+          }
+        },
+        "required": [
+          "number"
+        ]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": true,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

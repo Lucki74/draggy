@@ -3,6 +3,7 @@ import { isRemote, listAllModels } from "../ai/providers";
 import { listInstalledModels } from "../llama";
 import { onProvidersChange } from "../providers/useProviders";
 import { swallowed } from "../logger";
+import { auxModelFor, refreshAuxRoute } from "../ai/auxEngine";
 import type { AppSettings } from "../types";
 
 /** A background job that can run on its own model. */
@@ -14,15 +15,17 @@ export interface KnownModels {
   cloud: Set<string>;
 }
 
-/** The model a role runs. Blank, missing or unavailable falls back to the active model. */
+/** The model a role runs. Blank, missing or unavailable falls back to the active model, or for a summary to the
+ * auxiliary engine when one is routed. */
 export function resolveRole(
   settings: Pick<AppSettings, "planModel" | "summaryModel">,
   role: ModelRole,
   active: string,
   known: KnownModels | null,
+  aux: string | null = null,
 ): string {
   const chosen = (role === "plan" ? settings.planModel : settings.summaryModel)?.trim() ?? "";
-  if (!chosen) return active;
+  if (!chosen) return role === "summary" && aux ? aux : active;
   // A local summary model would swap the loaded engine mid-conversation, so only cloud summaries differ.
   if (role === "summary" && !isRemote(chosen) && chosen !== active) return active;
   if (known && !known.local.has(chosen) && !known.cloud.has(chosen)) return active;
@@ -31,10 +34,13 @@ export function resolveRole(
 
 /** Keeps the renderer's view of installed and signed-in models current, then resolves each role. */
 export function useRoleResolver(
-  settings: Pick<AppSettings, "planModel" | "summaryModel">,
+  settings: Pick<AppSettings, "planModel" | "summaryModel" | "auxModel" | "subagentModelWeak">,
   active: string,
 ): (role: ModelRole) => string {
   const [known, setKnown] = useState<KnownModels | null>(null);
+  useEffect(() => {
+    void refreshAuxRoute(settings.auxModel);
+  }, [settings.auxModel, active]);
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -54,5 +60,5 @@ export function useRoleResolver(
       stop();
     };
   }, [active]);
-  return (role) => resolveRole(settings, role, active, known);
+  return (role) => resolveRole(settings, role, active, known, auxModelFor(settings, active));
 }

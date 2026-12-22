@@ -1,0 +1,46 @@
+{
+  "area": "agent",
+  "description": "Whether run_subagent offers and takes the worktree option (app/src/tools/subagent.ts, core/crates/agent/src/subagent.rs).",
+  "cases": [
+    {
+      "name": "the setting off keeps the definition as it was",
+      "input": { "op": "offered", "enabled": false },
+      "expected": false
+    },
+    {
+      "name": "the setting on offers worktree",
+      "input": { "op": "offered", "enabled": true },
+      "expected": true
+    },
+    {
+      "name": "a child that may edit gets its worktree",
+      "input": { "op": "wants", "enabled": true, "args": { "task": "Fix it", "allow_edits": true, "worktree": true } },
+      "expected": true
+    },
+    {
+      "name": "string flags read as the model wrote them",
+      "input": { "op": "wants", "enabled": true, "args": { "task": "Fix it", "allow_edits": "true", "worktree": "true" } },
+      "expected": true
+    },
+    {
+      "name": "a read-only child never gets one",
+      "input": { "op": "wants", "enabled": true, "args": { "task": "Look", "worktree": true } },
+      "expected": false
+    },
+    {
+      "name": "the setting off refuses the flag",
+      "input": { "op": "wants", "enabled": false, "args": { "task": "Fix it", "allow_edits": true, "worktree": true } },
+      "expected": false
+    },
+    {
+      "name": "no flag means the parent's folder",
+      "input": { "op": "wants", "enabled": true, "args": { "task": "Fix it", "allow_edits": true } },
+      "expected": false
+    },
+    {
+      "name": "the summary names the branch",
+      "input": { "op": "note", "branch": "draggy/sub-fix-login" },
+      "expected": "Its changes are on branch draggy/sub-fix-login in a worktree of their own. The user reviews them and merges them back."
+    }
+  ]
+}

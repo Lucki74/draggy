@@ -3,14 +3,17 @@
 //! Specs come from `shared/tools/*.json`; `ToolRegistry` runs them for the agent loop.
 
 pub mod commands;
+pub mod diagnostics;
 pub mod documents;
 pub mod files;
 pub mod git;
+pub mod github;
 mod js;
 pub mod mcp;
 pub mod memory;
 pub mod plan;
 pub mod registry;
+pub mod repomap;
 pub mod research;
 pub mod skills;
 pub mod spec;
@@ -19,7 +22,8 @@ pub mod video;
 pub mod web;
 pub mod workspace;
 
-pub use commands::{CommandRunner, EditorTerminal};
+pub use commands::{CommandBlocks, CommandRunner, EditorTerminal};
+pub use diagnostics::{Diagnostics, Found, LspDiagnostics};
 pub use files::{EditorFiles, FileChannels};
 pub use registry::{
     ConcurrentGroup, ConcurrentOutcome, EnglishText, TextLookup, ToolGroup, ToolOutcome,
