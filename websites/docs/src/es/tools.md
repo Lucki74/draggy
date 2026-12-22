@@ -14,7 +14,19 @@ Los tipos de archivo ejecutables y de script se rechazan al crear un documento o
 
 ## Ejecutar código
 
-El agente ejecuta comandos de terminal y scripts en la carpeta del proyecto mediante el panel de terminal. En Windows, Linux y los Mac con Apple silicon se ejecutan en un [entorno aislado](doc:permissions#sandbox). Cada comando respeta el modo de permisos activo. Un comando largo pasa a una tarea en segundo plano, que el modelo puede leer, esperar o detener.
+El agente ejecuta comandos de terminal y scripts en la carpeta del proyecto mediante el panel de terminal. En Windows, Linux y los Mac con Apple silicon se ejecutan en un [entorno aislado](doc:permissions#sandbox). Cada comando respeta el modo de permisos activo. Un comando largo pasa a una tarea en segundo plano, que el modelo puede leer, esperar o detener. Los comandos también pueden ejecutarse en un contenedor Docker o en un host SSH; [el entorno aislado](doc:permissions#sandbox) explica cómo.
+
+Tras una edición, el agente pide al servidor de lenguaje del archivo los errores y corrige los que encuentra. Draggy busca los servidores en tu `PATH`, y **Servidores de lenguaje** en los ajustes de Code los lista; instala uno para activarlo. **Informar de advertencias** envía las advertencias al agente además de los errores.
+
+El mapa del repositorio conoce los símbolos del proyecto y quién los llama, y el agente puede buscar código con él.
+
+## Worktrees
+
+**Nueva tarea en un worktree** da a una tarea su propio worktree de git y su rama, para que trabaje aparte de tu copia. Cuando la tarea termina, una tarjeta ofrece **Squash y fusionar**, **Avance rápido** o **Descartar**.
+
+## GitHub
+
+`Ajustes → Code → Preferencias` tiene **Iniciar sesión** para GitHub. Abre github.com, donde escribes el código que muestra Draggy. El agente puede entonces abrir pull requests y leer comentarios de revisión, issues y registros de CI, y la tarjeta de un pull request tiene un botón **Arreglar CI**.
 
 ## La carpeta del chat
 
@@ -23,6 +35,8 @@ En Windows, cada conversación de Chat tiene su propia carpeta. Los archivos que
 ## Tus propios documentos
 
 Apunta `Ajustes → Chat → Biblioteca` a una carpeta y su contenido se indexa en tu equipo, y luego se busca por significado.
+
+**Documentos**, en los ajustes de un proyecto, añade carpetas que solo buscan los chats de ese proyecto. El chat y otros proyectos nunca las ven, y las respuestas citan las fuentes que usaron. Los embeddings se calculan por defecto en el motor de Draggy, o a través de una API compatible con OpenAI, y el índice puede guardarse en Qdrant o Chroma.
 
 ## Desactivar herramientas
 

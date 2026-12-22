@@ -41,3 +41,11 @@ description: Writes the Friday status report from the week's notes. Use when the
 ```
 
 La descripción es lo único que ve el modelo al elegir, así que haz que diga cuándo usar la habilidad. Pon las tuyas en la carpeta de habilidades de Draggy, o en `.draggy/skills/` dentro de un proyecto para poder versionarlas. `/skill-creator` redacta una contigo.
+
+## Acceso remoto {#remote-access}
+
+Un teléfono u otro ordenador puede chatear con Draggy a través de un relé. En `Ajustes → Extensiones → Dispositivos`, escribe la dirección de un relé: ejecuta el tuyo con `draggy-relay`, o usa uno en el que confíes, porque el relé también sirve la página que abre tu teléfono. **Vincular un dispositivo** muestra un código QR que sirve una vez y caduca a los pocos minutos. El relé solo pasa mensajes cifrados, y las aprobaciones vuelven al dispositivo que envió el prompt. **Revocar** quita un dispositivo vinculado, y dejar la dirección vacía desactiva el acceso remoto.
+
+## Recetas
+
+Una receta agrupa un prompt con sus habilidades, servidores MCP y ajustes en un archivo `.draggy-recipe`. **Importar receta** y **Exportar receta** están en la página Rutinas. Una importación muestra todo lo que añade la receta antes de añadir nada, y la receta se ejecuta después como rutina. `draggy acp --recipe` abre una sesión de editor a partir de una.

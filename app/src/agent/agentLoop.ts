@@ -31,7 +31,7 @@ import {
   readMetrics,
   recalledCapabilities,
 } from "../llama";
-import { chatEndpoint, draggyRef, isRemote, providerOf, scopeToTarget } from "../ai/providers";
+import { chatEndpoint, draggyRef, isAux, isRemote, providerOf, scopeToTarget } from "../ai/providers";
 import type { DraggyRef, ProviderState } from "../ai/providers";
 import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
@@ -88,7 +88,7 @@ import {
   withoutTools,
 } from "../tools/registry";
 import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
-import { capNestedSteps, capSummary, offerTier, subagentModel, subagentSlots, subagentTurnCap } from "../tools/subagent";
+import { capNestedSteps, capSummary, offerTier, offerWorktree, subagentModel, subagentSlots, subagentTurnCap, worktreeNote } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
 import { takeSubagentMessages, trackSubagent } from "./subagentStop";
 import {
@@ -110,7 +110,8 @@ import {
   pathsFromArgs,
   modeChangeNote,
 } from "./permissions";
-import type { Grant } from "./permissions";
+import type { Grant, Verdict } from "./permissions";
+import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { describeEdit, describePlan, samePlan } from "../plan/plan";
 import type { PlanItem } from "../plan/plan";
@@ -371,6 +372,8 @@ export interface AgentRequest {
   contextBase?: { tokens: number; chars: number } | null;
   /** An interrupted research run this turn carries on, from the state saved in draggy.db. */
   resumeResearchRunId?: string;
+  /** The chat has No limits on: the prompt leaves Draggy's own content rules out. */
+  noLimits?: boolean;
   signal: AbortSignal;
 }
 
@@ -405,6 +408,9 @@ export interface AgentHost {
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
    * and the call is refused rather than run unasked. */
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
+   * off, and then every such command is asked about as before. */
+  rateCommand?: Rater;
   /** The same for a question the model asks; null when the user dismisses it. */
   requestAnswer?: (question: UserQuestion) => Promise<UserReply | null>;
   /** A permission the user wants kept for this workspace, not just this task. */
@@ -523,7 +529,7 @@ const ACT_ON_ANNOUNCEMENT =
 
 export type TurnInput = Pick<
   AgentRequest,
-  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent" | "chatId" | "permission"
+  "model" | "settings" | "environment" | "messages" | "isContinuation" | "seed" | "compaction" | "workspaceId" | "correlationId" | "agent" | "chatId" | "permission" | "noLimits"
 >;
 
 /** Everything a turn sends before the model says a word: the prompt, the tools, the wire. Shared
@@ -661,7 +667,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const systemPrompt = [
     buildSystemPrompt(
       settings,
-      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact" },
+      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", noLimits: request.noLimits },
       environment,
       memory,
       skills,
@@ -681,7 +687,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const declare = (loaded: string[]) =>
     toolDefinitions({ ...environment, loadedTools: [...(environment.loadedTools ?? []), ...loaded] })
       .filter((one) => !agentTools || agentTools.includes(one.function.name))
-      .map((one) => offerTier(one, settings, model));
+      .map((one) => offerWorktree(offerTier(one, settings, model), settings.subagentWorktrees === true));
   const definitions = declare([]);
 
   const prefill = request.isContinuation
@@ -865,7 +871,7 @@ export async function measureTurn(
   input: TurnInput,
   options: { signal: AbortSignal; allowLoad: boolean },
 ): Promise<ContextMeasurement | null> {
-  if (isRemote(input.model) || llamaIsBusy()) return null;
+  if (isRemote(input.model) || isAux(input.model) || llamaIsBusy()) return null;
 
   const turn = await prepareTurn(input);
   const definitions = turn.definitionsAfter([]);
@@ -1167,8 +1173,28 @@ async function runTurn(
     childModel: string,
     childSignal: AbortSignal,
   ): Promise<SubagentOutcome> => {
+    // A child asked to work apart gets a task project in a worktree of its own, locked to it while it runs.
+    let place: { workspaceId: string; root: string; branch: string } | null = null;
+    if (child.worktree) {
+      const made = await (window.draggy?.worktree?.create(request.workspaceId ?? "", child.label, stepId) ??
+        Promise.resolve({ success: false }))
+        .catch((error: unknown) => ({ success: false, error: error instanceof Error ? error.message : String(error) }));
+      if (!made.success || !("workspace" in made) || !made.workspace || !made.task) {
+        const outcome: SubagentOutcome = {
+          summary: `TOOL ERROR (run_subagent): the subagent's worktree could not be made: ${("error" in made && made.error) || "unknown error"}`,
+          toolCount: 0,
+          status: "failed",
+        };
+        publish({ status: "failed", summary: outcome.summary });
+        patchStep(stepId, { isComplete: true });
+        syncSteps();
+        return outcome;
+      }
+      place = { workspaceId: made.workspace.id, root: made.task.path, branch: made.task.branch };
+    }
     const childEnvironment: ToolEnvironment = {
       ...environment,
+      ...(place ? { projectRoot: place.root } : {}),
       subagentDepth: 1,
       browserAbsence: undefined,
       // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
@@ -1184,6 +1210,7 @@ async function runTurn(
       onSteps: (childSteps) => publish({ steps: [...earlier, ...childSteps] }),
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
+      rateCommand: host.rateCommand,
       requestAnswer: host.requestAnswer,
       commandPlace: host.commandPlace,
       sandboxSettled: host.sandboxSettled,
@@ -1213,7 +1240,7 @@ async function runTurn(
             settings,
             environment: childEnvironment,
             messages: conversation,
-            workspaceId: request.workspaceId,
+            workspaceId: place?.workspaceId ?? request.workspaceId,
             chatId: request.chatId,
             correlationId: newCorrelationId(),
             permission: { mode, grants: [...grants], rules },
@@ -1261,7 +1288,7 @@ async function runTurn(
       // An empty answer means the model call failed or the child stopped before it wrote anything.
       const status = result.aborted ? "stopped" : text && !result.budgetStop ? "done" : "failed";
       const summary = result.budgetStop ? `The subagent stopped before it finished. ${result.budgetStop}${text ? `\n\n${text}` : ""}` : text || "The subagent gave no answer.";
-      outcome = { summary, toolCount, status };
+      outcome = { summary: place && status === "done" ? `${summary}\n\n${worktreeNote(place.branch)}` : summary, toolCount, status };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // A stop mid-request surfaces as the request's abort error, which is a stop, not a failure.
@@ -1269,6 +1296,7 @@ async function runTurn(
         ? { summary: "The subagent was stopped.", toolCount: 0, status: "stopped" }
         : { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
     }
+    if (place) await window.draggy?.worktree?.release(place.workspaceId, stepId).catch(swallowed("agent", "a lock left behind is taken over once its process ends"));
     // The parent gets the capped summary; the step keeps the whole answer for the child's own view.
     const whole = outcome.status === "done" && reply !== outcome.summary ? { reply } : {};
     publish({ status: outcome.status, toolCount: outcome.toolCount, summary: outcome.summary, ...whole });
@@ -1337,11 +1365,16 @@ async function runTurn(
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    const verdict =
+    let verdict: Verdict =
       typing && isHarmlessInput(args)
-        ? ({ decision: "allow", reason: "An answer to a prompt." } as const)
-        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback });
-    logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision }, correlationId);
+        ? { decision: "allow", reason: "An answer to a prompt." }
+        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    // Only a command the rules would ask about waits for the risk model.
+    if (verdict.rateable && host.rateCommand) {
+      verdict = await smartVerdict(verdict, target, shell, host.rateCommand);
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision, concern: verdict.concern }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
     // What "always" would remember, shown on the card so the user knows before choosing.
     const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
@@ -1400,6 +1433,7 @@ async function runTurn(
         reason: verdict.reason,
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+        ...(verdict.concern ? { concern: verdict.concern } : {}),
         ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
       },
     });
@@ -1543,7 +1577,7 @@ async function runTurn(
   let toolsText = nativeTools ? JSON.stringify(definitions) : "";
   let toolChars = toolsText.length;
   // With the window on automatic the prompt is held inside it: grown when it can be, else shrunk.
-  const autoWindow = settings.fixedContextSize == null && !isRemote(model);
+  const autoWindow = settings.fixedContextSize == null && !isRemote(model) && !isAux(model);
   // Wire entries from here on are this turn's own work; the one before is the user's request.
   let turnStart = wire.length;
   // What the tools returned, kept on the reply so later turns see it and not only a recap.
@@ -1832,8 +1866,9 @@ async function runTurn(
     logLlamaInference({ model, numCtx, stream: true, nativeThinking, nativeTools }, correlationId);
 
     try {
-      // A provider's model has no file to load; starting the engine for it fails as a missing model.
-      if (typeof window !== "undefined" && window.draggy?.gguf && !isRemote(model)) {
+      // A provider's model has no file to load; starting the engine for it fails as a missing model. The auxiliary
+      // engine starts itself on the request.
+      if (typeof window !== "undefined" && window.draggy?.gguf && !isRemote(model) && !isAux(model)) {
         const started = await window.draggy.gguf.start({
           modelPath: ggufModelName(model),
           contextSize: numCtx,

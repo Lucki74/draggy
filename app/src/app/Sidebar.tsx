@@ -7,6 +7,8 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { SessionViewMenu } from "./SessionViewMenu";
+import { IconButton } from "../ui/IconButton";
+import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
 import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
 import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
@@ -18,9 +20,9 @@ import { composing, keyLabel } from "../ui/shortcuts";
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
 
-type ExportFormat = "md" | "html" | "pdf" | "session";
+type ExportFormat = ChatExportFormat;
 /** The exports that are text, so they can go to the clipboard as well as to a file. */
-type CopyFormat = Exclude<ExportFormat, "pdf">;
+type CopyFormat = Exclude<ExportFormat, "pdf" | "recipe">;
 
 export interface SidebarProps {
   mode: AppMode;
@@ -38,13 +40,15 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
-  onExportChat?: (id: string, format: ExportFormat) => void;
-  onCopyChat?: (id: string, format: CopyFormat) => void;
+  onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
+  onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
   onImportSession?: () => void;
   onViewTalk?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
   onRemoveWorkspace: (id: string) => void;
+  /** Starts a task in a git worktree of the project. */
+  onNewTask?: (id: string) => void;
   open: boolean;
   onToggleOpen: () => void;
   onOpenPalette?: () => void;
@@ -120,6 +124,7 @@ export function Sidebar({
   onOpenSettings,
   onSelectWorkspace,
   onRemoveWorkspace,
+  onNewTask,
   open,
   onOpenPalette,
   className = "",
@@ -142,6 +147,8 @@ export function Sidebar({
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportFor, setExportFor] = useState<string | null>(null);
+  const [moveFor, setMoveFor] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -216,14 +223,17 @@ export function Sidebar({
   );
 
   const viewMenu = (
-    <SessionViewMenu
-      groupBy={view.groupBy}
-      sortBy={view.sortBy}
-      onGroupBy={view.setGroupBy}
-      onSortBy={view.setSortBy}
-      byFolder={mode === "code"}
-      t={t}
-    />
+    <span className="inline-flex items-center">
+      {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
+      <SessionViewMenu
+        groupBy={view.groupBy}
+        sortBy={view.sortBy}
+        onGroupBy={view.setGroupBy}
+        onSortBy={view.setSortBy}
+        byFolder={mode === "code"}
+        t={t}
+      />
+    </span>
   );
 
   const saveRename = (id: string) => {
@@ -282,27 +292,6 @@ export function Sidebar({
     e.preventDefault();
   };
 
-  // A text export also offers Copy beside Export; the rest of the row exports as before.
-  const exportItem = (
-    session: ChatSession,
-    onExport: NonNullable<SidebarProps["onExportChat"]>,
-    format: ExportFormat,
-    label: string,
-    icon: IconName,
-  ): MenuEntry => ({
-    id: `export-${format}`,
-    label,
-    icon: <Icon name={icon} size={16} />,
-    onSelect: () => onExport(session.id, format),
-    hoverActions:
-      onCopyChat && format !== "pdf"
-        ? [
-            { id: "copy", label: t("copy"), onSelect: () => onCopyChat(session.id, format) },
-            { id: "export", label: t("exportChat"), onSelect: () => onExport(session.id, format) },
-          ]
-        : undefined,
-  });
-
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = session.id === currentChatId;
     const isRunning = runningSessionIds.includes(session.id);
@@ -334,35 +323,14 @@ export function Sidebar({
           ]
         : []),
       ...(onExportChat
-        ? [
-            { type: "separator", id: "sep-export" } as MenuEntry,
-            { type: "heading", id: "export-heading", label: t("exportChat") } as MenuEntry,
-            exportItem(session, onExportChat, "md", t("exportMarkdown"), "download-simple"),
-            exportItem(session, onExportChat, "html", t("exportHtml"), "download-simple"),
-            ...(PDF_EXPORT ? [exportItem(session, onExportChat, "pdf", t("exportPdf"), "download-simple")] : []),
-            exportItem(session, onExportChat, "session", t("exportSession"), "archive"),
-          ]
+        ? [{ id: "export", label: t("exportEllipsis"), icon: <Icon name="download-simple" size={16} />, onSelect: () => setExportFor(session.id) }]
         : []),
-      ...(onImportSession
-        ? [{ id: "import-session", label: t("importSession"), icon: <Icon name="file-arrow-up" size={16} />, onSelect: onImportSession }]
-        : []),
-      { type: "separator", id: "sep-group" } as MenuEntry,
-      { type: "heading", id: "group-heading", label: t("moveToGroup") } as MenuEntry,
-      ...view.groups.map((group) => ({
-        id: `group-${group.id}`,
-        label: group.name,
-        checked: view.assignments[session.id] === group.id,
-        onSelect: () => view.assign(session.id, view.assignments[session.id] === group.id ? null : group.id),
-      })),
       {
-        id: "group-new",
-        label: t("newGroup"),
-        icon: <Icon name="plus" size={16} />,
-        onSelect: () => {
-          setNewGroupName("");
-          setNewGroupFor(session.id);
-        },
-      } as MenuEntry,
+        id: "move-to-group",
+        label: t("moveToGroupEllipsis"),
+        icon: <Icon name="folder-simple" size={16} />,
+        onSelect: () => setMoveFor(session.id),
+      },
       { type: "separator", id: "sep" },
       {
         id: "delete",
@@ -615,6 +583,16 @@ export function Sidebar({
                                     onNewChat();
                                   },
                                 },
+                                ...(onNewTask && project.rootPath && !project.settings.worktree
+                                  ? [
+                                      {
+                                        id: "task",
+                                        label: t("newTaskWorktree"),
+                                        icon: <Icon name="git-branch" size={16} />,
+                                        onSelect: () => onNewTask(project.id),
+                                      },
+                                    ]
+                                  : []),
                                 {
                                   id: "settings",
                                   label: t("projectSettings"),
@@ -714,6 +692,60 @@ export function Sidebar({
           </>
         }
       />
+      {onExportChat && (
+        <ExportDialog
+          open={exportFor !== null}
+          onClose={() => setExportFor(null)}
+          t={t}
+          pdf={PDF_EXPORT}
+          onExport={(format, choices) => exportFor && onExportChat(exportFor, format, choices)}
+          onCopy={onCopyChat ? (format, choices) => exportFor && onCopyChat(exportFor, format, choices) : undefined}
+        />
+      )}
+      <Dialog
+        open={moveFor !== null}
+        onClose={() => setMoveFor(null)}
+        title={t("moveToGroup")}
+        closeLabel={t("closeDialog")}
+        width={320}
+        actions={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setNewGroupName("");
+              setNewGroupFor(moveFor);
+              setMoveFor(null);
+            }}
+          >
+            {t("newGroup")}
+          </Button>
+        }
+      >
+        {view.groups.length === 0 ? (
+          <p className="text-[0.8125rem] text-text-secondary">{t("noGroupsYet")}</p>
+        ) : (
+          <div role="group" aria-label={t("moveToGroup")} className="flex flex-col gap-0.5">
+            {view.groups.map((group) => {
+              const current = moveFor !== null && view.assignments[moveFor] === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-pressed={current}
+                  onClick={() => {
+                    if (moveFor) view.assign(moveFor, current ? null : group.id);
+                    setMoveFor(null);
+                  }}
+                  className="flex items-center gap-2 h-8 px-2 rounded-sm text-start text-[0.8125rem] text-text-primary hover:bg-surface-raised cursor-pointer"
+                >
+                  <span className="flex-1 min-w-0 truncate">{group.name}</span>
+                  {current && <Icon name="check" size={14} />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </Dialog>
       <Dialog
         open={newGroupFor !== null}
         onClose={() => setNewGroupFor(null)}

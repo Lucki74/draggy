@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PermissionPicker from "../chat/PermissionPicker";
 import { translations } from "../translations";
+import { Icon, type IconName } from "../ui";
 
 const t = (key: string) => translations.en[key] || key;
 
@@ -72,7 +73,7 @@ describe("PermissionPicker warning", () => {
     renderClosed(true);
 
     expect(screen.queryByTestId("permission-shield")).toBeNull();
-    // It leads the pill, ahead of the label.
+    // It takes the shield's place on the rail button.
     const pill = screen.getByRole("button", { name: /Plan only/ });
     expect(pill.firstElementChild?.contains(screen.getByTestId("no-tools-warning"))).toBe(true);
 
@@ -80,7 +81,7 @@ describe("PermissionPicker warning", () => {
     expect(warning.getAttribute("aria-label")).toBe("Needs a model that supports tools");
     expect(warning.getAttribute("class")).toContain("text-warn");
     expect(screen.getByRole("button", { name: /Plan only/ }).title).toBe(
-      "Permissions: Plan only. Needs a model that supports tools",
+      "Permissions: Plan only (Ctrl+Shift+M). Needs a model that supports tools",
     );
   });
 
@@ -88,7 +89,30 @@ describe("PermissionPicker warning", () => {
     renderClosed(false);
 
     expect(screen.queryByTestId("no-tools-warning")).toBeNull();
-    expect(screen.queryByTestId("permission-shield")).toBeNull();
-    expect(screen.getByRole("button", { name: /Plan only/ }).title).toBe("Permissions: Plan only");
+    expect(screen.getByTestId("permission-shield")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Plan only/ }).title).toBe("Permissions: Plan only (Ctrl+Shift+M)");
+  });
+
+  it("follows the mode with its icon and warns in turbo", () => {
+    const glyph = (name: IconName) => {
+      const { container } = render(<Icon name={name} size={20} />);
+      const html = container.innerHTML;
+      cleanup();
+      return html;
+    };
+    const names: IconName[] = ["shield", "shield-check", "shield-warning", "lightbulb"];
+    const shield = (mode: "ask" | "acceptEdits" | "turbo" | "plan") => {
+      const drawn = names.map(glyph);
+      render(<PermissionPicker mode={mode} open={false} onOpenChange={vi.fn()} onPick={vi.fn()} toolsUnavailable={false} t={t} />);
+      const button = screen.getByRole("button", { name: /^Permissions/ });
+      const name = names[drawn.indexOf(screen.getByTestId("permission-shield").innerHTML)];
+      const warn = button.className.includes("!text-warn");
+      cleanup();
+      return { name, warn };
+    };
+    expect(shield("ask")).toEqual({ name: "shield", warn: false });
+    expect(shield("acceptEdits")).toEqual({ name: "shield-check", warn: false });
+    expect(shield("turbo")).toEqual({ name: "shield-warning", warn: true });
+    expect(shield("plan")).toEqual({ name: "lightbulb", warn: false });
   });
 });

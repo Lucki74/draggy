@@ -130,7 +130,7 @@ async fn db_get(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 /// Keys whose old and new value may appear in the log. Every other setting is named and nothing more.
-const HARMLESS: [&str; 28] = [
+const HARMLESS: [&str; 29] = [
     "theme",
     "accent",
     "fontSize",
@@ -143,6 +143,7 @@ const HARMLESS: [&str; 28] = [
     "allowMaxInChat",
     "codeEffort",
     "slowModelThinking",
+    "smartApprovals",
     "colibriLossy",
     "webMode",
     "browserActions",
@@ -520,7 +521,6 @@ fn disk_json(disk: &OnDisk) -> Value {
     }
 }
 
-/// The first folder of a workspace, for terminals and commands. None when the store is closed or there is none.
 pub(crate) async fn workspace_root(app: &AppHandle, workspace: &str) -> Option<PathBuf> {
     let db = Arc::clone(&app.state::<AppState>().storage);
     let storage = db.handle()?;

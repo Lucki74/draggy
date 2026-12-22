@@ -2,6 +2,7 @@
 //! that runs each child on its own thread while the parent turn waits and shows its progress.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -269,8 +270,20 @@ pub struct ChildParts {
     pub refs: Box<dyn MessageRefs>,
 }
 
-/// Builds a child's parts from its own run context, whose cancel is the child's.
-pub type BuildChild = Arc<dyn Fn(&RunContext) -> ChildParts + Send + Sync>;
+/// Builds a child's parts from its own run context, whose cancel is the child's, in its own place when it has one.
+pub type BuildChild = Arc<dyn Fn(&RunContext, Option<&ChildPlace>) -> ChildParts + Send + Sync>;
+
+/// Where a child that asked for a worktree works: the worktree's workspace and folder, on its own branch.
+pub struct ChildPlace {
+    pub workspace_id: String,
+    pub root: PathBuf,
+    pub branch: String,
+    /// Gives the worktree's lock back once the child ends.
+    pub release: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// Makes a child's worktree from its label, or says why it could not.
+pub type PlaceChild = Arc<dyn Fn(&str) -> Result<ChildPlace, String> + Send + Sync>;
 
 /// What a parent turn's children are made from.
 #[derive(Clone)]
@@ -283,6 +296,8 @@ pub struct Children {
     pub profiles: HashMap<String, ModelProfile>,
     /// The parent turn's budget and prices, which its children spend from.
     pub spend: Option<Arc<TurnSpend>>,
+    /// Makes a worktree for a child that asks for one; without it the child is refused.
+    pub place: Option<PlaceChild>,
 }
 
 /// Runs a parent turn's children, each on its own thread, for `Ports::subagents`.
@@ -405,25 +420,55 @@ struct ChildThread {
 impl ChildThread {
     /// Runs the child to its end. A panic drops `sender` unsent, which the parent reads as a failed child.
     fn run(self, spec: &ChildRunSpec, sender: &mpsc::Sender<ChildMessage>) {
-        let mut turns = self.turns(spec, sender.clone());
-        let result = run_child_loop(spec, &mut turns, &mut |update| {
+        let mut place = None;
+        if spec.worktree {
+            let made = match &self.children.place {
+                Some(make) => make(&spec.label),
+                None => Err("worktrees are not available here.".to_string()),
+            };
+            match made {
+                Ok(made) => place = Some(made),
+                Err(reason) => {
+                    let _ =
+                        sender.send(ChildMessage::Finished(ChildRunResult::no_worktree(&reason)));
+                    return;
+                }
+            }
+        }
+        let mut turns = self.turns(spec, place.as_ref(), sender.clone());
+        let mut result = run_child_loop(spec, &mut turns, &mut |update| {
             let _ = sender.send(ChildMessage::Update(update));
         });
+        drop(turns);
+        if let Some(mut place) = place {
+            result = result.with_worktree_note(&place.branch);
+            if let Some(release) = place.release.take() {
+                release();
+            }
+        }
         let _ = sender.send(ChildMessage::Finished(result));
     }
 
-    fn turns(&self, spec: &ChildRunSpec, sender: mpsc::Sender<ChildMessage>) -> AppChildTurns {
-        let parts = (self.children.build)(&self.run);
+    fn turns(
+        &self,
+        spec: &ChildRunSpec,
+        place: Option<&ChildPlace>,
+        sender: mpsc::Sender<ChildMessage>,
+    ) -> AppChildTurns {
+        let parts = (self.children.build)(&self.run, place);
         let tools = parts
             .tools
             .with_allowed_groups(spec.groups.clone())
             .with_read_only(spec.read_only_tools);
-        let request = child_request(
+        let mut request = child_request(
             &self.request,
             spec,
             self.children.profiles.get(&spec.model),
             &tools,
         );
+        if let Some(place) = place {
+            request.environment.project_root = Some(place.root.to_string_lossy().into_owned());
+        }
         AppChildTurns {
             model: parts.model,
             engine: parts.engine,

@@ -1,4 +1,5 @@
 import type { PermissionMode, PermissionRule } from "../types";
+import type { Concern } from "./smart";
 import { allowedCommands, allows, denies } from "./permissionRules";
 import {
   commandCovered,
@@ -53,6 +54,10 @@ export interface Verdict {
   decision: Decision;
   /** Why. Shown to the user, and handed to the model when it is a refusal. */
   reason: string;
+  /** What smart approvals found in a command it asks about, for the approval card. */
+  concern?: Concern;
+  /** An ask that smart approvals may settle with the risk model (smart.ts `smartVerdict`). */
+  rateable?: boolean;
 }
 
 export interface PermissionQuery {
@@ -70,6 +75,8 @@ export interface PermissionQuery {
   shell?: string | null;
   /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
   hostFallback?: boolean;
+  /** Smart approvals is on: a sandboxed command the rules would ask about is marked for the risk model. */
+  smartApprovals?: boolean;
 }
 
 const PLAN_REFUSAL =
@@ -226,7 +233,7 @@ const SECRET_FILE =
 /** Commands that print what a file holds, where a wildcard could pick up a credential file. */
 const CONTENT_READERS = new Set(["cat", "type", "head", "tail", "more", "get-content"]);
 
-function namesSecret(word: string): boolean {
+export function namesSecret(word: string): boolean {
   const path = word.replace(/^['"]|['"]$/g, "").replace(/^-[^=]*=/, "");
   return path.split(/[\\/]/).some((part) => SECRET_FOLDER.test(part) || SECRET_FILE.test(part));
 }
@@ -285,6 +292,7 @@ export function decide(query: PermissionQuery): Verdict {
     paths = [],
     shell = null,
     hostFallback = false,
+    smartApprovals = false,
   } = query;
   const isReadOnly = annotations.readOnlyHint ?? annotations.readOnly;
   const isDestructive = annotations.destructiveHint ?? annotations.destructive;
@@ -362,6 +370,9 @@ export function decide(query: PermissionQuery): Verdict {
       decision: "ask",
       reason:
         "This runs a command on the user's computer, so the user is asked first.",
+      ...(smartApprovals && !annotations.outsideSandbox && (mode === "ask" || mode === "acceptEdits")
+        ? { rateable: true }
+        : {}),
     };
   }
 
@@ -374,7 +385,8 @@ export function decide(query: PermissionQuery): Verdict {
     };
   }
 
-  if (grants.some((grant) => grantCovers(grant, tool, target))) {
+  // Posting on the user's behalf outside the computer (a pull request, a comment) is asked every time.
+  if (!annotations.outsideSandbox && grants.some((grant) => grantCovers(grant, tool, target))) {
     return { decision: "allow", reason: "The user has already allowed this." };
   }
 

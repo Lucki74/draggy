@@ -225,6 +225,31 @@ export interface LibraryHit {
   heading: string;
   text: string;
   score: number;
+  /** The first line of the passage in its file, or 0 when it could not be placed. */
+  line?: number;
+}
+
+export type KnowledgeEmbedder =
+  | { kind: "local" }
+  | { kind: "cloud"; url: string; model: string };
+
+export type KnowledgeStore =
+  | { kind: "embedded" }
+  | { kind: "qdrant"; url: string; collection: string }
+  | { kind: "chroma"; url: string; collection: string };
+
+export interface KnowledgeStack {
+  embedder: KnowledgeEmbedder;
+  store: KnowledgeStore;
+}
+
+export interface LibraryPassage {
+  path: string;
+  name: string;
+  heading: string;
+  line: number;
+  end: number;
+  lines: { n: number; text: string }[];
 }
 
 export interface LibrarySource {
@@ -504,6 +529,9 @@ export interface SearchStepLibraryHit {
   name: string;
   path: string;
   score: number;
+  /** The chunk id, used to show the cited passage. */
+  id?: number;
+  line?: number;
 }
 
 /** Why an archive was not imported: a newer format, over the size or file caps, or not a sound session file. */
@@ -639,6 +667,8 @@ export interface SearchStep {
     /** The model asked for run_command, which runs in the sandbox if it is ready by the answer. Without it the
      * command runs on this computer whatever the sandbox does meanwhile. */
     rerouted?: boolean;
+    /** Smart approvals: what the risk check found in the command, shown on the card. */
+    concern?: import("./agent/smart").Concern;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;
@@ -871,22 +901,42 @@ export type TurnCost = Pick<
   | "priceUpdatedAt"
 >;
 
-export interface TelegramStatus {
-  hasToken: boolean;
-  enabled: boolean;
-  running: boolean;
-  bot: string;
-  error: string;
-  paired: { chatId: string; name: string }[];
-  pairing: { code: string; expiresAt: number } | null;
-  lockedSecs: number;
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  pairedAt: number;
+  lastSeen: number | null;
+  online: boolean;
+  workspaceId?: string | null;
 }
 
-export interface TelegramIncoming {
-  chatId: string;
-  text: string;
-  command: "new" | "stop" | null;
+export interface RemoteStatus {
+  /** The user's own relay, or empty for the default one. */
+  relay: string;
+  defaultRelay: string;
+  enabled: boolean;
+  running: boolean;
+  connected: boolean;
+  error: string;
+  /** The QR code a phone scans, while a pairing is open. It stays once expired, so a new one can be offered. */
+  pairing: { url: string; qrSvg: string; expiresAt: number } | null;
+  devices: RemoteDevice[];
 }
+
+/** What a paired device sends, already decrypted and checked by the app. */
+export type RemoteDeviceMessage =
+  | { t: "prompt"; text: string; code?: boolean }
+  | { t: "new"; text?: string; code?: boolean }
+  | { t: "stop" }
+  | { t: "answer"; id: string; allow: boolean };
+
+/** What the app sends a paired device. */
+export type RemoteAppMessage =
+  | { t: "reply"; text: string; more?: boolean }
+  | { t: "replySnapshot"; text: string; reset?: boolean; more?: boolean }
+  | { t: "status"; working: boolean }
+  | { t: "approval"; id: string; text: string }
+  | { t: "notice"; text: string };
 
 export interface ApiServerStatus {
   success: boolean;
@@ -1059,6 +1109,32 @@ export interface GitChange {
   kind: GitChangeKind;
   staged: boolean;
   unstaged: boolean;
+}
+
+export interface GithubDeviceCode {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  interval: number;
+  expiresIn: number;
+}
+
+export interface GithubCheck {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  url: string;
+  actions: boolean;
+}
+
+export interface GithubPrCard {
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  draft: boolean;
+  checks: GithubCheck[];
 }
 
 export interface GitStatus {
@@ -1325,6 +1401,45 @@ export interface RegistryEntry {
   remote?: boolean;
 }
 
+/** A shared `.draggy-recipe` file: a prompt template with its parameters, skills, MCP servers without keys, a mode
+ * and a model tier. The Rust side checks every field both ways. */
+export interface RecipeParameter {
+  name: string;
+  description?: string;
+  default?: string;
+}
+
+export interface RecipeServer {
+  name?: string;
+  description?: string;
+  package?: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  /** Names of the variables the server needs, never their values. */
+  env?: string[];
+}
+
+export interface Recipe {
+  draggyRecipe: 1;
+  name: string;
+  description?: string;
+  prompt: string;
+  parameters?: RecipeParameter[];
+  skills?: string[];
+  mcpServers?: Record<string, RecipeServer>;
+  permissionMode?: "plan" | "ask" | "acceptEdits";
+  modelTier?: "weak" | "medium" | "strong";
+}
+
+export interface OpenedRecipe {
+  success: boolean;
+  error?: string;
+  recipe?: Recipe;
+  /** The parameter names the prompt uses, in order. */
+  placeholders?: string[];
+}
+
 export interface McpServerConfig {
   enabled: boolean;
   env: Record<string, string>;
@@ -1385,7 +1500,26 @@ export type WorkspaceOverrides = Partial<
 > & {
   /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
   planReturn?: PermissionMode;
+  /** Set on a task project: the project it was made from and its worktree. */
+  worktree?: { parentId: string; task: TaskWorktree };
 };
+
+/** A git worktree made for one task, on a branch of its own. */
+export interface TaskWorktree {
+  id: string;
+  path: string;
+  branch: string;
+  baseBranch: string;
+  baseCommit: string;
+  /** The command that installs the project's dependencies, when one was recognised. */
+  install?: string | null;
+}
+
+/** How merging a task back ended. */
+export type WorktreeMergeOutcome =
+  | { outcome: "merged"; commit: string }
+  | { outcome: "nothing" }
+  | { outcome: "conflicts"; files: string[] };
 
 /** What a permission rule names: the start of a command, a file or folder, a tool by name, or a website. */
 export type PermissionRuleKind = "command" | "path" | "tool" | "site";
@@ -1432,8 +1566,9 @@ export interface ChatSession {
   workspaceId?: string;
   /** What the model is working through, if it wrote a plan. */
   plan?: PlanItem[] | null;
-  /** What the chat was last left on, restored when it is opened again. */
-  generation?: { model?: string; effort?: EffortLevel } | null;
+  /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
+   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
+  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -1630,6 +1765,14 @@ export type AccountProgress =
   | { id: string; step: "code"; url: string }
   | { id: string; step: "done" };
 
+/** One step of a Heretic build: `done` and `total` count trials or bytes, `detail` is the step's last output line. */
+export type HereticProgress = {
+  stage: "tools" | "python" | "packages" | "converter" | "abliterate" | "convert" | "quantize" | "done";
+  done?: number;
+  total?: number;
+  detail?: string;
+};
+
 type ProviderResult<T> = ({ success: true } & T) | { success: false; error: ProviderFailure };
 
 export type Language = "en" | "fr" | "es" | "ru";
@@ -1754,7 +1897,32 @@ export type SandboxStatus = (
     }
   /** Windows: WSL answered with an error none of the reasons explain. */
   | { state: "failed"; error: string }
-) & { selectedTier?: SandboxTierId; tier?: SandboxTierId | null; tiers?: SandboxTierInfo[] };
+) & {
+  selectedTier?: SandboxTierId;
+  tier?: SandboxTierId | null;
+  tiers?: SandboxTierInfo[];
+  /** Where commands run. `ready` with Docker or SSH keeps the VM's own state in `vmState`. */
+  backend?: SandboxBackend;
+  /** Why the chosen backend cannot run a command now, so commands fall back to Draggy's own sandbox. */
+  fallback?: string;
+  vmState?: string;
+};
+
+/** Where commands run: Draggy's own sandbox, a Docker container or a host from `~/.ssh/config`. */
+export type SandboxBackend = "vm" | "docker" | "ssh";
+
+export interface SandboxBackendChoice {
+  backend: SandboxBackend;
+  /** Blank for the pinned image. */
+  dockerImage?: string | null;
+  sshHost?: string | null;
+}
+
+export interface SandboxBackendInfo {
+  choice: SandboxBackendChoice;
+  docker: { installed: boolean; ready: boolean; problem?: string | null; image: string; pinned: string };
+  sshHosts: string[];
+}
 
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
@@ -1776,9 +1944,9 @@ export interface AppSettings {
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
   routines: import("./routines/store").Routine[];
-  /** Project the Telegram chats open in, and whether they start in Chat or Code. */
-  telegramWorkspaceId: string;
-  telegramMode: "chat" | "code";
+  /** Project the chats of paired devices open in, and whether they start in Chat or Code. */
+  remoteWorkspaceId: string;
+  remoteMode: "chat" | "code";
   /** Digest of each project hooks file the user trusted, keyed by project root. */
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
@@ -1800,6 +1968,9 @@ export interface AppSettings {
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */
   slowModelThinking: boolean;
+  /** Smart approvals: a local risk model lets low-risk sandboxed commands run without a question. Off until the
+   * user turns it on and downloads the model. */
+  smartApprovals: boolean;
   /** Memories go into every prompt and the model may save new ones. */
   memoryEnabled: boolean;
   /** The model saves interests, work and preferences on its own, not only when asked. */
@@ -1839,6 +2010,10 @@ export interface AppSettings {
   subagentConcurrency?: number;
   /** Most child runs one parent turn may start, 4 to 32. Null or unset means no limit. */
   subagentTurnLimit?: number | null;
+  /** Let a child that edits run in a git worktree of its own. Off unless true. */
+  subagentWorktrees?: boolean;
+  /** The No limits notice was read with "Don't show again" ticked. */
+  noLimitsWarned?: boolean;
   /** Models a child run may be given by tier. Blank or unset runs the parent's model. */
   subagentModelWeak?: string;
   subagentModelMedium?: string;
@@ -1855,6 +2030,8 @@ export interface AppSettings {
   toolSearchThreshold?: number;
   /** Cloud model that folds a long conversation. Blank means the active model. */
   summaryModel: string;
+  /** Local model for side jobs (summaries, the weak subagent tier) on a second engine. Blank keeps them on the main model. */
+  auxModel?: string;
   /** Instructions for every project, kept apart from the chat ones. */
   codeInstructions: string[];
   codeEffort: EffortLevel;
@@ -1932,17 +2109,18 @@ declare global {
         hostReply: (reply: { requestId: string; value?: unknown; error?: string }) => Promise<{ success: boolean; resolved?: boolean; error?: string }>;
         onTasks: (callback: (event: import("./agent/coreTasks").CoreTasksEvent) => void) => (() => void) & { ready?: Promise<void> };
       };
-      telegram: {
-        status: () => Promise<TelegramStatus>;
-        setToken: (token: string) => Promise<TelegramStatus>;
-        setEnabled: (enabled: boolean) => Promise<TelegramStatus>;
-        pairStart: () => Promise<TelegramStatus>;
-        unpair: (chatId: string) => Promise<TelegramStatus>;
-        send: (chatId: string, text: string) => Promise<{ success: boolean }>;
-        askApproval: (chatId: string, approvalId: string, text: string) => Promise<{ success: boolean }>;
-        onMessage: (callback: (message: TelegramIncoming) => void) => () => void;
-        onApproval: (callback: (answer: { approvalId: string; allow: boolean }) => void) => () => void;
-        onStatus: (callback: (status: TelegramStatus) => void) => () => void;
+      remote: {
+        status: () => Promise<RemoteStatus>;
+        /** An empty relay address turns remote access off. */
+        configure: (patch: { relay?: string; enabled?: boolean }) => Promise<RemoteStatus>;
+        pairStart: () => Promise<RemoteStatus>;
+        pairCancel: () => Promise<RemoteStatus>;
+        revoke: (deviceId: string) => Promise<RemoteStatus>;
+        revokeAll: () => Promise<RemoteStatus>;
+        assignWorkspace: (deviceId: string, workspaceId?: string) => Promise<RemoteStatus>;
+        send: (deviceId: string, message: RemoteAppMessage) => Promise<{ success: boolean }>;
+        onMessage: (callback: (message: { deviceId: string; message: RemoteDeviceMessage }) => void) => () => void;
+        onStatus: (callback: (status: RemoteStatus) => void) => () => void;
       };
       tier: {
         catalog: (contextTokens?: number) => Promise<{ hardware: HardwareReport; models: CatalogModel[] }>;
@@ -1962,6 +2140,35 @@ declare global {
         getMirrors: (modelId: string) => Promise<string[]>;
         setMirrors: (modelId: string, paths: string[]) => Promise<string[]>;
         onProgress: (callback: (progress: { repo: string; doneBytes: number; totalBytes: number; bytesPerSecond: number; etaSeconds: number | null; file: string | null }) => void) => () => void;
+      };
+      heretic: {
+        build: (options: { repo: string; quant?: string; name?: string }) => Promise<{ success: boolean; filename?: string; cancelled?: boolean; error?: string }>;
+        cancel: () => Promise<{ success: boolean }>;
+        onProgress: (callback: (progress: HereticProgress) => void) => () => void;
+      };
+      risk: {
+        status: () => Promise<{ supported: boolean; installed: boolean; loaded: boolean; size: number | null; model: string }>;
+        install: () => Promise<{ success: boolean; error?: string }>;
+        remove: () => Promise<{ success: boolean; error?: string }>;
+        rate: (segment: string, shell: string | null) => Promise<{ success: boolean; band?: import("./agent/smart").Band; error?: string }>;
+        onProgress: (callback: (progress: { done: number; total: number }) => void) => () => void;
+      };
+      /** Language servers on this computer, which check the files the agent changes. */
+      repomap?: {
+        tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
+      };
+      lsp?: {
+        check: (
+          workspaceId: string,
+          paths: string[],
+          options: { sandboxed: boolean; tool: boolean },
+        ) => Promise<{ report: string | null; covered: boolean; path?: string; error?: string }>;
+        servers: () => Promise<LspServer[]>;
+        settings: () => Promise<{ warnings: boolean }>;
+        setWarnings: (on: boolean) => Promise<{ warnings: boolean }>;
+      };
+      aux: {
+        route: (model: string) => Promise<import("./ai/auxEngine").AuxRoute>;
       };
       colibri: {
         status: () => Promise<{ installed: boolean; state: { current: string | null; previous: string | null; variant: string | null }; engine: { kind: string | null; running: boolean; port: number | null; model: string | null; slow?: boolean } }>;
@@ -2345,6 +2552,40 @@ declare global {
         checkout: (workspaceId: string, branch: string) => Promise<GitWrite & { branch?: string }>;
       };
 
+      github: {
+        /** Whether a token is kept and whose it is. The token itself never reaches the renderer. */
+        status: () => Promise<{ signedIn: boolean; login?: string | null; deviceFlow: boolean }>;
+        setToken: (token: string) => Promise<{ success: boolean; error?: string; login?: string }>;
+        signOut: () => Promise<{ success: boolean }>;
+        deviceStart: () => Promise<{ success: boolean; error?: string; code?: GithubDeviceCode }>;
+        devicePoll: (
+          deviceCode: string,
+        ) => Promise<{ status: "pending" | "slowDown" | "done" | "failed"; login?: string; error?: string }>;
+        /** One GitHub tool for the web loop, run by the Rust tool group. */
+        tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
+        pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;
+        ciLog: (workspaceId: string, number: number) => Promise<{ success: boolean; error?: string; log?: string }>;
+      };
+
+      worktree: {
+        /** Makes a task project in a new worktree of the project, locked to the session. */
+        create: (
+          parentId: string,
+          label: string,
+          session: string,
+        ) => Promise<{ success: boolean; error?: string; workspace?: Workspace; task?: TaskWorktree }>;
+        /** Everything the task changed since it started. */
+        diff: (workspaceId: string) => Promise<{ success: boolean; error?: string; diff?: string; task?: TaskWorktree }>;
+        merge: (
+          workspaceId: string,
+          mode: "squash" | "fastForward",
+          message: string,
+        ) => Promise<{ success: boolean; error?: string; result?: WorktreeMergeOutcome; parentId?: string }>;
+        discard: (workspaceId: string) => Promise<{ success: boolean; error?: string; parentId?: string }>;
+        lock: (workspaceId: string, session: string) => Promise<{ success: boolean; error?: string }>;
+        release: (workspaceId: string, session: string) => Promise<{ success: boolean }>;
+      };
+
       skills: {
         /** The user's skills, plus a project's own when one is named. */
         list: (
@@ -2450,6 +2691,19 @@ declare global {
           error?: string;
         }>;
         onProgress: (callback: (progress: LibraryProgress) => void) => Unsubscribe;
+        stack: () => Promise<{
+          success: boolean;
+          settings?: KnowledgeStack;
+          keys?: { embedder: { hasKey: boolean }; store: { hasKey: boolean } };
+          error?: string;
+        }>;
+        setStack: (
+          settings: KnowledgeStack,
+          keys: { embedder?: string; store?: string },
+          model?: string,
+        ) => Promise<{ success: boolean; rebuilt?: boolean; error?: string }>;
+        passage: (id: number) => Promise<({ success: boolean; error?: string } & Partial<LibraryPassage>)>;
+        open: (id: number) => Promise<{ success: boolean; error?: string }>;
       };
 
       chats: {
@@ -2529,6 +2783,12 @@ declare global {
         ) => Promise<{ success: boolean; error?: string }>;
         /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
         gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
+        /** Where commands run, with what Docker and `~/.ssh/config` offer here. */
+        backend: () => Promise<SandboxBackendInfo>;
+        /** Saves where commands run. A bad image or a host missing from `~/.ssh/config` is refused. */
+        setBackend: (choice: SandboxBackendChoice) => Promise<{ success: boolean; error?: string }>;
+        /** Downloads the Docker image. Call it only after the user agreed to the download. */
+        pullDocker: () => Promise<{ success: boolean; error?: string }>;
       };
 
       commands: {
@@ -2678,10 +2938,33 @@ declare global {
         onStatus: (callback: (status: BrowserDriverStatus) => void) => Unsubscribe;
       };
 
+      recipes: {
+        /** Reads a recipe the user picks in an Open dialog. Not successful, with no error, when they cancel. */
+        open: () => Promise<OpenedRecipe>;
+        parse: (text: string) => Promise<OpenedRecipe>;
+        render: (recipe: Recipe, values: Record<string, string>) => Promise<{ success: boolean; error?: string; prompt?: string }>;
+        /** Writes a recipe through the Save dialog. Each server named is reduced to its public part first. */
+        export: (request: {
+          recipe: Recipe;
+          servers?: Record<string, McpServerConfig>;
+        }) => Promise<{ success: boolean; error?: string; saved?: boolean; file?: string }>;
+      };
+
       mcp: {
         catalogue: () => Promise<{
           success: boolean;
           servers: McpCatalogueEntry[];
+        }>;
+        remote: () => Promise<{
+          success: boolean;
+          servers: {
+            id: string;
+            name?: string | null;
+            enabled: boolean;
+            configured: boolean;
+            status?: string;
+            tools?: number;
+          }[];
         }>;
         config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig> }>;
         save: (
@@ -2941,4 +3224,13 @@ declare global {
       };
     };
   }
+}
+
+/** A language server the app looks for on PATH, and whether it was found. */
+export interface LspServer {
+  id: string;
+  program: string;
+  extensions: string[];
+  path: string | null;
+  runsProjectCode: boolean;
 }

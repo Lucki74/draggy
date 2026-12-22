@@ -87,7 +87,7 @@ describe("where a new chat starts", () => {
     expect(startingEffort("last", "max", "medium")).toBe("max");
   });
 
-  it("compares only the model and the level", () => {
+  it("compares the model, the level and No limits", () => {
     expect(sameGeneration({ model: "a", effort: "low" }, { model: "a", effort: "low" })).toBe(true);
     expect(sameGeneration({ model: "a" }, { model: "b" })).toBe(false);
     expect(sameGeneration(null, undefined)).toBe(true);

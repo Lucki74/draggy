@@ -86,11 +86,10 @@ impl<R: GitRunner> Git<R> {
     /// Runs one process and writes the `proc.spawn` diagnostic lines. An expected exit is DEBUG, since git is polled;
     /// a timeout or a failed start is a WARN whatever the command.
     async fn spawn_logged(&self, diag: &Diagnostics, root: &Path, argv: Vec<String>) -> GitRun {
-        let cwd = root.display().to_string();
         diag.debug(
             "proc.spawn",
             "spawned",
-            Some(json!({ "bin": "git", "args": shown(&argv), "cwd": cwd })),
+            Some(json!({ "bin": "git", "args": argv.len() })),
         );
         let started = Instant::now();
         let run = self.runner.run(&argv, root).await;
@@ -206,7 +205,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "status failed",
-                Some(json!({ "subcommand": "status", "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "subcommand": "status", "code": result.code })),
             );
             return json!({ "success": false, "available": true, "isRepo": true, "error": first_line(&result.stderr) });
         }
@@ -311,7 +310,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "diff list failed",
-                Some(json!({ "subcommand": "diff", "code": listed.code, "stderrTail": tail_lines(&listed.stderr, 3) })),
+                Some(json!({ "subcommand": "diff", "code": listed.code })),
             );
             return fail(first_line(&listed.stderr));
         }
@@ -359,7 +358,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "diff failed",
-                Some(json!({ "subcommand": "diff", "code": result.code, "files": named.len(), "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "subcommand": "diff", "code": result.code, "files": named.len() })),
             );
             return fail(first_line(&result.stderr));
         }
@@ -633,7 +632,7 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "stage failed",
-                Some(json!({ "files": named.len(), "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "files": named.len(), "code": result.code })),
             );
             fail(first_line(&result.stderr))
         }
@@ -672,7 +671,7 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "unstage failed",
-                Some(json!({ "files": named.len(), "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "files": named.len(), "code": result.code })),
             );
             fail(first_line(&result.stderr))
         }
@@ -705,7 +704,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "commit failed",
-                Some(json!({ "subcommand": "commit", "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "subcommand": "commit", "code": result.code })),
             );
             let detail = if result.stderr.is_empty() {
                 &result.stdout
@@ -751,29 +750,14 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "branch switch failed",
-                Some(json!({ "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
+                Some(json!({ "code": result.code })),
             );
             fail(first_line(&result.stderr))
         }
     }
 }
 
-/// The argument list as the log shows it: the commit message is never written out.
-fn shown(argv: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(argv.len());
-    let mut hide_next = false;
-    for arg in argv {
-        if hide_next {
-            out.push("<message>".to_owned());
-            hide_next = false;
-            continue;
-        }
-        hide_next = arg == "-m";
-        out.push(arg.clone());
-    }
-    out
-}
-
+// RPC and repository arguments are deliberately not written to diagnostics.
 /// The `limit` a log call gets: Math.trunc of it, 50 when that is 0 or not a number, held to 1..=200.
 fn log_count(limit: Option<f64>) -> usize {
     let truncated = limit.map(f64::trunc).unwrap_or(f64::NAN);
@@ -837,14 +821,6 @@ pub fn clip_diff(text: &str) -> String {
         Some(newline) if newline > 0 => cut[..=newline].to_owned(),
         _ => cut.to_owned(),
     }
-}
-
-/// The last few stderr lines, for a failure log. Git's own messages hold no file contents.
-fn tail_lines(text: &str, count: usize) -> Option<String> {
-    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
-    let start = lines.len().saturating_sub(count);
-    let joined = lines[start..].join(" | ");
-    (!joined.is_empty()).then_some(joined)
 }
 
 /// The first line of git's message, with a fixed fallback when git said nothing.

@@ -88,6 +88,9 @@ Pour utiliser les modèles de l'application, activez **Servir une API compatible
 | `--network` | Laisse les commandes de la VM sandbox atteindre l'internet public par un proxy | désactivé |
 | `--max-turns <n>` | Nombre maximal de requêtes au modèle par requête de l'éditeur | |
 | `--system <text>` | Instructions supplémentaires, ajoutées à celles de Draggy | |
+| `--recipe <file>` | Démarre depuis un fichier `.draggy-recipe` : son invite, son mode et ses serveurs MCP | |
+| `--recipe-value <name=value>` | Une valeur pour l'invite de la recette, à répéter pour chaque valeur | |
+| `--recipe-servers` | Démarre aussi les serveurs MCP de la recette, avec les variables qu'ils nomment prises dans ce shell | |
 | `--max-tokens <n>` | Limite la longueur de chaque réponse | |
 | `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
 | `--timeout <secs>` | Arrête chaque requête au bout de cette durée | 600 |

@@ -78,7 +78,7 @@ export interface CoreSetupRequest {
   isRetry: boolean;
   isContinuation: boolean;
   resumeResearchRunId?: string;
-  /** Rust holds a context of the chat's own (a compare column, a routine, a Telegram chat). */
+  /** Rust holds a context of the chat's own (a compare column or a routine). */
   hasContext: boolean;
   growFrom?: OutOfContextInfo;
   measuredKey: string;

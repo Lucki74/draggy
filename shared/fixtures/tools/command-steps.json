@@ -216,7 +216,7 @@
       }
     },
     {
-      "name": "a background command in the sandbox is refused",
+      "name": "a background command in the sandbox starts as a task in the VM",
       "input": {
         "tool": "run_command",
         "args": {
@@ -226,19 +226,23 @@
         "place": "vm",
         "mode": "turbo",
         "reply": {
-          "success": false,
-          "error": "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds."
+          "success": true,
+          "background": true,
+          "taskId": "t3",
+          "shell": "bash"
         }
       },
       "expected": {
         "steps": [
           {
-            "type": "error",
-            "content": "commandFailed `npm run dev`: Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.",
-            "isComplete": true
+            "type": "command",
+            "content": "commandBackground `npm run dev`",
+            "isComplete": true,
+            "stdout": "",
+            "taskId": "t3"
           }
         ],
-        "text": "TOOL RESULT (run_command): Could not run the command. Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds."
+        "text": "TOOL RESULT (run_command): Started in the background as task t3. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends."
       }
     },
     {

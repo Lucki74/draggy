@@ -19,6 +19,7 @@ import { loadQueues } from "./turnQueue";
 import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
 import type { CommandSandbox } from "../tools/registry";
+import { noLimitsOf } from "../noLimits/chatFlag";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
 const PLACE_WAIT_MS = 5000;
@@ -157,6 +158,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       contextBase:
         !request.isContinuation && lastMeasurement?.chatId === chatId && lastMeasurement.key === request.measuredKey ? lastMeasurement.measurement : null,
       unattended: Boolean(context?.unattended),
+      noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
       t: host.t,
     });
   }
@@ -231,6 +233,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const context = contexts.get(event.chatId);
     if (event.revision !== undefined) {
       sessions.applyTurnPatch(event);
+      if (event.type === "patch") context?.onUpdate?.(event.textContent);
       return;
     }
     switch (event.type) {

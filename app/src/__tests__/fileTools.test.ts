@@ -104,6 +104,7 @@ describe("when a conversation has no folder", () => {
     const names = availableTools(WITH_FOLDER).map((tool) => tool.name).sort();
 
     expect(names).toEqual([
+      "code_search",
       "edit_file",
       "read_file",
       "repo_map",
@@ -169,7 +170,7 @@ describe("reading", () => {
 
 describe("a chat folder", () => {
   it("offers the file tools but not the git tools", () => {
-    expect(availableTools(IN_CHAT_FOLDER).map((tool) => tool.name).sort()).toEqual(["edit_file", "read_file", "repo_map", "write_file"]);
+    expect(availableTools(IN_CHAT_FOLDER).map((tool) => tool.name).sort()).toEqual(["code_search", "edit_file", "read_file", "repo_map", "write_file"]);
   });
 
   it("names the folder after the chat, not the workspace", async () => {
@@ -320,15 +321,56 @@ describe("writing, moving and deleting", () => {
 
     expect(result).toMatch(/not available/);
   });
+
+  it("asks the main process for repo_map and code_search in the turn's workspace", async () => {
+    const calls: unknown[][] = [];
+    vi.stubGlobal("window", {
+      draggy: {
+        repomap: {
+          tool: async (...args: unknown[]) => {
+            calls.push(args);
+            return `TOOL RESULT (${String(args[1])}):\nsrc/a.ts:1 function useSession`;
+          },
+        },
+      },
+    });
+
+    const { context } = harness();
+    const map = await runTool("repo_map", { query: "session" }, context, WITH_FOLDER);
+    const found = await runTool("code_search", { query: "session expiry" }, context, WITH_FOLDER);
+
+    expect(map).toContain("src/a.ts:1 function useSession");
+    expect(found).toContain("TOOL RESULT (code_search)");
+    expect(calls).toEqual([
+      ["project-7", "repo_map", { query: "session" }],
+      ["project-7", "code_search", { query: "session expiry" }],
+    ]);
+  });
+
+  it("says the repo map needs the desktop app without its bridge", async () => {
+    vi.stubGlobal("window", { draggy: {} });
+
+    const { context } = harness();
+    const result = await runTool("repo_map", {}, context, WITH_FOLDER);
+
+    expect(result).toBe("TOOL ERROR (repo_map): The repo map needs the desktop app.");
+  });
 });
 
 const ROOT = "/project";
 
 /** A file tool's step and result for the main process's answer, as `shared/fixtures/tools/file-steps.json` pins them;
  * core/crates/agent-tools/tests/file_steps.rs runs the same cases through the Rust file tools. */
-export async function driveFileStep(input: { tool: string; args: Record<string, unknown>; reply: unknown }) {
+export async function driveFileStep(input: {
+  tool: string;
+  args: Record<string, unknown>;
+  reply: unknown;
+  diagnostics?: string;
+}) {
   const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
   const calls = stubFiles({ read: reply, write: reply, edit: reply });
+  const report = input.diagnostics;
+  if (report) window.draggy!.lsp = { check: async () => ({ report, covered: true }) } as never;
   const { context, steps } = harness();
   const text = await runTool(input.tool, input.args, context, WITH_FOLDER);
   // What the tool asked the main process, without the workspace and chat it always sends.

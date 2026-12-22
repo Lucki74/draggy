@@ -88,6 +88,9 @@ Para usar los modelos de la app, activa **Servir una API compatible con OpenAI e
 | `--network` | Deja que los comandos de la VM del sandbox lleguen a internet público a través de un proxy | desactivado |
 | `--max-turns <n>` | Máximo de peticiones al modelo por cada petición del editor | |
 | `--system <text>` | Instrucciones extra, que se suman a las de Draggy | |
+| `--recipe <file>` | Arranca desde un archivo `.draggy-recipe`: su prompt, modo y servidores MCP | |
+| `--recipe-value <name=value>` | Un valor para el prompt de la receta, una vez por cada valor | |
+| `--recipe-servers` | Arranca también los servidores MCP de la receta, con las variables que nombran tomadas de esta terminal | |
 | `--max-tokens <n>` | Limita la longitud de cada respuesta | |
 | `--temperature <x>` | Temperatura de muestreo, de 0 a 2 | |
 | `--timeout <secs>` | Detiene cada petición tras este tiempo | 600 |

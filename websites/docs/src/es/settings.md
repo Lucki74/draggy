@@ -11,13 +11,15 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 | Página | Contiene |
 | --- | --- |
 | General | Tema, tamaño del texto, idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp) |
-| Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo (local o en la nube) y el tamaño de las imágenes |
+| Actualizaciones | La versión de Draggy y de sus partes, **Buscar actualizaciones**, **Actualizar automáticamente al iniciar**, y el **Canal**: **Versiones publicadas**, o **Main (versiones de desarrollo)** para la última versión de desarrollo en cuanto está lista |
+| Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo de imágenes (local o en la nube), el tamaño de las imágenes y el **Modelo auxiliar** |
 | Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
 | Búsqueda web | Automática, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo o Startpage |
 | Estadísticas | Coste, tokens y respuestas a lo largo del tiempo, cuánto has usado de los límites de cada plan, velocidad por modelo, presupuestos y precios editables. Las respuestas locales se valoran a la tarifa de OpenRouter del modelo en el que se basan |
+| Memoria | **Usar la memoria**, **Guardar por su cuenta**, y lo que el asistente recuerda de ti y de tus proyectos, que puedes añadir, editar y borrar |
 | Datos | Lo que se almacena, y borrar el historial |
 | Diagnóstico | La carpeta de registros, y Exportar diagnóstico para informes de errores. La exportación reemplaza tu carpeta personal y tu nombre de usuario |
-| Extensiones | Servidores, servidores remotos y habilidades |
+| Extensiones | Servidores, servidores remotos, habilidades y dispositivos vinculados |
 | API local | Una API compatible con OpenAI en este ordenador, desactivada por defecto |
 
 ![Los ajustes generales de Draggy: tema claro u oscuro, tamaño del texto, idioma, y el interruptor que muestra la velocidad y la memoria mientras responde.](shot:app-settings-general)
@@ -31,6 +33,12 @@ La página Biblioteca indexa una carpeta de documentos por significado, para que
 Las instrucciones personalizadas se añaden a cada conversación de ese lado.
 
 Las Preferencias de Code también tienen **Subagentes** y **Modelos de los subagentes**. [Subagentes](doc:chat-and-code#subagents) explica ambos.
+
+## Acceso remoto
+
+Abre **Ajustes > Acceso remoto**, pulsa **Vincular un dispositivo** y escanea el código QR o abre el enlace en tu teléfono. **Revocar todos** corta el acceso de todos los dispositivos.
+
+Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**.
 
 ## La API local
 

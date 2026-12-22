@@ -137,6 +137,7 @@ async function launch({ exe, port = 9222, scale = "1", lang = "en-US", extraArgs
 const RESIZE_SCRIPT = `
 Add-Type -Namespace W -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -146,6 +147,8 @@ Add-Type -Namespace W -Name Native -MemberDefinition @'
 public delegate bool EnumProc(IntPtr h, IntPtr lp);
 public struct RECT { public int Left, Top, Right, Bottom; }
 '@
+# Without this, sizes are virtualized on a scaled display and the window comes out too large.
+[void][W.Native]::SetProcessDPIAware()
 $target = [uint32]$env:DRAGGY_PID
 $best = [IntPtr]::Zero; $bestArea = 0
 [W.Native]::EnumWindows({ param($h, $lp)
@@ -176,9 +179,17 @@ async function sizeWindow(page, width, height, child) {
     const dpr = await inPage(page, () => window.devicePixelRatio);
     const env = { ...process.env, DRAGGY_PID: String(child.pid), DRAGGY_W: String(Math.round(width * dpr)), DRAGGY_H: String(Math.round(height * dpr)) };
     const encoded = Buffer.from(RESIZE_SCRIPT, "utf16le").toString("base64");
-    const out = execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env, encoding: "utf8" }).trim();
-    if (out !== "ok") throw new Error(`native resize ${out}`);
-    await waitFor(() => inPage(page, (w, h) => window.innerWidth === w && window.innerHeight === h, width, height), { timeout: 15_000, every: 200, label: "the window to reach its size" });
+    // The main window can still be hidden on the first try, so resize until the page reports the size.
+    for (let attempt = 1; ; attempt += 1) {
+      const out = execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env, encoding: "utf8" }).trim();
+      if (out !== "ok") throw new Error(`native resize ${out}`);
+      try {
+        await waitFor(() => inPage(page, (w, h) => window.innerWidth === w && window.innerHeight === h, width, height), { timeout: 3000, every: 200, label: "the window to reach its size" });
+        break;
+      } catch (error) {
+        if (attempt === 5) throw error;
+      }
+    }
     return "window";
   } catch (error) {
     console.warn(`[sizeWindow] native resize failed (${error.message}); using viewport emulation`);
@@ -316,7 +327,7 @@ async function seedProfile(page, { project, model, language = "en" }) {
     for (const session of data.sessions) await window.draggy.db.saveChat(session);
     // The renderer reads settings from localStorage at boot, so a model saved only in the db leaves the page blank.
     const saved = JSON.parse(localStorage.getItem("draggy_settings") || "{}");
-    localStorage.setItem("draggy_settings", JSON.stringify({ ...saved, modelName: data.model, language: data.language, imageResolution: "512x512" }));
+    localStorage.setItem("draggy_settings", JSON.stringify({ ...saved, modelName: data.model, language: data.language, imageResolution: "512x512", defaultEffort: "medium", effort: "medium", codeDefaultEffort: "medium", codeEffort: "medium" }));
     // The window opened at ?onboarding=true and reload keeps the query, so drop it first.
     const clean = new URL(location.href);
     clean.search = "";

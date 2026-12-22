@@ -35,6 +35,7 @@ import {
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
+import { smartVerdict, type Band, type Rater } from "../../agent/smart";
 import { sandboxOptions } from "../../tools/commands";
 import type { CommandSandbox } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
@@ -43,11 +44,15 @@ import type { ProjectMemory } from "../../project/memory";
 import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
+import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
 import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
 import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
+import { subagentModel } from "../../tools/subagent";
+import { auxJobModel, type AuxPlacement } from "../../ai/auxEngine";
+import type { SubagentTier } from "../../tools/registry";
 import { classifyTurnError, isTransient } from "../../agent/turnHistory";
 import { engineFailure, errorPage } from "../../ai/engineErrors";
 import { failureOf, type GatewayError } from "../../ai/llamaStream";
@@ -176,7 +181,21 @@ function runCommandRules(input: Fixture): unknown {
   }
 }
 
-function runPermissions(input: Fixture): unknown {
+type FixtureRater = { bands?: [string, Band][]; error?: string };
+
+/** A stand-in for the risk model: rates a part by the highest band among the listed texts it holds, or fails. */
+function fixedRater(fixture: FixtureRater): Rater {
+  const order: Band[] = ["notFlagged", "review", "risky"];
+  return async (segment) => {
+    if (fixture.error) throw new Error(fixture.error);
+    return (fixture.bands ?? [])
+      .filter(([text]) => segment.includes(text))
+      .map(([, band]) => band)
+      .reduce<Band>((high, band) => (order.indexOf(band) > order.indexOf(high) ? band : high), "notFlagged");
+  };
+}
+
+async function runPermissions(input: Fixture): Promise<unknown> {
   const tool = text(input, "tool");
   switch (input.op) {
     case "decide": {
@@ -190,8 +209,19 @@ function runPermissions(input: Fixture): unknown {
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
         hostFallback: input.hostFallback === true,
+        smartApprovals: input.rater !== undefined,
       });
-      return { decision: verdict.decision, reason: verdict.reason };
+      const settled = await smartVerdict(
+        verdict,
+        (input.target ?? null) as string | null,
+        (input.shell as string | undefined) ?? "bash",
+        input.rater === undefined ? null : fixedRater(input.rater as FixtureRater),
+      );
+      return {
+        decision: settled.decision,
+        reason: settled.reason,
+        ...(settled.concern ? { concern: settled.concern } : {}),
+      };
     }
     case "grantCovers":
       return grantCovers(input.grant as Grant, tool, (input.target ?? null) as string | null);
@@ -311,6 +341,25 @@ function runImageReference(input: Fixture): unknown {
       return referenceStrength(input.hasReference as boolean, (input.explicit as number | null) ?? undefined) ?? null;
     default:
       throw new Error(`unknown imageReference op ${input.op}`);
+  }
+}
+
+function runSubagentWorktree(input: Fixture): unknown {
+  const enabled = input.enabled === true;
+  switch (input.op) {
+    case "offered": {
+      const definition: ToolDefinition = {
+        type: "function",
+        function: { name: "run_subagent", description: "", parameters: { type: "object", properties: { task: { type: "string", description: "" } }, required: ["task"] } },
+      };
+      return "worktree" in offerWorktree(definition, enabled).function.parameters.properties;
+    }
+    case "wants":
+      return wantsWorktree(input.args as Record<string, unknown>, enabled);
+    case "note":
+      return worktreeNote(input.branch as string);
+    default:
+      throw new Error(`unknown subagentWorktree op ${input.op}`);
   }
 }
 
@@ -454,6 +503,8 @@ function run(file: string, input: Fixture): unknown {
       return runImageReference(input);
     case "videoHandle":
       return runVideoHandle(input);
+    case "subagentWorktree":
+      return runSubagentWorktree(input);
     case "effort":
       return runEffort(input);
     case "toolParsing":
@@ -470,6 +521,13 @@ function run(file: string, input: Fixture): unknown {
       return runPrompts(input);
     case "promptProfile":
       return runProfile(input);
+    case "subagentTier": {
+      const tiers = input.tiers as Record<string, string>;
+      const settings = { subagentModelWeak: tiers.weak, subagentModelMedium: tiers.medium, subagentModelStrong: tiers.strong };
+      return subagentModel(settings, (input.tier as SubagentTier | null) ?? undefined, input.parent as string);
+    }
+    case "auxJob":
+      return auxJobModel(input.auxModel as string, (input.placement as AuxPlacement | null) ?? null, input.weakTier as string, input.active as string);
     default:
       throw new Error(`no runner for ${file}`);
   }

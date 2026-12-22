@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::project_memory::{find_memory, render_folder_rules};
@@ -12,6 +12,7 @@ use draggy_tools::files::{ContentKind, FileOps, apply_edit};
 use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES};
 use serde_json::{Value, json};
 
+use crate::diagnostics::{self, Diagnostics};
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::{ToolSpec, parse_specs};
 use crate::workspace::{NoCheckpoints, NoRecycler, WorkspaceContext, strip_verbatim};
@@ -53,6 +54,8 @@ pub struct FilesGroup {
     ruled: Mutex<HashSet<String>>,
     /// Whether a folder's rules come with the files in it; a chat's own folder has none.
     rules: bool,
+    /// Language servers, which check each file the tools change and answer `lsp_diagnostics`.
+    diagnostics: Option<Arc<dyn Diagnostics>>,
 }
 
 impl FilesGroup {
@@ -71,7 +74,42 @@ impl FilesGroup {
             channels: None,
             ruled: Mutex::default(),
             rules: true,
+            diagnostics: None,
         }
+    }
+
+    /// Checks changed files with the language servers and offers `lsp_diagnostics`.
+    pub fn with_diagnostics(mut self, diagnostics: Arc<dyn Diagnostics>) -> Self {
+        self.specs.extend(parse_specs(include_str!(
+            "../../../../shared/tools/lsp.json"
+        )));
+        self.diagnostics = Some(diagnostics);
+        self
+    }
+
+    /// `lspCheck` in `files.ts`: what the servers say about a file the tools just changed.
+    fn checked(&self, path: &Path) -> String {
+        match &self.diagnostics {
+            Some(diagnostics) => diagnostics::edit_suffix(
+                &diagnostics.check(&[path.to_path_buf()], draggy_lsp::EDIT_TIMEOUT),
+            ),
+            None => String::new(),
+        }
+    }
+
+    fn lsp_diagnostics(&self, args: &Value) -> Result<String, String> {
+        let Some(diagnostics) = &self.diagnostics else {
+            return Err(
+                "TOOL RESULT (lsp_diagnostics): Language servers are not available here."
+                    .to_owned(),
+            );
+        };
+        let path = self
+            .workspace
+            .resolve(&js::string(args.get("path")), true, "read")
+            .map_err(|error| format!("TOOL RESULT (lsp_diagnostics): {error}"))?;
+        let found = diagnostics.check(std::slice::from_ref(&path), draggy_lsp::TOOL_TIMEOUT);
+        Ok(diagnostics::tool_text(&path, &found))
     }
 
     pub fn with_editor(mut self, editor: Option<Box<dyn EditorFiles>>) -> Self {
@@ -230,10 +268,11 @@ impl FilesGroup {
                 });
                 ctx.show_steps();
                 Ok(format!(
-                    "TOOL RESULT (write_file): {} {}.{}",
+                    "TOOL RESULT (write_file): {} {}.{}{}",
                     if saved.created { "Created" } else { "Replaced" },
                     saved.path.display(),
-                    self.folder_rules(&saved.path)
+                    self.folder_rules(&saved.path),
+                    self.checked(&saved.path)
                 ))
             }
             Err(error) => {
@@ -308,10 +347,11 @@ impl FilesGroup {
                 });
                 ctx.show_steps();
                 Ok(format!(
-                    "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}",
+                    "TOOL RESULT (edit_file): Replaced {} occurrence(s) in {}.{}{}",
                     changed.replaced,
                     changed.path.display(),
-                    self.folder_rules(&changed.path)
+                    self.folder_rules(&changed.path),
+                    self.checked(&changed.path)
                 ))
             }
             Err(error) => {
@@ -474,6 +514,7 @@ impl ToolGroup for FilesGroup {
         match name {
             "read_file" => self.read_file(args, ctx, text),
             "write_file" => self.write_file(args, ctx, text),
+            "lsp_diagnostics" => self.lsp_diagnostics(args),
             _ => self.edit_file(args, ctx, text),
         }
         .into()
@@ -486,16 +527,19 @@ impl ToolGroup for FilesGroup {
 
 impl ConcurrentGroup for FilesGroup {
     fn is_concurrent(&self, name: &str) -> bool {
-        name == "read_file"
+        name == "read_file" || name == "lsp_diagnostics"
     }
 
     fn run_concurrent(
         &self,
-        _name: &str,
+        name: &str,
         args: &Value,
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> ToolOutcome {
+        if name == "lsp_diagnostics" {
+            return self.lsp_diagnostics(args).into();
+        }
         self.read_file(args, ctx, text).into()
     }
 }

@@ -82,6 +82,10 @@ Un modelo cargado tiene allí un botón **Descargar**, que libera la memoria de 
 
 El botón de la papelera borra un modelo, incluso uno que usa un rol. Ese rol pasa entonces a un modelo que quede.
 
+## El modelo auxiliar {#side-model}
+
+**Modelo auxiliar**, en `Ajustes → Modelos`, ejecuta los resúmenes, los títulos y los subagentes rápidos en un segundo motor junto al modelo principal. Draggy lo coloca en la GPU o en la CPU donde quepa, y avisa cuando no hay sitio. **Desactivado** deja ese trabajo al modelo principal.
+
 ## El modelo de voz
 
 El [modo de voz](doc:voice) responde con el modelo del chat. Para darle otro, elígelo en `Ajustes → Chat → [Hablar](doc:glossary#talk)`.

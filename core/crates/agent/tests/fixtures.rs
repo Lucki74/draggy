@@ -147,8 +147,34 @@ fn run(file: &str, input: &Value) -> Value {
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
         "videoHandle.json" => video_handle(input),
+        "subagentWorktree.json" => subagent_worktree(input),
+        "subagentTier.json" => subagent_tier(input),
+        "auxJob.json" => json!(draggy_agent::subagent::aux_job_model(
+            input["auxModel"].as_str().unwrap_or_default(),
+            input["placement"].as_str(),
+            input["weakTier"].as_str().unwrap_or_default(),
+            input["active"].as_str().unwrap_or_default(),
+        )),
         other => panic!("no runner for {other}"),
     }
+}
+
+fn subagent_tier(input: &Value) -> Value {
+    let tier = |name: &str| input["tiers"][name].as_str().map(str::to_owned);
+    let tiers = draggy_agent::subagent::TierModels {
+        weak: tier("weak"),
+        medium: tier("medium"),
+        strong: tier("strong"),
+    };
+    let asked = match &input["tier"] {
+        Value::Null => None,
+        value => draggy_agent::subagent::parse_subagent_tier(Some(value)).expect("a tier"),
+    };
+    json!(draggy_agent::subagent::subagent_model(
+        &tiers,
+        asked,
+        input["parent"].as_str().expect("a parent model")
+    ))
 }
 
 fn op(input: &Value) -> &str {
@@ -356,6 +382,34 @@ fn parallel_calls(input: &Value) -> Value {
     }
 }
 
+/// A stand-in for the risk model: `{"bands": [["curl", "review"]], "error": "timeout"}` rates a part by the highest
+/// band among the listed texts it holds, or fails every rating.
+fn fixed_rater(value: &Value) -> Option<draggy_risk::FixedRater> {
+    use draggy_risk::{Band, FixedRater, RaterError};
+    if value.is_null() {
+        return None;
+    }
+    let bands = value["bands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            let band = match pair[1].as_str() {
+                Some("risky") => Band::Risky,
+                Some("review") => Band::Review,
+                _ => Band::NotFlagged,
+            };
+            (pair[0].as_str().unwrap_or_default().to_string(), band)
+        })
+        .collect();
+    let error = value["error"].as_str().map(|error| match error {
+        "timeout" => RaterError::Timeout,
+        "missing" => RaterError::Missing,
+        other => RaterError::Engine(other.to_string()),
+    });
+    Some(FixedRater { bands, error })
+}
+
 fn permissions(input: &Value) -> Value {
     let tool = input["tool"].as_str().unwrap_or_default();
     match op(input) {
@@ -365,6 +419,7 @@ fn permissions(input: &Value) -> Value {
                 serde_json::from_value(input["rules"].clone()).unwrap_or_default();
             let paths: Vec<String> =
                 serde_json::from_value(input["paths"].clone()).unwrap_or_default();
+            let rater = fixed_rater(&input["rater"]);
             let verdict = decide(&PermissionQuery {
                 mode: mode(&input["mode"]),
                 tool,
@@ -375,8 +430,14 @@ fn permissions(input: &Value) -> Value {
                 rules: &rules,
                 paths: &paths,
                 host_fallback: input["hostFallback"] == true,
+                rater: rater.as_ref().map(|rater| rater as &dyn draggy_risk::Rater),
             });
-            json!({ "decision": decision_name(verdict.decision), "reason": verdict.reason })
+            let mut out =
+                json!({ "decision": decision_name(verdict.decision), "reason": verdict.reason });
+            if let Some(concern) = verdict.concern {
+                out["concern"] = json!(concern.name());
+            }
+            out
         }
         "grantCovers" => json!(grant_covers(
             &grant(&input["grant"]),
@@ -401,6 +462,7 @@ fn permissions(input: &Value) -> Value {
                     .as_str()
                     .unwrap_or_default()
                     .to_string(),
+                concern: None,
             };
             json!(refusal_for(tool, &verdict))
         }
@@ -445,6 +507,38 @@ fn level_list(value: &Value) -> Option<Vec<Effort>> {
     value
         .as_array()
         .map(|items| items.iter().map(level_of).collect())
+}
+
+/// `subagentWorktree.json`: whether `run_subagent` offers and takes `worktree`, against `app/src/tools/subagent.ts`.
+fn subagent_worktree(input: &Value) -> Value {
+    let enabled = input["enabled"].as_bool().unwrap_or_default();
+    match op(input) {
+        "offered" => {
+            let definition: ToolDefinition = serde_json::from_value(json!({
+                "type": "function",
+                "function": {
+                    "name": "run_subagent",
+                    "description": "",
+                    "parameters": {"type": "object", "properties": {"task": {"type": "string"}}, "required": ["task"]},
+                },
+            }))
+            .expect("a definition");
+            let offered = draggy_agent::subagent::offer_worktree(definition, enabled);
+            json!(
+                offered.function.parameters["properties"]
+                    .get("worktree")
+                    .is_some()
+            )
+        }
+        "wants" => json!(draggy_agent::subagent::wants_worktree(
+            &input["args"],
+            enabled
+        )),
+        "note" => json!(draggy_agent::subagent::worktree_note(field(
+            input, "branch"
+        ))),
+        other => panic!("unknown subagentWorktree op {other}"),
+    }
 }
 
 /// `videoHandle.json`: the line a turn carries for a video, against `app/src/tools/video.ts`.
@@ -622,6 +716,7 @@ fn prompts(input: &Value) -> Value {
             let mode = PromptMode {
                 native_tools: flag(&input["mode"]["nativeTools"]),
                 native_thinking: flag(&input["mode"]["nativeThinking"]),
+                no_limits: flag(&input["mode"]["noLimits"]),
                 profile: match input["mode"]["profile"].as_str() {
                     Some("full") => Some(PromptProfile::Full),
                     Some("compact") => Some(PromptProfile::Compact),

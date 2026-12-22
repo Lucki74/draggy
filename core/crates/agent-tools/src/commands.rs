@@ -22,6 +22,7 @@ use crate::spec::{ToolSpec, parse_specs};
 use crate::tasks::TaskBackend;
 use crate::workspace::{WorkspaceContext, flag, text};
 use crate::{js, patch_step};
+use draggy_tools::tasks::{TaskError, TaskInfo};
 
 /// A command in progress somewhere other than this process.
 pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<Ran, ShellError>> + Send + 'a>>;
@@ -64,6 +65,17 @@ pub struct Live {
 /// `request.cancel` fires.
 pub trait CommandRunner: Send + Sync {
     fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_>;
+
+    /// Starts `command` as a background task that runs where this runner runs, in the VM for the sandbox. `None`
+    /// when this runner keeps no tasks of its own.
+    fn start_background(
+        &self,
+        _root: &Path,
+        _command: &str,
+        _shell: Option<&str>,
+    ) -> Option<Result<TaskInfo, TaskError>> {
+        None
+    }
 }
 
 /// The terminal pane's copy of each command, as commands.ts feeds `startAgentBlock`, `appendAgentBlock` and
@@ -108,7 +120,6 @@ pub trait EditorTerminal: Send + Sync {
     ) -> Result<CommandOutput, String>;
 }
 
-const VM_BACKGROUND: &str = "Background tasks cannot run in the sandbox VM yet. Run the command in the foreground with a longer timeout_seconds.";
 const NO_BACKGROUND: &str = "TOOL RESULT (run_command): Background commands are not available here. Run it in the foreground, with timeout_seconds if it is slow.";
 const REQUEST_OUTSIDE_SANDBOX: &str = "request_outside_sandbox";
 const RUN_AS_ADMIN: &str = "run_as_admin";
@@ -257,18 +268,22 @@ impl CommandsGroup {
         };
 
         if background {
-            if sandboxed {
-                return Err(refused(ctx, VM_BACKGROUND, VM_BACKGROUND));
-            }
-            let Some(tasks) = &self.tasks else {
-                finish(BlockStatus::Failed, None, None);
-                patch_step(ctx.steps, &id, |step| {
-                    step.kind = "error".to_owned();
-                    step.is_complete = Some(true);
-                });
-                return Err(NO_BACKGROUND.to_owned());
+            let in_vm = runner
+                .filter(|_| sandboxed)
+                .and_then(|vm| vm.start_background(&self.workspace.root, command, shell));
+            let started = match (in_vm, &self.tasks) {
+                (Some(started), _) => started,
+                (None, Some(tasks)) if !sandboxed => tasks.start(command, shell),
+                _ => {
+                    finish(BlockStatus::Failed, None, None);
+                    patch_step(ctx.steps, &id, |step| {
+                        step.kind = "error".to_owned();
+                        step.is_complete = Some(true);
+                    });
+                    return Err(NO_BACKGROUND.to_owned());
+                }
             };
-            let info = match tasks.start(command, shell) {
+            let info = match started {
                 Ok(info) => info,
                 Err(error) => {
                     let error = error.to_string();

@@ -5,7 +5,6 @@ import { shownSlot } from "../agent/turnHistory";
 import UserTurn from "./UserTurn";
 import AssistantTurn from "./AssistantTurn";
 import TaskNotice from "./TaskNotice";
-import SkillDraftCard from "./SkillDraftCard";
 import type {
   ApprovalAnswer,
   AppSettings,
@@ -17,6 +16,8 @@ export interface MessageItemProps {
   idx: number;
   isGenerating: boolean;
   isLast: boolean;
+  /** The skill offer that follows this reply, shown as an icon in its actions. */
+  skillOffer?: Message;
   onRegenerate: (index: number) => void;
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
@@ -38,6 +39,7 @@ const MessageItem = memo(
     idx,
     isGenerating,
     isLast,
+    skillOffer,
     onRegenerate,
     onResume,
     onSwitchVersion,
@@ -84,8 +86,6 @@ const MessageItem = memo(
             <p data-testid="hook-notice" role="status" className="w-full text-[0.8125rem] leading-5 text-warning">
               {msg.content}
             </p>
-          ) : msg.notice === "skill_draft" ? (
-            <SkillDraftCard msg={msg} t={t} />
           ) : msg.notice ? (
             <TaskNotice msg={msg} t={t} />
           ) : msg.role === "user" ? (
@@ -114,6 +114,7 @@ const MessageItem = memo(
               live={live}
               isGenerating={isGenerating}
               isLast={isLast}
+              skillOffer={skillOffer}
               onRegenerate={onRegenerate}
               onResume={onResume}
               onSwitchVersion={onSwitchVersion}
@@ -140,6 +141,7 @@ const MessageItem = memo(
       prev.idx === next.idx &&
       prev.isGenerating === next.isGenerating &&
       prev.isLast === next.isLast &&
+      prev.skillOffer === next.skillOffer &&
       prev.copiedIndex === next.copiedIndex &&
       prev.chatId === next.chatId &&
       prev.onFork === next.onFork &&

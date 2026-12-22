@@ -3,6 +3,7 @@ import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
+import type { Concern } from "../agent/smart";
 
 interface ApprovalCardProps {
   step: SearchStep;
@@ -59,6 +60,18 @@ const isTyping = (target: EventTarget | null) =>
 
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
+/** Why smart approvals asked about a command. */
+const CONCERN_KEY: Record<Concern, string> = {
+  deletesOutside: "riskDeletesOutside",
+  networkWrite: "riskNetworkWrite",
+  credentialPath: "riskCredentialPath",
+  packageInstall: "riskPackageInstall",
+  diskTool: "riskDiskTool",
+  systemTool: "riskSystemTool",
+  model: "riskFlagged",
+  unrated: "riskUnrated",
+};
+
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
@@ -134,6 +147,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
           <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
             {approval.target}
           </pre>
+          {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
         </>

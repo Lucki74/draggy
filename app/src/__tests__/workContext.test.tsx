@@ -14,15 +14,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the project under the composer", () => {
-  it("names the folder and branch, and both bring the files into view", () => {
+describe("the Code tab on the composer", () => {
+  it("names the folder, branch and context, and brings the files into view", () => {
     const onShow = vi.fn();
     render(<ComposerPreview workContext={{ folder: "draggy", branch: "ui-overhaul", onShow }} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "draggy" }));
-    fireEvent.click(screen.getByRole("button", { name: "ui-overhaul" }));
+    const tab = screen.getByTestId("work-tab");
+    expect(tab.textContent).toBe("draggyui-overhaul29%");
+    expect(tab.className).toContain("font-mono");
+    fireEvent.click(tab);
 
-    expect(onShow).toHaveBeenCalledTimes(2);
+    expect(onShow).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns to a warning with the folder in its tooltip", () => {
+    render(<ComposerPreview toolsUnavailable workContext={{ folder: "draggy", branch: "ui-overhaul", onShow: vi.fn() }} />);
+
+    const tab = screen.getByTestId("work-tab");
+    expect(tab.className).toContain("text-warn");
+    expect(tab.textContent).toContain("Needs a model that supports tools");
+    expect(tab.textContent).not.toContain("ui-overhaul");
+    expect(tab.title).toContain("draggy");
   });
 
   it("switches project or starts a new one from the folder chip", () => {
@@ -38,11 +50,11 @@ describe("the project under the composer", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "draggy" }));
+    fireEvent.click(screen.getByTestId("work-tab"));
     fireEvent.click(screen.getByRole("button", { name: "notes" }));
     expect(onSelectProject).toHaveBeenCalledWith("b");
 
-    fireEvent.click(screen.getByRole("button", { name: "draggy" }));
+    fireEvent.click(screen.getByTestId("work-tab"));
     fireEvent.click(screen.getByRole("button", { name: /new project/i }));
     expect(onNewProject).toHaveBeenCalledTimes(1);
   });
@@ -50,8 +62,7 @@ describe("the project under the composer", () => {
   it("leaves the branch out of a folder that is not a repository", () => {
     render(<ComposerPreview workContext={{ folder: "notes", branch: null, onShow: vi.fn() }} />);
 
-    expect(screen.getByRole("button", { name: "notes" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "ui-overhaul" })).toBeNull();
+    expect(screen.getByTestId("work-tab").textContent).toBe("notes29%");
   });
 });
 

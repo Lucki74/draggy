@@ -7,10 +7,24 @@ use std::sync::Mutex;
 use draggy_agent::agent_loop::{IdSource, ToolContext};
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::files::FilesGroup;
-use draggy_agent_tools::{EnglishText, FileChannels, TextLookup, ToolGroup, WorkspaceContext};
+use draggy_agent_tools::{
+    Diagnostics, EnglishText, FileChannels, Found, TextLookup, ToolGroup, WorkspaceContext,
+};
 use serde_json::{Map, Value, json};
 
 const ROOT: &str = "/project";
+
+/// The language servers' report a case gives for every changed file.
+struct Fixed(String);
+
+impl Diagnostics for Fixed {
+    fn check(&self, _paths: &[PathBuf], _timeout: std::time::Duration) -> Found {
+        Found {
+            report: Some(self.0.clone()),
+            covered: true,
+        }
+    }
+}
 
 struct Ids(usize);
 
@@ -116,6 +130,9 @@ fn file_steps_read_as_the_shared_fixture_says() {
             runtime.handle().clone(),
         ))
         .with_channels(Box::new(Shared(std::sync::Arc::clone(&channel))));
+        if let Some(report) = input["diagnostics"].as_str() {
+            group = group.with_diagnostics(std::sync::Arc::new(Fixed(report.to_owned())));
+        }
         let mut steps = Vec::new();
         let mut ids = Ids(0);
         let cancel = CancelSignal::new();

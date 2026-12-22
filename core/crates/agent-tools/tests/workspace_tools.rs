@@ -242,6 +242,24 @@ impl CommandRunner for FakeVm {
         self.0.lock().expect("calls").push(request);
         Box::pin(async move { Ok::<_, ShellError>(Ran::ended(finished(&answer, 0))) })
     }
+
+    fn start_background(
+        &self,
+        _root: &Path,
+        command: &str,
+        _shell: Option<&str>,
+    ) -> Option<Result<draggy_tools::tasks::TaskInfo, draggy_tools::tasks::TaskError>> {
+        Some(Ok(draggy_tools::tasks::TaskInfo {
+            id: "vm1".to_owned(),
+            command: command.to_owned(),
+            shell: "bash".to_owned(),
+            status: draggy_tools::tasks::Status::Running,
+            exit_code: None,
+            running_for: Duration::ZERO,
+            last_line: String::new(),
+            log: PathBuf::new(),
+        }))
+    }
 }
 
 /// An editor terminal that answers every command at once and keeps what it was asked.
@@ -351,7 +369,7 @@ fn the_vm_always_wins_over_the_editor_terminal_and_background_tasks() {
         json!({"command": "npm run dev", "background": true}),
     );
     assert!(
-        background.contains("Background tasks cannot run in the sandbox VM yet"),
+        background.contains("Started in the background as task vm1"),
         "{background}"
     );
 
@@ -364,7 +382,7 @@ fn the_vm_always_wins_over_the_editor_terminal_and_background_tasks() {
         !env.iter().any(|(name, _)| name == "HOME"),
         "HOME reached the VM"
     );
-    assert_eq!(drained(&failed), [false, true]);
+    assert_eq!(drained(&failed), [false, false]);
 }
 
 #[test]

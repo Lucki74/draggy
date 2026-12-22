@@ -33,6 +33,7 @@ export const defaultSettings: AppSettings = {
   allowMaxInChat: true,
   newChatStart: "defaults",
   slowModelThinking: false,
+  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
@@ -57,12 +58,14 @@ export const defaultSettings: AppSettings = {
   skillSuggestions: true,
   subagentConcurrency: 2,
   subagentTurnLimit: null,
+  subagentWorktrees: false,
   codeModel: "",
   planModel: "",
   constrainedToolCalls: true,
   // One or two servers stay fully declared; past twenty the list costs thousands of tokens on every request.
   toolSearchThreshold: 20,
   summaryModel: "",
+  auxModel: "",
   codeInstructions: [],
   codeEffort: EFFORT_DEFAULT,
   codeDefaultEffort: EFFORT_DEFAULT,
@@ -79,8 +82,8 @@ export const defaultSettings: AppSettings = {
   budgets: DEFAULT_BUDGETS,
   hooks: [],
   routines: [],
-  telegramWorkspaceId: "",
-  telegramMode: "chat",
+  remoteWorkspaceId: "",
+  remoteMode: "chat",
   hookTrust: {},
   priceRefresh: true,
   autoUpdate: true,
@@ -160,8 +163,15 @@ export function loadSettings(): AppSettings {
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
   }
-  if (parsed.telegramMode !== undefined && parsed.telegramMode !== "chat" && parsed.telegramMode !== "code") {
-    delete parsed.telegramMode;
+  if (parsed.remoteMode !== undefined && parsed.remoteMode !== "chat" && parsed.remoteMode !== "code") {
+    delete parsed.remoteMode;
+    migrated = true;
+  }
+  // The Telegram gateway is gone, with its settings and its map of chats.
+  if ("telegramWorkspaceId" in parsed || "telegramMode" in parsed) {
+    delete (parsed as { telegramWorkspaceId?: unknown }).telegramWorkspaceId;
+    delete (parsed as { telegramMode?: unknown }).telegramMode;
+    localStorage.removeItem("draggy_telegram_chats");
     migrated = true;
   }
   // Auto memory is always on now, with no setting.
@@ -211,7 +221,7 @@ export function loadSettings(): AppSettings {
   }
 
   // Claude's listing no longer offers `default`; `opus` is the model it named.
-  for (const key of ["modelName", "codeModel", "planModel", "summaryModel", "subagentModelWeak", "subagentModelMedium", "subagentModelStrong"] as const) {
+  for (const key of ["modelName", "codeModel", "planModel", "summaryModel", "auxModel", "subagentModelWeak", "subagentModelMedium", "subagentModelStrong"] as const) {
     // A model key that is not text cannot name a model, so it resets to blank.
     if (key in parsed && typeof parsed[key] !== "string") {
       parsed[key] = "";

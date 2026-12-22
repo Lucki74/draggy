@@ -1,0 +1,50 @@
+{
+  "area": "remote",
+  "cases": [
+    {
+      "expected": {
+        "answer": "D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyBJ6GKz-W0B4dJujrF2Q0s8oAzypHOknfB4z93pAuoN7NUM",
+        "appPublic": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+        "devicePublic": "ew1H2TQn-DERYHgcfHM_2J-IlwrvSQ2KoO4ZpMuKGxQ",
+        "first": "Af8u5FYB7BtnMQx3kEBFha5pczHu4cH4zyQZcxwf_z5rqZY71G69BXYJCAnMOmLSmP8lOGT-_FwDFJk_tdtPBDbAaVIlNmVmSqPmOc3e_WRCD2UEoSvj6ollN2LqPAY6VSoTo37eDevR1HOfV27jz9s",
+        "reply": "WvNccigqigNr9jHRKmQEeeFL68GBox9Qt3AC0mn_CQwogs4ulYj-J25Q7wDA",
+        "sealed": "xm31UKdHvvFLauOWZIigh1-cnF8-pJ8042XsVUbzme71LEza3NB941H5yX79"
+      },
+      "input": {
+        "answer": "{\"deviceId\":\"abc\"}",
+        "appEphemeral": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+        "appStatic": "ERERERERERERERERERERERERERERERERERERERERERE",
+        "deviceEphemeral": "REREREREREREREREREREREREREREREREREREREREREQ",
+        "deviceStatic": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+        "hello": "{\"name\":\"Phone\"}",
+        "message": "{\"t\":\"prompt\",\"text\":\"hello\"}",
+        "room": "AAECAwQFBgcICQoLDA0ODw",
+        "secret": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU"
+      },
+      "name": "pairing with the QR code's secret"
+    },
+    {
+      "expected": {
+        "answer": "D6poTtKIZ7l_Smot7l34zpdOdrcBjj8iocTPJnhXDyChCZ9_I4ZKureX15s_vRKfS_QvGbKCptayleBAe1nxLqr0",
+        "appPublic": "e06Qm75__kTEZaIgA31gjuNYl9Me-XLwf3SJLLD3PxM",
+        "devicePublic": "ew1H2TQn-DERYHgcfHM_2J-IlwrvSQ2KoO4ZpMuKGxQ",
+        "first": "Av8u5FYB7BtnMQx3kEBFha5pczHu4cH4zyQZcxwf_z5rjFwMR1truuSCcLNTIOzCsDVOgQk2N9vsoY2c4Ghm68YDWVYLZ2W3OI5iyjjARQAHWH4aRtDvT6TYk6ZcSHfMhfUp",
+        "reply": "0g8jexFX0PnWT7C6hDYecd_mQrgUWJQnXuTy5g",
+        "sealed": "dEpsj_N5SMUl_5kqV_t244rruk6kyli8JJUxxw"
+      },
+      "input": {
+        "answer": "{\"deviceId\":\"abc\"}",
+        "appEphemeral": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+        "appStatic": "ERERERERERERERERERERERERERERERERERERERERERE",
+        "deviceEphemeral": "REREREREREREREREREREREREREREREREREREREREREQ",
+        "deviceStatic": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM",
+        "hello": "{}",
+        "message": "{\"t\":\"stop\"}",
+        "room": "AAECAwQFBgcICQoLDA0ODw",
+        "secret": null
+      },
+      "name": "a later session"
+    }
+  ],
+  "description": "Noise handshakes between a device and the app from fixed keys. Every key here is a made-up test value."
+}

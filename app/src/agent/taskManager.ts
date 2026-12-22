@@ -54,6 +54,8 @@ import { withChildCosts } from "../stats/pricing";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
+import { noLimitsOf } from "../noLimits/chatFlag";
+import { rateCommand } from "./riskModel";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
  * keeps going elsewhere, and several can run at once. */
@@ -111,8 +113,7 @@ export interface TaskHost {
   t: (key: string) => string;
 }
 
-/** Where one chat runs when that is not the workspace on screen: a routine's project, or the one a
- * Telegram chat was bound to. The chat keeps this for as long as it is set. */
+/** Where one chat runs when that is not the workspace on screen: a routine's project. The chat keeps this for as long as it is set. */
 export interface ChatContext {
   workspaceId?: string;
   environment?: ToolEnvironment;
@@ -124,6 +125,8 @@ export interface ChatContext {
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
+  /** The current reply text changed while the turn is running. */
+  onUpdate?: (text: string) => void;
   /** The turn is over, stopped or not. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean }) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
@@ -659,7 +662,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn that was replaced or stopped and replaced may still be unwinding; its writes are dropped.
     const live = () => latest.get(chatId) === controller;
     const patch = (change: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
-      if (live()) host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
+      if (!live()) return;
+      host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
+      if (change.textContent !== undefined) context?.onUpdate?.(change.textContent);
     };
 
     const history = modelHistory(options.isContinuation ? laid.messages : laid.messages.slice(0, -1));
@@ -745,6 +750,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         isContinuation: Boolean(options.isContinuation),
         seed,
         compaction: host.getSession(chatId)?.compaction,
+        noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
         permission,
         agent: options.agent ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
@@ -786,6 +792,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         commandPlace: readPlace && (() => readPlace(yolo)),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
+        rateCommand: request.settings.smartApprovals ? rateCommand : undefined,
         runHooks: hooks.runHooks,
         runLifecycleHook: hooks.runLifecycleHook,
         getPlan: () => host.getSession(chatId)?.plan ?? null,
@@ -1516,6 +1523,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         messages,
         compaction: session?.compaction,
         workspaceId: session?.workspaceId ?? host.getWorkspaceId(),
+        noLimits: noLimitsOf(chatId, session).noLimits,
       },
       options,
     );

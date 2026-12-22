@@ -36,6 +36,49 @@ pub fn parse(value: &Value) -> Result<Asked, String> {
     Ok(asked)
 }
 
+/// Adds the servers a `--recipe` names after the editor's, renamed where a name is taken. A package runs through npx,
+/// and each variable the recipe names takes its value from this process's environment, when it has one.
+pub fn add_recipe(asked: &mut Asked, servers: &[(String, draggy_recipe::Server)]) {
+    let mut taken: HashSet<String> = asked
+        .servers
+        .iter()
+        .map(|server| server.id.clone())
+        .collect();
+    for (name, server) in servers {
+        let env: Map<String, Value> = server
+            .env
+            .iter()
+            .filter_map(|key| Some((key.clone(), Value::String(std::env::var(key).ok()?))))
+            .collect();
+        let (command, args) = match (&server.package, &server.command) {
+            (Some(package), _) => {
+                let mut args = vec!["-y".to_owned(), package.clone()];
+                args.extend(server.args.iter().cloned());
+                (Some("npx".to_owned()), Some(args))
+            }
+            (None, Some(command)) => (Some(command.clone()), Some(server.args.clone())),
+            (None, None) => (None, None),
+        };
+        let id = unique(name, &taken, usize::MAX);
+        taken.insert(id.clone());
+        asked.servers.push(Requested {
+            id,
+            config: ServerConfig {
+                name: Some(server.name.clone().unwrap_or_else(|| name.clone())),
+                command,
+                args,
+                url: if server.command.is_none() && server.package.is_none() {
+                    server.url.clone()
+                } else {
+                    None
+                },
+                env,
+                ..ServerConfig::default()
+            },
+        });
+    }
+}
+
 /// One entry as a config, or the notice that says why it is left out. No value from `env` or `headers` is ever in it.
 fn server(entry: &Value) -> Result<(String, ServerConfig), String> {
     let name = entry["name"]
@@ -119,6 +162,42 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn recipe_servers_follow_the_editor_s_and_carry_no_value_of_their_own() {
+        let mut asked = parse(&json!([{"name": "files", "command": "mcp-files"}])).unwrap();
+        let servers = vec![
+            (
+                "files".to_owned(),
+                draggy_recipe::Server {
+                    command: Some("other".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "gh".to_owned(),
+                draggy_recipe::Server {
+                    package: Some("@scope/server-gh".into()),
+                    env: vec!["DRAGGY_RECIPE_TEST_UNSET".into()],
+                    ..Default::default()
+                },
+            ),
+        ];
+        add_recipe(&mut asked, &servers);
+        let ids: Vec<&str> = asked
+            .servers
+            .iter()
+            .map(|server| server.id.as_str())
+            .collect();
+        assert_eq!(ids, ["files", "files_2", "gh"]);
+        let gh = &asked.servers[2].config;
+        assert_eq!(gh.command.as_deref(), Some("npx"));
+        assert_eq!(
+            gh.args.as_deref(),
+            Some(&["-y".to_owned(), "@scope/server-gh".to_owned()][..])
+        );
+        assert!(gh.env.is_empty());
+    }
 
     #[test]
     fn stdio_and_http_servers_are_read_and_the_rest_left_out_with_a_reason() {

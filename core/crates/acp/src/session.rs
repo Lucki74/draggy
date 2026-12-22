@@ -25,8 +25,10 @@ use draggy_agent_tools::commands::CommandsGroup;
 use draggy_agent_tools::documents::DocumentsGroup;
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::github::GithubGroup;
 use draggy_agent_tools::mcp::{McpGroup, McpSession};
 use draggy_agent_tools::plan::PlanGroup;
+use draggy_agent_tools::repomap::RepoMapGroup;
 use draggy_agent_tools::skills::{FsSkillSource, SkillsGroup};
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::video::{
@@ -507,7 +509,22 @@ impl Session {
                 registry = registry.with_group(TasksGroup::new(tasks));
             }
         }
+        // GitHub needs a token; acp reads it from the environment, as gh does.
+        if draggy_agent_tools::github::env_token().is_some() {
+            registry = registry.with_group(GithubGroup::for_project(
+                self.cwd.clone(),
+                self.runtime.clone(),
+                Arc::new(draggy_agent_tools::github::env_token),
+            ));
+        }
         registry = registry.with_group(GitGroup::new(workspace));
+        // The same index the app keeps for this folder, in the same cache.
+        let cache = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA"))
+            .map(|dir| dir.join("cache"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("draggy-cache"));
+        if let Ok(index) = draggy_repomap::shared(&self.cwd, &cache) {
+            registry = registry.with_group(RepoMapGroup::new(index));
+        }
         if let Some((source, cache)) = &self.web {
             let mut web = WebGroup::new(source.clone(), self.runtime.clone())
                 .with_shared_cache(Arc::clone(cache));
@@ -771,6 +788,7 @@ fn turn_request(
     TurnRequest {
         auto_memory: None,
         resume_research_prompt: None,
+        no_limits: false,
         profile: ModelProfile {
             model: model.to_owned(),
             tool_access: if offered.is_empty() {
@@ -828,6 +846,7 @@ fn turn_request(
             grants,
             rules,
             host_commands: !in_vm,
+            rater: None,
         }),
         context_base: None,
         subagent: SubagentConfig::default(),
@@ -1095,6 +1114,7 @@ mod tests {
                 native_tools: true,
                 native_thinking: false,
                 profile: Some(PromptProfile::Full),
+                no_limits: false,
             },
             environment: &environment,
             tools: &[PromptTool {
@@ -1170,6 +1190,7 @@ mod tests {
                 native_tools: true,
                 native_thinking: false,
                 profile: Some(PromptProfile::Full),
+                no_limits: false,
             },
             environment: &request.environment,
             tools: &[PromptTool {

@@ -268,3 +268,15 @@ export function useVmBoot(chat: {
       .catch(swallowed("sandbox", "the first command boots the VM instead"));
   }, [commands, runsCommands, workspaceId, chatId, chatFolder, network]);
 }
+
+/** True when SandboxNotice or SandboxGitNotice has something to say, so the Code tab can turn into a warning. */
+export function useSandboxAlert(yolo = false): boolean {
+  const sandbox = useSandbox();
+  const git = useGitNotice();
+  const { status, failure, bootFailure } = sandbox;
+  const commands = commandSandbox(status, yolo, sandbox);
+  if (git) return true;
+  if (commands === "vm" && bootFailure !== null) return true;
+  if (commands === "settingUp" || (commands === "failed" && failure !== null)) return true;
+  return !(status.state === "loading" || status.state === "macos" || status.state === "ready");
+}

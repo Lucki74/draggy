@@ -9,10 +9,15 @@ import { roleChoices, useProviderGroups, withProviderModels } from "../providers
 import { effortOptions, webOptions } from "./pages";
 import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
+import LibraryPanel from "./LibraryPanel";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
 import SandboxTierRow from "./SandboxTierRow";
+import SandboxBackendRows from "./SandboxBackendRows";
+import SmartApprovalsGroup from "./SmartApprovalsGroup";
+import LanguageServersGroup from "./LanguageServersGroup";
+import GithubGroup from "./GithubGroup";
 import { sandboxTierName } from "./sandboxTierText";
 import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
@@ -106,6 +111,13 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(value) => onUpdate({ subagentTurnLimit: value === NO_LIMIT ? null : subagentTurnCap(Number(value)) })}
           />
         </Row>
+        <Row label={t("subagentWorktreesToggle")} description={t("subagentWorktreesHint")}>
+          <Toggle
+            checked={settings.subagentWorktrees === true}
+            onChange={(subagentWorktrees) => onUpdate({ subagentWorktrees })}
+            label={t("subagentWorktreesToggle")}
+          />
+        </Row>
       </Group>
 
       <Group title={t("subagentModelsTitle")} description={t("subagentModelsHint")}>
@@ -131,6 +143,10 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
+
+      <LanguageServersGroup t={t} />
+
+      <GithubGroup t={t} />
 
       <Group title={t("defaultPermission")}>
         <Block>
@@ -164,6 +180,8 @@ interface ProjectsPageProps {
   onRename: (id: string, name: string) => void;
   onSetPermissionMode: (id: string, mode: PermissionMode) => void;
   onRemove: (id: string) => void;
+  /** Present when the document library is on: each project keeps its own folders. */
+  library?: { manager: ModelManager; embedModel: string; onChange?: () => void };
   t: Translate;
 }
 
@@ -172,7 +190,10 @@ interface ProjectsPageProps {
 export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
   const { status, installing, failure } = useSandbox();
   const [switching, setSwitching] = useState<SandboxTierInfo | null>(null);
-  if (status.state === "loading" || status.state === "macos" || status.state === "unavailable") return null;
+  if (status.state === "loading") return null;
+  // No sandbox of Draggy's own here, but commands can still run in Docker or over SSH.
+  if (status.state === "macos" || status.state === "unavailable")
+    return <SandboxBackendRows t={t} group={t("sandboxTitle")} />;
   const tiers = sandboxTiers(status);
   const selected = status.selectedTier;
   const language = settings.language;
@@ -184,6 +205,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
   const busy = installing ? t("sandboxSettingUp") : failure ? `${t("sandboxSetupFailed")} ${failure}` : undefined;
   return (
     <Group title={t("sandboxTitle")}>
+      <SandboxBackendRows t={t} />
       {selected && tiers.length > 0 && (
         <SandboxTierRow
           tiers={tiers}
@@ -232,6 +254,7 @@ export function ProjectsPage({
   onRename,
   onSetPermissionMode,
   onRemove,
+  library,
   t,
 }: ProjectsPageProps) {
   const [chosenId, setChosenId] = useState<string | null>(initialProjectId);
@@ -292,6 +315,21 @@ export function ProjectsPage({
         </Row>
         <Row label={t("projectFolder")} description={project.rootPath ?? ""} />
       </Group>
+
+      {library && (
+        <Group title={t("projectDocuments")} description={t("projectDocumentsHint")}>
+          <Block>
+            <LibraryPanel
+              key={project.id}
+              workspaceId={project.id}
+              manager={library.manager}
+              embedModel={library.embedModel}
+              onChange={library.onChange}
+              t={t}
+            />
+          </Block>
+        </Group>
+      )}
 
       <Group title={t("permissionMode")}>
         <Block>
@@ -547,6 +585,7 @@ export function PermissionsPage({
 
   return (
     <Page title={t("permissions")}>
+      <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
       <Group title={t("alwaysAllow")}>
         <AddRule effect="allow" projects={projects} onAdd={addRule} t={t} />
         {allowed.length > 0 ? allowed : <EmptyRow text={t("nothingAllowedYet")} />}

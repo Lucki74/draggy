@@ -47,6 +47,8 @@ interface ChatScreenProps {
   skills?: InstalledSkill[];
   settings: AppSettings;
   onPatchSettings: (patch: Partial<AppSettings>) => void;
+  noLimits?: boolean;
+  onNoLimits?: (on: boolean) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
   /** A line shown above the composer, such as an interrupted research run to resume. */
@@ -91,6 +93,8 @@ export default function ChatScreen({
   skills = NO_SKILLS,
   settings,
   onPatchSettings,
+  noLimits,
+  onNoLimits,
   permissionMode,
   planReturn,
   onPermissionMode,
@@ -277,6 +281,8 @@ export default function ChatScreen({
       onCompare={onCompare}
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}
+      noLimits={noLimits}
+      onNoLimits={onNoLimits}
       onPermissionMode={onPermissionMode}
       workContext={workContext}
       onCompact={onCompact}
