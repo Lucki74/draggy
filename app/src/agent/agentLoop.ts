@@ -1359,7 +1359,8 @@ async function runTurn(
     const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const declared = declaredArgs(args, parametersFor(name));
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
-    const paths = annotations.executes ? [] : pathsFromArgs(declared);
+    // The git writes name paths in the project; a command names none.
+    const paths = pathsFromArgs(declared, annotations.executes ? environment.projectRoot : undefined);
     // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox VM unless the call names
     // one. On the computer a missing shell is its default, which cannot be known here.
     const named = typeof args.shell === "string" ? args.shell : null;

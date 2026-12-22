@@ -26,12 +26,14 @@ pub const MAX_DIFF_FILES: usize = 300;
 /// How many changed files a status lists.
 pub const MAX_STATUS_FILES: usize = 500;
 
-/// Flags that go before every subcommand. Paths are paths, and output is plain.
-pub const SAFE_FLAGS: [&str; 8] = [
+/// Flags that go before every subcommand. Paths are paths, output is plain, and the repository's hooks never run.
+pub const SAFE_FLAGS: [&str; 10] = [
     "--no-pager",
     "--literal-pathspecs",
     "-c",
     "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
     "-c",
     "core.quotepath=false",
     "-c",

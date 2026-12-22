@@ -677,7 +677,7 @@ impl<R: GitRunner> Git<R> {
         }
     }
 
-    /// Commits what is staged. Hooks stay off: they are programs the repository chose.
+    /// Commits what is staged, unsigned and with no hook run.
     pub async fn commit(&self, diag: &Diagnostics, root: &Path, message: &str) -> Value {
         let text = message.trim();
         if text.is_empty() {
@@ -690,14 +690,7 @@ impl<R: GitRunner> Git<R> {
             return fail(NOT_INSTALLED);
         }
 
-        let mut argv = words(&[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "--no-verify",
-            "--no-gpg-sign",
-            "-m",
-        ]);
+        let mut argv = words(&["commit", "--no-verify", "--no-gpg-sign", "-m"]);
         argv.push(text.to_owned());
         let result = self.git(diag, root, argv).await;
         if result.code != 0 {
@@ -1071,6 +1064,60 @@ mod tests {
             true
         );
         assert!(files(&git.status(&d, &root).await).is_empty());
+    }
+
+    /// Hooks in a folder that core.hooksPath names, as husky sets up, each leaving a file in `out` when it runs.
+    async fn hooks_that_record(root: &Path, out: &Path) -> Vec<PathBuf> {
+        let names = [
+            "post-checkout",
+            "post-index-change",
+            "pre-commit",
+            "post-commit",
+        ];
+        for name in names {
+            let marker = out.join(name).display().to_string().replace('\\', "/");
+            write(
+                root,
+                &format!(".husky/{name}"),
+                &format!("#!/bin/sh\necho ran > \"{marker}\"\n"),
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = root.join(".husky").join(name);
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        run(root, &["config", "core.hooksPath", ".husky"]).await;
+        names.iter().map(|name| out.join(name)).collect()
+    }
+
+    #[tokio::test]
+    async fn no_repository_hook_runs_on_any_call() {
+        let (dir, root) = repo().await;
+        let d = diag(dir.path());
+        let git = Git::new(SpawnRunner);
+        let out = tempfile::tempdir().unwrap();
+        let ran = hooks_that_record(&root, out.path()).await;
+        run(&root, &["branch", "side"]).await;
+
+        // The control: plain git runs the hooks, so the check below means something.
+        run(&root, &["switch", "-q", "side"]).await;
+        run(&root, &["switch", "-q", "main"]).await;
+        assert!(ran[0].exists());
+        for marker in &ran {
+            let _ = std::fs::remove_file(marker);
+        }
+
+        write(&root, "readme.md", "changed\n");
+        git.status(&d, &root).await;
+        git.stage(&d, &root, &["readme.md".into()]).await;
+        git.unstage(&d, &root, &["readme.md".into()]).await;
+        git.stage(&d, &root, &["readme.md".into()]).await;
+        assert_eq!(git.commit(&d, &root, "update").await["success"], true);
+        assert_eq!(git.checkout(&d, &root, "side").await["success"], true);
+        let left: Vec<_> = ran.iter().filter(|marker| marker.exists()).collect();
+        assert!(left.is_empty(), "hooks ran: {left:?}");
     }
 
     #[tokio::test]
