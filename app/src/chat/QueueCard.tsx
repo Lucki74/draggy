@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Icon, IconButton } from "../ui";
+import { Icon, IconButton, Kbd } from "../ui";
 import type { QueuedMessage } from "../types";
-import { composing } from "../ui/shortcuts";
+import { composing, keyLabel } from "../ui/shortcuts";
 
 export interface QueueCardProps {
     queue: QueuedMessage[];
@@ -12,11 +12,17 @@ export interface QueueCardProps {
     onSendNow: (id: string) => void;
     onRemove: (id: string) => void;
     onClear: () => void;
+    /** Notes the running turn has not read yet, shown above the queue. */
+    steers?: string[];
+    /** Takes a note back into the field. */
+    onUnsteer?: (index: number) => void;
+    /** A reply is running, so the footer lists the keys that send, queue or interrupt. */
+    generating?: boolean;
     t: (key: string) => string;
 }
 
-/** Messages waiting for their turn, docked above the composer like a tray the user can reorder. */
-export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSendNow, onRemove, onClear, t }: QueueCardProps) {
+/** Messages waiting for their turn, one line each inside the composer card, above the field. */
+export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSendNow, onRemove, onClear, steers = [], onUnsteer, generating = false, t }: QueueCardProps) {
     const [dragId, setDragId] = useState<string | null>(null);
     const [announce, setAnnounce] = useState("");
     const previous = useRef(queue.length);
@@ -37,11 +43,9 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
     };
 
     return (
-        <section
-            aria-label={t("queuedMessages")}
-            className="mb-2 overflow-hidden rounded-lg border border-rule bg-surface-base"
-        >
-            <header className="flex items-center gap-2 ps-3 pe-1 py-1 text-[0.75rem] text-text-secondary">
+        <section aria-label={t("queuedMessages")} className="border-b border-rule">
+            {queue.length > 0 && (
+            <header className="flex items-center gap-2 ps-3 pe-1 pt-1 text-[0.75rem] text-text-secondary">
                 <Icon name="clock" size={14} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t("queuedMessages")} · {queue.length}</span>
                 <button
@@ -52,8 +56,24 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                     {t("queueClear")}
                 </button>
             </header>
+            )}
             {/* A burst of queued messages scrolls here instead of pushing the transcript away. */}
-            <ul className="flex max-h-[min(30vh,14rem)] flex-col overflow-y-auto border-t border-rule">
+            <ul className="flex max-h-[min(30vh,14rem)] flex-col overflow-y-auto">
+                {steers.map((note, index) => (
+                    <li
+                        key={`steer-${index}`}
+                        data-steer="true"
+                        className="group flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-secondary"
+                    >
+                        <span className="shrink-0 rounded-xs bg-[var(--accent-soft)] px-1 text-[0.6875rem] text-[var(--accent-ink)]">{t("queueSteer")}</span>
+                        <span className="min-w-0 flex-1 truncate py-1.5">{note}</span>
+                        {onUnsteer && (
+                            <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
+                                <IconButton name="pencil-simple" label={t("steerCancel")} size="dense" onClick={() => onUnsteer(index)} />
+                            </span>
+                        )}
+                    </li>
+                ))}
                 {queue.map((item, index) => (
                     <li
                         key={item.id}
@@ -78,7 +98,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         }}
                         className={`group flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-primary transition-colors duration-120 hover:bg-surface-tint focus-visible:bg-surface-tint focus-visible:outline-none ${
                             dragId === item.id ? "opacity-50" : ""
-                        } ${index > 0 ? "border-t border-rule" : ""}`}
+                        }`}
                     >
                         <span className="w-4 shrink-0 text-end text-[0.6875rem] text-text-tertiary">{index + 1}</span>
                         {editing?.id === item.id ? (
@@ -113,6 +133,9 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                     // The next row slides up under the pointer, so a double-click's second click would send it too.
                                     onClick={(e) => e.detail < 2 && onSendNow(item.id)}
                                 />
+                                {index > 0 && (
+                                    <IconButton name="caret-up" label={t("queueMoveUp")} size="dense" onClick={() => onMove(item.id, -1)} />
+                                )}
                                 <IconButton
                                     name="pencil-simple"
                                     label={t("edit")}
@@ -130,6 +153,13 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                     </li>
                 ))}
             </ul>
+            {generating && (
+                <p className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-2.5 pt-2.5 text-[0.75rem] leading-5 text-text-tertiary">
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Enter")}</Kbd>{t("queueKeyNext")}</span>
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Mod+Enter")}</Kbd>{t("queueKeyQueue")}</span>
+                    <span className="inline-flex items-center gap-2"><Kbd>{keyLabel("Mod+Shift+Enter")}</Kbd>{t("queueKeyInterrupt")}</span>
+                </p>
+            )}
             <p role="status" className="sr-only">{announce}</p>
         </section>
     );

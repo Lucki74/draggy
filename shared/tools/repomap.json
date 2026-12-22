@@ -1,0 +1,60 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "repo_map",
+      "description": "Map the project folder. Without a query it lists the functions, classes and types the rest of the code uses most, file by file, ranked to fit a token budget. With a query it finds where a symbol or file lives: path, line and kind for each match. Use it before read_file when you do not know the file.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Part of a symbol or file name to match, for example useSession. Leave empty for the ranked map."
+          },
+          "tokens": {
+            "type": "integer",
+            "description": "About how many tokens the ranked map may take. 1024 if left out."
+          }
+        },
+        "required": []
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "code_search",
+      "description": "Search the project's code by words: definitions whose names match and lines of text that do, best first, with path and line. Use it when you know what the code does but not what it is called.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "What to look for, for example refresh token expiry or parseHeader."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many results at most. 20 if left out."
+          }
+        },
+        "required": ["query"]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

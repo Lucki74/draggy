@@ -29,7 +29,7 @@ adblock = { version = "0.13.5", default-features = false, features = ["embedded-
 axum = "0.8"
 base64 = "0.22"
 notify = "8"
-unicode-normalization = "0.1.26"
+unicode-normalization = "0.1.25"
 draggy-agent = { path = "../../core/crates/agent" }
 draggy-agent-tools = { path = "../../core/crates/agent-tools" }
 draggy-api = { path = "../../core/crates/api" }
@@ -42,6 +42,12 @@ draggy-media = { path = "../../core/crates/media" }
 draggy-models = { path = "../../core/crates/models" }
 draggy-providers = { path = "../../core/crates/providers" }
 draggy-research = { path = "../../core/crates/research" }
+draggy-lsp = { path = "../../core/crates/lsp" }
+draggy-recipe = { path = "../../core/crates/recipe" }
+draggy-remote = { path = "../../core/crates/remote" }
+draggy-repomap = { path = "../../core/crates/repomap" }
+draggy-knowledge = { path = "../../core/crates/knowledge" }
+draggy-risk = { path = "../../core/crates/risk", features = ["onnx"] }
 draggy-web = { path = "../../core/crates/web" }
 draggy-storage = { path = "../../core/crates/storage" }
 futures-util = "0.3"
@@ -62,7 +68,7 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-util = "0.7"
-tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
 tauri-plugin-updater = "2.14"

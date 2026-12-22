@@ -22,12 +22,15 @@ Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossi
 | --- | --- |
 | Désactivé / Faible / Moyen / Élevé / Maximum | Combien le modèle réfléchit. Désactivé coupe le raisonnement plutôt que d'en demander moins. |
 | Activé / Désactivé | S'il peut chercher sur le web. |
-| Nom du modèle | Le modèle qui répond. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> sur macOS) ouvre le menu des modèles. |
+| Nom du modèle | Le modèle qui répond. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> sur macOS) ouvre le menu des modèles. **Ajouter aux favoris** liste un modèle sous **Favoris** dans ce menu. |
+| Sans limites | Retire les règles de sécurité du prompt système de ce chat. Voir plus bas. |
 | Roue de contexte | Le remplissage de la fenêtre. Cliquez pour le détail. |
 
 Tapez `/` pour les commandes : `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, ou toute [compétence](doc:glossary#skill) activée. `/permissions`, `/memory` et `/init` fonctionnent dans Code seulement.
 
 Une image collée ou jointe s'affiche en carte dans le composeur, et vous pouvez la retirer avant d'envoyer.
+
+**Sans limites** vous demande d'abord une confirmation, car les réponses peuvent alors être nuisibles, offensantes ou fausses. Cela retire les règles de sécurité du prompt système de ce chat seulement. Avec un modèle cloud, le modèle ou son fournisseur peut encore refuser. Avec un modèle local, Draggy cherche aussi sur Hugging Face une version sans refus, et propose de la télécharger. S'il n'y en a pas, **Créer** en fabrique une sur cet ordinateur avec Heretic : cela télécharge les poids complets du modèle et plusieurs Go d'outils Python, demande un GPU capable de contenir le modèle entier, et peut prendre une heure ou plus. **Changer le prompt seulement** passe ce téléchargement.
 
 ## Questions interactives
 
@@ -41,7 +44,7 @@ Un tour n'a pas de limite d'appels d'outils. Il continue jusqu'à ce que le mod�
 
 ## Sous-agents {#subagents}
 
-Le modèle peut confier une tâche autonome, comme une recherche large, à un sous-agent. Un sous-agent démarre avec un contexte vide et seulement les outils que le modèle lui donne. Il ne peut pas modifier de fichiers sauf si le modèle le lui permet, et il renvoie un résumé, pas ses étapes. Chacun s'affiche en carte dans la réponse. **Arrêter le sous-agent** sur la carte arrête ce sous-agent seul, et la réponse continue sans lui.
+Le modèle peut confier une tâche autonome, comme une recherche large, à un sous-agent. Un sous-agent démarre avec un contexte vide et seulement les outils que le modèle lui donne. Il ne peut pas modifier de fichiers sauf si le modèle le lui permet, et il renvoie un résumé, pas ses étapes. Chacun s'affiche en carte dans la réponse. **Arrêter le sous-agent** sur la carte arrête ce sous-agent seul, et la réponse continue sans lui. **Ouvrir la conversation** sur la carte montre ce que fait le sous-agent. Pendant son exécution, vous pouvez lui écrire un message depuis là, et il le lit après son étape en cours. Une fois terminé, sa conversation est en lecture seule.
 
 `Paramètres → Code → Préférences → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer, sans limite par défaut. Avec un modèle sur cet ordinateur, ils tournent un par un.
 
@@ -65,9 +68,9 @@ Enregistrer la modification d'un message que vous avez envoyé revient aussi à 
 
 ## Exporter les discussions
 
-Le menu de session dans la barre latérale exporte une conversation en Markdown (`.md`), en HTML (`.html`) ou en PDF (`.pdf`). Le fichier contient le raisonnement, les appels d'outils, les diffs de code et les mesures de génération.
+**Exporter…** dans le menu de session de la barre latérale ouvre **Exporter la discussion**. Choisissez un **Format**, Markdown (`.md`), HTML (`.html`) ou PDF (`.pdf`), et si vous voulez **Inclure les appels d'outils** et **Inclure la réflexion**. Le fichier contient aussi les diffs de code et les mesures de génération.
 
-**Exporter toute la session (.draggy-session)** enregistre une archive avec tout ce qu'affiche la conversation : chaque message et ses versions précédentes, les résultats des outils, les pièces jointes et le contenu des fichiers que l'agent a lus ou modifiés. Elle laisse de côté les clés d'API, les réglages, les autorisations accordées et les copies gardées pour **Annuler**. Vérifiez l'archive avant de la partager, car elle contient ce que contenaient ces fichiers.
+**Fichier de session**, sous **Plus**, enregistre une archive avec tout ce qu'affiche la conversation : chaque message et ses versions précédentes, les résultats des outils, les pièces jointes et le contenu des fichiers que l'agent a lus ou modifiés. Elle laisse de côté les clés d'API, les réglages, les autorisations accordées et les copies gardées pour **Annuler**. Vérifiez l'archive avant de la partager, car elle contient ce que contenaient ces fichiers. **Importer une session (.draggy-session)**, un bouton en haut de la barre latérale, en ouvre une.
 
 ## Quand une conversation s'allonge {#long-conversations}
 

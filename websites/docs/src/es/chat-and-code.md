@@ -22,12 +22,15 @@ Lo que ajustas en un lado no llega al otro. Code trabaja dentro de una sola carp
 | --- | --- |
 | Desactivado / Bajo / Medio / Alto / Máximo | Cuánto piensa el modelo. Desactivado apaga el razonamiento en lugar de pedir menos. |
 | Activado / Desactivado | Si puede buscar en la web. |
-| Nombre del modelo | El modelo que responde. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> en macOS) abre el menú de modelos. |
+| Nombre del modelo | El modelo que responde. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> (<kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> en macOS) abre el menú de modelos. **Añadir a favoritos** muestra un modelo bajo **Favoritos** en ese menú. |
+| Sin límites | Quita las reglas de seguridad del prompt del sistema de este chat. Consulta abajo. |
 | Rueda de contexto | Cuánto se ha llenado la ventana. Haz clic para ver el desglose. |
 
 Escribe `/` para los comandos: `/new`, `/model`, `/compact`, `/settings`, `/web`, `/think`, `/voice`, `/files`, `/image`, o cualquier [habilidad](doc:glossary#skill) activada. `/permissions`, `/memory` e `/init` funcionan solo en Code.
 
 Una imagen que pegas o adjuntas aparece como tarjeta en el compositor, y puedes quitarla antes de enviar.
+
+**Sin límites** pide que confirmes antes, porque las respuestas pueden ser entonces dañinas, ofensivas o falsas. Solo quita las reglas de seguridad del prompt del sistema de ese chat. Con un modelo en la nube, el modelo o su proveedor pueden seguir negándose. Con un modelo local, Draggy también busca en Hugging Face una versión sin negativas y ofrece descargarla. Si no hay ninguna, **Crear** hace una en este equipo con Heretic: descarga los pesos completos del modelo y varios GB de herramientas de Python, necesita una GPU que quepa el modelo completo y puede tardar una hora o más. **Cambiar solo el prompt** omite la descarga.
 
 ## Preguntas interactivas
 
@@ -41,7 +44,7 @@ Un turno no tiene límite de llamadas a herramientas. Sigue hasta que el modelo 
 
 ## Subagentes {#subagents}
 
-El modelo puede pasar una tarea independiente, como una búsqueda amplia, a un subagente. Un subagente empieza con un contexto vacío y solo las herramientas que el modelo le da. No puede editar archivos salvo que el modelo lo permita, y devuelve un resumen, no sus pasos. Cada uno aparece como tarjeta en la respuesta. **Detener el subagente** en la tarjeta detiene solo ese subagente, y la respuesta sigue sin él.
+El modelo puede pasar una tarea independiente, como una búsqueda amplia, a un subagente. Un subagente empieza con un contexto vacío y solo las herramientas que el modelo le da. No puede editar archivos salvo que el modelo lo permita, y devuelve un resumen, no sus pasos. Cada uno aparece como tarjeta en la respuesta. **Detener el subagente** en la tarjeta detiene solo ese subagente, y la respuesta sigue sin él. **Abrir la conversación** en la tarjeta muestra lo que hace el subagente. Mientras se ejecuta puedes escribirle un mensaje allí, y lo lee después de su paso actual. Cuando termina, su conversación es solo de lectura.
 
 `Ajustes → Code → Preferencias → Subagentes` los desactiva y fija cuántos se ejecutan a la vez y cuántos puede iniciar una respuesta, sin límite por defecto. Con un modelo en este equipo se ejecutan de uno en uno.
 
@@ -65,9 +68,9 @@ Guardar la edición de un mensaje que enviaste también vuelve a ese mensaje: se
 
 ## Exportar conversaciones
 
-El menú de sesión en la barra lateral exporta una conversación como Markdown (`.md`), HTML (`.html`) o PDF (`.pdf`). El archivo contiene el razonamiento, las llamadas a herramientas, las diferencias de código y las métricas de generación.
+**Exportar…** en el menú de sesión de la barra lateral abre **Exportar el chat**. Elige un **Formato**, Markdown (`.md`), HTML (`.html`) o PDF (`.pdf`), y si incluir **Incluir las llamadas a herramientas** e **Incluir el razonamiento**. El archivo también contiene las diferencias de código y las métricas de generación.
 
-**Exportar toda la sesión (.draggy-session)** guarda un archivo con todo lo que muestra el chat: cada mensaje y sus versiones anteriores, los resultados de las herramientas, los adjuntos y el contenido de los archivos que el agente leyó o cambió. Deja fuera las claves de API, los ajustes, los permisos que diste y las copias guardadas para **Deshacer**. Revisa el archivo antes de compartirlo, porque contiene lo que contenían esos archivos.
+**Archivo de sesión**, en **Más**, guarda un archivo con todo lo que muestra el chat: cada mensaje y sus versiones anteriores, los resultados de las herramientas, los adjuntos y el contenido de los archivos que el agente leyó o cambió. Deja fuera las claves de API, los ajustes, los permisos que diste y las copias guardadas para **Deshacer**. Revisa el archivo antes de compartirlo, porque contiene lo que contenían esos archivos. **Importar una sesión (.draggy-session)**, un botón arriba de la barra lateral, abre uno.
 
 ## Cuando una conversación se alarga {#long-conversations}
 

@@ -138,6 +138,9 @@ struct SettingsPayload {
     #[serde(default)]
     custom_instructions: Vec<String>,
     browser_actions: Option<bool>,
+    /// The chat has No limits on.
+    #[serde(default)]
+    no_limits: bool,
     /// Off stops the model from starting child runs. Unset means on.
     subagents: Option<bool>,
     subagent_concurrency: Option<usize>,
@@ -145,6 +148,12 @@ struct SettingsPayload {
     subagent_model_weak: Option<String>,
     subagent_model_medium: Option<String>,
     subagent_model_strong: Option<String>,
+    /// A child that may edit can ask for a git worktree of its own.
+    #[serde(default)]
+    subagent_worktrees: bool,
+    /// The local risk model rates sandboxed commands the rules would ask about.
+    #[serde(default)]
+    smart_approvals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -271,6 +280,10 @@ pub(crate) struct TurnBasis {
 }
 
 impl TurnSetup {
+    pub(crate) fn smart_approvals(&self) -> bool {
+        self.settings.smart_approvals
+    }
+
     /// The turn, without its tools: the registry that lists them needs the app.
     pub(crate) fn into_turn(
         self,
@@ -351,6 +364,7 @@ impl TurnSetup {
                     medium: self.settings.subagent_model_medium.clone(),
                     strong: self.settings.subagent_model_strong.clone(),
                 },
+                worktrees: self.settings.subagent_worktrees,
             },
         };
         let hooks = HookSetup {
@@ -362,6 +376,7 @@ impl TurnSetup {
         let request = TurnRequest {
             auto_memory: None,
             resume_research_prompt: None,
+            no_limits: self.settings.no_limits,
             profile: self.profile.read(&self.model)?,
             workspace_id: self.workspace_id,
             settings: PromptSettings {
@@ -412,6 +427,8 @@ impl TurnSetup {
                 rules: permission.rules,
                 // The loop asks about each command on this computer itself, from `command_sandbox`.
                 host_commands: false,
+                // Set by the launcher, which can reach the model.
+                rater: None,
             }),
             context_base: self.context_base.map(|base| ContextBase {
                 tokens: base.tokens,
@@ -1422,6 +1439,16 @@ mod tests {
                 .flat_map(|group| group.specs())
                 .map(|spec| spec.name().to_owned())
                 .collect();
+            // `repo_map` and `code_search` mount wherever the file tools do, in their own group.
+            if group.is_some() {
+                offered.extend(
+                    draggy_agent_tools::parse_specs(include_str!(
+                        "../../../../shared/tools/repomap.json"
+                    ))
+                    .iter()
+                    .map(|spec| spec.name().to_owned()),
+                );
+            }
             offered.sort();
             let expected = &case["expected"];
             assert_eq!(

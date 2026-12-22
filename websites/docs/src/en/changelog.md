@@ -6,6 +6,28 @@ section: reference
 
 Every build of Draggy is a release on GitHub, with its notes and installers: [Draggy releases](https://github.com/Lucki74/draggy/releases).
 
+## Build 20
+
+- **Smart approvals** in the Code settings let a small risk model on your computer run low-risk sandbox commands without asking. Anything it flags or cannot rate still asks. It is off until you turn it on and agree to download the model.
+- Commands can run in Draggy's sandbox, in a Docker container or on an SSH host from `~/.ssh/config`. Long commands keep running in the background while the agent works, and files changed on an SSH host sync back with undo.
+- After an edit, language servers on your `PATH` report errors to the agent, and **Report warnings** adds warnings too. **Language servers** in the Code settings lists the ones Draggy found.
+- A **Side model** runs summaries, titles and quick subagents on a second engine beside the main model. Draggy places it on the GPU or the CPU where it fits, and says when there is no room.
+- **New task in a worktree** gives a task its own git worktree and branch. When it ends, a card offers **Squash and merge**, **Fast-forward** or **Discard**.
+- **Sign in with GitHub** opens github.com, where you enter a code. The agent can then open pull requests, read review comments, issues and CI logs, and a pull request card has a **Fix CI** button.
+- The repo map knows symbols and who calls them, and the agent can search code with it.
+- **Documents** in a project's settings adds folders that only that project's chats search, with sources cited in answers. Embeddings run on Draggy's engine by default, or through an OpenAI-compatible API, and the index can live in Qdrant or Chroma.
+- Remote access lets a phone or another computer chat with Draggy. Pair it with a QR code in `Settings → Extensions → Devices`. The relay passes only encrypted messages, and approvals still come back to the device that sent the prompt. The Telegram bot is gone.
+- Recipes bundle a prompt, its skills, MCP servers and settings into a `.draggy-recipe` file. **Import recipe** and **Export recipe** are on the Routines page, a recipe can run as a routine, and `draggy acp --recipe` starts an editor session from one.
+- On macOS and Linux the agent browser runs in Chrome for Testing, which setup offers to download. The browser pane has tabs, **Open in system browser**, and **Pause**, **Stop** and **Take over** while the agent drives it.
+- **No limits** in the composer asks for answers without refusals. Cloud models get only the prompt, and a local model can use an unrestricted build from Hugging Face or one Draggy builds on your computer.
+- **Export…** opens a dialog with a format and options for tool calls and thinking. **Import session** is at the top of the sidebar.
+- A provider can hold several API keys. **Add another key** saves one, and **Use** picks which one runs.
+- **Add to favorites** lists a model under **Favorites** in the model menu.
+- A subagent card opens the subagent's conversation, and you can message it while it runs.
+- `Settings → Updates` has a channel: Releases, or Main for dev builds.
+- `Settings → Memory` turns memory on or off and decides whether Draggy saves notes on its own.
+- `draggy acp` takes `--recipe`, `--recipe-value` and `--recipe-servers`.
+
 ## Build 19
 
 - Commands the agent runs go to a sandbox that sees only the project folder, in every mode but YOLO. It has no network unless you turn on **Network in the sandbox**, and then reaches only the public internet, through a proxy Draggy runs on your computer.

@@ -23,6 +23,8 @@ export interface WorkspaceStore {
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
   /** Removes a project and the sessions in it. The folder is left alone. */
   remove: (id: string) => Promise<{ removed: boolean }>;
+  /** Makes a task project in a new git worktree of a project, and switches to it. */
+  addTask: (parentId: string) => Promise<{ workspace?: Workspace; error?: string }>;
   rename: (id: string, name: string) => Promise<void>;
   /** Changes a workspace's permission mode, and saves it with the mode to go back to, if any. */
   setPermissionMode: (id: string, mode: PermissionMode, planReturn?: PermissionMode) => void;
@@ -98,6 +100,21 @@ export function useWorkspaces(): WorkspaceStore {
       select(workspace.id);
 
       return workspace;
+    },
+    [select],
+  );
+
+  /** Makes a task project in a new worktree of a project and opens it. */
+  const addTask = useCallback(
+    async (parentId: string): Promise<{ workspace?: Workspace; error?: string }> => {
+      const api = window.draggy?.worktree;
+      if (!api) return {};
+      const made = await api.create(parentId, "", "app");
+      if (!made?.success || !made.workspace) return { error: made?.error };
+      const workspace = made.workspace;
+      setWorkspaces((prev) => [...prev, workspace]);
+      select(workspace.id);
+      return { workspace };
     },
     [select],
   );
@@ -201,6 +218,7 @@ export function useWorkspaces(): WorkspaceStore {
     active,
     select,
     addProject,
+    addTask,
     remove,
     rename,
     setPermissionMode,

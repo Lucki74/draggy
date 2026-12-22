@@ -18,6 +18,7 @@ import SubagentChat from "./SubagentChat";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import TurnActions from "./TurnActions";
+import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { normalizeMath, sanitizeContent } from "../utils";
@@ -88,6 +89,7 @@ export interface AssistantTurnProps {
   live: boolean;
   isGenerating: boolean;
   isLast: boolean;
+  skillOffer?: Message;
   onRegenerate: (index: number) => void;
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
@@ -114,6 +116,7 @@ export function AssistantTurn({
   live,
   isGenerating,
   isLast,
+  skillOffer,
   onRegenerate,
   onResume,
   onSwitchVersion,
@@ -130,6 +133,7 @@ export function AssistantTurn({
   t,
 }: AssistantTurnProps) {
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
+  const [draftingSkill, setDraftingSkill] = useState(false);
   const [viewedSubagent, setViewedSubagent] = useState<string | null>(null);
   const isFailed = Boolean(displayMsg.failed) && !isGenerating;
   const errorMessage = displayMsg.error || (isFailed ? text : "");
@@ -547,9 +551,12 @@ export function AssistantTurn({
           showMetrics={settings.showMetrics}
           chatId={chatId}
           isFailed={isFailed}
+          onDraftSkill={skillOffer && !draftingSkill ? () => setDraftingSkill(true) : undefined}
           t={t}
         />
       )}
+
+      {skillOffer && draftingSkill && <SkillDraftCard msg={skillOffer} t={t} onClose={() => setDraftingSkill(false)} />}
 
       {msg.fold && <FoldLine fold={msg.fold} t={t} />}
 

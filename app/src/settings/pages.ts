@@ -18,6 +18,7 @@ export type SettingsTab =
   | "talk"
   | "library"
   | "extensions"
+  | "remote"
   | "code"
   | "projects"
   | "hooks"
@@ -53,6 +54,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },
       { id: "extensions", label: "extensions", icon: "puzzle-piece", keywords: ["toolSearchThreshold"] },
+      { id: "remote", label: "remoteAccess", icon: "scan", keywords: ["remoteEnable", "remotePair", "remotePaired", "remoteProject"] },
       { id: "api", label: "apiServer", icon: "plug" },
     ],
   },

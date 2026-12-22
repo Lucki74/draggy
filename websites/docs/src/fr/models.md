@@ -82,6 +82,10 @@ Un modèle chargé y gagne un bouton **Décharger**, qui libère la mémoire vid
 
 Le bouton corbeille supprime un modèle, même celui qu'un rôle utilise. Ce rôle se rabat alors sur un modèle restant.
 
+## Le modèle annexe {#side-model}
+
+**Modèle annexe**, dans `Paramètres → Modèles`, fait tourner les résumés, les titres et les sous-agents rapides sur un second moteur, à côté du modèle principal. Draggy le place sur le GPU ou le CPU selon la place, et prévient quand il n'y en a pas. **Désactivé** laisse ce travail au modèle principal.
+
 ## Le modèle vocal
 
 Le [mode vocal](doc:voice) répond avec le modèle du chat. Pour lui en donner un autre, choisissez-le dans `Paramètres → Chat → [Parler](doc:glossary#talk)`.

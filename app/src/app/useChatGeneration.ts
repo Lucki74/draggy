@@ -6,7 +6,12 @@ import type { ChatSession, EffortLevel } from "../types";
 export type Generation = NonNullable<ChatSession["generation"]>;
 
 export function sameGeneration(a: ChatSession["generation"], b: ChatSession["generation"]): boolean {
-  return (a?.model ?? "") === (b?.model ?? "") && (a?.effort ?? "") === (b?.effort ?? "");
+  return (
+    (a?.model ?? "") === (b?.model ?? "") &&
+    (a?.effort ?? "") === (b?.effort ?? "") &&
+    Boolean(a?.noLimits) === Boolean(b?.noLimits) &&
+    (a?.limitedModel ?? "") === (b?.limitedModel ?? "")
+  );
 }
 
 /** The effort a chat starts on: the default level, or wherever the last chat was left. */

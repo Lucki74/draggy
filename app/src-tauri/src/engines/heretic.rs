@@ -1,0 +1,638 @@
+//! Builds a model with its refusals removed, using Heretic, when no prebuilt variant exists.
+//!
+//! Everything lives in `heretic/` under the data folder: a pinned uv, the Python it manages, a venv with Heretic and
+//! the llama.cpp converter at the engine's own tag. The result lands in the models folder as a GGUF.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+use draggy_engine::binary_manager::{Downloader, Extractor, read_engine_meta};
+use draggy_tools::spawn::{hidden_command, kill_tree, spawn_command};
+use regex::Regex;
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncReadExt};
+
+use super::colibri::{allowed_url, download_verified};
+use super::host_platform;
+
+pub const HERETIC_VERSION: &str = "2.1.0";
+const UV_VERSION: &str = "0.13.17";
+const PYTHON_VERSION: &str = "3.12";
+const READY_FILE: &str = ".draggy-ready";
+
+static REPO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$").unwrap()
+});
+static NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$").unwrap());
+static QUANT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9_]{2,16}$").unwrap());
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^b\d{1,6}$").unwrap());
+static TRIAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"Running trial (\d+) of (\d+)").unwrap());
+
+/// The uv release asset for this machine: file name, SHA-256 and size.
+fn uv_asset() -> Option<(&'static str, &'static str, u64)> {
+    let arm = cfg!(target_arch = "aarch64");
+    if cfg!(windows) {
+        Some(if arm {
+            (
+                "uv-aarch64-pc-windows-msvc.zip",
+                "7f95115162af9e345304e9b4e3c7a24e0d0e1601220103b4fbffb7c1dd6adfe9",
+                16_357_402,
+            )
+        } else {
+            (
+                "uv-x86_64-pc-windows-msvc.zip",
+                "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+                16_144_625,
+            )
+        })
+    } else if cfg!(target_os = "macos") {
+        Some(if arm {
+            (
+                "uv-aarch64-apple-darwin.tar.gz",
+                "12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab",
+                15_030_232,
+            )
+        } else {
+            (
+                "uv-x86_64-apple-darwin.tar.gz",
+                "eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff",
+                17_971_446,
+            )
+        })
+    } else if cfg!(target_os = "linux") {
+        Some(if arm {
+            (
+                "uv-aarch64-unknown-linux-gnu.tar.gz",
+                "2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4",
+                16_788_505,
+            )
+        } else {
+            (
+                "uv-x86_64-unknown-linux-gnu.tar.gz",
+                "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
+                17_621_584,
+            )
+        })
+    } else {
+        None
+    }
+}
+
+fn exe(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// A file inside the venv: `Scripts` on Windows, `bin` elsewhere.
+fn venv_bin(env: &Path, name: &str) -> PathBuf {
+    env.join(if cfg!(windows) { "Scripts" } else { "bin" })
+        .join(exe(name))
+}
+
+/// What to build: the Hugging Face repo with the full weights, the quant to ship and the file's base name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub repo: String,
+    pub quant: String,
+    pub name: String,
+}
+
+impl Request {
+    /// Checks every field, since each one ends up as a process argument or a file name.
+    pub fn parse(repo: &str, quant: &str, name: &str) -> Result<Self, String> {
+        let repo = repo.trim();
+        if !REPO.is_match(repo) || repo.contains("..") {
+            return Err("Enter a Hugging Face repository as owner/name".into());
+        }
+        let quant = quant.trim().to_ascii_uppercase();
+        let quant = if QUANT.is_match(&quant) {
+            quant
+        } else {
+            "Q4_K_M".to_string()
+        };
+        let leaf = repo.rsplit('/').next().unwrap_or(repo);
+        let name = name.trim();
+        let name = if NAME.is_match(name) && !name.contains("..") {
+            name
+        } else {
+            leaf
+        };
+        Ok(Self {
+            repo: repo.to_string(),
+            quant,
+            name: name.to_string(),
+        })
+    }
+
+    pub fn filename(&self, quant: &str) -> String {
+        format!("{}-heretic-{quant}.gguf", self.name)
+    }
+}
+
+/// The running build: cancelled flag and the child process it waits on.
+#[derive(Default)]
+pub struct Job {
+    cancelled: AtomicBool,
+    pid: Mutex<Option<u32>>,
+}
+
+impl Job {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stops the build and kills the step that runs now.
+    pub async fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let pid = *self.pid.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pid) = pid {
+            kill_tree(pid, false).await;
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            Err("Cancelled".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn set_pid(&self, pid: Option<u32>) {
+        *self.pid.lock().unwrap_or_else(PoisonError::into_inner) = pid;
+    }
+}
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// The `n` and `N` of Heretic's "Running trial n of N" line.
+pub fn parse_trial(line: &str) -> Option<(u64, u64)> {
+    let caps = TRIAL.captures(line)?;
+    Some((caps[1].parse().ok()?, caps[2].parse().ok()?))
+}
+
+/// The llama.cpp converter writes these straight; the rest go through llama-quantize.
+pub fn direct_outtype(quant: &str) -> Option<&'static str> {
+    match quant {
+        "F16" => Some("f16"),
+        "BF16" => Some("bf16"),
+        "Q8_0" => Some("q8_0"),
+        _ => None,
+    }
+}
+
+/// Finds a file by name anywhere under `dir`.
+fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file(&path, name) {
+                return Some(found);
+            }
+        } else if entry.file_name().to_string_lossy() == name {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The one folder inside an archive, when it holds only one.
+fn unwrap_dir(dir: &Path) -> Result<PathBuf, String> {
+    let entries: Vec<_> = fs::read_dir(dir)
+        .map_err(text)?
+        .filter_map(Result::ok)
+        .collect();
+    if entries.len() == 1 && entries[0].path().is_dir() {
+        Ok(entries[0].path())
+    } else {
+        Ok(dir.to_path_buf())
+    }
+}
+
+fn fresh_dir(dir: &Path) -> Result<(), String> {
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(text)?;
+    }
+    fs::create_dir_all(dir).map_err(text)
+}
+
+/// Moves a file, copying when the two folders sit on different drives.
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    fs::remove_file(from)
+}
+
+/// Reads a pipe into lines, splitting on carriage returns too so progress bars come through.
+async fn read_lines(mut pipe: impl AsyncRead + Unpin, on_line: &(dyn Fn(&str) + Sync)) {
+    let mut buffer = [0_u8; 8192];
+    let mut line = Vec::new();
+    while let Ok(read) = pipe.read(&mut buffer).await {
+        if read == 0 {
+            break;
+        }
+        for &byte in &buffer[..read] {
+            if byte == b'\n' || byte == b'\r' {
+                if !line.is_empty() {
+                    on_line(String::from_utf8_lossy(&line).trim());
+                    line.clear();
+                }
+            } else {
+                line.push(byte);
+            }
+        }
+    }
+    if !line.is_empty() {
+        on_line(String::from_utf8_lossy(&line).trim());
+    }
+}
+
+/// The folders and environment every step shares.
+struct Layout {
+    root: PathBuf,
+    uv: PathBuf,
+    env: PathBuf,
+    work: PathBuf,
+    vars: Vec<(String, OsString)>,
+}
+
+impl Layout {
+    fn new(user_data: &Path) -> Self {
+        let root = user_data.join("heretic");
+        let vars = vec![
+            (
+                "UV_PYTHON_INSTALL_DIR".into(),
+                root.join("python").into_os_string(),
+            ),
+            ("UV_CACHE_DIR".into(), root.join("cache").into_os_string()),
+            ("UV_PYTHON_PREFERENCE".into(), "only-managed".into()),
+            ("UV_NO_CONFIG".into(), "1".into()),
+            ("HF_HOME".into(), root.join("hf").into_os_string()),
+            ("PYTHONUNBUFFERED".into(), "1".into()),
+            ("PYTHONIOENCODING".into(), "utf-8".into()),
+            ("NO_COLOR".into(), "1".into()),
+            ("VIRTUAL_ENV".into(), root.join("env").into_os_string()),
+        ];
+        Self {
+            uv: root.join("uv").join(exe("uv")),
+            env: root.join("env"),
+            work: root.join("work"),
+            root,
+            vars,
+        }
+    }
+
+    /// Runs one step to its end. Keeps the last lines of output for the error message.
+    async fn run(
+        &self,
+        job: &Job,
+        program: &Path,
+        args: &[OsString],
+        cwd: &Path,
+        on_line: &(dyn Fn(&str) + Sync),
+    ) -> Result<(), String> {
+        job.check()?;
+        let tail = Mutex::new(Vec::<String>::new());
+        let keep = |line: &str| {
+            let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
+            tail.push(line.to_string());
+            if tail.len() > 12 {
+                tail.remove(0);
+            }
+            drop(tail);
+            on_line(line);
+        };
+        let command = hidden_command(program, args, |command| {
+            command.current_dir(cwd).stdin(Stdio::null());
+            for (key, value) in &self.vars {
+                command.env(key, value);
+            }
+        });
+        let mut child =
+            spawn_command(command).map_err(|error| format!("{}: {error}", program.display()))?;
+        job.set_pid(child.id());
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let out = async {
+            if let Some(pipe) = stdout {
+                read_lines(pipe, &keep).await;
+            }
+        };
+        let err = async {
+            if let Some(pipe) = stderr {
+                read_lines(pipe, &keep).await;
+            }
+        };
+        tokio::join!(out, err);
+        let status = child.wait().await.map_err(text);
+        job.set_pid(None);
+        job.check()?;
+        let status = status?;
+        if status.success() {
+            return Ok(());
+        }
+        let tail = tail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .join("\n");
+        let name = program
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Err(format!("{name} stopped ({status})\n{tail}"))
+    }
+}
+
+fn args<I: IntoIterator<Item = S>, S: Into<OsString>>(items: I) -> Vec<OsString> {
+    items.into_iter().map(Into::into).collect()
+}
+
+/// Downloads the pinned uv once.
+async fn ensure_uv<D: Downloader, X: Extractor>(
+    layout: &Layout,
+    net: &D,
+    extractor: &X,
+    progress: &(dyn Fn(Value) + Sync),
+) -> Result<(), String> {
+    if layout.uv.exists() {
+        return Ok(());
+    }
+    let (asset, sha, size) = uv_asset().ok_or("This system has no uv build")?;
+    let url = format!("https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/{asset}");
+    let downloads = layout.root.join("downloads");
+    fs::create_dir_all(&downloads).map_err(text)?;
+    let archive = downloads.join(asset);
+    let done = std::sync::atomic::AtomicU64::new(0);
+    let on_bytes = |bytes: u64| {
+        let before = done.fetch_add(bytes, Ordering::Relaxed);
+        let after = before + bytes;
+        if before * 50 / size != after * 50 / size {
+            progress(json!({ "stage": "tools", "done": after, "total": size }));
+        }
+    };
+    download_verified(net, &url, &archive, sha, &on_bytes).await?;
+    let staging = layout.root.join("uv-staging");
+    fresh_dir(&staging)?;
+    extractor.extract(&archive, &staging).await.map_err(text)?;
+    let found = find_file(&staging, &exe("uv")).ok_or("The uv archive has no uv binary")?;
+    let target = layout.uv.parent().ok_or("No uv folder")?;
+    fs::create_dir_all(target).map_err(text)?;
+    fs::copy(&found, &layout.uv).map_err(text)?;
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_file(&archive);
+    Ok(())
+}
+
+/// Downloads the llama.cpp sources at the engine's tag for the converter.
+async fn ensure_sources<D: Downloader, X: Extractor>(
+    layout: &Layout,
+    net: &D,
+    extractor: &X,
+    tag: &str,
+) -> Result<PathBuf, String> {
+    let src = layout.root.join(format!("llama-{tag}"));
+    if src.join("convert_hf_to_gguf.py").exists() {
+        return Ok(src);
+    }
+    let url = format!("https://github.com/ggml-org/llama.cpp/archive/refs/tags/{tag}.tar.gz");
+    if !allowed_url(&url) {
+        return Err("URL refused by outbound security policy".into());
+    }
+    let archive = layout
+        .root
+        .join("downloads")
+        .join(format!("llama-{tag}.tar.gz"));
+    net.download(&url, &archive, &|_| {}).await.map_err(text)?;
+    let staging = layout.root.join("llama-staging");
+    fresh_dir(&staging)?;
+    extractor.extract(&archive, &staging).await.map_err(text)?;
+    let inner = unwrap_dir(&staging)?;
+    if !inner.join("convert_hf_to_gguf.py").exists() {
+        return Err("The llama.cpp sources have no converter".into());
+    }
+    for entry in fs::read_dir(&layout.root)
+        .map_err(text)?
+        .filter_map(Result::ok)
+    {
+        if entry.file_name().to_string_lossy().starts_with("llama-b") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    fs::rename(&inner, &src).map_err(text)?;
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_file(&archive);
+    Ok(src)
+}
+
+/// Sets up uv, Python, Heretic and the converter, once per Heretic version and engine tag.
+async fn ensure_env<D: Downloader, X: Extractor>(
+    layout: &Layout,
+    net: &D,
+    extractor: &X,
+    tag: &str,
+    job: &Job,
+    progress: &(dyn Fn(Value) + Sync),
+) -> Result<PathBuf, String> {
+    let marker = layout.env.join(READY_FILE);
+    let stamp = format!("{HERETIC_VERSION} {tag}");
+    let src = layout.root.join(format!("llama-{tag}"));
+    if fs::read_to_string(&marker).is_ok_and(|text| text.trim() == stamp) && src.exists() {
+        return Ok(src);
+    }
+    progress(json!({ "stage": "tools" }));
+    ensure_uv(layout, net, extractor, progress).await?;
+    job.check()?;
+    let quiet = |_: &str| {};
+    progress(json!({ "stage": "python" }));
+    let mut venv = args(["venv", "--allow-existing", "--python", PYTHON_VERSION]);
+    venv.push(layout.env.clone().into_os_string());
+    layout
+        .run(job, &layout.uv, &venv, &layout.root, &quiet)
+        .await?;
+    progress(json!({ "stage": "packages" }));
+    let detail = |line: &str| progress(json!({ "stage": "packages", "detail": line }));
+    let mut install = args(["pip", "install", "--python"]);
+    install.push(layout.env.clone().into_os_string());
+    install.extend(args([
+        "--torch-backend".to_string(),
+        "auto".to_string(),
+        format!("heretic-llm=={HERETIC_VERSION}"),
+        "sentencepiece".to_string(),
+        "protobuf".to_string(),
+    ]));
+    layout
+        .run(job, &layout.uv, &install, &layout.root, &detail)
+        .await?;
+    progress(json!({ "stage": "converter" }));
+    let src = ensure_sources(layout, net, extractor, tag).await?;
+    job.check()?;
+    let mut gguf = args(["pip", "install", "--python"]);
+    gguf.push(layout.env.clone().into_os_string());
+    gguf.push(src.join("gguf-py").into_os_string());
+    layout
+        .run(job, &layout.uv, &gguf, &layout.root, &quiet)
+        .await?;
+    fs::write(&marker, stamp).map_err(text)?;
+    Ok(src)
+}
+
+/// Runs the whole build and returns the GGUF's file name in `models_dir`.
+pub async fn build<D: Downloader, X: Extractor>(
+    user_data: &Path,
+    models_dir: &Path,
+    net: &D,
+    extractor: &X,
+    request: &Request,
+    job: &Job,
+    progress: &(dyn Fn(Value) + Sync),
+) -> Result<String, String> {
+    let platform = host_platform();
+    let engine_dir = platform.engine_dir(user_data);
+    let meta = read_engine_meta(&engine_dir);
+    let tag = meta.get("tag").and_then(Value::as_str).unwrap_or_default();
+    if !TAG.is_match(tag) {
+        return Err("Install the local engine first".into());
+    }
+    let layout = Layout::new(user_data);
+    fs::create_dir_all(&layout.root).map_err(text)?;
+    let src = ensure_env(&layout, net, extractor, tag, job, progress).await?;
+
+    fresh_dir(&layout.work)?;
+    let model_dir = layout.work.join("model");
+    progress(json!({ "stage": "abliterate" }));
+    let on_trial = |line: &str| match parse_trial(line) {
+        Some((done, total)) => {
+            progress(json!({ "stage": "abliterate", "done": done, "total": total }))
+        }
+        None => progress(json!({ "stage": "abliterate", "detail": line })),
+    };
+    let mut heretic = args(["--model", request.repo.as_str()]);
+    heretic.extend(args([
+        "--export-strategy",
+        "merge",
+        "--checkpoint-action",
+        "continue",
+        "--trial-index",
+        "0",
+        "--model-action",
+        "save",
+        "--save-directory",
+    ]));
+    heretic.push(model_dir.clone().into_os_string());
+    heretic.push("--study-checkpoint-dir".into());
+    heretic.push(layout.work.join("checkpoints").into_os_string());
+    layout
+        .run(
+            job,
+            &venv_bin(&layout.env, "heretic"),
+            &heretic,
+            &layout.work,
+            &on_trial,
+        )
+        .await?;
+    if !model_dir.join("config.json").exists() {
+        return Err("Heretic finished without saving a model".into());
+    }
+
+    progress(json!({ "stage": "convert" }));
+    let quantize = engine_dir.join(exe("llama-quantize"));
+    let (outtype, quant) = match direct_outtype(&request.quant) {
+        Some(outtype) => (outtype, request.quant.clone()),
+        None if quantize.exists() => ("f16", request.quant.clone()),
+        None => ("q8_0", "Q8_0".to_string()),
+    };
+    let filename = request.filename(&quant);
+    let converted = layout.work.join(format!("converted-{outtype}.gguf"));
+    let mut convert = vec![
+        src.join("convert_hf_to_gguf.py").into_os_string(),
+        model_dir.into_os_string(),
+    ];
+    convert.push("--outfile".into());
+    convert.push(converted.clone().into_os_string());
+    convert.extend(args(["--outtype", outtype]));
+    let detail = |line: &str| progress(json!({ "stage": "convert", "detail": line }));
+    layout
+        .run(
+            job,
+            &venv_bin(&layout.env, "python"),
+            &convert,
+            &src,
+            &detail,
+        )
+        .await?;
+
+    let built = if outtype == "f16" && quant != "F16" {
+        progress(json!({ "stage": "quantize" }));
+        let out = layout.work.join(&filename);
+        let mut quantize_args = vec![converted.into_os_string(), out.clone().into_os_string()];
+        quantize_args.push(quant.clone().into());
+        let detail = |line: &str| progress(json!({ "stage": "quantize", "detail": line }));
+        layout
+            .run(job, &quantize, &quantize_args, &engine_dir, &detail)
+            .await?;
+        out
+    } else {
+        converted
+    };
+    job.check()?;
+    fs::create_dir_all(models_dir).map_err(text)?;
+    move_file(&built, &models_dir.join(&filename)).map_err(text)?;
+    let _ = fs::remove_dir_all(&layout.work);
+    let _ = fs::remove_dir_all(layout.root.join("hf").join("hub"));
+    progress(json!({ "stage": "done" }));
+    Ok(filename)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_keeps_only_safe_names() {
+        let request = Request::parse(" Qwen/Qwen3-8B ", "q5_k_m", "Qwen3-8B").unwrap();
+        assert_eq!(request.repo, "Qwen/Qwen3-8B");
+        assert_eq!(request.quant, "Q5_K_M");
+        assert_eq!(request.filename("Q5_K_M"), "Qwen3-8B-heretic-Q5_K_M.gguf");
+        assert!(Request::parse("--model/x", "Q4_K_M", "").is_err());
+        assert!(Request::parse("owner/../x", "Q4_K_M", "").is_err());
+        assert!(Request::parse("no-slash", "Q4_K_M", "").is_err());
+        let fallback = Request::parse("a/b-c", "bad quant!", "../evil").unwrap();
+        assert_eq!(fallback.quant, "Q4_K_M");
+        assert_eq!(fallback.name, "b-c");
+    }
+
+    #[test]
+    fn trial_lines_give_progress() {
+        assert_eq!(parse_trial("Running trial 7 of 100..."), Some((7, 100)));
+        assert_eq!(parse_trial("Loading model"), None);
+    }
+
+    #[test]
+    fn converter_writes_float_and_q8_directly() {
+        assert_eq!(direct_outtype("BF16"), Some("bf16"));
+        assert_eq!(direct_outtype("Q8_0"), Some("q8_0"));
+        assert_eq!(direct_outtype("Q4_K_M"), None);
+    }
+
+    #[test]
+    fn every_desktop_target_has_a_uv_build() {
+        let (name, sha, size) = uv_asset().unwrap();
+        assert!(name.starts_with("uv-"));
+        assert_eq!(sha.len(), 64);
+        assert!(size > 1_000_000);
+    }
+}

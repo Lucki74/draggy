@@ -2,6 +2,7 @@
 
 mod chunk;
 mod scan;
+mod stack;
 mod store;
 
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use draggy_diagnostics::Diagnostics;
 use draggy_engine::binary_manager::find_llama_binary;
+use draggy_knowledge::VectorStore;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -56,6 +58,48 @@ impl EngineEmbedder {
             diag: Arc::clone(&state.diag),
         }
     }
+}
+
+/// The library's embedding model for `code_search`, which ranks its candidates by meaning when the model is on this
+/// computer and lexically when it is not.
+struct CodeEmbedder {
+    inner: EngineEmbedder,
+    runtime: tokio::runtime::Handle,
+}
+
+impl draggy_repomap::Embedder for CodeEmbedder {
+    fn embed(&self, texts: &[String]) -> Option<Vec<Vec<f32>>> {
+        let work = async {
+            if !self.inner.available(DEFAULT_EMBED_MODEL).await {
+                return None;
+            }
+            let mut vectors = Vec::with_capacity(texts.len());
+            for batch in texts.chunks(EMBED_BATCH) {
+                vectors.extend(
+                    self.inner
+                        .embed(DEFAULT_EMBED_MODEL, batch.to_vec())
+                        .await
+                        .ok()?,
+                );
+            }
+            Some(vectors)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| self.runtime.block_on(work))
+        } else {
+            self.runtime.block_on(work)
+        }
+    }
+}
+
+pub(crate) fn code_embedder(
+    app: &AppHandle,
+    runtime: tokio::runtime::Handle,
+) -> Arc<dyn draggy_repomap::Embedder> {
+    Arc::new(CodeEmbedder {
+        inner: EngineEmbedder::new(app),
+        runtime,
+    })
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
@@ -130,6 +174,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "library:remove" => remove);
     register!(registry, "library:clear" => clear);
     register!(registry, "library:search" => search);
+    stack::register_all(registry);
 }
 
 fn text<E: std::fmt::Display>(error: E) -> String {
@@ -242,18 +287,21 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(_claim) = RunClaim::take() else {
         return Ok(json!({ "success": false, "error": "An index run is already in progress." }));
     };
-    let embedder = EngineEmbedder::new(&app);
-    if !embedder.available(&model).await {
+    let dir = data_dir(&app);
+    let stack = match stack::load(&app, &dir, model.clone()).await {
+        Ok(stack) => stack,
+        Err(error) => return Ok(failure(error)),
+    };
+    if !stack.available(&model).await {
         return Ok(json!({ "success": false, "error": NOT_AVAILABLE }));
     }
 
-    let dir = data_dir(&app);
     let meta_model = model.clone();
     if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
         return Ok(failure(error));
     }
     Ok(
-        match index_folder(&app, &dir, &embedder, &source, &model, &workspace).await {
+        match index_folder(&app, &dir, &stack, &source, &workspace).await {
             Ok(value) => value,
             Err(error) => failure(error),
         },
@@ -269,11 +317,11 @@ enum Failure {
 async fn index_folder(
     app: &AppHandle,
     dir: &Path,
-    embedder: &EngineEmbedder,
+    stack: &stack::Stack,
     source: &str,
-    model: &str,
     workspace: &str,
 ) -> Result<Value, String> {
+    let model = stack.key();
     let root = std::path::absolute(source).unwrap_or_else(|_| PathBuf::from(source));
     let folder = root.clone();
     if !blocking(move || folder.exists()).await.map_err(text)? {
@@ -290,10 +338,11 @@ async fn index_folder(
     let total = files.len();
     let outcome = index_files(
         dir,
-        embedder,
+        stack,
+        stack.external.as_ref(),
         source_id,
         &files,
-        model,
+        &model,
         MAX_INDEXED_CHUNKS,
         |position, path| emit_progress(app, "indexing", position, total, path),
     )
@@ -310,9 +359,11 @@ async fn index_folder(
 
 /// Indexes a source's files: unchanged ones keep their rows, and once the library holds `ceiling` passages no new
 /// ones are embedded. Only files gone from disk lose their rows. Stops early only when embedding keeps failing.
+#[allow(clippy::too_many_arguments)]
 async fn index_files<E: Embedder>(
     dir: &Path,
     embedder: &E,
+    external: Option<&VectorStore>,
     source_id: i64,
     files: &[FileInfo],
     model: &str,
@@ -331,6 +382,9 @@ async fn index_files<E: Embedder>(
         .map(|(_, row)| row.id)
         .collect();
     for id in gone {
+        if let Some(store) = external {
+            store.delete_file(id).await?;
+        }
         db(dir, move |s| s.drop_file(id)).await?;
     }
 
@@ -347,7 +401,7 @@ async fn index_files<E: Embedder>(
             full = true;
             continue;
         }
-        match index_file(dir, embedder, source_id, file, model, previous).await {
+        match index_file(dir, embedder, external, source_id, file, model, previous).await {
             Ok((true, count)) => {
                 skipped += 1;
                 chunks += count;
@@ -404,6 +458,7 @@ fn emit_progress(app: &AppHandle, phase: &str, current: usize, total: usize, fil
 async fn index_file<E: Embedder>(
     dir: &Path,
     embedder: &E,
+    external: Option<&VectorStore>,
     source_id: i64,
     file: &FileInfo,
     model: &str,
@@ -428,6 +483,9 @@ async fn index_file<E: Embedder>(
     let old_id = previous.as_ref().map(|row| row.id);
     if passages.is_empty() {
         if let Some(id) = old_id {
+            if let Some(store) = external {
+                store.delete_file(id).await.map_err(Failure::Embed)?;
+            }
             db(dir, move |s| s.drop_file(id))
                 .await
                 .map_err(|_| Failure::Other)?;
@@ -448,13 +506,19 @@ async fn index_file<E: Embedder>(
     let path_text = file.path.to_string_lossy().into_owned();
     let (mtime, size) = (file.mtime, file.size as i64);
     let model = model.to_owned();
-    db(dir, move |s| {
+    let pushed = external.map(|_| vectors.clone());
+    let (file_id, ids) = db(dir, move |s| {
         s.write_file(
             source_id, &path_text, mtime, size, &passages, &vectors, &model, old_id,
         )
     })
     .await
     .map_err(|_| Failure::Other)?;
+    if let (Some(store), Some(vectors)) = (external, pushed) {
+        stack::push_file(store, old_id, file_id, source_id, &ids, &vectors)
+            .await
+            .map_err(Failure::Embed)?;
+    }
     Ok((false, count))
 }
 
@@ -464,6 +528,7 @@ enum Prepared {
     Ready {
         source_id: Option<i64>,
         model: String,
+        allowed: Vec<i64>,
     },
 }
 
@@ -486,6 +551,7 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     }
 
     let dir = data_dir(&app);
+    let scope = workspace.clone();
     let prepared = db(&dir, move |s| {
         if s.total_chunks()? == 0 {
             return Ok(Prepared::Empty);
@@ -503,11 +569,19 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         } else {
             model_arg
         };
-        Ok(Prepared::Ready { source_id, model })
+        let mut allowed = s.scope_ids(&scope)?;
+        if let Some(id) = source_id {
+            allowed.retain(|allowed| *allowed == id);
+        }
+        Ok(Prepared::Ready {
+            source_id,
+            model,
+            allowed,
+        })
     })
     .await;
 
-    let (source_id, model) = match prepared {
+    let (source_id, model, allowed) = match prepared {
         Ok(Prepared::Empty) => return Ok(json!({ "success": true, "results": [], "empty": true })),
         Ok(Prepared::UnknownSource(rows)) => {
             let paths: Vec<Value> = rows.iter().map(|row| row["path"].clone()).collect();
@@ -515,34 +589,59 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
                 json!({ "success": true, "results": [], "unknownSource": true, "sources": paths }),
             );
         }
-        Ok(Prepared::Ready { source_id, model }) => (source_id, model),
+        Ok(Prepared::Ready {
+            source_id,
+            model,
+            allowed,
+        }) => (source_id, model, allowed),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
 
-    let embedder = EngineEmbedder::new(&app);
-    let vector = match embedder.embed(&model, vec![query.clone()]).await {
+    let stack = match stack::load(&app, &dir, model).await {
+        Ok(stack) => stack,
+        Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
+    };
+    let key = stack.key();
+    let vector = match stack.embed(&key, vec![query.clone()]).await {
         Ok(mut vectors) => vectors.pop().unwrap_or_default(),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
+    };
+    // An external store ranks the vectors; the library still hydrates the passages and fuses keyword hits.
+    let external_hits = match &stack.external {
+        Some(store) => match store.search(&vector, CANDIDATE_DEPTH, &allowed).await {
+            Ok(hits) => Some(
+                hits.into_iter()
+                    .map(|(id, score)| (id, f64::from(score)))
+                    .collect::<Vec<_>>(),
+            ),
+            Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
+        },
+        None => None,
     };
 
     let scaled = if limit == 0 { 6 } else { limit.clamp(1, 20) };
     let wanted = usize::try_from(scaled).unwrap_or(6);
-    let results = db(&dir, move |s| {
-        let vector_hits = rank_chunks(&vector, s.matrix(&model)?, CANDIDATE_DEPTH, source_id);
+    let hits = db(&dir, move |s| {
+        let vector_hits = match external_hits {
+            Some(hits) => hits,
+            None => rank_chunks(&vector, s.matrix(&key)?, CANDIDATE_DEPTH, source_id),
+        };
         let keyword = s.keyword_candidates(&query, source_id, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
-        let allowed = s.scope_ids(&workspace)?;
         Ok(hits
-            .iter()
+            .into_iter()
             .filter(|hit| allowed.contains(&hit.source_id))
             .take(wanted)
-            .map(Hit::to_json)
-            .collect::<Vec<Value>>())
+            .collect::<Vec<Hit>>())
     })
     .await;
-    Ok(match results {
-        Ok(results) => json!({ "success": true, "results": results }),
+    Ok(match hits {
+        Ok(mut hits) => {
+            stack::add_lines(&mut hits).await;
+            let results: Vec<Value> = hits.iter().map(Hit::to_json).collect();
+            json!({ "success": true, "results": results })
+        }
         Err(error) => json!({ "success": false, "error": error, "results": [] }),
     })
 }
@@ -555,6 +654,23 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": true }));
     };
     let dir = data_dir(&app);
+    if let Ok(stack) = stack::load(&app, &dir, String::new()).await
+        && let Some(store) = &stack.external
+    {
+        let files = db(&dir, move |s| s.existing_files(id))
+            .await
+            .unwrap_or_default();
+        for row in files.values() {
+            if let Err(error) = store.delete_file(row.id).await {
+                app.state::<AppState>().diag.warn(
+                    "library",
+                    "vector store kept a removed folder",
+                    Some(json!({ "reason": error })),
+                );
+                break;
+            }
+        }
+    }
     Ok(match db(&dir, move |s| s.remove_source(id)).await {
         Ok(()) => json!({ "success": true }),
         Err(error) => failure(error),
@@ -563,6 +679,16 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let dir = data_dir(&app);
+    if let Ok(stack) = stack::load(&app, &dir, String::new()).await
+        && let Some(store) = &stack.external
+        && let Err(error) = store.reset().await
+    {
+        app.state::<AppState>().diag.warn(
+            "library",
+            "vector store not cleared",
+            Some(json!({ "reason": error })),
+        );
+    }
     Ok(match db(&dir, |s| s.clear()).await {
         Ok(()) => json!({ "success": true }),
         Err(error) => failure(error),
@@ -651,7 +777,7 @@ mod tests {
             fail: false,
         };
 
-        let outcome = index_file(dir.path(), &fake, source_id, &info, "nomic", None).await;
+        let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
         assert!(matches!(outcome, Ok((false, count)) if count > 0));
         assert!(fake.calls.load(Ordering::SeqCst) >= 1);
     }
@@ -690,6 +816,7 @@ mod tests {
         index_files(
             dir.path(),
             &fake,
+            None,
             source_id,
             &files,
             "nomic",
@@ -702,18 +829,36 @@ mod tests {
 
         // A ceiling of nothing: the library is full before the run starts.
         files.extend(notes(dir.path(), &["d.md"]));
-        let outcome = index_files(dir.path(), &fake, source_id, &files, "nomic", 0, |_, _| {})
-            .await
-            .expect("full run");
+        let outcome = index_files(
+            dir.path(),
+            &fake,
+            None,
+            source_id,
+            &files,
+            "nomic",
+            0,
+            |_, _| {},
+        )
+        .await
+        .expect("full run");
         assert_eq!(outcome["skipped"], json!(3));
         assert_eq!(outcome["indexed"], json!(0));
         assert_eq!(outcome["ceiling"], json!(true));
         assert_eq!(stored().await.expect("rows").len(), 3);
 
         files.remove(0);
-        index_files(dir.path(), &fake, source_id, &files, "nomic", 0, |_, _| {})
-            .await
-            .expect("run after a delete");
+        index_files(
+            dir.path(),
+            &fake,
+            None,
+            source_id,
+            &files,
+            "nomic",
+            0,
+            |_, _| {},
+        )
+        .await
+        .expect("run after a delete");
         assert_eq!(stored().await.expect("rows").len(), 2);
     }
 
@@ -734,6 +879,7 @@ mod tests {
             index_files(
                 dir.path(),
                 &fake,
+                None,
                 source_id,
                 &files,
                 model,
@@ -770,6 +916,7 @@ mod tests {
         index_files(
             dir.path(),
             &fake,
+            None,
             source_id,
             &files,
             "nomic",
@@ -783,6 +930,7 @@ mod tests {
         let outcome = index_files(
             dir.path(),
             &fake,
+            None,
             source_id,
             &files,
             "mxbai",
@@ -793,6 +941,122 @@ mod tests {
         .expect("new model");
         assert_eq!(outcome["indexed"], json!(2));
         assert_eq!(outcome["ceiling"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn a_fixture_folder_is_ingested_and_a_passage_found_at_its_line() {
+        let _writes = WRITES.lock().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "project-a"))
+            .await
+            .expect("source");
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).expect("write");
+            FileInfo {
+                path,
+                mtime: 1,
+                size: body.len() as u64,
+            }
+        };
+        let files = vec![
+            write(
+                "terms.md",
+                "# Terms\n\nPayment is due within thirty days of the invoice date and late fees apply.\n",
+            ),
+            write(
+                "shipping.md",
+                "# Shipping\n\nIntro.\n\nParcels leave by courier every weekday morning from the north depot.\n",
+            ),
+        ];
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let outcome = index_files(
+            dir.path(),
+            &fake,
+            None,
+            source_id,
+            &files,
+            "nomic",
+            i64::MAX,
+            |_, _| {},
+        )
+        .await
+        .expect("index");
+        assert_eq!(outcome["indexed"], json!(2));
+        let mut hits = db(dir.path(), move |s| {
+            let keyword = s.keyword_candidates("courier depot", None, CANDIDATE_DEPTH);
+            let allowed = s.scope_ids("project-a")?;
+            let hits = s.hydrate(&fuse(&[], &keyword, 5))?;
+            Ok(hits
+                .into_iter()
+                .filter(|hit| allowed.contains(&hit.source_id))
+                .collect::<Vec<_>>())
+        })
+        .await
+        .expect("search");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].path.ends_with("shipping.md"));
+        stack::add_lines(&mut hits).await;
+        assert_eq!(
+            hits[0].line, 3,
+            "the passage starts at the paragraph under its heading"
+        );
+        assert_eq!(hits[0].to_json()["line"], json!(3));
+        let other = db(dir.path(), |s| s.scope_ids("project-b"))
+            .await
+            .expect("scope");
+        assert!(
+            !other.contains(&source_id),
+            "another project does not see these documents"
+        );
+    }
+
+    #[tokio::test]
+    async fn switching_the_embedder_rebuilds_the_index() {
+        let _writes = WRITES.lock().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let files = notes(dir.path(), &["a.md", "b.md"]);
+        let local = draggy_knowledge::Settings::default();
+        let cloud = draggy_knowledge::Settings {
+            embedder: draggy_knowledge::EmbedderChoice::Cloud {
+                url: "https://api.example.com/v1".into(),
+                model: "embed-3".into(),
+            },
+            ..Default::default()
+        };
+        let run = |key: String| {
+            let (fake, files, root) = (&fake, &files, dir.path());
+            async move {
+                index_files(
+                    root,
+                    fake,
+                    None,
+                    source_id,
+                    files,
+                    &key,
+                    i64::MAX,
+                    |_, _| {},
+                )
+                .await
+                .expect("run")
+            }
+        };
+        assert_eq!(run(local.index_key("nomic")).await["indexed"], json!(2));
+        assert_eq!(run(local.index_key("nomic")).await["skipped"], json!(2));
+        assert_eq!(run(cloud.index_key("nomic")).await["indexed"], json!(2));
+        assert_eq!(run(cloud.index_key("nomic")).await["skipped"], json!(2));
     }
 
     #[tokio::test]
@@ -814,7 +1078,7 @@ mod tests {
             fail: true,
         };
 
-        let outcome = index_file(dir.path(), &fake, source_id, &info, "nomic", None).await;
+        let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
         assert!(matches!(outcome, Err(Failure::Embed(ref m)) if m.contains("500")));
     }
 }

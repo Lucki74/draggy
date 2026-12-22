@@ -23,6 +23,7 @@ import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/Composer";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
+import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
 import { forkAt } from "../chat/fork";
 import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
@@ -95,6 +96,8 @@ import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend } from "../chat/agentPolicy";
 import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
+import { takePendingNoLimits } from "../noLimits/chatFlag";
+import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
@@ -454,7 +457,6 @@ export default function AppShell({
     store,
     runs,
     workspaces: runWorkspaces,
-    defaultWorkspaceId: defaultWorkspace.id,
     environment,
     settings,
     updateSettings,
@@ -707,6 +709,26 @@ export default function AppShell({
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
 
+  const handleNewTask = useCallback(
+    async (parentId: string) => {
+      const made = await workspaces
+        .addTask(parentId)
+        .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
+      if (!made.workspace) {
+        setViewToast(made.error || t("worktreeFailed"));
+        return;
+      }
+      writeLocalStorage(LAST_PROJECT_KEY, made.workspace.id);
+      enterMode("code");
+      setSelectedChatId(null);
+      setViewMode("chat");
+    },
+    [workspaces, enterMode, t],
+  );
+
+  /** Set when the open project is a task worktree. */
+  const activeTask = active.settings.worktree ?? null;
+
   const visibleSessions = useMemo(
     () => sessionsIn(store.sessions, active.id),
     [store.sessions, active.id],
@@ -865,8 +887,22 @@ export default function AppShell({
     canUseModel: async (name) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name),
     applyEffort: (effort) => updateSettings(patchForMode(mode, { effort })),
     applyModel: (name) => (mode === "chat" ? onSelectModel(name) : updateSettings({ codeModel: name })),
-    save: (id, generation) =>
-      store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation })),
+    save: (id, saved) => {
+      // No limits turned on before the chat's first message is kept with the chat once it exists.
+      const generation = { ...saved, ...takePendingNoLimits(id) };
+      store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation }));
+    },
+  });
+
+  const noLimits = useNoLimits({
+    chatId: currentChatId ?? null,
+    session: currentSession,
+    model: turnModel,
+    warned: Boolean(settings.noLimitsWarned),
+    onWarned: () => updateSettings({ noLimitsWarned: true }),
+    selectModel: selectModelHere,
+    remember: rememberGeneration,
+    t,
   });
 
   /** A finished spoken turn, kept in the chat Talk is a view of. The first one starts the chat. */
@@ -1533,9 +1569,24 @@ export default function AppShell({
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
-          onExportChat={(id, format) => {
+          onExportChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
+            if (format === "recipe") {
+              const recipe = recipeFromChat(session, permissionMode);
+              if (!recipe) {
+                setViewToast(t("recipeExportEmpty"));
+                return;
+              }
+              window.draggy?.recipes
+                ?.export({ recipe })
+                .then((result) => {
+                  if (result.success && result.saved) setViewToast(t("recipeExported"));
+                  else if (!result.success) setViewToast(result.error ?? t("recipeExportFailed"));
+                })
+                .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
+              return;
+            }
             if (format === "session") {
               window.draggy
                 ?.exportSession({ chatId: id, defaultName: session.title })
@@ -1546,18 +1597,18 @@ export default function AppShell({
               return;
             }
             const now = new Date();
-            const content = transcriptText(session, format === "md" ? "md" : "html", { now });
+            const content = transcriptText(session, format === "md" ? "md" : "html", { now, ...choices });
             window.draggy
               ?.exportChat({ defaultName: transcriptFilename(session, format, now), content, ext: format })
               ?.catch((error: unknown) => logSwallow("chat", error, "the export was not saved"));
           }}
-          onCopyChat={(id, format) => {
+          onCopyChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
             if (!session) return;
             // The same text Export saves: the Markdown or HTML transcript, or the session archive's chat.json.
             const sessionJson = format === "session" ? window.draggy?.sessionJson({ chatId: id }) : undefined;
             const copied =
-              format !== "session" ? copyText(transcriptText(session, format)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
+              format !== "session" ? copyText(transcriptText(session, format, choices)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
           }}
           onImportSession={() => {
@@ -1581,6 +1632,7 @@ export default function AppShell({
           onOpenSettings={openSettings}
           onSelectWorkspace={handleSelectWorkspace}
           onRemoveWorkspace={handleRemoveWorkspace}
+          onNewTask={(id) => void handleNewTask(id)}
           open={sidebarOpen}
           onToggleOpen={toggleSidebar}
           onOpenPalette={() => setPaletteOpen(true)}
@@ -1642,6 +1694,8 @@ export default function AppShell({
           onLeaveTalk={() => setViewMode("chat")}
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
+          noLimits={noLimits.noLimits}
+          onNoLimits={viewMode === "chat" ? noLimits.toggle : undefined}
           onPermissionMode={
             mode === "code"
               ? (next, planReturn) => workspaces.setPermissionMode(active.id, next, planReturn)
@@ -1684,6 +1738,14 @@ export default function AppShell({
                 currentChatId && runs.send(currentChatId, prompt)
               }
               isOverlay={dockOverlay}
+              task={activeTask?.task ?? null}
+              onTaskDone={() => {
+                if (!activeTask) return;
+                const done = active.id;
+                handleSelectWorkspace(activeTask.parentId);
+                void removeProject(done);
+              }}
+              onOpenParent={() => activeTask && handleSelectWorkspace(activeTask.parentId)}
             />
           }
         />
@@ -1735,6 +1797,8 @@ export default function AppShell({
         onQueryChange={setPaletteQuery}
         t={t}
       />
+
+      {noLimits.dialog}
 
       <ShortcutsSheet
         open={shortcutsOpen}

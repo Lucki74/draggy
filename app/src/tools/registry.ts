@@ -167,6 +167,8 @@ export interface SubagentRequest {
   allowEdits: boolean;
   /** Which of the user's subagent models runs the child. Unset runs the parent's model. */
   tier?: SubagentTier;
+  /** Run the child in a git worktree of its own, on a new branch the user merges back. */
+  worktree?: boolean;
 }
 
 export type SubagentTier = "weak" | "medium" | "strong";

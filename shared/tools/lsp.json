@@ -1,0 +1,27 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "lsp_diagnostics",
+      "description": "Ask the project's language server what errors it finds in a file: type errors, unknown names, syntax errors. Errors in a file you just changed already come back with the edit; use this one for a file you did not change or to check again. Read-only.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file."
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    "annotations": {
+      "readOnly": true,
+      "destructive": false,
+      "idempotent": true,
+      "openWorld": false,
+      "sandboxed": false,
+      "executes": false
+    }
+  }
+]

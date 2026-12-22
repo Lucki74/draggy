@@ -41,3 +41,11 @@ description: Writes the Friday status report from the week's notes. Use when the
 ```
 
 The description is the only part the model sees when choosing, so make it say when to use the skill. Put yours in Draggy's skills folder, or in `.draggy/skills/` inside a project so it can be committed. `/skill-creator` drafts one with you.
+
+## Remote access {#remote-access}
+
+A phone or another computer can chat with Draggy through a relay. In `Settings → Extensions → Devices`, enter the address of a relay: run your own with `draggy-relay`, or use one you trust, because the relay also serves the page your phone opens. **Pair a device** shows a QR code that works once and expires after a few minutes. The relay passes only encrypted messages, and approvals come back to the device that sent the prompt. **Revoke** removes a paired device, and leaving the address empty turns remote access off.
+
+## Recipes
+
+A recipe bundles a prompt with its skills, MCP servers and settings in a `.draggy-recipe` file. **Import recipe** and **Export recipe** are on the Routines page. An import lists everything the recipe adds before any of it is added, and the recipe then runs as a routine. `draggy acp --recipe` starts an editor session from one.

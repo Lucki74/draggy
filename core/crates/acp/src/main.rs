@@ -41,6 +41,10 @@ Options:
       --network          Let commands in the sandbox VM reach the public internet through a proxy
       --max-turns <n>    Most model requests in one prompt
       --system <text>    Extra instructions for the model
+      --recipe <file>    Start from a .draggy-recipe file: its prompt, mode and MCP servers
+      --recipe-value <name=value>
+                         A value for the recipe's prompt, once per value
+      --recipe-servers   Also start the recipe's MCP servers, with the variables they name taken from this shell
       --max-tokens <n>   Limit each answer's length
       --temperature <x>  Sampling temperature, 0 to 2
       --timeout <secs>   Stop each prompt after this long (default: 600)
@@ -85,6 +89,8 @@ struct Options {
     mode: PermissionMode,
     network: bool,
     max_turns: Option<usize>,
+    /// The MCP servers a `--recipe` adds to every session, next to the editor's own.
+    recipe_servers: Vec<(String, draggy_recipe::Server)>,
 }
 
 /// `build N`, the app's build number, which the release job passes as DRAGGY_BUILD; `dev build` otherwise.
@@ -214,6 +220,10 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
     let mut network = false;
     let mut max_turns = None;
     let mut setup = false;
+    let mut mode_given = false;
+    let mut recipe_path = None;
+    let mut recipe_values = serde_json::Map::new();
+    let mut with_servers = false;
 
     let mut index = 1;
     while index < args.len() {
@@ -226,7 +236,19 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             "--base-url" => base_url = Some(value_of(arg, args, &mut index)?.to_owned()),
             "--system" => system = Some(value_of(arg, args, &mut index)?.to_owned()),
             "--tools" => tools = Some(tools::choose(value_of(arg, args, &mut index)?)?),
-            "--mode" => mode = mode_of(value_of(arg, args, &mut index)?)?,
+            "--mode" => {
+                mode = mode_of(value_of(arg, args, &mut index)?)?;
+                mode_given = true;
+            }
+            "--recipe-servers" => with_servers = true,
+            "--recipe" => recipe_path = Some(value_of(arg, args, &mut index)?.to_owned()),
+            "--recipe-value" => {
+                let text = value_of(arg, args, &mut index)?;
+                let (name, value) = text
+                    .split_once('=')
+                    .ok_or_else(|| format!("--recipe-value takes name=value, not `{text}`"))?;
+                recipe_values.insert(name.trim().to_owned(), value.into());
+            }
             "--network" => network = true,
             "--setup" => setup = true,
             "--max-turns" => {
@@ -281,6 +303,33 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         None => tools::choose("all")?,
     };
 
+    let mut recipe_servers = Vec::new();
+    if let Some(path) = recipe_path {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("Could not read the recipe {path}: {error}"))?;
+        let recipe = draggy_recipe::parse(&text)?;
+        let prompt = recipe.render(&recipe_values)?;
+        let mut note = format!("Recipe \"{}\":\n{prompt}", recipe.name);
+        if !recipe.skills.is_empty() {
+            note.push_str(&format!(
+                "\n\nThe recipe was made with these skills, which draggy acp does not load: {}.",
+                recipe.skills.join(", ")
+            ));
+        }
+        system = Some(match system {
+            Some(system) => format!("{system}\n\n{note}"),
+            None => note,
+        });
+        if !mode_given {
+            mode = recipe_mode(recipe.permission_mode);
+        }
+        if with_servers {
+            recipe_servers = recipe.mcp_servers.into_iter().collect();
+        }
+    } else if !recipe_values.is_empty() || with_servers {
+        return Err("--recipe-value and --recipe-servers need --recipe.".to_owned());
+    }
+
     Ok(Command::Acp(Box::new(Options {
         provider,
         model,
@@ -293,7 +342,17 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         mode,
         network,
         max_turns,
+        recipe_servers,
     })))
+}
+
+/// The mode a recipe asks for. Recipes never ask for turbo or yolo.
+fn recipe_mode(mode: draggy_recipe::Mode) -> PermissionMode {
+    match mode {
+        draggy_recipe::Mode::Plan => PermissionMode::Plan,
+        draggy_recipe::Mode::Ask => PermissionMode::Ask,
+        draggy_recipe::Mode::AcceptEdits => PermissionMode::AcceptEdits,
+    }
 }
 
 /// Reads the sandbox's git state from the app's data folder before any git call, so a repository a VM guest made stays
@@ -380,6 +439,52 @@ mod tests {
         assert_eq!(parsed.max_turns, None);
         assert_eq!(parsed.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert!(!parsed.network);
+    }
+
+    #[test]
+    fn a_recipe_sets_the_prompt_and_mode_and_its_servers_only_when_asked() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fix.draggy-recipe");
+        std::fs::write(
+            &path,
+            r#"{"draggyRecipe":1,"name":"Fix","prompt":"Fix issue {{issue}}.","parameters":[{"name":"issue"}],"skills":["triage"],"permissionMode":"plan","mcpServers":{"gh":{"command":"gh-mcp"}}}"#,
+        )
+        .unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let parsed = options(&[
+            "acp",
+            "--system",
+            "Be brief.",
+            "--recipe",
+            &path,
+            "--recipe-value",
+            "issue=42",
+        ]);
+        let system = parsed.system.unwrap();
+        assert!(system.starts_with("Be brief.\n\nRecipe \"Fix\":\nFix issue 42."));
+        assert!(system.contains("triage"));
+        assert_eq!(parsed.mode, PermissionMode::Plan);
+        assert!(parsed.recipe_servers.is_empty());
+
+        let parsed = options(&[
+            "acp",
+            "--mode",
+            "ask",
+            "--recipe",
+            &path,
+            "--recipe-value",
+            "issue=1",
+            "--recipe-servers",
+        ]);
+        assert_eq!(parsed.mode, PermissionMode::Ask);
+        assert_eq!(parsed.recipe_servers.len(), 1);
+
+        assert!(
+            parse(&["acp", "--recipe", &path])
+                .unwrap_err()
+                .contains("issue")
+        );
+        assert!(parse(&["acp", "--recipe-value", "a=b"]).is_err());
     }
 
     #[test]

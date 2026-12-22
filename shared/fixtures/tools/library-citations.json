@@ -1,0 +1,42 @@
+{
+  "area": "search_library",
+  "description": "What search_library tells the model and shows in the step, so each answer can cite a passage the user can open at its line.",
+  "cases": [
+    {
+      "name": "passages carry their line and the hits keep the chunk id",
+      "input": {
+        "query": "deadline",
+        "reply": {
+          "success": true,
+          "results": [
+            { "id": 7, "name": "a.md", "path": "/d/a.md", "score": 0.9, "heading": "Terms", "text": "Due in May.", "line": 12 },
+            { "id": 9, "name": "b.md", "path": "/d/b.md", "score": 0.5, "heading": "", "text": "Paid.", "line": 0 }
+          ]
+        }
+      },
+      "expected": {
+        "output": "TOOL RESULT (search_library):\n[Passage #1] a.md (line 12): Terms\nDue in May.\n\n[Passage #2] b.md\nPaid.\n\nAnswer from these passages. Cite each fact with its passage number in brackets, like [1], and name the file it came from. If they do not contain the answer, say so.",
+        "content": "libraryMatches **2**: deadline",
+        "libraryHits": [
+          { "name": "a.md", "path": "/d/a.md", "score": 0.9, "id": 7, "line": 12 },
+          { "name": "b.md", "path": "/d/b.md", "score": 0.5, "id": 9, "line": 0 }
+        ]
+      }
+    },
+    {
+      "name": "an older index without ids still answers",
+      "input": {
+        "query": "x",
+        "reply": {
+          "success": true,
+          "results": [{ "name": "c.txt", "path": "/d/c.txt", "score": 0.4, "heading": "", "text": "Hi." }]
+        }
+      },
+      "expected": {
+        "output": "TOOL RESULT (search_library):\n[Passage #1] c.txt\nHi.\n\nAnswer from these passages. Cite each fact with its passage number in brackets, like [1], and name the file it came from. If they do not contain the answer, say so.",
+        "content": "libraryMatches **1**: x",
+        "libraryHits": [{ "name": "c.txt", "path": "/d/c.txt", "score": 0.4 }]
+      }
+    }
+  ]
+}

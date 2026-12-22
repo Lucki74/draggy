@@ -28,7 +28,7 @@ import { stepTotals } from "./workSummary";
 import { stepView } from "./stepView";
 import { TailBox } from "./LiveArgs";
 import { StepLine, linkClass } from "./StepLine";
-import type { ApprovalAnswer, SearchStep } from "../types";
+import type { ApprovalAnswer, LibraryPassage, SearchStep } from "../types";
 import { keyLabel } from "../ui/shortcuts";
 
 /** A written file off the rail draws its own mark: the spark while it is written. */
@@ -41,6 +41,57 @@ function StepMark({ active }: { active: boolean }) {
   );
 }
 
+type CitedPassage = { success: boolean; error?: string } & Partial<LibraryPassage>;
+
+/** The cited passage at its line in the file, read back from the library index. */
+function PassageView({ id, t }: { id: number; t: (key: string) => string }) {
+  const [passage, setPassage] = useState<CitedPassage | null>(null);
+  useEffect(() => {
+    let live = true;
+    window.draggy?.library
+      .passage(id)
+      .then((found) => live && setPassage(found))
+      .catch(() => live && setPassage({ success: false }));
+    return () => {
+      live = false;
+    };
+  }, [id]);
+
+  if (!passage) return <div className="px-2 py-1 text-[0.75rem] text-text-secondary">…</div>;
+  if (!passage.success || !passage.lines) {
+    return <div className="px-2 py-1 text-[0.75rem] text-text-secondary">{t("passageUnavailable")}</div>;
+  }
+  const { line = 0, end = 0 } = passage;
+  return (
+    <div className="ms-6 me-2 mb-1 rounded-xs border border-rule bg-surface-raised">
+      <div className="flex items-center gap-2 px-2 h-7 border-b border-rule">
+        <span className="font-mono text-[0.7rem] text-text-secondary truncate flex-1 min-w-0" title={passage.path}>
+          {passage.path}
+          {line > 0 ? `:${line}` : ""}
+        </span>
+        <button
+          onClick={() => void window.draggy?.library.open(id)}
+          className="flex items-center gap-1 text-[0.75rem] text-text-secondary hover:text-text-primary"
+        >
+          <Icon name="arrow-square-out" size={12} />
+          {t("openFile")}
+        </button>
+      </div>
+      <pre className="max-h-64 overflow-auto px-2 py-1 font-mono text-[0.72rem] leading-5 whitespace-pre-wrap">
+        {passage.lines.map((row, index) => {
+          const cited = line > 0 && row.n >= line && row.n <= end;
+          return (
+            <div key={index} className={`flex gap-3 ${cited ? "bg-accent-soft text-text-primary" : "text-text-secondary"}`}>
+              {row.n > 0 && <span className="w-8 flex-shrink-0 text-end tabular-nums select-none opacity-60">{row.n}</span>}
+              <span className="min-w-0">{row.text}</span>
+            </div>
+          );
+        })}
+      </pre>
+    </div>
+  );
+}
+
 function LibraryHits({
   hits,
   t,
@@ -49,22 +100,33 @@ function LibraryHits({
   t: (key: string) => string;
 }) {
   const openOutside = useContext(OpenOutsideContext);
+  const [shown, setShown] = useState<number | null>(null);
   return (
     <div className="-ms-2 flex flex-col">
-      {hits.map((hit, index) => (
-        <button
-          key={index}
-          onClick={() => openOutside(hit.path)}
-          title={hit.path}
-          className="flex items-center gap-2 h-8 px-2 rounded-xs hover:bg-surface-raised text-start"
-        >
-          <Icon name="file-text" size={14} className="flex-shrink-0 text-text-secondary" />
-          <span className="font-mono text-[0.75rem] text-text-primary truncate flex-1 min-w-0">{hit.name}</span>
-          <span className="text-[0.75rem] tabular-nums text-text-secondary flex-shrink-0">
-            {(hit.score * 100).toFixed(0)}% {t("match")}
-          </span>
-        </button>
-      ))}
+      {hits.map((hit, index) => {
+        const cited = typeof hit.id === "number";
+        return (
+          <div key={index} className="flex flex-col">
+            <button
+              onClick={() => (cited ? setShown(shown === index ? null : index) : openOutside(hit.path))}
+              title={hit.path}
+              aria-expanded={cited ? shown === index : undefined}
+              className="flex items-center gap-2 h-8 px-2 rounded-xs hover:bg-surface-raised text-start"
+            >
+              <span className="w-5 flex-shrink-0 font-mono text-[0.7rem] tabular-nums text-text-secondary">[{index + 1}]</span>
+              <Icon name="file-text" size={14} className="flex-shrink-0 text-text-secondary" />
+              <span className="font-mono text-[0.75rem] text-text-primary truncate flex-1 min-w-0">
+                {hit.name}
+                {hit.line ? <span className="text-text-secondary">:{hit.line}</span> : null}
+              </span>
+              <span className="text-[0.75rem] tabular-nums text-text-secondary flex-shrink-0">
+                {(hit.score * 100).toFixed(0)}% {t("match")}
+              </span>
+            </button>
+            {cited && shown === index && <PassageView id={hit.id as number} t={t} />}
+          </div>
+        );
+      })}
     </div>
   );
 }

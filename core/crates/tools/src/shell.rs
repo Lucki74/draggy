@@ -16,6 +16,10 @@ const DEFAULT_TIMEOUT_MS: f64 = 120_000.0;
 const MIN_TIMEOUT_MS: f64 = 1_000.0;
 const MAX_TIMEOUT_MS: f64 = 600_000.0;
 pub const MAX_COMMAND_CHARS: usize = 8_000;
+/// The ask of a background task in the VM, which runs until it ends or is stopped.
+pub const NO_LIMIT_MS: f64 = f64::INFINITY;
+/// How long a background task in the VM may run at most, so its watch never sleeps past what tokio can hold.
+const BACKGROUND_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_OUTPUT_CHARS: usize = 30_000;
 const HEAD_CHARS: usize = 8_000;
 const OUTPUT_LIMITS: CaptureLimits = CaptureLimits {
@@ -403,7 +407,11 @@ where
         .strip_prefix(project)
         .map(Path::to_path_buf)
         .unwrap_or(request.cwd);
-    let limit = timeout_for(request.timeout_ms);
+    let limit = if request.timeout_ms == Some(NO_LIMIT_MS) {
+        BACKGROUND_LIMIT
+    } else {
+        timeout_for(request.timeout_ms)
+    };
     tracing::info!(target: "tools.shell", shell, network, timeout_ms = %limit.as_millis(), "vm command starting");
     let started = std::time::Instant::now();
     let (sender, mut chunks) = mpsc::channel(OUTPUT_CHUNKS);

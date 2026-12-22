@@ -6,6 +6,28 @@ section: reference
 
 Cada compilación de Draggy es una release en GitHub, con sus notas e instaladores: [versiones de Draggy](https://github.com/Lucki74/draggy/releases).
 
+## Compilación 20
+
+- **Aprobaciones inteligentes**, en los ajustes de Code, deja que un pequeño modelo de riesgo en tu ordenador ejecute sin preguntar los comandos de bajo riesgo del sandbox. Lo que marca o no sabe valorar sigue preguntando. Está desactivado hasta que lo activas y aceptas descargar el modelo.
+- Los comandos pueden ejecutarse en el sandbox de Draggy, en un contenedor Docker o en un host SSH de `~/.ssh/config`. Los comandos largos siguen en segundo plano mientras el agente trabaja, y los archivos cambiados en un host SSH vuelven a tu ordenador y se pueden deshacer.
+- Tras una edición, los servidores de lenguaje del `PATH` informan de los errores al agente, y **Informar de advertencias** añade también las advertencias. **Servidores de lenguaje**, en los ajustes de Code, lista los que Draggy encontró.
+- Un **Modelo auxiliar** hace los resúmenes, los títulos y los subagentes rápidos en un segundo motor junto al modelo principal. Draggy lo coloca en la GPU o en la CPU según quepa, y avisa cuando no hay sitio.
+- **Nueva tarea en un worktree** da a una tarea su propio worktree de git y su rama. Al terminar, una tarjeta ofrece **Squash y fusionar**, **Avance rápido** o **Descartar**.
+- **Iniciar sesión con GitHub** abre github.com, donde escribes un código. El agente puede entonces abrir pull requests y leer comentarios de revisión, issues y registros de CI, y la tarjeta de un pull request tiene un botón **Arreglar CI**.
+- El mapa del repositorio conoce los símbolos y quién los llama, y el agente puede buscar código con él.
+- **Documentos**, en los ajustes de un proyecto, añade carpetas que solo consultan los chats de ese proyecto, con las fuentes citadas en las respuestas. Los embeddings se calculan por defecto en el motor de Draggy, o con una API compatible con OpenAI, y el índice puede guardarse en Qdrant o Chroma.
+- El acceso remoto permite que un teléfono u otro ordenador chatee con Draggy. Se empareja con un código QR en `Ajustes → Extensiones → Dispositivos`. El relé solo pasa mensajes cifrados, y las aprobaciones vuelven al dispositivo que envió el prompt. El bot de Telegram ya no existe.
+- Las recetas reúnen un prompt, sus skills, sus servidores MCP y sus ajustes en un archivo `.draggy-recipe`. **Importar receta** y **Exportar receta** están en la página Rutinas, una receta puede ejecutarse como rutina y `draggy acp --recipe` abre una sesión de editor a partir de una.
+- En macOS y Linux, el navegador del agente funciona con Chrome for Testing, que la configuración ofrece descargar. El panel del navegador tiene pestañas, **Abrir en el navegador del sistema**, y **Pausar**, **Detener** y **Tomar el control** mientras el agente lo maneja.
+- **Sin límites** en el compositor pide respuestas sin negativas. Los modelos en la nube solo reciben el prompt, y un modelo local puede usar una versión sin restricciones de Hugging Face o una que Draggy crea en tu ordenador.
+- **Exportar…** abre un diálogo con un formato y opciones para las llamadas a herramientas y el razonamiento. **Importar una sesión** está arriba de la barra lateral.
+- Un proveedor puede tener varias claves de API. **Añadir otra clave** guarda una, y **Usar** elige cuál se ejecuta.
+- **Añadir a favoritos** muestra un modelo bajo **Favoritos** en el menú de modelos.
+- Una tarjeta de subagente abre la conversación del subagente, y puedes escribirle mientras se ejecuta.
+- `Ajustes → Actualizaciones` tiene un canal: Versiones publicadas, o Main para las versiones de desarrollo.
+- `Ajustes → Memoria` activa o desactiva la memoria y decide si Draggy guarda notas por su cuenta.
+- `draggy acp` acepta `--recipe`, `--recipe-value` y `--recipe-servers`.
+
 ## Compilación 19
 
 - Los comandos del agente van a un entorno aislado que solo ve la carpeta del proyecto, en todos los modos menos YOLO. No tiene red salvo que actives **Red en el entorno aislado**, y entonces solo llega a internet público, a través de un proxy que Draggy ejecuta en tu equipo.

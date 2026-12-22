@@ -26,6 +26,7 @@ mod agent;
 pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
+pub(crate) mod aux_engine;
 pub(crate) mod browser;
 mod call_log;
 mod chats;
@@ -37,12 +38,15 @@ mod e2e_dialog;
 pub(crate) mod files;
 pub(crate) mod gguf;
 mod git;
+pub(crate) mod github;
 mod hardware;
+mod heretic;
 pub(crate) mod hooks;
 mod images;
 mod import;
 pub(crate) mod library;
 mod logs;
+pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
@@ -50,14 +54,18 @@ pub(crate) mod pdf_writer;
 pub mod pending;
 mod pricing;
 pub(crate) mod providers;
+mod recipes;
+pub(crate) mod remote;
+pub(crate) mod remote_rpc;
+pub(crate) mod repomap;
 pub(crate) mod research;
+mod risk;
 pub(crate) mod sd;
 mod shell;
 pub(crate) mod skills;
 mod splash;
 mod staging;
 mod storage;
-pub(crate) mod telegram;
 pub(crate) mod terminals;
 mod tier;
 mod tts;
@@ -65,6 +73,7 @@ pub mod updater;
 pub(crate) mod video;
 pub(crate) mod web;
 pub(crate) mod widgets;
+pub(crate) mod worktree;
 
 pub use call_log::{arg_bytes, correlation_id, is_silent, scope_for};
 
@@ -110,12 +119,15 @@ impl Registry {
         mcp::register_all(&mut registry);
         files::register_all(&mut registry);
         git::register_all(&mut registry);
+        github::register_all(&mut registry);
+        worktree::register_all(&mut registry);
         web::register_all(&mut registry);
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
         storage::register_all(&mut registry);
         chats::register_all(&mut registry);
         colibri::register_all(&mut registry);
+        heretic::register_all(&mut registry);
         gguf::register_all(&mut registry);
         hardware::register_all(&mut registry);
         models::register_all(&mut registry);
@@ -127,6 +139,11 @@ impl Registry {
         splash::register_all(&mut registry);
         terminals::register_all(&mut registry);
         pricing::register_all(&mut registry);
+        risk::register_all(&mut registry);
+        lsp::register_all(&mut registry);
+        repomap::register_all(&mut registry);
+        remote::register_all(&mut registry);
+        aux_engine::register_all(&mut registry);
         providers::register_all(&mut registry);
         widgets::register_all(&mut registry);
         skills::register_all(&mut registry);
@@ -134,11 +151,11 @@ impl Registry {
         library::register_all(&mut registry);
         research::register_all(&mut registry);
         documents::register_all(&mut registry);
+        recipes::register_all(&mut registry);
         video::register_all(&mut registry);
         commands::register_all(&mut registry);
         hooks::register_all(&mut registry);
         memory::register_all(&mut registry);
-        telegram::register_all(&mut registry);
         registry
     }
 
@@ -158,6 +175,19 @@ impl Registry {
     fn first_miss(&self, channel: &str) -> bool {
         let mut warned = self.warned.lock().unwrap_or_else(PoisonError::into_inner);
         warned.len() < MAX_WARNED && warned.insert(channel.to_owned())
+    }
+
+    /// A remote call uses the same handler without putting its arguments in the call log.
+    pub(crate) async fn dispatch_unlogged(
+        &self,
+        app: AppHandle,
+        channel: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, IpcError> {
+        let Some(handler) = self.handlers.get(channel) else {
+            return Err(IpcError::NotImplemented(channel.to_owned()));
+        };
+        handler(app, args).await
     }
 
     async fn dispatch(
