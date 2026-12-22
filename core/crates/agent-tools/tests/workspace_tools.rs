@@ -698,13 +698,15 @@ fn git_diff_leaves_out_the_folder_the_guard_protects() {
         assert!(git(&["add", file]));
         std::fs::write(root.join(file), format!("changed {file}\n")).expect("a file");
     }
-    let mut roots = vec![root.clone()];
     #[cfg(unix)]
-    {
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&root, &link).expect("a link");
-        roots.push(link);
-    }
+    let link = dir.path().join("link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&root, &link).expect("a link");
+    let roots = [
+        root.clone(),
+        #[cfg(unix)]
+        link,
+    ];
     let runtime = runtime();
     for opened in roots {
         let context = WorkspaceContext::new(opened.clone(), runtime.handle().clone())
