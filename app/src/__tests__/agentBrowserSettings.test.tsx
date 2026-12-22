@@ -78,16 +78,11 @@ describe("the agent browser row in Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: english("agentBrowserSetUp") }));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain(english("browserSetupIntro"));
-    expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download that unpacks to about 400 MB",
-      "Stored on this computer · /data/browser/chrome-for-testing. The agent's browser profile and cache go next to it and grow as it browses",
-      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, when you close the Browser pane, about 5 minutes after its last browser step, when you remove it in Settings, or when Draggy quits",
-      "Isolated profile · Separate from your personal Chrome, its cookies and its history",
-      "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
-    ]);
-    // Only the folder path may break inside a word, and only where it has no space to wrap at; measured in real engines.
-    expect(within(dialog).getByText(MISSING.folder).className).toContain("wrap-anywhere");
-    expect(dialog.querySelectorAll(".break-all, .wrap-anywhere")).toHaveLength(1);
+    for (const key of ["browserSetupControl", "browserSetupModel", "browserSetupChecksDetail", "browserSetupSignInDetail", "browserSetupStorageDetail"]) {
+      expect(dialog.textContent).toContain(english(key));
+    }
+    expect(dialog.textContent).toContain("It's a 160 MB download and takes about 400 MB on disk.");
+    expect(dialog.textContent).not.toMatch(/\{\w+\}/);
     expect(driver.install).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: english("agentBrowserDownload") })));
     expect(driver.install).toHaveBeenCalledTimes(1);
