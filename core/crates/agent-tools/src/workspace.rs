@@ -39,6 +39,12 @@ impl WorkspaceContext {
         }
     }
 
+    /// Keeps the tools out of what `guard` protects, such as the host's own data folder.
+    pub fn with_guard(mut self, guard: Guard) -> Self {
+        self.guard = guard;
+        self
+    }
+
     pub fn with_scrub_keys(mut self, keys: Vec<String>) -> Self {
         self.scrub_keys = keys;
         self

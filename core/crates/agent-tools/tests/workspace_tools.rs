@@ -26,6 +26,7 @@ use draggy_agent_tools::{
     CommandRunner, ConcurrentGroup, EditorFiles, EditorTerminal, TaskBackend, TextLookup,
     ToolGroup, ToolOutcome, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
+use draggy_tools::fs_guard::Guard;
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError, ShellInvocation};
 #[cfg(unix)]
 use draggy_tools::tasks::TaskManager;
@@ -674,6 +675,55 @@ fn git_reads_a_repository_and_says_when_there_is_none() {
     let diff = turn.call(&mut registry, "git_diff", json!({"staged": true}));
     assert_eq!(diff, "TOOL RESULT (git_diff): No staged changes.");
     assert!(!registry.last_failed());
+}
+
+/// The host's own folder may be reached through a link to the project, so the project is opened both ways.
+#[test]
+fn git_diff_leaves_out_the_folder_the_guard_protects() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().join("home");
+    std::fs::create_dir_all(root.join("Draggy")).expect("folders");
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !git(&["init", "-q"]) {
+        return;
+    }
+    for file in ["note.txt", "Draggy/chat.txt"] {
+        std::fs::write(root.join(file), "first\n").expect("a file");
+        assert!(git(&["add", file]));
+        std::fs::write(root.join(file), format!("changed {file}\n")).expect("a file");
+    }
+    let mut roots = vec![root.clone()];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).expect("a link");
+        roots.push(link);
+    }
+    let runtime = runtime();
+    for opened in roots {
+        let context = WorkspaceContext::new(opened.clone(), runtime.handle().clone())
+            .with_guard(Guard::new([root.join("Draggy")]));
+        let mut registry = ToolRegistry::new().with_group(GitGroup::new(context));
+        let mut turn = Turn::default();
+        for args in [json!({}), json!({"path": "Draggy/chat.txt"})] {
+            let diff = turn.call(&mut registry, "git_diff", args.clone());
+            assert!(
+                !diff.contains("changed Draggy"),
+                "{opened:?} {args}: {diff}"
+            );
+            assert_eq!(
+                diff.contains("changed note.txt"),
+                args == json!({}),
+                "{diff}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
