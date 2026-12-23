@@ -242,6 +242,8 @@ impl Setup {
     /// Deletes the downloaded sandbox and the saved tier, so the next setup starts over.
     pub async fn remove(&self) -> Result<(), SetupError> {
         let _one_at_a_time = self.installing.lock().await;
+        // An image from before tiers has no saved one, and its tier would be forgotten with it.
+        let _ = self.images.save(&self.dir, self.tier());
         remove_installed(&self.dir)
     }
 

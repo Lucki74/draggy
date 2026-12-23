@@ -203,7 +203,7 @@ async function download(api: NonNullable<Window["draggy"]>["sandbox"], tier?: Sa
   try {
     const answer = await (tier ? api.install(tier) : api.install());
     publish(
-      answer.success
+      answer.success || answer.cancelled
         ? { failure: null, failureReason: null }
         : { failure: answer.error ?? "", failureReason: answer.failure ?? null },
     );
@@ -212,6 +212,11 @@ async function download(api: NonNullable<Window["draggy"]>["sandbox"], tier?: Sa
     publish({ failure: String(error) });
   }
   await refreshSandbox();
+}
+
+/** Stops the running download. The setup then ends as if it had not been asked for. */
+export function cancelSandboxDownload(): void {
+  void window.draggy?.sandbox?.cancelInstall?.().catch((error: unknown) => logRendererError("sandbox", "cancel failed", error));
 }
 
 /** Deletes the downloaded sandbox, only after the user confirmed. Resolves to why it failed, null when it worked. */

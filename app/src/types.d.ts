@@ -2909,10 +2909,12 @@ declare global {
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
          * With `tier`, switches a set-up sandbox: the tier before keeps running until the new one is in place, and
          * stays when the download fails. */
-        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure }>;
+        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean }>;
+        /** Stops the running download; `install` then answers `cancelled`. The check and unpack after it go on. */
+        cancelInstall: () => Promise<{ success: boolean }>;
         /** How far the running download is. */
         onProgress: (callback: (progress: SandboxProgress) => void) => Unsubscribe;
-        /** Deletes the downloaded sandbox and the saved tier. Call it only after the user confirmed. */
+        /** Deletes the downloaded sandbox and keeps the chosen tier. Call it only after the user confirmed. */
         remove: () => Promise<{ success: boolean; error?: string }>;
         /** The disk space the sandbox takes and what is free beside it. */
         storage: () => Promise<SandboxStorage>;

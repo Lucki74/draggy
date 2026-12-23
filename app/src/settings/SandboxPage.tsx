@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  cancelSandboxDownload,
   chooseSandboxTier,
   ensureSandbox,
   ownSandbox,
@@ -159,8 +160,12 @@ function StatusGroup({ sandbox, language, t }: PartProps) {
 /** The way on from each state: set up, try again, other tools, or look again. */
 function StatusActions({ sandbox, language, t, onSetUp }: PartProps & { onSetUp: () => void }) {
   const status = ownSandbox(sandbox.status);
-  const { installing, checking, failure, bootFailure } = sandbox;
-  if (installing) return null;
+  const { installing, checking, failure, bootFailure, progress } = sandbox;
+  if (installing) {
+    // Only a download can be stopped, not the check and unpack after it or Windows' own steps before it.
+    const downloading = progress && progress.received < progress.total;
+    return downloading ? <Button onClick={cancelSandboxDownload}>{t("cancel")}</Button> : null;
+  }
   const tryAgain = (onClick: () => void) => (
     <Button disabled={checking} onClick={onClick}>
       {t(checking ? "sandboxChecking" : "sandboxTryAgain")}
@@ -264,7 +269,8 @@ function DiskGroup({ sandbox, language, t }: PartProps) {
     return () => {
       live = false;
     };
-  }, [state, installing, status.tier]);
+    // Read again once a removal ends: one read while it ran still counted the files left then.
+  }, [state, installing, status.tier, removing]);
 
   const used = storage?.bytes ? fill(t("sandboxDiskUsed"), { size: formatBytes(storage.bytes, language) }) : null;
   const wsl = storage && storage.bytes === null && state === "ready" ? t("sandboxDiskWsl") : null;

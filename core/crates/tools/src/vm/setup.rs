@@ -184,6 +184,9 @@ pub enum SetupError {
     /// `needed` is 0 when the disk filled up during the setup and the size was not worked out.
     #[error("The disk is full. The setup needs {needed} bytes and {free} are free.")]
     DiskFull { needed: u64, free: u64 },
+    /// The user stopped the download.
+    #[error("The download was stopped.")]
+    Cancelled,
     #[error("{detail}")]
     Other { detail: String },
 }
@@ -562,8 +565,8 @@ pub(crate) fn remove_partials(dir: &Path) {
 /// Where a root disk is unpacked before it gets its name.
 pub(crate) const UNPACKING: &str = "root.unpacking";
 
-/// Deletes the disks, kernels and saved tier in `dir`, found by the names only this code gives them. A running VM boots
-/// from its own copy, so it keeps working.
+/// Deletes the disks and kernels in `dir`, found by the names only this code gives them. A running VM boots from its
+/// own copy, so it keeps working. The saved tier stays, so the next setup downloads the tools the user picked.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn remove_installed(dir: &Path) -> Result<(), SetupError> {
     remove_partials(dir);
@@ -572,9 +575,7 @@ pub(crate) fn remove_installed(dir: &Path) -> Result<(), SetupError> {
         let name = name.to_string_lossy();
         if name.starts_with("sandbox-vz-") && path.is_dir() {
             std::fs::remove_dir_all(&path)?;
-        } else if name == TIER_FILE
-            || (name.starts_with("draggy-sandbox-") && name.ends_with(".ext4"))
-        {
+        } else if name.starts_with("draggy-sandbox-") && name.ends_with(".ext4") {
             std::fs::remove_file(&path)?;
         }
     }
@@ -582,12 +583,13 @@ pub(crate) fn remove_installed(dir: &Path) -> Result<(), SetupError> {
 }
 
 /// The space the files in `dir` take. A running VM's copy in `run` is left out: on APFS it shares the image's blocks.
+/// So is the saved tier, which stays after a removal.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn stored_bytes(dir: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     entries
-        .filter(|entry| entry.file_name() != "run")
+        .filter(|entry| entry.file_name() != "run" && entry.file_name() != TIER_FILE)
         .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
         .map(|(path, stat)| {
             if stat.is_dir() {
@@ -622,6 +624,8 @@ where
                 tracing::warn!(target: "tools.vm", %url, "sandbox download does not match its pin");
                 mismatched = true;
             }
+            // Stopped by the user, so the next source is not tried either.
+            Err(SetupError::Cancelled) => return Err(SetupError::Cancelled),
             Err(error) => {
                 tracing::warn!(target: "tools.vm", %url, %error, "sandbox download failed");
                 if matches!(error, SetupError::DiskFull { .. }) {
@@ -783,6 +787,10 @@ mod tests {
                         })
                     }
                     "full" => Err(io::Error::from(io::ErrorKind::StorageFull).into()),
+                    "stopped" => {
+                        std::fs::write(&dest, b"half")?;
+                        Err(SetupError::Cancelled)
+                    }
                     _ => Err(SetupError::NotPublished { tier: None }),
                 }
             }
@@ -809,6 +817,15 @@ mod tests {
             "disk does not match its pinned SHA-256, so it was deleted."
         );
         assert_eq!(asked, ["own", "wrong", "gone"]);
+        assert!(!dir.path().join("disk.part").exists());
+    }
+
+    #[tokio::test]
+    async fn a_download_the_user_stopped_tries_no_other_source_and_leaves_no_part() {
+        let download = sourced(&["stopped", "good"], b"disk");
+        let (result, asked, dir) = fetch_from(&download, b"disk").await;
+        assert_eq!(result.expect_err("stops"), SetupError::Cancelled);
+        assert_eq!(asked, ["stopped"]);
         assert!(!dir.path().join("disk.part").exists());
     }
 
@@ -894,9 +911,11 @@ mod tests {
             "draggy-sandbox-standard-trixie-20261130-arm64.ext4",
             "draggy-sandbox-trixie-20261130-arm64.ext4.zst.part",
             "root.unpacking",
-            "tier.json",
         ];
-        for name in own.iter().chain(&["install.lock", "notes.txt"]) {
+        for name in own
+            .iter()
+            .chain(&["install.lock", "notes.txt", "tier.json"])
+        {
             std::fs::write(dir.path().join(name), "x").expect("writes");
         }
         let boot = dir.path().join("sandbox-vz-20261130T000000Z-1");
@@ -913,7 +932,10 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["install.lock", "notes.txt", "run"]);
+        assert_eq!(left, ["install.lock", "notes.txt", "run", "tier.json"]);
+        std::fs::remove_file(dir.path().join("install.lock")).expect("removes");
+        std::fs::remove_file(dir.path().join("notes.txt")).expect("removes");
+        assert_eq!(stored_bytes(dir.path()), 0, "the saved tier is not counted");
         remove_installed(dir.path()).expect("nothing left is fine");
         remove_installed(&dir.path().join("none")).expect("no folder is fine");
     }

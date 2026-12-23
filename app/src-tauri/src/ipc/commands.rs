@@ -25,6 +25,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:setTier" => sandbox_set_tier);
+    register!(registry, "sandbox:cancelInstall" => sandbox_cancel_install);
     register!(registry, "sandbox:remove" => sandbox_remove);
     register!(registry, "sandbox:storage" => sandbox_storage);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
@@ -86,6 +87,11 @@ async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         on_progress,
     )
     .await)
+}
+
+/// Stops the sandbox download that runs now. Its install call then answers `cancelled`.
+async fn sandbox_cancel_install(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": vm::cancel_install() }))
 }
 
 /// Deletes the downloaded sandbox. The renderer calls it only after the user confirmed.

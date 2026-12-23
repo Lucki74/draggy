@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::VmConfig;
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{Catalog, ImageKind, TIER_FILE, fetch_checked, names_minimal, remove_partials};
+use super::setup::{Catalog, ImageKind, fetch_checked, names_minimal, remove_partials};
 pub use super::setup::{Download, SandboxTier, SetupError, Status, TierInfo, Unavailable};
 use super::wslc::{self, WslcConfig, WslcSandbox};
 use crate::spawn;
@@ -454,7 +454,7 @@ impl Setup {
         Ok(())
     }
 
-    /// Deletes every sandbox image from WSL and the saved tier, so the next setup starts over. WSL itself stays.
+    /// Deletes every sandbox image from WSL. WSL itself stays, and so does the saved tier for the next setup.
     pub async fn remove(&self) -> Result<(), SetupError> {
         let _one_at_a_time = self.installing.lock().await;
         self.forget();
@@ -476,15 +476,10 @@ impl Setup {
             }
         }
         remove_partials(&self.dir);
-        for file in [self.requested(), self.dir.join(TIER_FILE)] {
-            match std::fs::remove_file(file) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
+        match std::fs::remove_file(self.requested()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The image is in WSL's own disk, whose use by one image WSL does not report.
@@ -1263,7 +1258,11 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let machine = fake::Machine::new();
         let has = images_wslc(&machine);
         let setup = tiered(&machine);
-        setup.install(fetch_tier).await.expect("imports");
+        let minimal = SandboxTier::Minimal;
+        setup
+            .install_tier(minimal, fetch_tier)
+            .await
+            .expect("imports");
         let kept = std::fs::read_to_string(&has).expect("images");
         std::fs::write(
             &has,
@@ -1278,9 +1277,8 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             "debian:13\n"
         );
         assert!(!cut_off.exists());
-        assert!(!machine.path("data").join("tier.json").exists());
-        assert_eq!(setup.status().await, Status::Missing { bytes: 8 });
-        assert_eq!(setup.tier(), SandboxTier::Standard, "back to the default");
+        assert_eq!(setup.status().await, Status::Missing { bytes: 7 });
+        assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice is kept");
     }
 
     /// A resumed setup that fails would otherwise download the image again at every start without asking.

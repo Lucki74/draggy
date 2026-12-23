@@ -391,6 +391,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       install: (tier) => (tier ? ipc.invoke("sandbox:install", tier) : ipc.invoke("sandbox:install")),
       onProgress: (callback) => subscribe("sandbox:progress", callback),
       setTier: (tier) => ipc.invoke("sandbox:setTier", tier),
+      cancelInstall: () => ipc.invoke("sandbox:cancelInstall"),
       remove: () => ipc.invoke("sandbox:remove"),
       storage: () => ipc.invoke("sandbox:storage"),
       installWsl: () => ipc.invoke("sandbox:installWsl"),

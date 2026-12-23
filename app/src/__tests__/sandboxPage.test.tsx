@@ -6,7 +6,7 @@ import { SandboxNotice } from "../chat/SandboxNotice";
 import SandboxPage from "../settings/SandboxPage";
 import { sandboxFailureText } from "../settings/sandboxFailure";
 import { SETTINGS_GROUPS } from "../settings/pages";
-import { installSandbox, removeSandbox, useVmBoot } from "../app/sandbox";
+import { installSandbox, refreshSandbox, removeSandbox, useVmBoot } from "../app/sandbox";
 import { translations } from "../translations";
 import type { AppSettings, SandboxProgress, SandboxSetupFailure, SandboxStatus, SandboxTierInfo } from "../types";
 
@@ -23,7 +23,7 @@ const tiers = (["minimal", "standard", "full"] as const).map((id, index): Sandbo
 const missing: SandboxStatus = { state: "missing", bytes: 491_000_000, selectedTier: "standard", tier: null, tiers };
 const ready: SandboxStatus = { state: "ready", selectedTier: "standard", tier: "standard", tiers };
 
-type Answer = { success: boolean; error?: string; failure?: SandboxSetupFailure };
+type Answer = { success: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean };
 
 function fakeApi(status: SandboxStatus) {
   let hear: (progress: SandboxProgress) => void = () => {};
@@ -32,6 +32,7 @@ function fakeApi(status: SandboxStatus) {
     install: vi.fn(async (): Promise<Answer> => ({ success: true })),
     installWsl: vi.fn(async (): Promise<Answer> => ({ success: true })),
     setTier: vi.fn(async (): Promise<Answer> => ({ success: true })),
+    cancelInstall: vi.fn(async (): Promise<Answer> => ({ success: true })),
     remove: vi.fn(async (): Promise<Answer> => ({ success: true })),
     storage: vi.fn(async (): Promise<{ bytes: number | null; freeBytes: number | null }> => ({ bytes: 4_600_000_000, freeBytes: 40_000_000_000 })),
     prepare: vi.fn(async (): Promise<Answer> => ({ success: true })),
@@ -157,6 +158,24 @@ describe("the page in each state", () => {
     expect(screen.getByText(en("sandboxReadyHint"))).toBeTruthy();
   });
 
+  it("stops a download on Cancel and shows no failure, but offers no Cancel while it unpacks", async () => {
+    const { api, progress } = await open(missing);
+    let finish: (answer: Answer) => void = () => {};
+    api.install.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await click(en("sandboxSetUp"));
+    await confirm(en("sandboxConfirmDownload"));
+    expect(button(en("cancel"))).toBeNull();
+    progress(491_000_000, 491_000_000);
+    expect(button(en("cancel"))).toBeNull();
+    progress(1_000_000, 491_000_000);
+    await click(en("cancel"));
+    expect(api.cancelInstall).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ success: false, cancelled: true }));
+    expect(screen.getByText(en("sandboxStateMissing"))).toBeTruthy();
+    expect(screen.queryByText(en("onbSandboxFailed"))).toBeNull();
+    expect(button(en("sandboxSetUp"))).toBeTruthy();
+  });
+
   it("says where commands run instead with Docker picked, and still shows Draggy's own sandbox below", async () => {
     await open({ ...ready, backend: "docker", vmState: "missing", bytes: 491_000_000 } as SandboxStatus);
     expect(screen.getByText(en("sandboxStateMissing"))).toBeTruthy();
@@ -267,6 +286,21 @@ describe("the disk space", () => {
     await waitFor(() => expect(text()).toContain("44.6 GB is free"));
     expect(screen.getByText(en("sandboxStateMissing"))).toBeTruthy();
     expect(button(en("sandboxRemove"))).toBeNull();
+  });
+
+  it("reads the space again after a removal, when a look during it still found files", async () => {
+    const { api } = await open(ready);
+    let finish: (answer: Answer) => void = () => {};
+    api.remove.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    api.status.mockResolvedValue(missing);
+    api.storage.mockResolvedValue({ bytes: 39_000_000, freeBytes: 44_000_000_000 });
+    await click(en("sandboxRemove"));
+    await confirm(en("sandboxRemove"));
+    await act(async () => void refreshSandbox());
+    await waitFor(() => expect(text()).toContain("The sandbox takes 39 MB."));
+    api.storage.mockResolvedValue({ bytes: 0, freeBytes: 44_600_000_000 });
+    await act(async () => finish({ success: true }));
+    await waitFor(() => expect(text()).not.toContain("39 MB"));
   });
 
   it("shows why a removal failed and keeps the button", async () => {

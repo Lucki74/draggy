@@ -120,6 +120,8 @@ mod host {
     static VMS: OnceLock<Vms> = OnceLock::new();
     /// Names a background run the window did not name.
     static NEXT_TASK: AtomicU64 = AtomicU64::new(1);
+    /// Stops the download of the setup that runs now.
+    static SETUP: Mutex<Option<CancelToken>> = Mutex::new(None);
     static RUNS: LazyLock<Mutex<HashMap<String, CancelToken>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -488,11 +490,15 @@ mod host {
             return failed(&SetupError::DiskFull { needed, free });
         }
         let meter = Meter::new(image, on_progress);
-        let fetch = |download: Download, dest: PathBuf| meter.fetch(download, dest);
+        let stop = CancelToken::new();
+        *lock(&SETUP) = Some(stop.clone());
+        let fetch =
+            |download: Download, dest: PathBuf| until_cancelled(&stop, meter.fetch(download, dest));
         let installed = match tier {
             Some(tier) => vms.setup.install_tier(tier, fetch).await,
             None => vms.setup.install(fetch).await,
         };
+        *lock(&SETUP) = None;
         match installed {
             Ok(()) => {
                 // A VM of the tier before keeps its running commands, and the next one boots the new tier.
@@ -505,7 +511,25 @@ mod host {
                 let now = SystemEnv.free_bytes(data_dir);
                 failed(&now.map_or(error, |free| SetupError::DiskFull { needed, free }))
             }
+            Err(SetupError::Cancelled) => json!({ "success": false, "cancelled": true }),
             Err(error) => failed(&error),
+        }
+    }
+
+    /// Stops the download of the running setup, which deletes what came of it. The check and the unpack after a download
+    /// are not stopped. False when nothing was being set up.
+    pub fn cancel_install() -> bool {
+        let stop = lock(&SETUP).clone();
+        stop.inspect(CancelToken::cancel).is_some()
+    }
+
+    async fn until_cancelled(
+        stop: &CancelToken,
+        download: impl Future<Output = Result<(), SetupError>>,
+    ) -> Result<(), SetupError> {
+        tokio::select! {
+            () = stop.cancelled() => Err(SetupError::Cancelled),
+            done = download => done,
         }
     }
 
@@ -1040,6 +1064,22 @@ mod host {
         }
 
         #[tokio::test]
+        async fn a_download_the_user_stops_ends_at_once() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let stop = CancelToken::new();
+            let download = fetch_within(
+                serve(100, vec![1; 10]),
+                dir.path().join("disk"),
+                Duration::from_secs(30),
+                |_| stop.cancel(),
+            );
+            let started = Instant::now();
+            let error = until_cancelled(&stop, download).await.expect_err("stops");
+            assert_eq!(error, SetupError::Cancelled);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+
+        #[tokio::test]
         async fn a_download_larger_than_its_pin_is_refused() {
             let dir = tempfile::tempdir().expect("temp dir");
             let error = fetch_within(
@@ -1196,8 +1236,8 @@ pub async fn prepare(
 }
 
 pub use host::{
-    Choice, Recorder, VmRun, backend, cancel, cancel_all, pull_docker, remove, run, set_backend,
-    start_background, stop_all, storage,
+    Choice, Recorder, VmRun, backend, cancel, cancel_all, cancel_install, pull_docker, remove, run,
+    set_backend, start_background, stop_all, storage,
 };
 
 #[cfg(test)]

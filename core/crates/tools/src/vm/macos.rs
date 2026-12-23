@@ -310,6 +310,8 @@ impl Setup {
     /// Deletes the downloaded sandbox and the saved tier, so the next setup starts over.
     pub async fn remove(&self) -> Result<(), SetupError> {
         let _lock = self.lock().await?;
+        // An image from before tiers has no saved one, and its tier would be forgotten with it.
+        let _ = self.images.save(&self.dir, self.tier());
         remove_installed(&self.dir)
     }
 
@@ -843,7 +845,7 @@ mod tests {
         assert!(setup.stored().is_some_and(|bytes| bytes > 0));
         setup.remove().await.expect("removes");
         assert!(matches!(setup.status(), Status::Missing { .. }));
-        assert_eq!(setup.tier(), SandboxTier::Standard, "back to the default");
+        assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice is kept");
     }
 
     /// Each pin names its own disk and kernel folder, so an install drops those of earlier pins and nothing else.
