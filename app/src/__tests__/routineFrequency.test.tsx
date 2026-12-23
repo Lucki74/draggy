@@ -204,6 +204,14 @@ const openPicker = (schedule: string) => {
 
 const saveRoutine = () => fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1) as HTMLElement);
 
+describe("the routine form", () => {
+  it("gives the prompt a labelled box of five lines", () => {
+    render(<Page schedule="every day at 9" onUpdate={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect((screen.getByRole("textbox", { name: "Prompt" }) as HTMLTextAreaElement).rows).toBe(5);
+  });
+});
+
 describe("Set frequency dialog", () => {
   it("has no free text schedule field", () => {
     render(<Page schedule="every day at 9" onUpdate={() => {}} />);

@@ -164,9 +164,9 @@ function Detail({
   if (!pane.selected || !pane.target) return null;
   return createPortal(
     <section aria-label={name} className="flex flex-col gap-[22px]">
-      <div className="flex items-center gap-3.5">
+      <div className="flex flex-wrap items-center gap-3.5">
         <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-[12px] bg-surface-raised">{icon}</span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[9rem] flex-1">
           <h3 className="truncate text-lg font-semibold leading-6 text-text-primary">{name}</h3>
           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[0.8125rem] text-text-secondary">{about}</p>
         </div>
@@ -1209,8 +1209,8 @@ function ModelList({
           const cloud = instance.kind === "local" && model.cloud;
           const abilities = CAPABILITIES.filter(({ flag }) => model.capabilities.includes(flag)).map(({ label }) => t(label));
           return (
-            <li key={model.id} className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-surface-raised/50">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+            <li key={model.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 transition-colors hover:bg-surface-raised/50">
+              <label className="flex min-w-[8rem] flex-1 cursor-pointer items-center gap-3">
                 <Check
                   checked={model.pinned}
                   onChange={(next) => pin(model.id, next)}

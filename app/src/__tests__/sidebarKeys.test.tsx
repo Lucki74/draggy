@@ -101,7 +101,7 @@ describe("the session list", () => {
     show({ onDeleteChat });
 
     fireEvent.keyDown(row("First"), { key: "Delete" });
-    expect(screen.getByRole("dialog", { name: "Delete this session?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Delete this chat?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onDeleteChat).not.toHaveBeenCalled();
 

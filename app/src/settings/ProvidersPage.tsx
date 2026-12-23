@@ -65,7 +65,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
         <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{t("providersHint")}</p>
       </header>
       <div className="-mx-2 flex min-h-[32rem] flex-1 overflow-hidden">
-        <nav aria-label={t("providers")} className="flex w-[15.5rem] flex-shrink-0 flex-col border-e border-rule">
+        <nav aria-label={t("providers")} className="flex w-44 flex-shrink-0 flex-col border-e border-rule lg:w-[15.5rem]">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2">
             <ListGroup title={t("onThisComputer")}>
               <EngineRow models={engineModels} pane={pane(ENGINE)} t={t} />
@@ -112,7 +112,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
 
           <div className="flex flex-col gap-1.5 border-t border-rule p-2">
             <div className="flex items-center gap-1.5">
-              <UiButton variant="secondary" size="dense" className="flex-1" onClick={() => setPicked(ADD)} icon={<Icon name="plus" size={14} />}>
+              <UiButton variant="secondary" size="dense" className="flex-1 max-lg:h-auto max-lg:min-h-7 max-lg:py-1" onClick={() => setPicked(ADD)} icon={<Icon name="plus" size={14} />}>
                 {t("addProvider")}
               </UiButton>
               <UiButton
@@ -134,7 +134,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
           </div>
         </nav>
 
-        <div className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+        <div className="min-w-0 flex-1 overflow-y-auto px-4 py-6 lg:px-7">
           {selected === ADD && (
             <section aria-label={t("addProvider")} className="-mx-4 -my-3">
               <AddProvider

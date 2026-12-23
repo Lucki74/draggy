@@ -1539,8 +1539,6 @@ export default function AppShell({
           open={Boolean(store.chatStorageProblem)}
           onClose={store.dismissChatStorageProblem}
           tone="danger"
-          // This one can fill a small window's lower half, where the send button is.
-          className="!bottom-auto top-14"
           title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 

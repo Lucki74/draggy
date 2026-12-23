@@ -65,7 +65,7 @@ describe("the same notice in the app", () => {
     openSetup({ key: "chatsLocked", values: { file: FILE } }, "/");
 
     const notice = await screen.findByRole("alert");
-    expect(notice.className).toContain("!bottom-auto top-14");
+    expect(notice.className).toContain("fixed top-14");
   });
 });
 

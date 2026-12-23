@@ -68,6 +68,24 @@ describe("Dock", () => {
     expect(onSelectPane).toHaveBeenCalledWith("plan");
   });
 
+  it("scrolls the row so the chosen tab is not cut off", () => {
+    const boxes: Record<string, [number, number]> = { tablist: [0, 300], "dock-tab-plan": [-60, 40], "dock-tab-file": [260, 370] };
+    const measured = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const [left, right] = boxes[this.id || this.getAttribute("role") || ""] ?? [0, 0];
+      return { left, right, top: 0, bottom: 0, width: right - left, height: 0 } as DOMRect;
+    });
+    const dock = (active: "plan" | "file") => (
+      <Dock layout={{ ...baseLayout, active }} width={450} t={t} renderPane={() => null} onSelectPane={vi.fn()} onClosePane={vi.fn()} onMovePane={vi.fn()} />
+    );
+    const { rerender } = render(dock("file"));
+    const row = screen.getByRole("tablist");
+    expect(row.scrollLeft).toBe(70);
+
+    rerender(dock("plan"));
+    expect(row.scrollLeft).toBe(10);
+    measured.mockRestore();
+  });
+
   it("closes active pane when Ctrl+\\ is pressed", () => {
     const onClosePane = vi.fn();
     render(

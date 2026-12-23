@@ -21,7 +21,7 @@ export interface ToastProps {
   className?: string;
 }
 
-/** Non-modal status message at the window's bottom-end corner, one at a time.
+/** Non-modal status message at the window's end edge, one at a time.
  * Automatically clears after duration if specified, and accepts an action. */
 export function Toast({
   open,
@@ -87,11 +87,14 @@ export function Toast({
         ? "border-ok/30 text-text-primary"
         : "border-rule text-text-primary";
 
+  // An error stays until it is closed, so it sits under the title bar, away from the send button.
+  const place = tone === "danger" ? "top-14" : "bottom-4";
+
   return (
     <div
       role={tone === "danger" ? "alert" : "status"}
       aria-live="polite"
-      className={`fixed bottom-4 end-4 z-[100] flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[0.8125rem] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
+      className={`fixed ${place} end-4 z-[100] flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[0.8125rem] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
     >
       {icon && <span className="flex-shrink-0">{icon}</span>}
       <div className="min-w-0 flex-1">

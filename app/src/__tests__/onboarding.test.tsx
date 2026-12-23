@@ -511,7 +511,7 @@ describe("an extra on the install step", () => {
     // The failed model is the last part left: skipping it opens the app with no model.
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
-    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);
     expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
@@ -570,7 +570,7 @@ describe("the command sandbox", () => {
     expect(screen.getByRole("button", { name: en("retry") })).toBeTruthy();
     expect(start.disabled).toBe(true);
 
-    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));
     await waitFor(() => expect(start.disabled).toBe(false));
   });
 });
