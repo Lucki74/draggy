@@ -1958,8 +1958,13 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
+    let gate = app.clone();
     Ok(acting(&app, "pressing", None, move |cdp| async move {
-        act::press_key(&*cdp, &key, repeat.as_ref()).await?;
+        let ask = |why: String| {
+            let (gate, cdp) = (&gate, &cdp);
+            async move { confirm(gate, cdp, &why).await }
+        };
+        act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
         sleep(Duration::from_millis(300)).await;
         Ok(json!({}))
     })
@@ -2344,7 +2349,7 @@ fn risky_index(info: &Value) -> Option<String> {
     safety::risky_action(role, name, input)
 }
 
-/// Asks before an action that pays, deletes, sends or posts. A refusal is `needs_confirmation`.
+/// Asks before an action that pays, deletes, sends, posts or submits. A refusal is `needs_confirmation`.
 async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> {
     let url = page_url(cdp).await;
     if action_gate(app, &url, why).await {

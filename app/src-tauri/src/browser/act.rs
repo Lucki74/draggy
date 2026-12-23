@@ -9,7 +9,7 @@ use tokio::time::sleep;
 use super::cdp::Cdp;
 use super::keys;
 use super::observe::{Fail, parse_int};
-use super::pages;
+use super::{pages, safety};
 
 const MAX_REPEAT: i64 = 20;
 const MAX_CLICKS: i64 = 3;
@@ -26,6 +26,50 @@ const SELECT_ALL_FN: &str = "function() { if (typeof this.select === 'function')
 const READ_BACK_FN: &str = "function() { if (this.type === 'password') return { hidden: true }; return { value: this.value !== undefined ? this.value : (this.innerText || '') }; }";
 const CHOOSE_FN: &str = "function(want) { if (this.tagName !== 'SELECT') return { notSelect: true }; const options = Array.from(this.options); const index = options.findIndex((o) => (want.value !== undefined && o.value === want.value) || (want.label !== undefined && o.text.trim() === want.label)); if (index < 0) return { missing: true, options: options.map((o) => o.text.trim()).slice(0, 30) }; this.selectedIndex = index; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return { chosen: options[index].text.trim(), value: options[index].value }; }";
 const ATTRS_FN: &str = "function() { const label = this.labels && this.labels[0] ? this.labels[0].textContent : this.getAttribute('aria-label'); return { type: this.type || '', autocomplete: this.getAttribute('autocomplete') || '', name: this.name || '', id: this.id || '', placeholder: this.placeholder || '', label: label || '' }; }";
+/// What has the focus, looking inside open shadow roots and frames the page may read. Anything it
+/// cannot place is "unknown". The name joins every label, since an icon button can hide its real one.
+const FOCUS: &str = r#"
+  (() => {
+    let el = document.activeElement;
+    for (;;) {
+      let inner = null;
+      if (el && el.shadowRoot) inner = el.shadowRoot.activeElement;
+      else if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
+        try { inner = el.contentDocument && el.contentDocument.activeElement; } catch { inner = null; }
+        if (!inner) return { kind: 'unknown' };
+      }
+      if (!inner) break;
+      el = inner;
+    }
+    if (!el || el.tagName === 'BODY' || el.tagName === 'HTML') return { kind: 'page' };
+    const tag = el.tagName;
+    const type = String(el.type || '').toLowerCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return { kind: 'field' };
+    const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => {
+      const label = el.getRootNode().getElementById(id);
+      return label ? label.textContent : '';
+    });
+    const images = Array.from(el.querySelectorAll('img[alt], [aria-label], svg title')).slice(0, 5).map((part) =>
+      part.getAttribute('alt') || part.getAttribute('aria-label') || part.textContent);
+    const labels = Array.from(el.labels || []).map((label) => label.textContent);
+    const texts = [el.getAttribute('aria-label'), ...labelled, el.innerText, ...labels, ['submit', 'button', 'reset'].includes(type) ? el.value : '', el.title, ...images]
+      .map((text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200));
+    const name = Array.from(new Set(texts.filter(Boolean))).join(' ');
+    if (tag === 'INPUT') {
+      if (type === 'checkbox' || type === 'radio') return { kind: 'toggle', role: 'checkbox', name };
+      if (type === 'submit' || type === 'image') return { kind: 'control', role: 'button', name, inputType: 'submit' };
+      if (type === 'button' || type === 'reset') return { kind: 'control', role: 'button', name };
+      return { kind: 'field' };
+    }
+    if (tag === 'BUTTON') return { kind: 'control', role: 'button', name, inputType: type === 'submit' && el.form ? 'submit' : '' };
+    if (tag === 'SUMMARY') return { kind: 'control', role: 'button', name };
+    const role = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
+    if (['button', 'link', 'menuitem', 'checkbox', 'switch', 'tab', 'option'].includes(role)) return { kind: 'control', role, name };
+    if (tag === 'A' && el.href) return { kind: 'control', role: 'link', name };
+    if (el.isContentEditable) return { kind: 'field' };
+    return { kind: 'unknown' };
+  })()
+"#;
 const POSITION: &str = "({ y: Math.round(scrollY), max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)) })";
 
 fn invalid(message: &str) -> Fail {
@@ -76,6 +120,33 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
         )
         .await?;
         pause(40).await;
+    }
+    Ok(())
+}
+
+/// Presses a key for the agent. Enter and Space can submit a form or press a button, so `ask` hears
+/// why such a press needs the user's word first. Each repeat is checked, as a press can move the focus.
+pub async fn press_key_asking<F, Fut>(
+    cdp: &impl Cdp,
+    spec: &str,
+    repeat: Option<&Value>,
+    ask: F,
+) -> Result<(), Fail>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<(), Fail>>,
+{
+    let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
+    let Some(activation) = key.activation() else {
+        return press_key(cdp, spec, repeat).await;
+    };
+    let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
+    for _ in 0..times {
+        let focus = pages::evaluate(cdp, FOCUS).await?;
+        if let Some(why) = safety::risky_press(activation, &focus) {
+            ask(why).await?;
+        }
+        press_key(cdp, spec, None).await?;
     }
     Ok(())
 }
@@ -378,6 +449,72 @@ mod tests {
         let err = press_key(&cdp, "", None).await.unwrap_err();
         assert_eq!(err.code, "invalid_key");
         assert!(cdp.methods().is_empty());
+    }
+
+    fn focused(cdp: &FakeCdp, focus: Value) {
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": focus } }));
+    }
+
+    fn presses(cdp: &FakeCdp) -> usize {
+        cdp.params_of("Input.dispatchKeyEvent")
+            .iter()
+            .filter(|event| event["type"] == "keyDown")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_refused_press_never_reaches_the_page() {
+        for (spec, focus) in [
+            ("Enter", json!({ "kind": "field" })),
+            (
+                "space",
+                json!({ "kind": "control", "role": "button", "name": "Pay" }),
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            focused(&cdp, focus);
+            let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+            let err = press_key_asking(&cdp, spec, None, refuse)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "needs_confirmation");
+            assert_eq!(presses(&cdp), 0, "{spec}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_cannot_say_what_has_the_focus_gets_no_press() {
+        let cdp = FakeCdp::default();
+        cdp.fail("Runtime.evaluate", "gone");
+        let allow = |_| async { Ok(()) };
+        assert!(press_key_asking(&cdp, "Enter", None, allow).await.is_err());
+        assert_eq!(presses(&cdp), 0);
+    }
+
+    #[tokio::test]
+    async fn every_repeat_is_checked_as_the_focus_can_move() {
+        let cdp = FakeCdp::default();
+        let button = |name: &str| json!({ "kind": "control", "role": "button", "name": name });
+        focused(&cdp, button("Next"));
+        focused(&cdp, button("Pay"));
+        let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+        assert!(
+            press_key_asking(&cdp, "space", Some(&json!(3)), refuse)
+                .await
+                .is_err()
+        );
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_key_is_pressed_without_asking() {
+        let cdp = FakeCdp::default();
+        let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+        press_key_asking(&cdp, "Tab", Some(&json!(2)), refuse)
+            .await
+            .unwrap();
+        assert_eq!(presses(&cdp), 2);
+        assert!(cdp.params_of("Runtime.evaluate").is_empty());
     }
 
     #[tokio::test]

@@ -11,6 +11,8 @@ use regex::Regex;
 use serde_json::Value;
 use tauri::Url;
 
+use super::keys::Activation;
+
 const SCOPE: &str = "browser.safety";
 const CLICKABLE: &[&str] = &[
     "button", "link", "menuitem", "checkbox", "switch", "tab", "option",
@@ -68,6 +70,28 @@ pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<String> 
         ));
     }
     None
+}
+
+/// Why pressing Enter or Space needs the user's word, or None for an ordinary press. `focus` is what
+/// the page says has the focus. On a button or link the press is a click, so it follows the same rule.
+pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
+    let field = |key: &str| focus.get(key).and_then(Value::as_str).unwrap_or_default();
+    let kind = field("kind");
+    match (key, kind) {
+        (_, "control") | (Activation::Space, "toggle") => {
+            risky_action(field("role"), field("name"), field("inputType"))
+        }
+        // Space types a character in a field and scrolls the page when nothing has the focus.
+        (Activation::Space, "field" | "page") => None,
+        (Activation::Enter, _) => {
+            tracing::debug!(target: SCOPE, category = "form-submit", kind, "press needs user word");
+            Some("presses Enter, which can submit a form or send a message".to_owned())
+        }
+        (Activation::Space, _) => {
+            tracing::debug!(target: SCOPE, category = "unknown-focus", kind, "press needs user word");
+            Some("presses Space on something Draggy cannot identify".to_owned())
+        }
+    }
 }
 
 /// The origin of an http or https address, as the page reports it, or None for anything else.
@@ -232,6 +256,39 @@ mod tests {
         assert!(risky_action("textbox", "Pay", "").is_none());
         assert!(risky_action("button", "Save", "").is_none());
         assert!(risky_action("textbox", "", "submit").is_some());
+    }
+
+    #[test]
+    fn a_press_on_a_button_follows_the_click_rule() {
+        let button = |name: &str, input: &str| json!({"kind": "control", "role": "button", "name": name, "inputType": input});
+        for key in [Activation::Enter, Activation::Space] {
+            assert!(risky_press(key, &button("Pay now", "")).is_some());
+            assert!(risky_press(key, &button("Continue", "submit")).is_some());
+            assert!(risky_press(key, &button("Show more", "")).is_none());
+        }
+    }
+
+    #[test]
+    fn enter_asks_wherever_it_could_submit() {
+        for kind in ["field", "toggle", "page", "unknown"] {
+            assert!(
+                risky_press(Activation::Enter, &json!({"kind": kind})).is_some(),
+                "{kind}"
+            );
+        }
+        assert!(risky_press(Activation::Enter, &Value::Null).is_some());
+    }
+
+    #[test]
+    fn space_asks_only_where_it_could_press_something_risky() {
+        let space = |focus: Value| risky_press(Activation::Space, &focus);
+        assert!(space(json!({"kind": "field"})).is_none());
+        assert!(space(json!({"kind": "page"})).is_none());
+        let toggle = |name: &str| json!({"kind": "toggle", "role": "checkbox", "name": name});
+        assert!(space(toggle("Remember me")).is_none());
+        assert!(space(toggle("Confirm the order")).is_some());
+        assert!(space(json!({"kind": "unknown"})).is_some());
+        assert!(space(Value::Null).is_some());
     }
 
     #[test]

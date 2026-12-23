@@ -57,6 +57,24 @@ pub struct ParsedKey {
     pub char: Option<String>,
 }
 
+/// A key that can work what has the focus instead of only typing or moving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activation {
+    Enter,
+    Space,
+}
+
+impl ParsedKey {
+    /// Enter or Space, with or without modifiers. None for any other key.
+    pub fn activation(&self) -> Option<Activation> {
+        match self.key_code.as_str() {
+            "Return" => Some(Activation::Enter),
+            " " => Some(Activation::Space),
+            _ => None,
+        }
+    }
+}
+
 fn modifier(name: &str) -> Option<&'static str> {
     let lower = name.trim().to_lowercase();
     MODIFIERS.iter().find(|(k, _)| *k == lower).map(|(_, v)| *v)
@@ -154,6 +172,20 @@ mod tests {
         let key = parse_key("space").unwrap();
         assert_eq!(key.key_code, " ");
         assert_eq!(key.char.as_deref(), Some(" "));
+    }
+
+    #[test]
+    fn only_enter_and_space_work_what_has_the_focus() {
+        let activation = |spec: &str| parse_key(spec).unwrap().activation();
+        for spec in ["Enter", "return", "Control+Enter", "Shift+Return"] {
+            assert_eq!(activation(spec), Some(Activation::Enter), "{spec}");
+        }
+        for spec in ["space", "Shift+Space"] {
+            assert_eq!(activation(spec), Some(Activation::Space), "{spec}");
+        }
+        for spec in ["Tab", "Escape", "ArrowDown", "a", "F5"] {
+            assert_eq!(activation(spec), None, "{spec}");
+        }
     }
 
     #[test]
