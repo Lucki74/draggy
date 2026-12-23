@@ -827,3 +827,92 @@ fn a_message_that_is_not_text_leaves_the_others_in_the_search_index() {
 
     assert_eq!(store.search_chats("important").len(), 1);
 }
+
+#[test]
+fn a_message_whose_text_is_cut_loose_costs_only_itself() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(
+        dir.path(),
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9)
+         INSERT INTO messages (id, chat_id, position, role, payload)
+           SELECT 'long-' || i, 'keep', 1000 + i, 'user', json_object('id', 'long-' || i, 'role', 'user', 'content', replace(hex(zeroblob(20000)), '0', char(96 + i))) FROM n;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    );
+    let file = dir.path().join("draggy.db");
+    let mut bytes = fs::read(&file).expect("read file");
+    let size = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    // A page the fifth message goes on in starts with the number of the next one.
+    let page = bytes
+        .chunks(size)
+        .position(|page| page[..4] != [0; 4] && page[4..].iter().all(|byte| *byte == b'e'))
+        .expect("a page of the fifth message");
+    bytes[page * size..page * size + 4].fill(0x7E);
+    fs::write(&file, bytes).expect("scribble the page number");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    let chat = store.load_chat("keep").expect("load").expect("the chat");
+    let left: Vec<String> = chat
+        .messages
+        .unwrap_or_default()
+        .into_iter()
+        .map(|message| message.id)
+        .filter(|id| id.starts_with("long-"))
+        .collect();
+    let want: Vec<String> = (1..10)
+        .filter(|i| *i != 5)
+        .map(|i| format!("long-{i}"))
+        .collect();
+    assert_eq!(left, want);
+}
+
+#[test]
+fn a_damaged_byte_hides_no_chat_and_a_save_keeps_what_is_left() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = filled(dir.path());
+    let chats = store.load_chats().expect("load").len();
+    damage(
+        dir.path(),
+        r#"UPDATE chats SET title = CAST(x'4869ff' AS TEXT) WHERE id = 'keep';
+         INSERT INTO messages (id, chat_id, position, role, payload) VALUES
+           ('byte', 'keep', 1001, 'user', CAST(CAST('{"id":"byte","role":"user","content":"one ' AS BLOB) || x'ff' || CAST(' two"}' AS BLOB) AS TEXT)),
+           ('control', 'keep', 1002, 'user', '{"id":"control","role":"user","content":"one ' || char(1) || ' two"}'),
+           ('broken', 'keep', 1003, 'assistant', '{"id":"broken","role":"assistant,"content":"words"}');"#,
+    );
+
+    let loaded = store.load_chats().expect("load");
+    assert_eq!(loaded.len(), chats);
+    assert_eq!(store.load_chat_summaries().expect("load").len(), chats);
+    let shown = |chat: &Chat| -> Vec<(String, String, String)> {
+        let messages = chat.messages.as_deref().unwrap_or_default();
+        messages[messages.len() - 3..]
+            .iter()
+            .map(|message| {
+                let text = |value: &serde_json::Value| value.as_str().unwrap_or("").to_owned();
+                (
+                    message.id.clone(),
+                    text(&message.role),
+                    text(&message.fields["content"]),
+                )
+            })
+            .collect()
+    };
+    let chat = store.load_chat("keep").expect("load").expect("the chat");
+    assert_eq!(chat.title, "Hi\u{FFFD}");
+    let want = [
+        ("byte", "user", "one \u{FFFD} two"),
+        ("control", "user", "one \u{FFFD} two"),
+        (
+            "broken",
+            "assistant",
+            r#"{"id":"broken","role":"assistant,"content":"words"}"#,
+        ),
+    ]
+    .map(|(id, role, text)| (id.to_owned(), role.to_owned(), text.to_owned()));
+    assert_eq!(shown(&chat), want);
+
+    store.save_chat(&chat).expect("save");
+    let again = store.load_chat("keep").expect("load").expect("the chat");
+    assert_eq!(shown(&again), want);
+}

@@ -245,13 +245,20 @@ fn copy_readable_rows(conn: &Connection, table: &str, copy: &str) -> Result<(), 
         })
         .unwrap_or(i64::from(u32::MAX));
     let mut copying = conn.prepare(&format!("{copy} AND rowid BETWEEN ?1 AND ?2"))?;
+    // A range reads one row past its end, so a single row is asked for by itself.
+    let mut copying_one = conn.prepare(&format!("{copy} AND rowid = ?1"))?;
     let mut stretches = vec![(first, last)];
     let mut skipped = 0_u64;
     for _ in 0..SALVAGE_TRIES {
         let Some((from, to)) = stretches.pop() else {
             break;
         };
-        match copying.execute([from, to]).map_err(StorageError::from) {
+        let copied = if from == to {
+            copying_one.execute([from])
+        } else {
+            copying.execute([from, to])
+        };
+        match copied.map_err(StorageError::from) {
             Ok(_) => {}
             Err(error) if !error.is_damage() => return Err(error),
             Err(_) if from >= to => skipped += 1,

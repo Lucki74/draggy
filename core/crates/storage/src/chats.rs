@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::types::Value as SqlValue;
+use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, Row, params};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -173,10 +173,18 @@ impl Storage {
 
     pub fn load_chats(&self) -> Result<Vec<Chat>, StorageError> {
         let conn = self.lock()?;
-        chat_rows(&conn, None)?
-            .into_iter()
-            .map(|row| hydrate(&conn, &self.blob_dir, row))
-            .collect()
+        let mut chats = Vec::new();
+        for row in chat_rows(&conn, None)? {
+            let id = row.id.clone();
+            match hydrate(&conn, &self.blob_dir, row) {
+                Ok(chat) => chats.push(chat),
+                // One chat that cannot be read must not hide the others.
+                Err(error) => {
+                    tracing::error!(target: "storage.chats", chat = ?id, error = %error, "a chat cannot be read and is left out");
+                }
+            }
+        }
+        Ok(chats)
     }
 
     /// One chat by its id, without reading the others. None when no such chat is stored.
@@ -199,11 +207,11 @@ impl Storage {
         let rows = statement
             .query_map([], |row| {
                 Ok(ChatSummary {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
+                    id: text_in(row, 0)?,
+                    title: text_in(row, 1)?.unwrap_or_default(),
                     updated_at: row.get(2)?,
                     is_out_of_context: row.get::<_, i64>(3)? != 0,
-                    workspace_id: or_default_workspace(row.get(4)?),
+                    workspace_id: or_default_workspace(text_in(row, 4)?),
                     message_count: row.get(5)?,
                 })
             })?
@@ -258,8 +266,8 @@ impl Storage {
                         Ok(SearchHit {
                             chat_id: row.get(0)?,
                             message_id: row.get(1)?,
-                            title: row.get(2)?,
-                            excerpt: row.get(3)?,
+                            title: text_in(row, 2)?.unwrap_or_default(),
+                            excerpt: text_in(row, 3)?.unwrap_or_default(),
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -522,6 +530,67 @@ fn indexed_text(value: Option<&Value>) -> String {
     }
 }
 
+/// A text column as far as it can be read: a damaged byte becomes a replacement mark and costs nothing else.
+fn text_in(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<String>> {
+    match row.get_ref(at)? {
+        ValueRef::Text(bytes) => Ok(Some(String::from_utf8_lossy(bytes).into_owned())),
+        _ => row.get(at),
+    }
+}
+
+/// A stored message, with what is left of one that was damaged on disk. A save writes back what is shown here, so the
+/// stored text itself is shown when nothing better can be made of it.
+fn read_message(row: &Row<'_>) -> rusqlite::Result<(i64, Message)> {
+    let row_id = row.get(0)?;
+    let payload = text_in(row, 3)?.unwrap_or_default();
+    let error = match parse_any(&payload) {
+        Ok(message) => return Ok((row_id, message)),
+        Err(error) => error,
+    };
+    tracing::warn!(target: "storage.chats", row_id, error = %error, "a stored message is damaged");
+    let printable = payload.replace(|c: char| c.is_ascii_control(), "\u{FFFD}");
+    let message = parse_any(&printable).unwrap_or_else(|_| Message {
+        id: text_in(row, 1).ok().flatten().unwrap_or_default(),
+        role: Value::String(text_in(row, 2).ok().flatten().unwrap_or_default()),
+        fields: Map::from_iter([("content".to_owned(), Value::String(payload))]),
+        attachments: Vec::new(),
+    });
+    Ok((row_id, message))
+}
+
+/// The messages of a chat in order. When the file is damaged they are read one by one, and one that cannot be is left
+/// out.
+fn chat_messages(
+    conn: &Connection,
+    chat_id: Option<&str>,
+) -> Result<Vec<(i64, Message)>, StorageError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT row_id, id, role, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
+    )?;
+    let all = statement
+        .query_map([chat_id], read_message)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(StorageError::from);
+    match all {
+        Err(error) if error.is_damage() => {
+            tracing::error!(target: "storage.chats", chat = ?chat_id, error = %error, "reading a damaged chat message by message");
+        }
+        all => return all,
+    }
+    let mut ids = conn
+        .prepare_cached("SELECT row_id FROM messages WHERE chat_id = ?1 ORDER BY position ASC")?;
+    let mut one =
+        conn.prepare_cached("SELECT row_id, id, role, payload FROM messages WHERE row_id = ?1")?;
+    let ids: Vec<i64> = ids
+        .query_map([chat_id], |row| row.get(0))?
+        .map_while(Result::ok)
+        .collect();
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| one.query_row([id], read_message).ok())
+        .collect())
+}
+
 /// Every chat row, or only the one with `id`.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRow>> {
     let mut statement = conn.prepare_cached(
@@ -531,34 +600,25 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
     statement
         .query_map([id], |row: &Row<'_>| {
             Ok(ChatRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
+                id: text_in(row, 0)?,
+                title: text_in(row, 1)?.unwrap_or_default(),
                 updated_at: row.get(2)?,
                 is_out_of_context: row.get::<_, i64>(3)? != 0,
-                compaction: row.get(4)?,
-                workspace_id: row.get(5)?,
-                plan: row.get(6)?,
+                compaction: text_in(row, 4)?,
+                workspace_id: text_in(row, 5)?,
+                plan: text_in(row, 6)?,
                 pinned: row.get::<_, i64>(7)? != 0,
-                generation: row.get(8)?,
-                view: row.get(9)?,
+                generation: text_in(row, 8)?,
+                view: text_in(row, 9)?,
             })
         })?
         .collect()
 }
 
 fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, StorageError> {
-    let stored: Vec<(i64, String)> = {
-        let mut statement = conn.prepare_cached(
-            "SELECT row_id, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
-        )?;
-        statement
-            .query_map([&row.id], |message| Ok((message.get(0)?, message.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
+    let stored = chat_messages(conn, row.id.as_deref())?;
     let mut messages = Vec::with_capacity(stored.len());
-    for (row_id, payload) in stored {
-        let mut message: Message = parse_any(&payload)?;
+    for (row_id, mut message) in stored {
         message.attachments = load_attachments(conn, blob_dir, row_id)?;
         messages.push(message);
     }
@@ -589,7 +649,8 @@ fn load_attachments(
     )?;
     let rows = statement
         .query_map([row_id], |attachment| {
-            Ok((attachment.get(0)?, attachment.get(1)?, attachment.get(2)?))
+            let text = |at| Ok::<_, rusqlite::Error>(text_in(attachment, at)?.unwrap_or_default());
+            Ok((text(0)?, text(1)?, text(2)?))
         })?
         .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
     Ok(rows
