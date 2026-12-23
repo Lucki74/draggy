@@ -28,7 +28,7 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 
 Each has **Preferences**: its model, thinking mode, web access and custom instructions. Chat adds **Talk** and **Library**. Code adds **Permissions** and **Projects**, where each project keeps its permission mode, its `AGENTS.md` or `DRAGGY.md` and everything you have always-allowed.
 
-The Library page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder.
+The Library page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder. When a different model takes over, the folders you added earlier are indexed again with it.
 
 Custom instructions are added to every conversation on that side.
 

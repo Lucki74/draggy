@@ -42,6 +42,10 @@ pub trait Embedder: Send + Sync {
         model: &'a str,
         inputs: Vec<String>,
     ) -> Pending<'a, Result<Vec<Vec<f32>>, String>>;
+    /// The words the model expects before a question and before a passage.
+    fn prefixes(&self) -> (&'static str, &'static str) {
+        ("", "")
+    }
 }
 
 /// Vectors from the embedding server in the engines, started on first use.
@@ -61,7 +65,7 @@ impl EngineEmbedder {
 }
 
 /// The library's embedding model for `code_search`, which ranks its candidates by meaning when the model is on this
-/// computer and lexically when it is not.
+/// computer and lexically when it is not. The first text is the question.
 struct CodeEmbedder {
     inner: EngineEmbedder,
     runtime: tokio::runtime::Handle,
@@ -70,17 +74,20 @@ struct CodeEmbedder {
 impl draggy_repomap::Embedder for CodeEmbedder {
     fn embed(&self, texts: &[String]) -> Option<Vec<Vec<f32>>> {
         let work = async {
-            if !self.inner.available(DEFAULT_EMBED_MODEL).await {
+            let model = embed_server::best_present(&self.inner.engines.models_dir)
+                .unwrap_or(DEFAULT_EMBED_MODEL);
+            if !self.inner.available(model).await {
                 return None;
             }
+            let (question, passage) = embed_server::prefixes(model);
+            let texts: Vec<String> = texts
+                .iter()
+                .enumerate()
+                .map(|(at, text)| format!("{}{text}", if at == 0 { question } else { passage }))
+                .collect();
             let mut vectors = Vec::with_capacity(texts.len());
             for batch in texts.chunks(EMBED_BATCH) {
-                vectors.extend(
-                    self.inner
-                        .embed(DEFAULT_EMBED_MODEL, batch.to_vec())
-                        .await
-                        .ok()?,
-                );
+                vectors.extend(self.inner.embed(model, batch.to_vec()).await.ok()?);
             }
             Some(vectors)
         };
@@ -149,20 +156,25 @@ impl Embedder for EngineEmbedder {
     }
 }
 
-/// The text a passage is embedded as: its heading above its body.
-fn embed_input(chunk: &Chunk) -> String {
+/// The text a passage is embedded as: its heading above its body, after the words the model expects first.
+fn embed_input(chunk: &Chunk, prefix: &str) -> String {
     if chunk.heading.is_empty() {
-        chunk.text.clone()
+        format!("{prefix}{}", chunk.text)
     } else {
-        format!("{}\n\n{}", chunk.heading, chunk.text)
+        format!("{prefix}{}\n\n{}", chunk.heading, chunk.text)
     }
 }
 
 /// The passages' embed inputs, in order, grouped into batches of `EMBED_BATCH`.
-fn embed_batches(passages: &[Chunk]) -> Vec<Vec<String>> {
+fn embed_batches(passages: &[Chunk], prefix: &str) -> Vec<Vec<String>> {
     passages
         .chunks(EMBED_BATCH)
-        .map(|batch| batch.iter().map(embed_input).collect())
+        .map(|batch| {
+            batch
+                .iter()
+                .map(|chunk| embed_input(chunk, prefix))
+                .collect()
+        })
         .collect()
 }
 
@@ -300,12 +312,26 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
         return Ok(failure(error));
     }
-    Ok(
-        match index_folder(&app, &dir, &stack, &source, &workspace).await {
-            Ok(value) => value,
-            Err(error) => failure(error),
-        },
-    )
+    let outcome = match index_folder(&app, &dir, &stack, &source, &workspace).await {
+        Ok(value) => value,
+        Err(error) => return Ok(failure(error)),
+    };
+    // Folders another model indexed would drop out of the search by meaning, so they follow this one.
+    let key = stack.key();
+    if outcome["success"] == json!(true)
+        && db(&dir, move |s| s.has_other_model(&key)).await == Ok(true)
+    {
+        let again = stack::rebuild(&app, &dir, &stack, false).await;
+        let reason = again.map_or_else(Value::from, |last| last["error"].clone());
+        if !reason.is_null() {
+            app.state::<AppState>().diag.warn(
+                "library",
+                "a folder was not indexed again",
+                Some(json!({ "reason": reason })),
+            );
+        }
+    }
+    Ok(outcome)
 }
 
 enum Failure {
@@ -494,7 +520,7 @@ async fn index_file<E: Embedder>(
     }
 
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(passages.len());
-    for inputs in embed_batches(&passages) {
+    for inputs in embed_batches(&passages, embedder.prefixes().1) {
         let embedded = embedder
             .embed(model, inputs)
             .await
@@ -602,7 +628,10 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
     let key = stack.key();
-    let vector = match stack.embed(&key, vec![query.clone()]).await {
+    let vector = match stack
+        .embed(&key, vec![format!("{}{query}", stack.prefixes().0)])
+        .await
+    {
         Ok(mut vectors) => vectors.pop().unwrap_or_default(),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
@@ -741,14 +770,17 @@ mod tests {
 
     #[test]
     fn heading_is_embedded_above_body() {
-        assert_eq!(embed_input(&passage("Terms", "Net 30")), "Terms\n\nNet 30");
-        assert_eq!(embed_input(&passage("", "Net 30")), "Net 30");
+        assert_eq!(
+            embed_input(&passage("Terms", "Net 30"), "text: "),
+            "text: Terms\n\nNet 30"
+        );
+        assert_eq!(embed_input(&passage("", "Net 30"), ""), "Net 30");
     }
 
     #[test]
     fn passages_batch_in_order_by_sixteen() {
         let passages: Vec<Chunk> = (0..35).map(|i| passage("", &i.to_string())).collect();
-        let batches = embed_batches(&passages);
+        let batches = embed_batches(&passages, "");
         let sizes: Vec<usize> = batches.iter().map(Vec::len).collect();
         assert_eq!(sizes, vec![16, 16, 3]);
         let flat: Vec<String> = batches.into_iter().flatten().collect();

@@ -325,6 +325,15 @@ impl Store {
         }))
     }
 
+    /// Whether any file was indexed with a model other than `model`.
+    pub fn has_other_model(&self, model: &str) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM library_files WHERE chunks > 0 AND embed_model IS NOT ?1)",
+            params![model],
+            |row| row.get(0),
+        )
+    }
+
     pub fn remove_source(&mut self, id: i64) -> Result<()> {
         self.conn.execute(
             "DELETE FROM library_search WHERE source_id = ?1",
@@ -523,6 +532,7 @@ mod tests {
             )
             .expect("write");
         assert_eq!(store.total_chunks().expect("count"), 1);
+        assert!(!store.has_other_model("nomic").expect("other"));
         assert_eq!(
             store.keyword_candidates("payment", Some(source), 5).len(),
             1
@@ -550,6 +560,7 @@ mod tests {
         };
         write("C:/docs/old.md", vec![1.0, 0.0], "nomic");
         write("C:/docs/new.md", vec![0.0, 1.0], "mxbai");
+        assert!(store.has_other_model("mxbai").expect("other"));
         let ids = |store: &mut Store, model: &str| store.matrix(model).expect("matrix").ids.len();
         assert_eq!(ids(&mut store, "mxbai"), 1);
         assert_eq!(ids(&mut store, "nomic"), 1);
