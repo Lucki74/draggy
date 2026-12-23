@@ -86,6 +86,24 @@ export function sharedPrefix(a: string, b: string): number {
   return index;
 }
 
+const FENCE_OPENING = /^(`{3,}(?=[^`\n]*\n)|~{3,})([^\n]*)\n/;
+
+export interface OpenFence {
+  /** The language as written after the fence, or nothing. */
+  language: string;
+  code: string;
+}
+
+const closesFence = (text: string, marker: string, from: number): boolean =>
+  new RegExp(`^ {0,3}${marker}${marker[0]}*[ \\t]*$`, "m").test(text.slice(from));
+
+/** The code in a block that is only a fence nobody has closed yet, or null for anything else. */
+export function readOpenFence(block: string): OpenFence | null {
+  const opening = FENCE_OPENING.exec(block);
+  if (!opening || closesFence(block, opening[1], opening[0].length)) return null;
+  return { language: opening[2].trim().split(/\s/)[0], code: block.slice(opening[0].length) };
+}
+
 const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 
 /** Where each top-level block starts. A finished block never changes, so only the last is rendered
@@ -94,7 +112,10 @@ export function blockStarts(source: string, previous?: { source: string; starts:
   // Only the last two blocks can still change shape, so a stream that grew is parsed from there.
   let base = 0;
   let kept: number[] = [];
-  if (previous && source.startsWith(previous.source) && previous.starts.length > 2) {
+  const grew = previous && source.startsWith(previous.source);
+  // Everything after an open fence is code until the fence closes, so there is nothing to parse.
+  if (grew && readOpenFence(source.slice(previous.starts[previous.starts.length - 1]))) return previous.starts;
+  if (grew && previous.starts.length > 2) {
     base = previous.starts[previous.starts.length - 2];
     kept = previous.starts.slice(0, -2);
   }

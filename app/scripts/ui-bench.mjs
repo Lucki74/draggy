@@ -1,7 +1,7 @@
 /** Runs the built app in headless Chrome with a stand-in for the Rust side, replays replies at fixed speeds
  * and prints frame times, long tasks, React commits, memory and bytes sent over IPC.
  *
- *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--skip-build] */
+ *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--app other/app] [--skip-build] */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -30,10 +30,9 @@ const NOISE = { ms: 12, count: 10, mb: 5, percent: 3 };
 
 const buildDir = path.join(tmpdir(), "draggy-ui-bench");
 if (!args.includes("--skip-build") || !existsSync(path.join(buildDir, "index.html"))) {
-  const built = spawnSync("npx", ["vite", "build", "--outDir", `"${buildDir}"`, "--emptyOutDir", "--logLevel", "error"], {
-    stdio: "inherit",
-    shell: true,
-  });
+  const appDir = path.resolve(option("app") ?? ".");
+  const vite = path.join(appDir, "node_modules/vite/bin/vite.js");
+  const built = spawnSync(process.execPath, [vite, "build", "--outDir", buildDir, "--emptyOutDir", "--logLevel", "error"], { cwd: appDir, stdio: "inherit" });
   if (built.status !== 0) process.exit(built.status ?? 1);
 }
 
@@ -134,7 +133,11 @@ async function scrollChat(page) {
 }
 
 async function streamAt(page, cdp, tokensPerSecond) {
-  if (option("profile")) await cdp.send("Profiler.enable"), await cdp.send("Profiler.start");
+  if (option("profile")) {
+    await cdp.send("Profiler.enable");
+    await cdp.send("Profiler.start");
+  }
+  if (option("trace")) await browser.startTracing(page, { path: option("trace") });
   speed = tokensPerSecond;
   const composer = page.locator("[data-region=composer] form textarea");
   await composer.fill("Compare the two storage designs and show the code.");
@@ -153,6 +156,7 @@ async function streamAt(page, cdp, tokensPerSecond) {
   const seconds = (Date.now() - startedAt) / 1000;
   const after = await counters(cdp);
   const read = await page.evaluate(() => window.__bench.read());
+  if (option("trace")) await browser.stopTracing();
   if (option("profile")) writeFileSync(option("profile"), JSON.stringify((await cdp.send("Profiler.stop")).profile));
   await composer.fill("");
   return {

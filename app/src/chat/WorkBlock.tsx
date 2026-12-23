@@ -3,9 +3,9 @@ import { Icon, Spark } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
 import SiteBadge from "./SiteBadge";
 import { fillComposer } from "./mentions";
-import ReactMarkdown from "react-markdown";
+import { SettledMarkdown } from "./SettledMarkdown";
 import { hostnameOf } from "../utils";
-import { INLINE_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
+import { INLINE_COMPONENTS } from "./markdown";
 import AppFrame from "./AppFrame";
 import { displayModelName } from "../llama";
 import UnifiedDiff from "./UnifiedDiff";
@@ -632,9 +632,7 @@ export function WorkBlock({
   const mono = ["command", "run_code", "reading", "library", "error"].includes(step.type);
   const verb = view ? view.name : (
     <span className="markdown-inline">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={INLINE_COMPONENTS}>
-        {step.content}
-      </ReactMarkdown>
+      <SettledMarkdown source={step.content} components={INLINE_COMPONENTS} />
     </span>
   );
 

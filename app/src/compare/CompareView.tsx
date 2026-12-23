@@ -6,6 +6,7 @@ import { MetricsFooter } from "../chat/TurnActions";
 import { MAX_COMPARED } from "./startCompare";
 import type { CompareEntry } from "./startCompare";
 import type { ChatSession } from "../types";
+import { useLiveSession } from "../app/liveSessions";
 import { logSwallow } from "../logger";
 
 interface CompareViewProps {
@@ -97,7 +98,7 @@ function CompareColumn({
   onStop: (chatId: string) => void;
   onContinue: (entry: CompareEntry) => void;
 }) {
-  const reply = session?.messages.at(-1);
+  const reply = useLiveSession(session)?.messages.at(-1);
   const answer = reply?.role === "assistant" ? reply.content || reply.textContent || "" : "";
   const running = Boolean(session?.isGenerating);
   // A queued or loading reply has no text yet, only the step saying why.

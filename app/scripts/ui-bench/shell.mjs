@@ -10,6 +10,7 @@ export function installFakeShell({ chats }) {
   let frames = [];
   let longTasks = [];
   let typing = [];
+  let resetAt = 0;
   let lastFrame = 0;
   let measuring = true;
 
@@ -107,7 +108,7 @@ export function installFakeShell({ chats }) {
   requestAnimationFrame(frame);
   new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((entry) => entry.duration))).observe({ type: "longtask", buffered: true });
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) if (entry.name === "keydown") typing.push(entry.duration);
+    for (const entry of list.getEntries()) if (entry.name === "keydown" && entry.startTime >= resetAt) typing.push(entry.duration);
   }).observe({ type: "event", durationThreshold: 16 });
 
   const p95 = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)] ?? 0;
@@ -116,6 +117,7 @@ export function installFakeShell({ chats }) {
     reset(countFrames = true) {
       if (countFrames && !measuring) requestAnimationFrame(frame);
       measuring = countFrames;
+      resetAt = performance.now();
       frames = [];
       longTasks = [];
       typing = [];
