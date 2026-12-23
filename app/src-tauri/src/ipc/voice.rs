@@ -402,10 +402,12 @@ async fn open(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .await
         .map_err(|error| IpcError::Failed(error.to_string()))?;
         match started {
-            Ok(session) => *lock(&manager.session) = Some(Arc::new(OpenSession {
-                session,
-                _memory: ReturnsMemory,
-            })),
+            Ok(session) => {
+                *lock(&manager.session) = Some(Arc::new(OpenSession {
+                    session,
+                    _memory: ReturnsMemory,
+                }))
+            }
             Err(error) => {
                 diag.warn(SCOPE, "open failed", Some(json!({ "error": error.kind })));
                 return Ok(failed(error));
