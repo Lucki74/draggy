@@ -663,7 +663,10 @@ mod tests {
         let setup = Setup::with_dirs(PathBuf::new(), PathBuf::new(), PathBuf::new());
         let image = setup.image().expect("pinned");
         let file = setup.download().expect("pinned").file;
-        assert!(image.starts_with("draggy-sandbox:trixie-"), "{image}");
+        assert!(
+            image.starts_with("draggy-sandbox:standard-trixie-"),
+            "{image}"
+        );
         assert!(file.ends_with(&format!("{}.tar.zst", &image["draggy-sandbox:".len()..])));
     }
 

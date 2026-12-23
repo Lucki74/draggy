@@ -12,9 +12,13 @@ import { Fuse } from "./ui/signature/Fuse";
 import { HearthGlow } from "./ui/signature/HearthGlow";
 import TalkCaptions from "./voice/TalkCaptions";
 import TalkControls from "./voice/TalkControls";
+import VoicePackSetup from "./voice/VoicePackSetup";
+import VoicePicker from "./voice/VoicePicker";
+import { useVoicePack } from "./voice/useVoicePack";
 import { hearthHeat, isMicBlocked } from "./voice/talkHeat";
 import { emptyConversationView, openConversation, planFor } from "./voice/conversation";
-import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveNeuralVoice } from "./voice/neuralVoice";
+import { usesNativeVoice } from "./voice/nativeVoice";
+import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
 import { isSystemVoiceSupported } from "./voice/systemVoice";
 import { createEarconPlayer, type Earcon, type EarconPlayer } from "./voice/earcons";
 import type { InstalledModel } from "./llama";
@@ -38,12 +42,14 @@ interface TalkScreenProps {
   onTurn: (turn: Utterance) => void;
   /** Back to the chat, from End, Cancel or Show chat. */
   onLeave: () => void;
+  /** Keeps a voice or an input mode picked while talking. */
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
 }
 
 type Failure = { kind: "mic" } | { kind: "error"; message: string } | null;
 
 
-export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScreenProps) {
+export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
   const t = useCallback(
     (key: string) => translations[settings.language]?.[key] || translations["en"][key] || key,
     [settings.language],
@@ -52,6 +58,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
   const [view, setView] = useState<ConversationView>(() => ({ ...emptyConversationView(), stage: "starting" }));
   const [step, setStep] = useState<StartupStep>({ label: "", percent: 0, measured: false });
   const [failure, setFailure] = useState<Failure>(null);
+  const [voiceError, setVoiceError] = useState("");
   const [history, setHistory] = useState(false);
   const [installed, setInstalled] = useState<InstalledModel[] | null>(null);
 
@@ -97,31 +104,49 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
 
   const names = useMemo(() => (installed ?? []).map((entry) => entry.name), [installed]);
 
+  const engine =
+    settings.voiceEngine === "cloud" && settings.cloudProvider
+      ? ("cloud" as const)
+      : settings.voiceEngine === "system"
+        ? ("system" as const)
+        : ("neural" as const);
+  const native = usesNativeVoice({ language: settings.language, engine });
+
   const config = useMemo(
     () => ({
       language: settings.language,
       preferredModel: settings.voiceModel,
       chatModel: settings.modelName,
       installed: names,
-      engine:
-        settings.voiceEngine === "cloud" && settings.cloudProvider
-          ? ("cloud" as const)
-          : settings.voiceEngine === "system"
-            ? ("system" as const)
-            : ("neural" as const),
+      engine,
       cloud: settings.cloudProvider
         ? { provider: settings.cloudProvider, voice: settings.cloudVoice, model: settings.cloudModel || undefined }
         : undefined,
       systemVoice: settings.voiceName,
-      neuralVoice: resolveNeuralVoice(settings.neuralVoice),
+      neuralVoice: native ? resolveLocalPhononVoice(settings.neuralVoice) : resolveNeuralVoice(settings.neuralVoice),
+      inputMode: settings.voiceInputMode,
       rate,
       searchEnabled: settings.webMode !== "off",
       sounds: settings.voiceSounds !== false,
     }),
-    [names, rate, settings],
+    [names, rate, settings, engine, native],
   );
 
   const plan = useMemo(() => planFor(config), [config]);
+
+  // ------------------------------------------------------------ the voice pack
+
+  const pack = useVoicePack(native);
+  const needsPack = native && pack.status !== null && !pack.status.installed;
+  const packUnread = native && pack.status === null && pack.error !== null;
+  const packReady = !native || pack.status?.installed === true;
+
+  // Leaving stops the download, as leaving stops everything else Talk was preparing.
+  const stopDownload = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    stopDownload.current = needsPack && pack.requestedHere ? pack.cancel : null;
+  });
+  useEffect(() => () => stopDownload.current?.(), []);
 
   // ------------------------------------------------------------------ actions
 
@@ -210,6 +235,28 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     talkRef.current?.setMuted(!viewRef.current.muted);
   }, [chime]);
 
+  const pickVoice = useCallback(
+    (voice: string) => {
+      setVoiceError("");
+      talkRef.current
+        ?.setVoice(voice)
+        .then(() => onUpdateSettings?.({ neuralVoice: voice }))
+        .catch((error: unknown) => {
+          logSwallow("talk", error, "the voice in use keeps speaking");
+          setVoiceError(error instanceof Error ? error.message : String(error));
+        });
+    },
+    [onUpdateSettings],
+  );
+
+  const togglePushToTalk = useCallback(() => {
+    const voiceInputMode = viewRef.current.inputMode === "push-to-talk" ? "hands-free" : "push-to-talk";
+    talkRef.current?.setInputMode(voiceInputMode);
+    onUpdateSettings?.({ voiceInputMode });
+  }, [onUpdateSettings]);
+
+  const hold = useCallback((held: boolean) => talkRef.current?.setPushToTalk(held), []);
+
   const wasLive = useRef(false);
   useEffect(() => {
     if (view.stage === "live" && !wasLive.current) chime("ready");
@@ -217,8 +264,9 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     wasLive.current = view.stage === "live";
   }, [view.stage, chime]);
 
-  // Talk starts on arrival, once it is known what is installed, so the chat model is found on disk.
-  const ready = installed !== null;
+  // Talk starts on arrival, once it is known what is installed, so the chat model is found on disk, and
+  // once the voice pack is there, which on a first visit is when its download ends.
+  const ready = installed !== null && packReady;
   const startedRef = useRef(false);
   useEffect(() => {
     if (!ready || startedRef.current) return;
@@ -230,12 +278,12 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.("input, textarea, button, [contenteditable='true']")) return;
+      if (target?.closest?.("input, textarea, [contenteditable='true']")) return;
 
       if (event.key === "Escape") {
         event.preventDefault();
         end();
-      } else if (event.key === " " && viewRef.current.stage === "live") {
+      } else if (event.key === " " && !target?.closest?.("button") && viewRef.current.stage === "live") {
         event.preventDefault();
         toggleMute();
       }
@@ -244,12 +292,48 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [end, toggleMute]);
 
+  const pushToTalk = live && view.inputMode === "push-to-talk";
+  useEffect(() => {
+    if (!pushToTalk) return;
+    // Space talks even after a click left the focus on a button, which Enter still presses.
+    const isTalkKey = (event: KeyboardEvent) =>
+      event.key === " " &&
+      !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !(event.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable='true'], [role='menu']");
+    const onDown = (event: KeyboardEvent) => {
+      if (!isTalkKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) hold(true);
+    };
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      if (isTalkKey(event)) event.preventDefault();
+      hold(false);
+    };
+    // The key's release goes to whichever window has the focus by then.
+    const onBlur = () => hold(false);
+    document.addEventListener("keydown", onDown, true);
+    document.addEventListener("keyup", onUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onDown, true);
+      document.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [pushToTalk, hold]);
+
   // -------------------------------------------------------------------- ember
 
   const heat = useCallback(() => {
     const current = viewRef.current;
     return hearthHeat(
-      { live: current.stage === "live", muted: current.muted, activity: current.activity },
+      {
+        live: current.stage === "live",
+        // Between holds the microphone is not listened to, so the hearth must not follow it.
+        muted: current.muted || (current.inputMode === "push-to-talk" && !current.pushToTalkHeld),
+        activity: current.activity,
+      },
       talkRef.current?.level() ?? 0,
       performance.now(),
     );
@@ -266,25 +350,41 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
     speaking: t("voiceSpeaking"),
   };
 
+  const preparing = view.stage === "starting" && !needsPack && !packUnread;
+
   const status =
     failure?.kind === "mic"
       ? t("micBlocked")
+      : packUnread
+        ? ""
       : view.stage === "starting"
         ? step.label || t("preparingVoice")
         : live
           ? view.muted
             ? t("micMuted")
-            : statusLabel[view.activity]
+            : pushToTalk && view.activity === "listening"
+              ? t("pushToTalkIdle")
+              : statusLabel[view.activity]
           : "";
 
   const voiceLabel = view.voice === "cloud"
     ? settings.cloudProvider
+    : view.nativeVoice
+    ? (view.activeVoice ?? "")
     : useNeural
     ? (NEURAL_VOICES.find((voice) => voice.id === resolveNeuralVoice(settings.neuralVoice))?.name ?? t("naturalVoice"))
     : settings.voiceName || t("systemVoice");
   const modelLabel = live ? view.model : plan;
   const unsupported = !isSystemVoiceSupported() && !neuralPossible;
-  const errorText = failure?.kind === "error" ? failure.message : live ? view.error : "";
+  const errorText = packUnread
+    ? pack.error || t("voicePackUnreadable")
+    : failure?.kind === "error" ? failure.message : live ? view.error || voiceError : "";
+  const cut = live ? view.lastInterrupted : null;
+  const cutText = !cut
+    ? ""
+    : cut.spoken
+      ? t("voiceCutAt").replace("{seconds}", cut.atS.toLocaleString(settings.language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))
+      : t("voiceCutUnheard");
 
   // --------------------------------------------------------------------- view
 
@@ -299,17 +399,30 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
       <main className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-6">
         <Logo className="h-24 w-24 text-text-primary" />
 
-        <p role="status" className="min-h-5 text-[0.875rem] leading-5 text-text-secondary">
-          {status}
-        </p>
+        {needsPack ? (
+          <VoicePackSetup pack={pack} language={settings.language} t={t} onBack={end} />
+        ) : (
+          <p role="status" className="min-h-5 text-[0.875rem] leading-5 text-text-secondary">
+            <span key={status} className="float-in inline-block">
+              {status}
+            </span>
+          </p>
+        )}
 
-        {view.stage === "starting" && (
+        {preparing && (
           <div className="w-full max-w-xs">
             <Fuse progress={step.measured ? step.percent / 100 : undefined} label={status} />
           </div>
         )}
 
         {live && <TalkCaptions turns={view.turns} draft={view.draft} history={history} t={t} />}
+
+        {cutText && (
+          <p className="float-in flex items-center gap-1.5 text-[0.75rem] leading-4 text-text-tertiary">
+            <Icon name="pause" size={12} aria-hidden />
+            <span>{cutText}</span>
+          </p>
+        )}
 
         {failure?.kind === "mic" && (
           <p className="max-w-md text-center text-[0.875rem] leading-6 text-text-secondary">
@@ -326,15 +439,19 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
 
         {unsupported && !live && <p className="text-[0.8125rem] text-danger">{t("voiceOutputUnavailable")}</p>}
 
-        {view.stage === "failed" && (
-          <Button variant="secondary" onClick={() => void start()}>
+        {(view.stage === "failed" || packUnread) && (
+          <Button variant="secondary" onClick={() => (packUnread ? pack.refresh() : void start())}>
             {t("retry")}
           </Button>
         )}
       </main>
 
       <footer className="relative flex flex-shrink-0 flex-col items-center gap-3 pb-8 pt-4">
-        {view.stage === "starting" ? (
+        {live && view.nativeVoice && (view.availableVoices?.length ?? 0) > 0 && (
+          <VoicePicker voices={view.availableVoices!} active={view.activeVoice ?? ""} label={t("voiceLabel")} onPick={pickVoice} />
+        )}
+
+        {needsPack ? null : preparing ? (
           // Preparing can mean a download of several gigabytes, so leaving is one click.
           <Button variant="secondary" onClick={end}>
             {t("cancel")}
@@ -351,6 +468,11 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
             onHistory={() => setHistory((value) => !value)}
             onSkip={() => talkRef.current?.skip()}
             onShowChat={end}
+            pushToTalk={
+              view.nativeVoice
+                ? { active: pushToTalk, held: view.pushToTalkHeld === true, onToggle: togglePushToTalk, onHold: hold }
+                : undefined
+            }
           />
         )}
 

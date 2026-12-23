@@ -1,0 +1,4 @@
+# Off a Mac, the voice library's C++ would be tuned to the machine that builds it and crash on older processors.
+# This pins it to AVX2, which draggy_voice::native checks for before it loads a model.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF"

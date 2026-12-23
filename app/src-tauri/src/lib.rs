@@ -47,6 +47,7 @@ pub struct AppState {
     pub storage: Arc<storage::Db>,
     pub engines: Arc<engines::Engines>,
     pub mcp: Arc<mcp::Host>,
+    pub voice: Arc<ipc::voice::VoiceManager>,
 }
 
 /// The process environment, skipping entries that are not UTF-8; `std::env::vars` panics on one.
@@ -202,6 +203,12 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .on_new_window(move |url, _features| {
                 ipc::browser::open_from_main_window(&opening, url);
                 tauri::webview::NewWindowResponse::Deny
+            })
+            // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
+            .on_page_load(|window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    ipc::voice::page_started(window.app_handle());
+                }
             });
     // On Windows and Linux the window is undecorated and the renderer's TitleBar draws the caption
     // buttons. On macOS the system's traffic lights sit over that title bar, which keeps full screen working.
@@ -432,6 +439,7 @@ pub fn run() {
                 diag,
                 registry: Arc::new(ipc::Registry::build()),
                 quit: Arc::new(quit::Quit::default()),
+                voice: Arc::new(ipc::voice::VoiceManager::new(&data_dir)),
             });
             let gateway = chat_gateway::start(
                 listener,
@@ -599,6 +607,7 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     tauri::async_runtime::block_on(terminals::vm::stop_all());
     tauri::async_runtime::block_on(state.mcp.stop_all());
     ipc::lsp::stop_all();
+    state.voice.shutdown();
     tauri::async_runtime::block_on(ipc::browser::shutdown(app));
     state.diag.end_session(true);
 }

@@ -5,13 +5,15 @@ use draggy_diagnostics::{Diagnostics, ErrorInfo, ipc_slow_ms};
 use serde_json::{Map, Value, json};
 
 /// The log's own channels and the per-frame ones would log about themselves or flood the file.
-const SILENT: [&str; 6] = [
+const SILENT: [&str; 8] = [
     "logs:write",
     "logs:batch",
     "logs:tail",
     "logs:open",
     "browser-pane:bounds",
     "browser-pane:visible",
+    "voice:feed",
+    "voice:playback-progress",
 ];
 
 pub fn is_silent(channel: &str) -> bool {
@@ -185,6 +187,9 @@ mod tests {
             assert!(is_silent(channel));
         }
         assert!(is_silent("browser-pane:bounds"));
+        assert!(is_silent("voice:feed"));
+        assert!(is_silent("voice:playback-progress"));
+        assert!(!is_silent("voice:open"));
         assert!(!is_silent("fs:read"));
     }
 

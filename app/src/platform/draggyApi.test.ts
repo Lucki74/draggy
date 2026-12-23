@@ -63,4 +63,47 @@ describe("createDraggyApi", () => {
     api.onBootModel((model) => seen.push(model));
     expect(seen).toEqual(["gguf:x"]);
   });
+
+  it("carries the local voice over its own channels, and lets go of each event", () => {
+    const { ipc, sent, emit, count } = fakeIpc();
+    const invoked: unknown[][] = [];
+    const api = createDraggyApi({
+      ...ipc,
+      invoke: async (...call) => {
+        invoked.push(call);
+        return null;
+      },
+    });
+    const { voice } = api;
+    void voice.status();
+    void voice.open();
+    void voice.speakStop({ turnId: 3, playedS: 1.5, interrupted: true });
+    void voice.setVoice("Miles");
+    expect(invoked).toEqual([
+      ["voice:status"],
+      ["voice:open", {}],
+      ["voice:speak-stop", { turnId: 3, playedS: 1.5, interrupted: true }],
+      ["voice:set-voice", "Miles"],
+    ]);
+    voice.playbackProgress({ turnId: 3, playedS: 1, active: true });
+    expect(sent).toContainEqual(["voice:playback-progress", { turnId: 3, playedS: 1, active: true }]);
+
+    const events = {
+      "voice:download-progress": voice.onDownloadProgress,
+      "voice:barge-in": voice.onBargeIn,
+      "voice:utterance": voice.onUtterance,
+      "voice:hearing-state": voice.onHearingState,
+      "voice:tts-frames": voice.onTtsFrames,
+      "voice:tts-done": voice.onTtsDone,
+      "voice:engine-failed": voice.onEngineFailed,
+    };
+    for (const [channel, subscribe] of Object.entries(events)) {
+      const heard: unknown[] = [];
+      const off = (subscribe as (callback: (value: unknown) => void) => () => void)((value) => heard.push(value));
+      emit(channel, channel);
+      expect(heard).toEqual([channel]);
+      off();
+      expect(count(channel)).toBe(0);
+    }
+  });
 });

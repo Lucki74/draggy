@@ -71,6 +71,7 @@ mod tier;
 mod tts;
 pub mod updater;
 pub(crate) mod video;
+pub mod voice;
 pub(crate) mod web;
 pub(crate) mod widgets;
 pub(crate) mod worktree;
@@ -153,6 +154,7 @@ impl Registry {
         documents::register_all(&mut registry);
         recipes::register_all(&mut registry);
         video::register_all(&mut registry);
+        voice::register_all(&mut registry);
         commands::register_all(&mut registry);
         hooks::register_all(&mut registry);
         memory::register_all(&mut registry);
@@ -284,6 +286,10 @@ fn refusal(label: &str, channel: &str) -> Option<&'static str> {
     if channel.starts_with("memory:") && !is_main_window(label) {
         return Some("memory channels are only accepted from the main window");
     }
+    // Voice channels hear the user and speak for the assistant, so only the main window may call them.
+    if channel.starts_with("voice:") && !is_main_window(label) {
+        return Some("voice channels are only accepted from the main window");
+    }
     None
 }
 
@@ -354,6 +360,26 @@ mod tests {
             "agent:subagent-stop",
             "agent:subagent-message",
             "memory:change",
+        ] {
+            assert_eq!(refusal("main", channel), None, "{channel}");
+            for label in [
+                "splash",
+                "browser-pane-1",
+                "browser-popout-bar-1",
+                "settings",
+            ] {
+                assert!(refusal(label, channel).is_some(), "{label} {channel}");
+            }
+        }
+    }
+
+    #[test]
+    fn voice_channels_are_main_window_only() {
+        for channel in [
+            "voice:status",
+            "voice:open",
+            "voice:feed",
+            "voice:speak-push",
         ] {
             assert_eq!(refusal("main", channel), None, "{channel}");
             for label in [

@@ -29,6 +29,7 @@ export default function TalkCaptions({ turns, draft, history, t }: TalkCaptionsP
           >
             <span className="me-2 text-[0.75rem] text-text-tertiary">{turn.role === "user" ? t("talkYou") : "Draggy"}</span>
             {turn.text}
+            {turn.unspoken && <span className="text-text-tertiary"> {turn.unspoken}</span>}
             {turn.cut && <span className="text-text-tertiary"> {t("interrupted")}</span>}
           </p>
         ))}
@@ -38,11 +39,9 @@ export default function TalkCaptions({ turns, draft, history, t }: TalkCaptionsP
     );
   }
 
-  const last = draft
-    ? { text: draft, mine: true }
-    : turns.length
-      ? { text: turns[turns.length - 1].text, mine: turns[turns.length - 1].role === "user" }
-      : null;
+  // A reply cut off before its first word has nothing to caption.
+  const latest = turns.findLast((turn) => turn.text);
+  const last = draft ? { text: draft, mine: true } : latest ? { text: latest.text, mine: latest.role === "user" } : null;
 
   return (
     // Polite, so a screen reader reads each settled line without talking over the voice.

@@ -1691,6 +1691,7 @@ export default function AppShell({
           onOpenSettings={openSettings}
           onNewChat={handleNewChat}
           onTalkTurn={handleTalkTurn}
+          onUpdateSettings={updateSettings}
           onLeaveTalk={() => setViewMode("chat")}
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}

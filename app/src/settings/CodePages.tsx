@@ -17,7 +17,6 @@ import SandboxTierRow from "./SandboxTierRow";
 import SandboxBackendRows from "./SandboxBackendRows";
 import SmartApprovalsGroup from "./SmartApprovalsGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
-import GithubGroup from "./GithubGroup";
 import { sandboxTierName } from "./sandboxTierText";
 import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
@@ -146,8 +145,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
 
       <LanguageServersGroup t={t} />
 
-      <GithubGroup t={t} />
-
       <Group title={t("defaultPermission")}>
         <Block>
           <PermissionChoice
@@ -214,7 +211,7 @@ export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProp
             const tier = tiers.find((info) => info.id === id);
             if (tier && !installing) pick(tier);
           }}
-          description={busy ?? null}
+          note={busy}
           language={language}
           t={t}
         />

@@ -100,6 +100,7 @@ const SETTINGS = {
   cloudModel: "",
   voiceSounds: true,
   interfaceSounds: false,
+  voiceInputMode: "hands-free",
   voiceRate: 1,
   searchProvider: "auto",
   codeModel: "",

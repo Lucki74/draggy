@@ -18,7 +18,7 @@ import type { AppSettings, SandboxStatus, SandboxTierId, SandboxTierInfo } from 
 import type { ToolEnvironment } from "../tools/registry";
 
 /** The sandbox's tiers of pre-loaded tools: what core reports, how Setup and Settings pick one, and what the model is
- * told. Standard and Full are not published until the maintainer pins them, and a pick of one is refused. */
+ * told. A tier whose files are not pinned, as during a bump, is not published, and a pick of it is refused. */
 
 const en = (key: string) => translations.en[key];
 const MINIMAL = ["ca-certificates", "git", "build-essential", "python3", "nodejs", "npm"];
@@ -177,40 +177,41 @@ const choice = (patch: Partial<SandboxChoice> = {}): SandboxChoice => ({
   ...patch,
 });
 
-function openTiers() {
-  if (!screen.queryByRole("listbox", { name: en("sandboxTier") })) fireEvent.click(screen.getByRole("button", { name: en("sandboxTier") }));
-  return within(screen.getByRole("listbox", { name: en("sandboxTier") }));
-}
+const TIER_NAMES = { minimal: "sandboxTierMinimal", standard: "sandboxTierStandard", full: "sandboxTierFull" };
+
+const tierGroup = () => screen.queryByRole("radiogroup", { name: en("sandboxTier") });
+const tierCard = (tier: SandboxTierId) =>
+  within(tierGroup()!).getByRole("radio", { name: new RegExp(`^${en(TIER_NAMES[tier])}`) }) as HTMLButtonElement;
+const isChosen = (tier: SandboxTierId) => tierCard(tier).getAttribute("aria-checked") === "true";
 
 describe("the tier on Setup's preferences", () => {
-  it("sits under the sandbox switch with each published tier's size and what it pre-loads", () => {
+  it("shows all three tiers at once, each with what it pre-loads and its size", () => {
     render(<PreferencesHarness sandbox={choice({ tiers: tiers(["minimal", "standard"]), tier: "standard" })} />);
-    const row = screen.getByRole("button", { name: en("sandboxTier") });
-    expect(row.textContent).toContain(en("sandboxTierStandard"));
-    expect(screen.getByText(`${en("sandboxTierStandardHint")} Download: ${formatBytes(512_000_000, "en")}.`)).toBeTruthy();
-    const list = openTiers();
-    expect(list.getByRole("option", { name: new RegExp(`${en("sandboxTierMinimal")}.*${formatBytes(154_469_567, "en")}`) })).toBeTruthy();
-    const full = list.getByRole("option", { name: new RegExp(`${en("sandboxTierFull")}.*${en("sandboxTierNotPublished")}`) }) as HTMLButtonElement;
-    expect(full.disabled).toBe(true);
+    expect(within(tierGroup()!).getAllByRole("radio")).toHaveLength(3);
+    expect(tierCard("minimal").textContent).toContain(`${en("sandboxTierMinimalHint")} Download: ${formatBytes(154_469_567, "en")}.`);
+    expect(tierCard("standard").textContent).toContain(`${en("sandboxTierStandardHint")} Download: ${formatBytes(512_000_000, "en")}.`);
+    expect(tierCard("full").textContent).toContain(en("sandboxTierNotPublished"));
+    expect(tierCard("full").disabled).toBe(true);
+    expect([isChosen("minimal"), isChosen("standard"), isChosen("full")]).toEqual([false, true, false]);
   });
 
   it("cannot pick a tier that is not published, and picks a published one", () => {
     const sandbox = choice({ tiers: tiers(["minimal", "standard"]) });
     render(<PreferencesHarness sandbox={sandbox} />);
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierFull")) }));
+    fireEvent.click(tierCard("full"));
     expect(sandbox.onTier).not.toHaveBeenCalled();
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    fireEvent.click(tierCard("standard"));
     expect(sandbox.onTier).toHaveBeenCalledWith("standard");
   });
 
   it("is hidden with the sandbox off, and with no sandbox at all, as on an Intel Mac", () => {
     const { unmount } = render(<PreferencesHarness sandbox={choice({ on: false })} />);
     expect(screen.getByRole("switch", { name: en("onbExtraSandbox") })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: en("sandboxTier") })).toBeNull();
+    expect(tierGroup()).toBeNull();
     unmount();
     render(<PreferencesHarness sandbox={null} />);
     expect(screen.queryByRole("switch", { name: en("onbExtraSandbox") })).toBeNull();
-    expect(screen.queryByRole("button", { name: en("sandboxTier") })).toBeNull();
+    expect(tierGroup()).toBeNull();
   });
 });
 
@@ -282,8 +283,8 @@ describe("the tier through Setup", () => {
     const sandbox = fakeSandbox({ published: ["minimal", "standard"], chosen: "standard" });
     setupMachine(sandbox);
     await toPreferences();
-    expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierStandard"));
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierMinimal")) }));
+    expect(isChosen("standard")).toBe(true);
+    fireEvent.click(tierCard("minimal"));
     expect(sandbox.api.setTier).not.toHaveBeenCalled();
 
     fireEvent.click(continueButton());
@@ -295,7 +296,7 @@ describe("the tier through Setup", () => {
     const sandbox = fakeSandbox();
     setupMachine(sandbox);
     await toPreferences();
-    expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierMinimal"));
+    expect(isChosen("minimal")).toBe(true);
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(sandbox.machine.calls).toEqual(["install minimal"]));
@@ -306,7 +307,7 @@ describe("the tier through Setup", () => {
     setupMachine(sandbox);
     await toPreferences();
     fireEvent.click(screen.getByRole("switch", { name: en("onbExtraSandbox") }));
-    expect(screen.queryByRole("button", { name: en("sandboxTier") })).toBeNull();
+    expect(tierGroup()).toBeNull();
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     expect(sandbox.machine.calls).toEqual([]);
@@ -319,7 +320,7 @@ describe("the tier in Settings", () => {
   it("switches a set-up sandbox only after a yes, then downloads the new tier", async () => {
     const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"], installed: "minimal" }));
     renderGroup();
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    fireEvent.click(tierCard("standard"));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain(formatBytes(512_000_000, "en"));
     expect(sandbox.machine.calls).toEqual([]);
@@ -327,14 +328,14 @@ describe("the tier in Settings", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: en("sandboxConfirmDownload") }));
     });
     await waitFor(() => expect(sandbox.machine.calls).toEqual(["install standard"]));
-    await waitFor(() => expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierStandard")));
+    await waitFor(() => expect(isChosen("standard")).toBe(true));
   });
 
   it("keeps the set-up tier running when the switch's download fails", async () => {
     const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"], installed: "minimal" }));
     sandbox.machine.failure = "disk full";
     renderGroup();
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    fireEvent.click(tierCard("standard"));
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en("sandboxConfirmDownload") }));
     });
@@ -342,10 +343,10 @@ describe("the tier in Settings", () => {
     expect(sandbox.machine.calls).toEqual(["install standard"]);
     expect(sandbox.api.setTier).not.toHaveBeenCalled();
     expect(await sandbox.api.status()).toMatchObject({ state: "ready", tier: "minimal", selectedTier: "minimal" });
-    expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierMinimal"));
+    expect(isChosen("minimal")).toBe(true);
 
     sandbox.machine.failure = null;
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    fireEvent.click(tierCard("standard"));
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en("sandboxConfirmDownload") }));
     });
@@ -356,7 +357,7 @@ describe("the tier in Settings", () => {
   it("keeps the tier when the switch is cancelled", async () => {
     const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"], installed: "minimal" }));
     renderGroup();
-    fireEvent.click(openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) }));
+    fireEvent.click(tierCard("standard"));
     const cancel = within(screen.getByRole("dialog")).getAllByRole("button", { name: en("cancel") });
     fireEvent.click(cancel.find((button) => button.textContent === en("cancel"))!);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -366,7 +367,7 @@ describe("the tier in Settings", () => {
   it("only remembers the tier of a sandbox not set up yet, which downloads after the usual yes", async () => {
     const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"] }));
     renderGroup();
-    const standard = openTiers().getByRole("option", { name: new RegExp(en("sandboxTierStandard")) });
+    const standard = tierCard("standard");
     await act(async () => {
       fireEvent.click(standard);
     });
@@ -378,8 +379,7 @@ describe("the tier in Settings", () => {
     vi.stubGlobal("navigator", { ...navigator, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15" });
     await withSandbox(fakeSandbox({ installed: "minimal" }));
     renderGroup();
-    expect(screen.getByRole("button", { name: en("sandboxTier") }).textContent).toContain(en("sandboxTierMinimal"));
-    expect(screen.queryByText(en("sandboxTierMinimalHint"), { exact: false })).toBeNull();
+    expect(isChosen("minimal")).toBe(true);
   });
 
   it("is not shown on an Intel Mac, which has no sandbox", async () => {
