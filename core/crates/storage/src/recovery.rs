@@ -314,6 +314,19 @@ pub(crate) fn finish(db_path: &Path) -> Result<Option<PathBuf>, StorageError> {
             name.starts_with(&prefix) && !name.ends_with("-wal") && !name.ends_with("-shm")
         })
         .max_by_key(|path| file_name(path));
+    // The stop can fall between the damaged file and its journal, which must not be read into the new one.
+    let journal = |path: &Path| {
+        JOURNALED[1..]
+            .iter()
+            .any(|suffix| with_suffix(path, suffix).exists())
+    };
+    if journal(db_path) {
+        let aside = match &kept {
+            Some(kept) if !journal(kept) => kept.clone(),
+            _ => free_quarantine(db_path, "journal"),
+        };
+        move_database(db_path, &aside)?;
+    }
     move_database(&finished, db_path)?;
     tracing::warn!(target: "storage.recover", "moved a finished rebuild into place");
     Ok(kept)
@@ -415,5 +428,60 @@ mod tests {
             free_quarantine(&db, "u"),
             dir.path().join("draggy.db.corrupt-u")
         );
+    }
+
+    #[test]
+    fn a_journal_left_behind_goes_with_its_damaged_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let at = |name: &str| dir.path().join(name);
+        fs::write(at("draggy.db.corrupt-t"), "damaged").expect("write");
+        fs::write(at("draggy.db-wal"), "old journal").expect("write");
+        fs::write(at("draggy.db.rebuilt"), "rebuilt").expect("write");
+
+        let kept = finish(&at("draggy.db")).expect("finish");
+
+        assert_eq!(kept, Some(at("draggy.db.corrupt-t")));
+        assert_eq!(fs::read(at("draggy.db")).expect("read"), b"rebuilt");
+        assert!(!at("draggy.db-wal").exists());
+        assert_eq!(
+            fs::read(at("draggy.db.corrupt-t-wal")).expect("read"),
+            b"old journal"
+        );
+    }
+
+    #[test]
+    fn a_full_disk_or_a_lock_stops_the_rebuild_and_damage_does_not() {
+        use rusqlite::ffi;
+        let failed = |code| rusqlite::Error::SqliteFailure(ffi::Error::new(code), None);
+        for code in [
+            ffi::SQLITE_FULL,
+            ffi::SQLITE_BUSY,
+            ffi::SQLITE_IOERR,
+            ffi::SQLITE_CANTOPEN,
+        ] {
+            assert!(pass_over(failed(code), "chats", "copy").is_err(), "{code}");
+        }
+        for code in [
+            ffi::SQLITE_CORRUPT,
+            ffi::SQLITE_CONSTRAINT,
+            ffi::SQLITE_ERROR,
+        ] {
+            assert!(pass_over(failed(code), "chats", "copy").is_ok(), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_rebuild_that_fails_leaves_the_file_as_it_was() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = dir.path().join("draggy.db");
+        // A folder cannot be opened as a database, which says nothing about what it holds.
+        fs::create_dir(&db).expect("folder");
+        fs::write(db.join("kept.txt"), "kept").expect("write");
+
+        assert!(rebuild(&db).is_err());
+
+        assert_eq!(fs::read(db.join("kept.txt")).expect("read"), b"kept");
+        let left: Vec<_> = fs::read_dir(dir.path()).expect("list").collect();
+        assert_eq!(left.len(), 1, "{left:?}");
     }
 }
