@@ -72,6 +72,9 @@ pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<String> 
     None
 }
 
+/// What a press of Enter outside a known button or link is asked about with.
+pub const ENTER_WHY: &str = "presses Enter, which can submit a form or send a message";
+
 /// Why pressing Enter or Space needs the user's word, or None for an ordinary press. `focus` is what
 /// the page says has the focus. On a button or link the press is a click, so it follows the same rule.
 pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
@@ -85,7 +88,7 @@ pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
         (Activation::Space, "field" | "page") => None,
         (Activation::Enter, _) => {
             tracing::debug!(target: SCOPE, category = "form-submit", kind, "press needs user word");
-            Some("presses Enter, which can submit a form or send a message".to_owned())
+            Some(ENTER_WHY.to_owned())
         }
         (Activation::Space, _) => {
             tracing::debug!(target: SCOPE, category = "unknown-focus", kind, "press needs user word");

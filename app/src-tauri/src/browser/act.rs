@@ -12,6 +12,7 @@ use super::observe::{Fail, parse_int};
 use super::{pages, safety};
 
 const MAX_REPEAT: i64 = 20;
+const MAX_ASKS: usize = 3;
 const MAX_CLICKS: i64 = 3;
 const MAX_TYPED: usize = 5000;
 const POLL: Duration = Duration::from_millis(250);
@@ -28,48 +29,7 @@ const CHOOSE_FN: &str = "function(want) { if (this.tagName !== 'SELECT') return 
 const ATTRS_FN: &str = "function() { const label = this.labels && this.labels[0] ? this.labels[0].textContent : this.getAttribute('aria-label'); return { type: this.type || '', autocomplete: this.getAttribute('autocomplete') || '', name: this.name || '', id: this.id || '', placeholder: this.placeholder || '', label: label || '' }; }";
 /// What has the focus, looking inside open shadow roots and frames the page may read. Anything it
 /// cannot place is "unknown". The name joins every label, since an icon button can hide its real one.
-const FOCUS: &str = r#"
-  (() => {
-    let el = document.activeElement;
-    for (;;) {
-      let inner = null;
-      if (el && el.shadowRoot) inner = el.shadowRoot.activeElement;
-      else if (el && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
-        try { inner = el.contentDocument && el.contentDocument.activeElement; } catch { inner = null; }
-        if (!inner) return { kind: 'unknown' };
-      }
-      if (!inner) break;
-      el = inner;
-    }
-    if (!el || el.tagName === 'BODY' || el.tagName === 'HTML') return { kind: 'page' };
-    const tag = el.tagName;
-    const type = String(el.type || '').toLowerCase();
-    if (tag === 'TEXTAREA' || tag === 'SELECT') return { kind: 'field' };
-    const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map((id) => {
-      const label = el.getRootNode().getElementById(id);
-      return label ? label.textContent : '';
-    });
-    const images = Array.from(el.querySelectorAll('img[alt], [aria-label], svg title')).slice(0, 5).map((part) =>
-      part.getAttribute('alt') || part.getAttribute('aria-label') || part.textContent);
-    const labels = Array.from(el.labels || []).map((label) => label.textContent);
-    const texts = [el.getAttribute('aria-label'), ...labelled, el.innerText, ...labels, ['submit', 'button', 'reset'].includes(type) ? el.value : '', el.title, ...images]
-      .map((text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200));
-    const name = Array.from(new Set(texts.filter(Boolean))).join(' ');
-    if (tag === 'INPUT') {
-      if (type === 'checkbox' || type === 'radio') return { kind: 'toggle', role: 'checkbox', name };
-      if (type === 'submit' || type === 'image') return { kind: 'control', role: 'button', name, inputType: 'submit' };
-      if (type === 'button' || type === 'reset') return { kind: 'control', role: 'button', name };
-      return { kind: 'field' };
-    }
-    if (tag === 'BUTTON') return { kind: 'control', role: 'button', name, inputType: type === 'submit' && el.form ? 'submit' : '' };
-    if (tag === 'SUMMARY') return { kind: 'control', role: 'button', name };
-    const role = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
-    if (['button', 'link', 'menuitem', 'checkbox', 'switch', 'tab', 'option'].includes(role)) return { kind: 'control', role, name };
-    if (tag === 'A' && el.href) return { kind: 'control', role: 'link', name };
-    if (el.isContentEditable) return { kind: 'field' };
-    return { kind: 'unknown' };
-  })()
-"#;
+const FOCUS: &str = include_str!("focus.js");
 const POSITION: &str = "({ y: Math.round(scrollY), max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)) })";
 
 fn invalid(message: &str) -> Fail {
@@ -128,7 +88,8 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
 }
 
 /// Presses a key for the agent. Enter and Space can submit a form or press a button, so `ask` hears
-/// why such a press needs the user's word first. Each repeat is checked, as a press can move the focus.
+/// why such a press needs the user's word first. Each repeat is checked, as a press can move the focus, and so is the
+/// focus after an answer, since the page can move it while the question waits.
 /// Clipboard shortcuts are refused: they would read or replace what the user copied.
 pub async fn press_key_asking<F, Fut>(
     cdp: &impl Cdp,
@@ -152,9 +113,23 @@ where
     };
     let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
     for _ in 0..times {
-        let focus = pages::evaluate(cdp, FOCUS).await?;
-        if let Some(why) = safety::risky_press(activation, &focus) {
+        let mut agreed = None;
+        for asked in 0.. {
+            let focus = pages::evaluate(cdp, FOCUS).await?;
+            let Some(why) = safety::risky_press(activation, &focus) else {
+                break;
+            };
+            if agreed.as_ref() == Some(&focus) {
+                break;
+            }
+            if asked == MAX_ASKS {
+                return Err(Fail::new(
+                    "focus_moved",
+                    "The page kept moving the focus, so the key was not pressed.",
+                ));
+            }
             ask(why).await?;
+            agreed = Some(focus);
         }
         press_key(cdp, spec, None).await?;
     }
@@ -514,6 +489,25 @@ mod tests {
                 .await
                 .is_err()
         );
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn a_focus_that_moves_while_the_question_waits_is_asked_about_again() {
+        let cdp = FakeCdp::default();
+        let button = |name: &str| json!({ "kind": "control", "role": "button", "name": name });
+        for name in ["Send", "Pay", "Pay"] {
+            focused(&cdp, button(name));
+        }
+        let asked = std::sync::Mutex::new(Vec::new());
+        let allow = |why: String| {
+            asked.lock().unwrap().push(why);
+            async { Ok(()) }
+        };
+        press_key_asking(&cdp, "Enter", None, allow).await.unwrap();
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].contains("Pay"));
         assert_eq!(presses(&cdp), 1);
     }
 

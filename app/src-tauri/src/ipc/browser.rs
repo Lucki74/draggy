@@ -2146,11 +2146,16 @@ async fn site_gate(app: &AppHandle, url: &str) -> bool {
 /// A click or submit that pays, deletes or sends needs the user's word unless they trust the site.
 async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
     let origin = safety::origin_of(url);
+    // Enter in a search box is asked about too, so a yes to it for the session does not cover paying or deleting.
+    let granted = |origin: &str| match why {
+        safety::ENTER_WHY => format!("enter {origin}"),
+        _ => origin.to_owned(),
+    };
     if let Some(origin) = origin.as_deref() {
         let trusted = with_grants(app, |g| g.standing(origin) == Standing::Trusted);
         let session = locked(&app.state::<Panes>().action_sessions)
             .iter()
-            .any(|o| o == origin);
+            .any(|o| o == origin || *o == granted(origin));
         if trusted || session {
             return true;
         }
@@ -2162,7 +2167,7 @@ async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
             "always" => with_grants(app, |g| g.trust(origin)),
             "session" => {
                 let panes = app.state::<Panes>();
-                locked(&panes.action_sessions).push(origin.to_owned());
+                locked(&panes.action_sessions).push(granted(origin));
             }
             _ => {}
         }
