@@ -218,7 +218,9 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .decorations(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(TRAFFIC_LIGHTS);
+            .traffic_light_position(TRAFFIC_LIGHTS)
+            // A page nobody sees is put to sleep otherwise, and with it a routine while the screen is locked.
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     }
     #[cfg(not(target_os = "macos"))]
     {
