@@ -60,8 +60,8 @@ afterEach(() => {
 
 describe("every setting on a page", () => {
   const english = new Set(Object.values(translations.en));
-  // A status line, a product name and an empty list sit in rows but are nothing to look for.
-  for (const notice of ["Checking for updates…", "Draggy", "No models installed"]) english.delete(notice);
+  // A status line, a product name, an empty list and the user's own project: nothing to look for.
+  const notSettings = new Set(["Checking for updates…", "Draggy", "No models installed", PROJECT.name]);
   const states: Partial<AppSettings>[] = [{}, { voiceEngine: "neural", budgets: { enabled: true, global: { dailyMicros: null, monthlyMicros: null }, providers: {} } }];
 
   it.each(SETTINGS_GROUPS.flatMap((group) => group.pages.map((page) => page.id)))("on %s is found by its own name", async (tab) => {
@@ -72,9 +72,9 @@ describe("every setting on a page", () => {
       await settle();
       const names = [...document.querySelectorAll<HTMLElement>("main [data-setting]")].map((element) => element.dataset.setting ?? "");
       for (const name of names) {
-        // A model or a project is the user's own data, not a setting.
-        const label = english.has(name) ? name : name.split(": ").at(-1);
-        if (!label || !english.has(label)) continue;
+        if (notSettings.has(name)) continue;
+        // "Everything: Daily limit" is found as "Daily limit".
+        const label = english.has(name) ? name : (name.split(": ").at(-1) ?? name);
         seen++;
         if (!searchSettings(label, "en").slice(0, 5).some((result) => result.page === tab && result.name === label)) lost.push(label);
       }
@@ -124,16 +124,16 @@ describe("the search box", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("takes the focus on Ctrl+F", () => {
+  it.each(["f", "а"])("takes the focus on Ctrl+F when the key types %s", (key) => {
     open("general");
-    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    fireEvent.keyDown(window, { key, code: "KeyF", ctrlKey: true });
     expect(document.activeElement).toBe(box());
   });
 
   it("offers a way on when nothing matches", () => {
     open("general");
     type("zzqx");
-    expect(screen.getByRole("alert").textContent).toContain("zzqx");
+    expect(screen.getByText(/zzqx/).getAttribute("role")).toBe("status");
     fireEvent.click(screen.getByRole("button", { name: "Theme" }));
     expect(screen.getAllByRole("option")[0].textContent).toContain("Theme");
   });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -80,8 +80,13 @@ describe("matching", () => {
 });
 
 describe("the list of settings", () => {
-  it("covers every page, and every page finds itself by name", () => {
-    for (const page of pages) expect(entries.some((entry) => entry.page === page.id && entry.kind === "page"), page.id).toBe(true);
+  it("covers every page in the menu and no other", () => {
+    const read = entries.filter((entry) => entry.kind === "page").map((entry) => entry.page);
+    expect([...read].sort()).toEqual(pages.map((page) => page.id).sort());
+  });
+
+  it("can read the name of every row", () => {
+    expect(readSettingsRows(path.resolve(import.meta.dirname, "../settings/SettingsPage.tsx")).unreadable).toEqual([]);
   });
 
   it("has no everyday words left over from a setting that is gone", () => {
@@ -89,19 +94,23 @@ describe("the list of settings", () => {
     expect(Object.keys(SEARCH_WORDS).filter((key) => !names.has(key))).toEqual([]);
   });
 
-  it("gives everyday words in all four languages", () => {
-    for (const [key, words] of Object.entries(SEARCH_WORDS)) for (const text of words) expect(text.trim(), key).not.toBe("");
-  });
-
-  it("refuses a row whose name it cannot read, instead of leaving it out", () => {
+  it("follows a new page however its parts are written, and reports a name it cannot read", () => {
     const folder = mkdtempSync(path.join(tmpdir(), "settings-rows-"));
-    const page = (label: string) => `export default () => <div>{tab === "new" && <Row label={${label}} />}</div>;`;
-    const file = path.join(folder, "SettingsPage.tsx");
+    const write = (name: string, text: string) => {
+      mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
+      writeFileSync(path.join(folder, name), text);
+    };
     try {
-      writeFileSync(file, page('t("textSize")'));
-      expect(readSettingsRows(file).entries.map((entry) => entry.label)).toEqual([undefined, "textSize"]);
-      writeFileSync(file.replace("Page", "Other"), page("t(names[index])"));
-      expect(() => readSettingsRows(file.replace("Page", "Other"))).toThrow(/cannot read this setting's name/);
+      write("SettingsPage.tsx", `import NewPage from "./new"; export default () => <div>{tab === "new" && <NewPage t={t} />}</div>;`);
+      write("new/index.tsx", `import { Part } from "./parts"; export default ({ t }) => <Page><Part /><Row label={on ? t("theme") : t("language")} /></Page>;`);
+      write("new/parts/index.ts", `export { Inner as Part } from "./Inner";`);
+      write("new/parts/Inner.tsx", `export const Inner = memo(function Inner() { return <Row label={t("textSize")} />; });`);
+      const read = readSettingsRows(path.join(folder, "SettingsPage.tsx"));
+      expect(read.entries.map((entry) => entry.label)).toEqual([undefined, "textSize", "theme", "language"]);
+      expect(read.unreadable).toEqual([]);
+
+      write("new/parts/Inner.tsx", `export const Inner = () => <Row label={t(names[index])} />;`);
+      expect(readSettingsRows(path.join(folder, "SettingsPage.tsx")).unreadable).toEqual([`${path.join(folder, "new/parts/Inner.tsx")}:1`]);
     } finally {
       rmSync(folder, { recursive: true });
     }

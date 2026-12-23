@@ -112,7 +112,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   apiMaxBody: ["upload limit, body size, payload", "limite d'envoi, taille du corps", "límite de subida, tamaño del cuerpo", "размер тела запроса, лимит загрузки"],
   apiServerMode: ["agent or model, API with tools", "agent ou modèle, API avec outils", "agente o modelo, API con herramientas", "агент или модель, API с инструментами"],
   apiDefaultModel: ["API model", "modèle de l'API", "modelo de la API", "модель для API"],
-  apiListCloud: ["show cloud models in the API", "modèles cloud dans l'API", "modelos en la nube en la API", "облачные модели в API"],
+  apiListCloud: ["show cloud models in the API", "modèles cloud dans l'API", "mostrar modelos de la nube en la API", "облачные модели в API"],
   apiAgentWebTools: ["API web search", "recherche web de l'API", "búsqueda web de la API", "поиск в сети через API"],
   apiSendReasoning: ["reasoning_content, thinking in the API", "réflexion dans l'API", "pensamiento en la API", "размышления в API"],
   apiAliases: ["rename model, model names, map model", "renommer un modèle, noms de modèles", "renombrar modelo, nombres de modelos", "переименовать модель, имена моделей"],

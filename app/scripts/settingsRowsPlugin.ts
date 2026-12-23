@@ -14,9 +14,10 @@ export function settingsRows(): Plugin {
     resolveId: (id) => (id === ID ? `\0${ID}` : undefined),
     load(id) {
       if (id !== `\0${ID}`) return;
-      const { entries, files } = readSettingsRows(entryFile);
+      const { entries, files, unreadable } = readSettingsRows(entryFile);
       read = files;
       for (const file of files) this.addWatchFile(file);
+      for (const place of unreadable) this.warn(`${place}: settings search cannot read this setting's name. Write it as t("key").`);
       return `export default ${JSON.stringify(entries)};`;
     },
     hotUpdate({ file, modules }) {

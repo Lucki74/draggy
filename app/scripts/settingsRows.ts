@@ -42,6 +42,8 @@ interface Module {
   functions: Map<string, ts.FunctionLikeDeclaration>;
   constants: Map<string, ts.Expression>;
   imports: Map<string, { from: string; name: string }>;
+  /** Components under a second name: `export default Name` or `memo(Name)`. */
+  aliases: Map<string, string>;
 }
 
 interface Scope {
@@ -57,17 +59,29 @@ interface Scope {
 const isFunction = (node: ts.Node | undefined): node is ts.ArrowFunction | ts.FunctionExpression =>
   node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
 
-export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; files: string[] } {
+/** The component inside `memo(...)` or `forwardRef(...)`, or the expression as it is. */
+const unwrapped = (node: ts.Expression): ts.Expression =>
+  ts.isCallExpression(node) && /(^|\.)(memo|forwardRef)$/.test(node.expression.getText()) && node.arguments[0] ? unwrapped(node.arguments[0]) : node;
+
+/** `unreadable` lists the rows whose name is built with t() in a way this cannot follow. */
+export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; files: string[]; unreadable: string[] } {
   const modules = new Map<string, Module>();
   const entries: SettingEntry[] = [];
+  const unreadable = new Set<string>();
   const open: ts.Node[] = [];
 
   function load(file: string): Module {
     const known = modules.get(file);
     if (known) return known;
     const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const module: Module = { file, source, functions: new Map(), constants: new Map(), imports: new Map() };
+    const module: Module = { file, source, functions: new Map(), constants: new Map(), imports: new Map(), aliases: new Map() };
     modules.set(file, module);
+    const name = (as: string, expression: ts.Expression) => {
+      const inner = unwrapped(expression);
+      if (isFunction(inner)) module.functions.set(as, inner);
+      else if (ts.isIdentifier(inner)) module.aliases.set(as, inner.text);
+      return isFunction(inner) || inner !== expression;
+    };
     for (const statement of source.statements) {
       if (ts.isFunctionDeclaration(statement)) {
         const isDefault = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword);
@@ -76,8 +90,7 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
       } else if (ts.isVariableStatement(statement)) {
         for (const declaration of statement.declarationList.declarations) {
           if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-          if (isFunction(declaration.initializer)) module.functions.set(declaration.name.text, declaration.initializer);
-          else module.constants.set(declaration.name.text, declaration.initializer);
+          if (!name(declaration.name.text, declaration.initializer)) module.constants.set(declaration.name.text, declaration.initializer);
         }
       } else if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
         const from = resolve(file, statement.moduleSpecifier.text);
@@ -87,6 +100,13 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
         if (clause.namedBindings && ts.isNamedImports(clause.namedBindings))
           for (const element of clause.namedBindings.elements)
             module.imports.set(element.name.text, { from, name: (element.propertyName ?? element.name).text });
+      } else if (ts.isExportAssignment(statement)) {
+        name("default", statement.expression);
+      } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
+        const from = resolve(file, statement.moduleSpecifier.text);
+        if (from && statement.exportClause && ts.isNamedExports(statement.exportClause))
+          for (const element of statement.exportClause.elements)
+            module.imports.set(element.name.text, { from, name: (element.propertyName ?? element.name).text });
       }
     }
     return module;
@@ -95,12 +115,14 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
   function resolve(file: string, specifier: string): string | null {
     if (!specifier.startsWith(".")) return null;
     const base = path.resolve(path.dirname(file), specifier);
-    return [`${base}.tsx`, `${base}.ts`].find((candidate) => existsSync(candidate)) ?? null;
+    return [`${base}.tsx`, `${base}.ts`, path.join(base, "index.tsx"), path.join(base, "index.ts")].find((candidate) => existsSync(candidate)) ?? null;
   }
 
   function findFunction(module: Module, name: string): Component | null {
     const own = module.functions.get(name);
     if (own) return { fn: own, module };
+    const alias = module.aliases.get(name);
+    if (alias && alias !== name) return findFunction(module, alias);
     const imported = module.imports.get(name);
     return imported ? findFunction(load(imported.from), imported.name) : null;
   }
@@ -189,20 +211,22 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
     return undefined;
   }
 
-  /** The name on a row. Null when it is the user's own data, like a model or a project. */
-  function labelOf(element: ts.JsxOpeningLikeElement, attributeName: string, scope: Scope): string | null {
+  /** The names a row can have. None when it is the user's own data, like a model or a project. */
+  function labelsOf(element: ts.JsxOpeningLikeElement, attributeName: string, scope: Scope): string[] {
     const expression = attribute(element, attributeName);
-    if (!expression) return null;
-    const keys = keysOf(expression, scope).filter((key) => !NOT_SETTINGS.has(key));
-    // "Everything: Daily limit" is one name in front of another; the last one says what the row sets.
-    if (keys.length) return keys[keys.length - 1];
-    if (saysText(expression, scope) && !keysOf(expression, scope).length) {
+    return expression ? [...new Set(namesIn(expression, scope))].filter((key) => !NOT_SETTINGS.has(key)) : [];
+  }
+
+  function namesIn(expression: ts.Expression, scope: Scope): string[] {
+    if (ts.isParenthesizedExpression(expression)) return namesIn(expression.expression, scope);
+    if (ts.isConditionalExpression(expression)) return [...namesIn(expression.whenTrue, scope), ...namesIn(expression.whenFalse, scope)];
+    const keys = keysOf(expression, scope);
+    if (!keys.length && saysText(expression, scope)) {
       const { line } = scope.module.source.getLineAndCharacterOfPosition(expression.getStart());
-      throw new Error(
-        `${scope.module.file}:${line + 1}: search cannot read this setting's name. Write it as t("key"), or pass t("key") in as a prop.`,
-      );
+      unreadable.add(`${scope.module.file}:${line + 1}`);
     }
-    return null;
+    // "Everything: Daily limit" is one name in front of another; the last one says what the row sets.
+    return isTranslateCall(expression) ? keys : keys.slice(-1);
   }
 
   /** Whether a name is built with t(), here or in the constant it comes from. */
@@ -240,14 +264,12 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
     if (tag === "Page") {
       scope.into.description ??= descriptionOf(element, scope);
     } else if (tag === "Group") {
-      const label = labelOf(element, "title", scope);
-      if (label) {
+      for (const label of labelsOf(element, "title", scope)) {
         const entry = add({ page: scope.page, kind: "group", label, group: scope.group, description: descriptionOf(element, scope), contents: [] });
         inner = { ...scope, group: label, into: entry };
       }
     } else if (tag === "Row" || (/^[a-z]/.test(tag) && attribute(element, "data-setting"))) {
-      const label = labelOf(element, tag === "Row" ? "label" : "data-setting", scope);
-      if (label) {
+      for (const label of labelsOf(element, tag === "Row" ? "label" : "data-setting", scope)) {
         const group = scope.group === label ? undefined : scope.group;
         const entry = add({ page: scope.page, kind: "row", label, group, description: descriptionOf(element, scope), contents: [] });
         inner = { ...scope, into: entry };
@@ -345,5 +367,5 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
     for (const key of entry.contents) uses.set(key, (uses.get(key) ?? 0) + 1);
   }
   for (const entry of entries) entry.contents = entry.contents.filter((key) => (uses.get(key) ?? 0) <= COMMON);
-  return { entries, files: [...modules.keys()] };
+  return { entries, files: [...modules.keys()], unreadable: [...unreadable] };
 }

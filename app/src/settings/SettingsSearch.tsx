@@ -63,7 +63,9 @@ export default function SettingsSearch({
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!modHeld(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "f") return;
+      if (!modHeld(event) || event.shiftKey || event.altKey) return;
+      // A Russian keyboard types "а" with that key, so there its place counts.
+      if (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() !== "f" : event.code !== "KeyF") return;
       event.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -160,7 +162,7 @@ export default function SettingsSearch({
             </ul>
           ) : (
             <div className="px-3 py-2">
-              <p role="alert" className="text-[0.8125rem] leading-5 text-text-primary">
+              <p role="status" className="text-[0.8125rem] leading-5 text-text-primary">
                 {fill(t("settingsNoMatch"), { query: query.trim() })}
               </p>
               <p className="mt-1 text-[0.75rem] leading-4 text-text-secondary">{t("settingsNoMatchHint")}</p>

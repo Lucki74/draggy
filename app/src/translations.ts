@@ -2822,7 +2822,7 @@ export const translations: Record<string, Record<string, string>> = {
     settingsNoMatch: "Aucun réglage ne correspond à « {query} ».",
     settingsNoMatchHint: "Essayez des mots plus simples ou moins nombreux, par exemple :",
     settingsResultCount: "Résultats : {count}",
-    settingsNotHere: "« {setting} » n’est pas affiché pour l’instant. Il faut peut-être d’abord activer une autre option, ou ce réglage n’existe pas sur cet ordinateur. Voici l’endroit le plus proche.",
+    settingsNotHere: "« {setting} » n’est pas affiché pour l’instant. Il faut peut-être d’abord activer une autre option, ou ce réglage n’est pas proposé sur cet ordinateur. Voici l’endroit le plus proche.",
     save: "Enregistrer",
     searchModelsPlaceholder: "Rechercher des modèles...",
     favoriteModels: "Favoris",
