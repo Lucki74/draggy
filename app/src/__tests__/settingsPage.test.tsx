@@ -256,9 +256,8 @@ describe("the agent browser row", () => {
     const setUp = await screen.findByRole("button", { name: "Set up" });
     await act(async () => setUp.click());
     const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("131.0.6778.85");
     expect(dialog.textContent).toContain("160 MB");
-    expect(dialog.textContent).toContain("SHA-256");
+    expect(dialog.textContent).toContain("checks that the file hasn't been altered");
     expect(browserDriver.install).not.toHaveBeenCalled();
 
     await act(async () => within(dialog).getByRole("button", { name: "Download" }).click());

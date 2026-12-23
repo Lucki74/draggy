@@ -1,4 +1,4 @@
-import { Icon, type IconName } from "../ui/icons/Icon";
+import { Icon } from "../ui/icons/Icon";
 import { ProgressLine } from "../ui/ProgressLine";
 import {
   BROWSER_DRIVER_FAILURE_KEYS,
@@ -14,45 +14,38 @@ const PILL = "inline-flex h-8 items-center gap-1.5 rounded-pill px-3.5 text-[0.8
 const PRIMARY = `${PILL} bg-accent text-[var(--accent-text)] hover:bg-[var(--accent-hover)]`;
 const SECONDARY = `${PILL} bg-surface-raised text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] hover:bg-surface-base`;
 
+const DETAILS = [
+  ["browserSetupChecksTitle", "browserSetupChecksDetail"],
+  ["browserSetupSignInTitle", "browserSetupSignInDetail"],
+  ["browserSetupStorageTitle", "browserSetupStorageDetail"],
+] as const;
+
 /** What downloading Chrome for Testing means, the same wherever the user is asked: the Browser pane, onboarding
- * and Settings. */
+ * and Settings. The short text is enough to decide on; the exact rules open below it. */
 export function AgentBrowserFacts({ t, setup }: { t: (key: string) => string; setup: BrowserDriverSetup }) {
-  const verified = t("browserSetupFactVerifiedDetail")
-    .replace("{version}", setup.version)
+  const download = t("browserSetupDownload")
     .replace("{size}", browserDriverMegabytes(setup.bytes))
     .replace("{disk}", browserDriverMegabytes(setup.diskBytes));
-  // Only the folder path breaks inside a word, where it has no space to wrap at; the rest of the text wraps at spaces.
-  const [beforeFolder, afterFolder] = t("browserSetupFactStoredDetail").split("{folder}");
-  const facts: { icon: IconName; tone: string; title: string; detail: React.ReactNode }[] = [
-    { icon: "shield-check", tone: "text-ok", title: t("browserSetupFactVerifiedTitle"), detail: verified },
-    {
-      icon: "hard-drive",
-      tone: "text-text-secondary",
-      title: t("browserSetupFactStoredTitle"),
-      detail: (
-        <>
-          {beforeFolder}
-          <span className="wrap-anywhere">{setup.folder}</span>
-          {afterFolder}
-        </>
-      ),
-    },
-    { icon: "power", tone: "text-text-secondary", title: t("browserSetupFactOnDemandTitle"), detail: t("browserSetupFactOnDemandDetail") },
-    { icon: "lock-simple", tone: "text-text-secondary", title: t("browserIsolatedProfile"), detail: t("browserSetupFactIsolatedDetail") },
-    { icon: "eye-slash", tone: "text-text-tertiary", title: t("browserSetupFactVisionTitle"), detail: t("browserSetupFactVisionDetail") },
-  ];
   return (
-    <ul className="flex flex-col gap-2 rounded-[10px] border border-rule bg-surface-canvas px-3 py-2.5">
-      {facts.map((fact) => (
-        <li key={fact.icon} className="flex items-start gap-2 text-[0.71875rem] leading-[1.4] text-text-secondary">
-          <Icon name={fact.icon} size={14} className={`mt-px flex-shrink-0 ${fact.tone}`} />
-          <span>
-            <strong className="font-semibold text-text-primary">{fact.title}</strong> ·{" "}
-            {fact.detail}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-2.5 text-[0.78125rem] leading-[1.55] text-text-secondary">
+      <p>{download}</p>
+      <p>{t("browserSetupControl")}</p>
+      <p>{t("browserSetupModel")}</p>
+      <details className="group">
+        <summary className="-mx-1 flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm px-1 text-[0.75rem] font-semibold text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
+          <Icon name="caret-right" size={12} className="flex-shrink-0 transition-transform group-open:rotate-90" />
+          {t("browserSetupMore")}
+        </summary>
+        <dl className="mt-2 flex flex-col gap-2 rounded-[10px] border border-rule bg-surface-canvas px-3 py-2.5 text-[0.71875rem] leading-[1.45]">
+          {DETAILS.map(([title, detail]) => (
+            <div key={title}>
+              <dt className="font-semibold text-text-primary">{t(title)}</dt>
+              <dd>{t(detail)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </div>
   );
 }
 
@@ -96,12 +89,9 @@ export default function AgentSetupCard({
         <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-[10px] border border-accent/45 bg-accent-soft text-accent-ink">
           <Icon name="download-simple" size={18} />
         </div>
-        <div className="min-w-0">
-          <h2 className="text-[0.90625rem] font-semibold text-text-primary">{t("browserSetupTitle")}</h2>
-          <p className="mt-0.5 font-mono text-[0.65625rem] text-text-tertiary">{t("browserSetupPlatform")}</p>
-        </div>
+        <h2 className="min-w-0 text-[0.90625rem] font-semibold text-text-primary">{t("browserSetupTitle")}</h2>
       </div>
-      <p className="mb-3.5 text-[0.78125rem] leading-[1.55] text-text-secondary">{t("browserSetupIntro")}</p>
+      <p className="mb-2.5 text-[0.78125rem] leading-[1.55] text-text-secondary">{t("browserSetupIntro")}</p>
       <div className="mb-4">
         <AgentBrowserFacts t={t} setup={setup} />
       </div>
