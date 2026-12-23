@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import entries from "virtual:settings-rows";
 import { readSettingsRows } from "../../scripts/settingsRows";
+import { translate } from "../i18n";
 import { SETTINGS_GROUPS } from "../settings/pages";
 import { markMatches, searchSettings, type SettingResult } from "../settings/search";
 import { SEARCH_WORDS } from "../settings/searchWords";
@@ -30,6 +31,18 @@ function measure(queries: SettingsQuery[]) {
 }
 
 describe("what people type", () => {
+  it("leaves out filler words written with accents", () => {
+    expect(ids(searchSettings("настройка голоса", "ru"))).toEqual(ids(searchSettings("голоса", "ru")));
+  });
+
+  it("gives no two settings of one page the same name", () => {
+    for (const language of ["en", "fr", "es", "ru"]) {
+      const named = [...new Set(entries.filter((entry) => entry.kind === "row").map((entry) => `${entry.page}/${entry.label}`))];
+      const shown = named.map((id) => `${id.split("/")[0]}/${translate(language, id.split("/")[1] as never)}`);
+      expect(shown.filter((name, at) => shown.indexOf(name) !== at), language).toEqual([]);
+    }
+  });
+
   it("finds every setting of the author's table in the first three, and nearly all of them first", () => {
     const { first: top, missed } = measure(SETTINGS_QUERIES);
     expect(SETTINGS_QUERIES.length).toBeGreaterThanOrEqual(60);

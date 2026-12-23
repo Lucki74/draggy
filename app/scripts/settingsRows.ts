@@ -276,7 +276,7 @@ export function readSettingsRows(entryFile: string): { entries: SettingEntry[]; 
       }
     } else if (/^[A-Z]/.test(tag)) {
       const component = findFunction(scope.module, tag);
-      if (component && !/[\\/](ui|settings[\\/]Controls)[\\/.]/.test(component.module.file)) {
+      if (component && !/[\\/]app[\\/]src[\\/](ui|settings[\\/]Controls)[\\/.]/.test(component.module.file)) {
         const props = new Map<string, Value>();
         for (const property of element.attributes.properties)
           if (ts.isJsxAttribute(property)) props.set(property.name.getText(), evaluate(attribute(element, property.name.getText()), scope));

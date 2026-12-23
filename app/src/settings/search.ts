@@ -21,16 +21,19 @@ const FULL_NAME = 1.5;
 const NOISE = 0.5;
 const MOST_RESULTS = 20;
 
+/** Case and accents out of the way, so "Réglages" and "reglages" are one word. */
+export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe");
+
 /** Words that carry the sentence, not the setting. Left out while others remain. */
 const FILLER = new Set(
-  `a an the my me i it its is are be to of in on off for from with and or not no all every how do does can what where when which that this want need
+  fold(`a an the my me i it its is are be to of in on off for from with and or not no all every how do does can what where when which that this want need
   use using set setting settings change make turn get stop let enable disable switch adjust option options about please
   le la les l un une des de du d mon ma mes je il elle ce ca est et ou ne pas n tout tous toute toutes pour avec dans sur en au aux a qui que quand
   comment changer modifier activer desactiver empecher regler mettre reglage reglages parametre parametres
   el los las una unos mi mis me yo se que no y o todo todos toda todas para por con como cuando donde cambiar modificar activar desactivar poner dejar deje
   ajustar ajuste ajustes
   как мой моя мое мои мне меня я он она в во на из с со и или не для что где когда все всё чтобы изменить поменять включить выключить отключить сделать
-  настройка настройки настроить`.split(/\s+/),
+  настройка настройки настроить`).split(/\s+/),
 );
 
 export interface SettingResult {
@@ -60,9 +63,6 @@ interface Candidate {
 }
 
 const WORD = /[\p{L}\p{N}]+/gu;
-
-/** Case and accents out of the way, so "Réglages" and "reglages" are one word. */
-export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe");
 
 const wordsOf = (text: string) => fold(text).match(WORD) ?? [];
 
