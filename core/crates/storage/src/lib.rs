@@ -112,12 +112,13 @@ impl Storage {
         let blob_dir = user_data.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
+        let finished = recovery::finish(&db_path)?;
         let (conn, schema_before, set_aside) = match open_existing(&db_path) {
             Ok(Opened {
                 conn,
                 schema_before,
                 usable: true,
-            }) => (conn, schema_before, None),
+            }) => (conn, schema_before, finished),
             Ok(Opened { conn, .. }) => {
                 drop(conn);
                 let (conn, kept) = recovery::rebuild(&db_path)?;

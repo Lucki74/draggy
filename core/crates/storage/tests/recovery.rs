@@ -653,3 +653,109 @@ fn one_message_that_cannot_be_read_leaves_the_others_in_the_search_index() {
 
     assert_eq!(store.search_chats("important").len(), 1);
 }
+
+#[test]
+fn a_rebuild_that_was_cut_short_starts_over() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(dir.path(), "DROP TABLE message_search_data");
+    // What a stop part way leaves behind: a new file with the tables made and nothing in them.
+    let other = tempfile::tempdir().expect("temp dir");
+    drop(Storage::open(other.path()).expect("open"));
+    for name in ["draggy.db.rebuilding", "draggy.db.rebuilt"] {
+        fs::copy(other.path().join("draggy.db"), dir.path().join(name)).expect("copy");
+    }
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert!(store.set_aside().is_some());
+    assert_eq!(store.search_chats("important").len(), 1);
+    drop(store);
+    let left: Vec<String> = fs::read_dir(dir.path())
+        .expect("read the folder")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains(".rebuil"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_finished_rebuild_that_was_not_moved_into_place_is_used() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(rebuilt(dir.path()));
+    let kept = dir.path().join(quarantined(dir.path()).remove(0));
+    fs::rename(
+        dir.path().join("draggy.db"),
+        dir.path().join("draggy.db.rebuilt"),
+    )
+    .expect("rename");
+
+    let store = Storage::open(dir.path()).expect("open");
+
+    assert_eq!(store.set_aside(), Some(kept.as_path()));
+    assert_eq!(store.search_chats("important").len(), 1);
+}
+
+#[test]
+fn messages_whose_chat_was_lost_come_back_in_a_chat_named_after_them() {
+    for lost in ["one chat", "every chat"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        drop(filled(dir.path()));
+        if lost == "one chat" {
+            damage(
+                dir.path(),
+                "PRAGMA foreign_keys = OFF; DELETE FROM chats; DROP TABLE message_search_data",
+            );
+        } else {
+            make_unreadable(dir.path(), "chats");
+        }
+
+        let store = Storage::open(dir.path()).expect("open rebuilds");
+
+        let chat = store.load_chat("keep").expect("read").expect("the chat");
+        let messages = chat.messages.expect("messages");
+        assert_eq!(messages.len(), 2, "{lost}");
+        assert_eq!(chat.title, "important message", "{lost}");
+        assert_eq!(messages[0].attachments.len(), 1, "{lost}");
+        assert_eq!(store.search_chats("important").len(), 1, "{lost}");
+        let conn = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("open file");
+        let broken: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .expect("check");
+        assert_eq!(broken, 0, "{lost}");
+    }
+}
+
+#[test]
+fn rows_of_lost_research_runs_do_not_stay_behind() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    make_unreadable(dir.path(), "research_runs");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert!(store.load_chat("keep").expect("read").is_some());
+    let conn = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("open file");
+    let broken: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .expect("check");
+    assert_eq!(broken, 0);
+}
+
+#[test]
+fn a_message_that_is_not_text_leaves_the_others_in_the_search_index() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(
+        dir.path(),
+        "UPDATE messages SET payload = CAST(x'ff' AS TEXT) WHERE id = 'm2'; DROP TABLE message_search_data",
+    );
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(store.search_chats("important").len(), 1);
+}

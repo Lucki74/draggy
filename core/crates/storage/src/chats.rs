@@ -443,20 +443,23 @@ pub(crate) fn reindex(conn: &Connection) -> Result<(), StorageError> {
         let mut rows = stored.query([])?;
         while let Some(row) = rows.next()? {
             // A message that cannot be read stays out of the index, and the rest still go in.
-            let Ok(mut message) = parse_any::<Message>(&row.get::<_, String>(3)?) else {
+            let (Ok(id), Ok(payload)) = (row.get::<_, String>(2), row.get::<_, String>(3)) else {
+                continue;
+            };
+            let Ok(mut message) = parse_any::<Message>(&payload) else {
                 continue;
             };
             message.attachments = names
                 .query_map([row.get::<_, i64>(0)?], |row| {
                     Ok(Attachment {
-                        name: row.get(0)?,
+                        name: row.get(0).unwrap_or_default(),
                         ..Attachment::default()
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             insert.execute(params![
                 row.get::<_, Option<String>>(1)?,
-                row.get::<_, String>(2)?,
+                id,
                 search_body(&message)
             ])?;
         }

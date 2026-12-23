@@ -39,6 +39,9 @@ pub(crate) fn is_usable(conn: &Connection) -> Result<bool, StorageError> {
     Ok(true)
 }
 
+/// A database file and the journal files beside it.
+const JOURNALED: [&str; 3] = ["", "-wal", "-shm"];
+
 fn damaged(error: StorageError) -> Result<bool, StorageError> {
     if !error.is_damage() {
         return Err(error);
@@ -55,13 +58,39 @@ const PASS_MARKERS: [(&str, &str); 2] = [
     ("research_library_migrated_v1", "research_runs"),
 ];
 
+/// Passes over a step that failed because of what the damaged file holds. A full disk or a lock says nothing about
+/// the file, so it is returned and the rebuild stops there.
+fn pass_over(error: impl Into<StorageError>, table: &str, step: &str) -> Result<(), StorageError> {
+    use rusqlite::ErrorCode as Code;
+    let error = error.into();
+    if let StorageError::Sql(rusqlite::Error::SqliteFailure(failure, _)) = &error
+        && matches!(
+            failure.code,
+            Code::DiskFull
+                | Code::SystemIoFailure
+                | Code::ReadOnly
+                | Code::CannotOpen
+                | Code::PermissionDenied
+                | Code::DatabaseBusy
+                | Code::DatabaseLocked
+                | Code::OutOfMemory
+        )
+    {
+        return Err(error);
+    }
+    tracing::warn!(target: "storage.recover", table, step, error = %error, "a rebuild step was passed over");
+    Ok(())
+}
+
 /// Copies what the damaged file still holds into `conn`: every table, by the columns both files have, and the id
 /// counters. A table that cannot be read is left empty with a warning. Returns the row count across the tables.
-pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
+fn salvage(conn: &Connection, damaged: &Path) -> Result<usize, StorageError> {
+    // A row whose parent was lost would fail its whole table's copy; `settle_orphans` sees to those afterwards.
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
     let path = damaged.to_string_lossy();
     if let Err(error) = conn.execute("ATTACH DATABASE ?1 AS damaged", [path.as_ref()]) {
-        tracing::warn!(target: "storage.recover", error = %error, "could not attach the damaged database");
-        return 0;
+        pass_over(error, "", "attach")?;
+        return Ok(0);
     }
     // Research and queue tables are made on first use, so only a file that had them gets them back.
     for (table, schema) in [
@@ -73,21 +102,19 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
             false => Ok(()),
         });
         if let Err(error) = made {
-            tracing::warn!(target: "storage.recover", table, error = %error, "could not prepare a table");
+            pass_over(error, table, "prepare")?;
         }
     }
 
     let mut rescued = 0;
     let mut copied = HashSet::new();
-    for table in copied_tables(conn) {
+    for table in copied_tables(conn)? {
         match copy_table(conn, &table) {
             Ok(total) => {
                 rescued += total;
                 copied.insert(table);
             }
-            Err(error) => {
-                tracing::warn!(target: "storage.recover", table, error = %error, "could not rescue a table")
-            }
+            Err(error) => pass_over(error, &table, "copy")?,
         }
     }
     for (key, table) in PASS_MARKERS {
@@ -110,35 +137,69 @@ pub(crate) fn salvage(conn: &Connection, damaged: &Path) -> usize {
             continue;
         };
         if let Err(error) = kept {
-            tracing::warn!(target: "storage.recover", key, error = %error, "could not rescue a setting");
+            pass_over(error, "kv", key)?;
         }
     }
     // A chat whose project was lost goes to the default workspace, which adopts every chat that names none.
     let homeless = "UPDATE main.chats SET workspace_id = NULL
           WHERE workspace_id NOT IN (SELECT id FROM main.workspaces)";
-    if let Err(error) = conn.execute_batch(homeless) {
-        tracing::warn!(target: "storage.recover", error = %error, "could not move chats out of a lost project");
-    }
+    conn.execute_batch(homeless)?;
+    settle_orphans(conn)?;
     // Saved chats and other tables name rows by id, so new rows count on from the old file's counters.
     let counters = "DELETE FROM main.sqlite_sequence WHERE name IN (SELECT name FROM damaged.sqlite_sequence);
         INSERT INTO main.sqlite_sequence (name, seq) SELECT name, MAX(seq) FROM damaged.sqlite_sequence
           WHERE name IN (SELECT name FROM main.sqlite_master WHERE type = 'table') GROUP BY name";
     if let Err(error) = conn.execute_batch(counters) {
-        tracing::warn!(target: "storage.recover", error = %error, "could not carry the id counters");
+        pass_over(error, "sqlite_sequence", "counters")?;
     }
     if let Err(error) = chats::reindex(conn) {
-        tracing::warn!(target: "storage.recover", error = %error, "could not rebuild the search index");
+        pass_over(error, "message_search", "index")?;
     }
 
     if let Err(error) = conn.execute_batch("DETACH DATABASE damaged") {
         tracing::debug!(target: "storage.recover", error = %error, "detach after rescue failed");
     }
-    rescued
+    Ok(rescued)
+}
+
+/// Gives messages whose chat was lost a chat again, named after their first words, and drops any other row that
+/// points at one that did not come back.
+fn settle_orphans(conn: &Connection) -> Result<(), StorageError> {
+    conn.execute(
+        "INSERT INTO main.chats (id, title, updated_at)
+           SELECT m.chat_id,
+             COALESCE((SELECT NULLIF(TRIM(SUBSTR(json_extract(f.payload, '$.content'), 1, 60)), '')
+               FROM main.messages f WHERE f.chat_id = m.chat_id AND f.role = 'user' AND json_valid(f.payload)
+               ORDER BY f.position LIMIT 1), 'Recovered chat'), ?1
+           FROM main.messages m WHERE m.chat_id NOT IN (SELECT id FROM main.chats) GROUP BY m.chat_id",
+        [now_millis()],
+    )?;
+    conn.execute_batch(
+        "DELETE FROM main.attachments WHERE message_row_id NOT IN (SELECT row_id FROM main.messages)",
+    )?;
+    if table_exists(conn, "main", "research_runs")? {
+        conn.execute_batch(
+            "UPDATE main.research_sources SET snapshot_hash = NULL
+               WHERE snapshot_hash NOT IN (SELECT hash FROM main.research_snapshots);
+             UPDATE main.research_events SET snapshot_hash = NULL
+               WHERE snapshot_hash NOT IN (SELECT hash FROM main.research_snapshots);
+             DELETE FROM main.research_sources WHERE run_id NOT IN (SELECT id FROM main.research_runs);
+             DELETE FROM main.research_notes WHERE run_id NOT IN (SELECT id FROM main.research_runs);
+             DELETE FROM main.research_events WHERE run_id NOT IN (SELECT id FROM main.research_runs);",
+        )?;
+    }
+    Ok(())
 }
 
 fn had(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    table_exists(conn, "damaged", table)
+}
+
+fn table_exists(conn: &Connection, schema: &str, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM damaged.sqlite_master WHERE type = 'table' AND name = ?1)",
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?1)"
+        ),
         [table],
         |row| row.get(0),
     )
@@ -146,9 +207,8 @@ fn had(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
 
 /// The fresh file's tables in the order they were made, so a parent is filled before rows that point at it.
 /// SQLite's own tables and a search index's inner tables are left out; the message index is rebuilt instead.
-fn copied_tables(conn: &Connection) -> Vec<String> {
-    let listed = conn
-        .prepare(
+fn copied_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(
             "SELECT name FROM main.sqlite_master t WHERE type = 'table'
                AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name <> 'message_search'
                AND NOT EXISTS (SELECT 1 FROM main.sqlite_master v WHERE v.type = 'table'
@@ -159,11 +219,7 @@ fn copied_tables(conn: &Connection) -> Vec<String> {
             statement
                 .query_map([], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()
-        });
-    listed.unwrap_or_else(|error| {
-        tracing::warn!(target: "storage.recover", error = %error, "could not list the tables");
-        Vec::new()
-    })
+        })
 }
 
 /// Copies the columns both files have. Returns the rows the table holds after the copy.
@@ -201,36 +257,100 @@ fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
     .map(|total| usize::try_from(total).unwrap_or(0))
 }
 
-/// Moves the damaged file and its journal aside, starts a fresh database, and copies in what it can rescue.
-/// Returns the new connection and where the damaged file now is. The caller must drop its own connection first.
+/// Builds a fresh database beside the damaged one, fills it with what can be rescued, and only then moves the damaged
+/// file aside and the new one into its place, so stopping part way loses nothing. On an error the damaged file is left
+/// where it is. Returns the new connection and where the damaged file now is. The caller drops its connection first.
 pub(crate) fn rebuild(db_path: &Path) -> Result<(Connection, PathBuf), StorageError> {
+    let unfinished = with_suffix(db_path, UNFINISHED);
+    let finished = with_suffix(db_path, FINISHED);
+    remove_database(&unfinished)?;
+    remove_database(&finished)?;
+    let rescued = match build(&unfinished, db_path) {
+        Ok(rescued) => rescued,
+        Err(error) => {
+            tracing::error!(target: "storage.recover", error = %error, "the rebuild stopped; the damaged database is left as it is");
+            if let Err(left) = remove_database(&unfinished) {
+                tracing::warn!(target: "storage.recover", error = %left, "could not remove the unfinished database");
+            }
+            return Err(error);
+        }
+    };
+    move_database(&unfinished, &finished)?;
+
     let quarantine = free_quarantine(
         db_path,
         &iso_timestamp(now_millis()).replace([':', '.'], "-"),
     );
-    move_aside(db_path, &quarantine)?;
+    move_database(db_path, &quarantine)?;
     tracing::warn!(target: "storage.recover", file = %file_name(&quarantine), "quarantined the damaged database");
+    if let Err(error) = move_database(&finished, db_path) {
+        move_database(&quarantine, db_path)?;
+        return Err(error);
+    }
 
     let conn = Connection::open(db_path)?;
     conn.execute_batch(schema::SCHEMA)?;
+    tracing::info!(target: "storage.recover", rescued, "rebuilt the database");
+    Ok((conn, quarantine))
+}
+
+/// A rebuild still being filled, and one that only has to be moved into place.
+const UNFINISHED: &str = ".rebuilding";
+const FINISHED: &str = ".rebuilt";
+
+/// Moves a finished rebuild into place when Draggy stopped between setting the damaged file aside and doing so.
+/// Returns where the damaged file is, or None when there was nothing to finish.
+pub(crate) fn finish(db_path: &Path) -> Result<Option<PathBuf>, StorageError> {
+    let finished = with_suffix(db_path, FINISHED);
+    if db_path.exists() || !finished.exists() {
+        return Ok(None);
+    }
+    let prefix = format!("{}.corrupt-", file_name(db_path));
+    let folder = db_path.parent().unwrap_or(Path::new("."));
+    let kept = fs::read_dir(folder)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let name = file_name(path);
+            name.starts_with(&prefix) && !name.ends_with("-wal") && !name.ends_with("-shm")
+        })
+        .max_by_key(|path| file_name(path));
+    move_database(&finished, db_path)?;
+    tracing::warn!(target: "storage.recover", "moved a finished rebuild into place");
+    Ok(kept)
+}
+
+/// Makes a database at `fresh` and fills it from the damaged one. It is closed again, so its journal is written in.
+fn build(fresh: &Path, damaged: &Path) -> Result<usize, StorageError> {
+    let conn = Connection::open(fresh)?;
+    conn.execute_batch(schema::SCHEMA)?;
     migrate::ensure_columns(&conn)?;
-    let rescued = if quarantine.exists() {
-        salvage(&conn, &quarantine)
+    let rescued = if damaged.exists() {
+        salvage(&conn, damaged)?
     } else {
         0
     };
     if let Err(error) = migrate::record_schema_version(&conn, SCHEMA_VERSION) {
-        tracing::debug!(target: "storage.recover", error = %error, "fresh database already at the current schema");
+        pass_over(error, "kv", "schema version")?;
     }
-    tracing::info!(target: "storage.recover", rescued, "rebuilt the database");
-    Ok((conn, quarantine))
+    conn.close().map_err(|(_, error)| error)?;
+    Ok(rescued)
+}
+
+fn remove_database(path: &Path) -> Result<(), StorageError> {
+    for suffix in JOURNALED {
+        match fs::remove_file(with_suffix(path, suffix)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// `draggy.db.corrupt-<stamp>`, numbered when that name or its journal is taken, so an earlier one is never replaced.
 pub(crate) fn free_quarantine(db_path: &Path, stamp: &str) -> PathBuf {
     let mut name = with_suffix(db_path, &format!(".corrupt-{stamp}"));
     let mut n = 0;
-    while ["", "-wal", "-shm"]
+    while JOURNALED
         .iter()
         .any(|suffix| with_suffix(&name, suffix).exists())
     {
@@ -242,23 +362,20 @@ pub(crate) fn free_quarantine(db_path: &Path, stamp: &str) -> PathBuf {
 
 /// Renames the database and its `-wal` and `-shm` together. If one cannot move, those already moved go
 /// back and the error is returned: a fresh file beside a stale journal would read the journal's pages.
-fn move_aside(db_path: &Path, quarantine: &Path) -> Result<(), StorageError> {
+fn move_database(old: &Path, new: &Path) -> Result<(), StorageError> {
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    for suffix in ["", "-wal", "-shm"] {
-        let (from, to) = (
-            with_suffix(db_path, suffix),
-            with_suffix(quarantine, suffix),
-        );
+    for suffix in JOURNALED {
+        let (from, to) = (with_suffix(old, suffix), with_suffix(new, suffix));
         if !from.exists() {
             continue;
         }
         if let Err(error) = fs::rename(&from, &to) {
             for (from, to) in moved.iter().rev() {
                 if let Err(undo) = fs::rename(to, from) {
-                    tracing::error!(target: "storage.recover", file = %file_name(to), error = %undo, "could not move a set-aside file back");
+                    tracing::error!(target: "storage.recover", file = %file_name(to), error = %undo, "could not move a file back");
                 }
             }
-            tracing::error!(target: "storage.recover", file = %file_name(&from), error = %error, "could not set the damaged database aside; it is left as it is");
+            tracing::error!(target: "storage.recover", file = %file_name(&from), error = %error, "could not move a database; it is left as it is");
             return Err(error.into());
         }
         moved.push((from, to));
