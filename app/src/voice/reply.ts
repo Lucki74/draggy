@@ -5,7 +5,7 @@ import { failureOf, readFailure, sseToLlamaChunks } from "../ai/llamaStream";
 import { VOICE_SEARCH_MARKER } from "../prompts";
 import { VOICE_NUM_PREDICT, VOICE_TEMPERATURE } from "./constants";
 import { chatEndpoint, isRemote } from "../ai/providers";
-import { loggedFetch, swallowed } from "../logger";
+import { loggedFetch, logRendererEvent, swallowed } from "../logger";
 
 /** Turns a question into words to say, handing text on the instant it can. Only the first seven
  * characters wait, in case they become a "SEARCH:" marker. */
@@ -295,4 +295,15 @@ export function summariseResults(
     .slice(0, limit)
     .map((result, index) => `${index + 1}. ${result.title}. ${result.snippet}`)
     .join("\n");
+}
+
+/** The web lookup behind a spoken "let me look that up". A failed one reads as no results. */
+export async function searchTheWeb(query: string): Promise<string> {
+  try {
+    const results = (await window.draggy?.searchWeb(query)) ?? [];
+    return summariseResults(results);
+  } catch (error) {
+    logRendererEvent("renderer.voice", "WARN", "web search failed", { error });
+    return "";
+  }
 }

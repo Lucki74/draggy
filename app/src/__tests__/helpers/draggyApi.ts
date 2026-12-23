@@ -1,5 +1,17 @@
 import { vi } from "vitest";
-import type { BrowserDriverStatus, ChatStateEvent } from "../../types";
+import type {
+  BrowserDriverStatus,
+  ChatStateEvent,
+  LocalVoiceApi,
+  LocalVoiceCutpoint,
+  LocalVoiceDownloadProgress,
+  LocalVoiceEngineFailure,
+  LocalVoiceHearingState,
+  LocalVoiceStatus,
+  LocalVoiceTtsDone,
+  LocalVoiceTtsFrame,
+  LocalVoiceUtterance,
+} from "../../types";
 import type { CoreAgentEvent } from "../../agent/coreBridge";
 import type { CoreTaskCommand, CoreTasksEvent } from "../../agent/coreTasks";
 
@@ -29,7 +41,72 @@ export class Channel<T> {
   }
 }
 
+/** The local voice stack as Rust answers when all is well, with each event in the test's hands. */
+export function fakeLocalVoice() {
+  const status: LocalVoiceStatus = {
+    supported: true,
+    installed: false,
+    downloading: false,
+    active: false,
+    totalBytes: 590e6,
+    downloadedBytes: 0,
+    missingFiles: ["cohere-transcribe-2.0-nano-Q8_0.gguf"],
+    voices: ["Miles", "Easton", "Russell", "Trevor", "Micah", "Preston", "Sterling"],
+    defaultVoice: "Miles",
+    activeVoice: "Miles",
+    modelsDir: "/models/voice",
+  };
+  const downloadProgress = new Channel<LocalVoiceDownloadProgress>();
+  const bargeIn = new Channel<LocalVoiceCutpoint & { interrupted: true }>();
+  const utterance = new Channel<LocalVoiceUtterance>();
+  const hearingState = new Channel<{ state: LocalVoiceHearingState }>();
+  const ttsFrames = new Channel<LocalVoiceTtsFrame>();
+  const ttsDone = new Channel<LocalVoiceTtsDone>();
+  const engineFailed = new Channel<LocalVoiceEngineFailure>();
+  const done = async () => ({ success: true });
+  const api = {
+    status: vi.fn<LocalVoiceApi["status"]>(async () => ({ ...status })),
+    download: vi.fn<LocalVoiceApi["download"]>(done),
+    cancelDownload: vi.fn<LocalVoiceApi["cancelDownload"]>(done),
+    open: vi.fn<LocalVoiceApi["open"]>(async (options) => ({
+      success: true,
+      sampleRate: 24000,
+      voices: status.voices,
+      activeVoice: options?.voice ?? "Miles",
+      defaultVoice: "Miles",
+    })),
+    close: vi.fn<LocalVoiceApi["close"]>(done),
+    feed: vi.fn<LocalVoiceApi["feed"]>(async () => ({ prob: 0, speaking: false })),
+    commit: vi.fn<LocalVoiceApi["commit"]>(done),
+    resetHearing: vi.fn<LocalVoiceApi["resetHearing"]>(done),
+    speakStart: vi.fn<LocalVoiceApi["speakStart"]>(done),
+    speakPush: vi.fn<LocalVoiceApi["speakPush"]>(done),
+    speakFlush: vi.fn<LocalVoiceApi["speakFlush"]>(done),
+    speakStop: vi.fn<LocalVoiceApi["speakStop"]>(async ({ turnId, playedS, interrupted }) => ({
+      turnId,
+      interrupted: interrupted ?? false,
+      interruptedAtS: playedS ?? 0,
+      spoken: "",
+      unspoken: "",
+      wordsHeard: 0,
+    })),
+    playbackProgress: vi.fn<LocalVoiceApi["playbackProgress"]>(),
+    voices: vi.fn<LocalVoiceApi["voices"]>(async () => ({ voices: status.voices, active: "Miles", default: "Miles" })),
+    setVoice: vi.fn<LocalVoiceApi["setVoice"]>(async (name) => ({ success: true, voice: name })),
+    preview: vi.fn<LocalVoiceApi["preview"]>(async () => ({ success: true, pcm: [0, 16384], sampleRate: 24000 })),
+    onDownloadProgress: downloadProgress.subscribe,
+    onBargeIn: bargeIn.subscribe,
+    onUtterance: utterance.subscribe,
+    onHearingState: hearingState.subscribe,
+    onTtsFrames: ttsFrames.subscribe,
+    onTtsDone: ttsDone.subscribe,
+    onEngineFailed: engineFailed.subscribe,
+  } satisfies LocalVoiceApi;
+  return { api, status, downloadProgress, bargeIn, utterance, hearingState, ttsFrames, ttsDone, engineFailed };
+}
+
 export interface FakeApi {
+  localVoice: ReturnType<typeof fakeLocalVoice>;
   updater: Channel<Record<string, unknown>>;
   mcp: Channel<Record<string, unknown>>;
   /** The page the splash asked the main window to open on. */
@@ -100,6 +177,7 @@ export function installFakeDraggyApi(): FakeApi {
   const agentEvents = new Channel<CoreAgentEvent>();
   const agentTasks = new Channel<CoreTasksEvent>();
   const fake: FakeApi = {
+    localVoice: fakeLocalVoice(),
     updater,
     mcp,
     bootOpen,
@@ -361,6 +439,7 @@ export function installFakeDraggyApi(): FakeApi {
         return fake.cliChange;
       },
     },
+    voice: fake.localVoice.api,
     onboarding: {
       state: async () => ({ plan: "done", record: fake.onboardingRecord }),
       start: async () => {

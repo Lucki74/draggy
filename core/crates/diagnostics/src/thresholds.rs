@@ -2,7 +2,7 @@
 
 const DEFAULT_IPC_SLOW_MS: u64 = 2_000;
 
-const IPC_SLOW_MS: [(&str, u64); 24] = [
+const IPC_SLOW_MS: [(&str, u64); 26] = [
     ("models:download", 30_000),
     ("gguf:download", 30_000),
     ("gguf:setup-engine", 60_000),
@@ -28,6 +28,8 @@ const IPC_SLOW_MS: [(&str, u64); 24] = [
     ("check-internet", 10_000),
     // Asks each configured provider over the network, so a slow answer is the provider's, not ours.
     ("providers:models", 15_000),
+    ("voice:download", 30_000),
+    ("voice:open", 30_000),
 ];
 
 /// Object.prototype members. A lookup in the JavaScript table returns one of these for them, not a number.

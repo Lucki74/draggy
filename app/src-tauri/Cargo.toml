@@ -48,6 +48,7 @@ draggy-remote = { path = "../../core/crates/remote" }
 draggy-repomap = { path = "../../core/crates/repomap" }
 draggy-knowledge = { path = "../../core/crates/knowledge" }
 draggy-risk = { path = "../../core/crates/risk", features = ["onnx"] }
+draggy-voice = { path = "../../core/crates/voice", features = ["native"] }
 draggy-web = { path = "../../core/crates/web" }
 draggy-storage = { path = "../../core/crates/storage" }
 futures-util = "0.3"
