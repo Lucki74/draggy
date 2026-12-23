@@ -107,18 +107,20 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
     let mask = modifier_mask(&mods);
     let command = mods.iter().any(|m| *m == "control" || *m == "meta");
     let text = key.char.clone().filter(|_| !command);
+    let mut up = json!({ "type": "keyUp", "key": key.key, "modifiers": mask });
+    if let Some((code, windows)) = &key.code {
+        up["code"] = json!(code);
+        up["windowsVirtualKeyCode"] = json!(windows);
+    }
+    let mut down = up.clone();
+    down["type"] = json!("keyDown");
+    if let Some(text) = &text {
+        down["text"] = json!(text);
+    }
     for _ in 0..times {
-        let mut down = json!({ "type": "keyDown", "key": key.key_code, "modifiers": mask });
-        if let Some(text) = &text {
-            down["text"] = json!(text);
-        }
-        cdp.call("Input.dispatchKeyEvent", down).await?;
+        cdp.call("Input.dispatchKeyEvent", down.clone()).await?;
         pause(40).await;
-        cdp.call(
-            "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": key.key_code, "modifiers": mask }),
-        )
-        .await?;
+        cdp.call("Input.dispatchKeyEvent", up.clone()).await?;
         pause(40).await;
     }
     Ok(())
@@ -332,7 +334,8 @@ pub async fn select_option(
 }
 
 /// Types into the field behind `object_id`. The caller has already checked the field is not sensitive.
-/// Returns what the field now holds and whether the text landed in it.
+/// Returns what the field holds and whether the text landed in it, read before any Enter, since a
+/// submitted form can take the field away.
 pub async fn type_into(
     cdp: &impl Cdp,
     object_id: &str,
@@ -361,10 +364,10 @@ pub async fn type_into(
         cdp.call("Input.insertText", json!({ "text": body }))
             .await?;
     }
+    let read = call_on(cdp, object_id, READ_BACK_FN).await?;
     if submit {
         press_key(cdp, "Enter", None).await?;
     }
-    let read = call_on(cdp, object_id, READ_BACK_FN).await?;
     if read.get("hidden").is_some() {
         return Ok(("(hidden)".to_owned(), true));
     }
@@ -559,6 +562,55 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "not_editable");
         assert!(!cdp.methods().iter().any(|m| m == "Input.insertText"));
+    }
+
+    #[tokio::test]
+    async fn a_submitted_field_is_read_before_the_page_can_change() {
+        let cdp = FakeCdp::default();
+        for value in [json!(true), Value::Null, json!({ "value": "hi" })] {
+            cdp.answer(
+                "Runtime.callFunctionOn",
+                json!({ "result": { "value": value } }),
+            );
+        }
+        cdp.fail("Runtime.callFunctionOn", "Cannot find context");
+        let typed = type_into(&cdp, "obj", "hi", false, true).await.unwrap();
+        assert_eq!(typed, ("hi".to_owned(), true));
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_goes_out_as_chrome_expects_it() {
+        for (spec, down, up) in [
+            (
+                "Enter",
+                json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0, "text": "\r" }),
+                json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0 }),
+            ),
+            (
+                "Control+Enter",
+                json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2 }),
+                json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2 }),
+            ),
+            (
+                "ArrowDown",
+                json!({ "type": "keyDown", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40, "modifiers": 0 }),
+                json!({ "type": "keyUp", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40, "modifiers": 0 }),
+            ),
+            (
+                "a",
+                json!({ "type": "keyDown", "key": "a", "modifiers": 0, "text": "a" }),
+                json!({ "type": "keyUp", "key": "a", "modifiers": 0 }),
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            press_key(&cdp, spec, None).await.unwrap();
+            assert_eq!(
+                cdp.params_of("Input.dispatchKeyEvent"),
+                [down, up],
+                "{spec}"
+            );
+        }
     }
 
     #[tokio::test]

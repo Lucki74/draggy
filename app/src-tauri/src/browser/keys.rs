@@ -2,29 +2,34 @@
 
 use std::fmt;
 
-const NAMED_KEYS: &[(&str, &str)] = &[
-    ("enter", "Return"),
-    ("return", "Return"),
-    ("tab", "Tab"),
-    ("escape", "Escape"),
-    ("esc", "Escape"),
-    ("backspace", "Backspace"),
-    ("delete", "Delete"),
-    ("space", " "),
-    ("insert", "Insert"),
-    ("up", "Up"),
-    ("arrowup", "Up"),
-    ("down", "Down"),
-    ("arrowdown", "Down"),
-    ("left", "Left"),
-    ("arrowleft", "Left"),
-    ("right", "Right"),
-    ("arrowright", "Right"),
-    ("home", "Home"),
-    ("end", "End"),
-    ("pageup", "PageUp"),
-    ("pagedown", "PageDown"),
+/// The names a spec may use, then the DOM key, the DOM code and the Windows key code. Chrome leaves out
+/// what a key does by itself, such as moving the caret or submitting a form, when the last is missing.
+const NAMED_KEYS: &[(&str, &str, &str, u32)] = &[
+    ("enter", "Enter", "Enter", 13),
+    ("return", "Enter", "Enter", 13),
+    ("tab", "Tab", "Tab", 9),
+    ("escape", "Escape", "Escape", 27),
+    ("esc", "Escape", "Escape", 27),
+    ("backspace", "Backspace", "Backspace", 8),
+    ("delete", "Delete", "Delete", 46),
+    ("space", " ", "Space", 32),
+    ("insert", "Insert", "Insert", 45),
+    ("up", "ArrowUp", "ArrowUp", 38),
+    ("arrowup", "ArrowUp", "ArrowUp", 38),
+    ("down", "ArrowDown", "ArrowDown", 40),
+    ("arrowdown", "ArrowDown", "ArrowDown", 40),
+    ("left", "ArrowLeft", "ArrowLeft", 37),
+    ("arrowleft", "ArrowLeft", "ArrowLeft", 37),
+    ("right", "ArrowRight", "ArrowRight", 39),
+    ("arrowright", "ArrowRight", "ArrowRight", 39),
+    ("home", "Home", "Home", 36),
+    ("end", "End", "End", 35),
+    ("pageup", "PageUp", "PageUp", 33),
+    ("pagedown", "PageDown", "PageDown", 34),
 ];
+
+/// The Windows key code of F1. F2 to F12 follow it.
+const F1_CODE: u32 = 112;
 
 /// Modifier names as the CDP `Input` domain spells them.
 const MODIFIERS: &[(&str, &str)] = &[
@@ -52,7 +57,9 @@ impl fmt::Display for KeyError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedKey {
-    pub key_code: String,
+    pub key: String,
+    /// The DOM code and the Windows key code. None for a typed character, which its text is enough for.
+    pub code: Option<(String, u32)>,
     pub modifiers: Vec<&'static str>,
     pub char: Option<String>,
 }
@@ -67,8 +74,8 @@ pub enum Activation {
 impl ParsedKey {
     /// Enter or Space, with or without modifiers. None for any other key.
     pub fn activation(&self) -> Option<Activation> {
-        match self.key_code.as_str() {
-            "Return" => Some(Activation::Enter),
+        match self.key.as_str() {
+            "Enter" => Some(Activation::Enter),
             " " => Some(Activation::Space),
             _ => None,
         }
@@ -119,24 +126,32 @@ pub fn parse_key(spec: &str) -> Result<ParsedKey, KeyError> {
         modifiers.push(known);
     }
     let lower = key_part.to_lowercase();
-    if let Some((_, code)) = NAMED_KEYS.iter().find(|(k, _)| *k == lower) {
-        let char = (lower == "space").then(|| " ".to_owned());
+    if let Some((_, key, code, windows)) = NAMED_KEYS.iter().find(|(k, ..)| *k == lower) {
+        let char = match *key {
+            " " => Some(" "),
+            "Enter" => Some("\r"),
+            _ => None,
+        };
         return Ok(ParsedKey {
-            key_code: (*code).to_owned(),
+            key: (*key).to_owned(),
+            code: Some(((*code).to_owned(), *windows)),
             modifiers,
-            char,
+            char: char.map(str::to_owned),
         });
     }
-    if is_function_key(&lower) {
+    if let Some(number) = function_key(&lower) {
+        let key = lower.to_uppercase();
         return Ok(ParsedKey {
-            key_code: lower.to_uppercase(),
+            code: Some((key.clone(), F1_CODE + number - 1)),
+            key,
             modifiers,
             char: None,
         });
     }
     if key_part.chars().count() == 1 {
         return Ok(ParsedKey {
-            key_code: key_part.to_owned(),
+            key: key_part.to_owned(),
+            code: None,
             modifiers,
             char: Some(key_part.to_owned()),
         });
@@ -147,13 +162,13 @@ pub fn parse_key(spec: &str) -> Result<ParsedKey, KeyError> {
     })
 }
 
-/// F1 to F12 only.
-fn is_function_key(lower: &str) -> bool {
+/// The number of a function key, F1 to F12 only.
+fn function_key(lower: &str) -> Option<u32> {
     lower
         .strip_prefix('f')
         .filter(|n| !n.starts_with('0') && n.len() <= 2)
-        .and_then(|n| n.parse::<u8>().ok())
-        .is_some_and(|n| (1..=12).contains(&n))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=12).contains(n))
 }
 
 #[cfg(test)]
@@ -161,16 +176,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_keys_map_to_cdp_names() {
-        assert_eq!(parse_key("Enter").unwrap().key_code, "Return");
-        assert_eq!(parse_key("ArrowDown").unwrap().key_code, "Down");
-        assert_eq!(parse_key("PageUp").unwrap().key_code, "PageUp");
+    fn named_keys_carry_the_names_and_codes_chrome_acts_on() {
+        for (spec, key, code, windows) in [
+            ("Enter", "Enter", "Enter", 13),
+            ("Return", "Enter", "Enter", 13),
+            ("ArrowUp", "ArrowUp", "ArrowUp", 38),
+            ("Down", "ArrowDown", "ArrowDown", 40),
+            ("left", "ArrowLeft", "ArrowLeft", 37),
+            ("ArrowRight", "ArrowRight", "ArrowRight", 39),
+            ("Backspace", "Backspace", "Backspace", 8),
+            ("space", " ", "Space", 32),
+        ] {
+            let parsed = parse_key(spec).unwrap();
+            assert_eq!(parsed.key, key, "{spec}");
+            assert_eq!(parsed.code, Some((code.to_owned(), windows)), "{spec}");
+        }
+        assert_eq!(parse_key("Enter").unwrap().char.as_deref(), Some("\r"));
+        assert!(parse_key("ArrowUp").unwrap().char.is_none());
     }
 
     #[test]
     fn space_is_a_character() {
         let key = parse_key("space").unwrap();
-        assert_eq!(key.key_code, " ");
+        assert_eq!(key.key, " ");
         assert_eq!(key.char.as_deref(), Some(" "));
     }
 
@@ -191,7 +219,7 @@ mod tests {
     #[test]
     fn modifiers_are_collected_and_aliased() {
         let key = parse_key("Ctrl+Cmd+A").unwrap();
-        assert_eq!(key.key_code, "A");
+        assert_eq!(key.key, "A");
         assert_eq!(key.modifiers, vec!["control", "meta"]);
         assert_eq!(key.char.as_deref(), Some("A"));
     }
@@ -199,14 +227,15 @@ mod tests {
     #[test]
     fn trailing_plus_is_the_plus_key() {
         let key = parse_key("Control++").unwrap();
-        assert_eq!(key.key_code, "+");
+        assert_eq!(key.key, "+");
         assert_eq!(key.modifiers, vec!["control"]);
     }
 
     #[test]
     fn function_keys_are_upper_cased() {
         let key = parse_key("f12").unwrap();
-        assert_eq!(key.key_code, "F12");
+        assert_eq!(key.key, "F12");
+        assert_eq!(key.code, Some(("F12".to_owned(), 123)));
         assert!(key.char.is_none());
         assert!(parse_key("F13").is_err());
         assert!(parse_key("F0").is_err());
