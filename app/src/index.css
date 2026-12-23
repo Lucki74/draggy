@@ -592,6 +592,40 @@ kbd {
     }
 }
 
+/* The setting a search result leads to. The tint fades out where motion is welcome and otherwise
+   stays until reveal.ts takes the attribute away. */
+[data-sought] {
+    border-radius: 6px;
+    background-color: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+    [data-sought] {
+        animation: sought-fade 2s ease-out forwards;
+    }
+}
+@keyframes sought-fade {
+    60%,
+    100% {
+        background-color: transparent;
+    }
+    0%,
+    30% {
+        background-color: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+    }
+}
+[data-setting] {
+    scroll-margin-block: 1rem;
+}
+[data-setting]:focus,
+main h2:focus {
+    outline: none;
+}
+[data-setting]:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+
 /* A menu row's hover actions float over the end of its label, so the label fades out under them
    instead of colliding. Menu.tsx measures the actions into --menu-actions. Each such label keeps room
    for a short label beside the actions, so "Export as Markdown (.md)" stays whole and only a long

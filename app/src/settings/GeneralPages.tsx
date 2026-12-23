@@ -291,7 +291,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
   return (
     <Page title={t("data")}>
       {stats && (
-        <section className="space-y-2">
+        <section data-setting={t("storedOnDisk")} className="space-y-2">
           <h3 className="text-[0.8125rem] font-medium leading-5 text-text-secondary">
             {t("storedOnDisk")}
           </h3>
