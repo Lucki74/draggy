@@ -128,11 +128,11 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const sessionsRef = useRef(sessions);
   const publishedAt = useRef(0);
   /** Puts a changed chat in the list. Text a stream adds goes to its own row, and to the whole window once a second. */
-  const replaceSession = useCallback((before: ChatSession, after: ChatSession) => {
+  const replaceSession = useCallback((before: ChatSession, after: ChatSession, grew = onlyGrew(before, after)) => {
     sessionsRef.current = sessionsRef.current.map((session) => (session.id === after.id ? after : session));
     setLiveSession(after);
     const now = performance.now();
-    if (now - publishedAt.current < PUBLISH_MAX_MS && onlyGrew(before, after)) return;
+    if (now - publishedAt.current < PUBLISH_MAX_MS && grew) return;
     publishedAt.current = now;
     setSessions(sessionsRef.current);
   }, []);
@@ -179,8 +179,8 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     };
   }, [core, warnOnce]);
 
-  const persistSession = useCallback((session: ChatSession) => {
-    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }));
+  const persistSession = useCallback((session: ChatSession, streaming = false) => {
+    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }), streaming);
   }, [warnOnce]);
   const noteSaveFailed = useCallback((reason: string) => warnOnce({ key: "chatNotSaved", values: { reason } }), [warnOnce]);
   const noteNotRead = useCallback((reason: string) => setChatStorageProblem({ key: "chatNotRead", values: { reason } }), []);
@@ -254,9 +254,10 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       if (!before) return;
       const after = updater(before);
       if (after === before) return;
+      const grew = onlyGrew(before, after);
       if (core) persistCore(before, after);
-      else persistSession(after);
-      replaceSession(before, after);
+      else persistSession(after, grew);
+      replaceSession(before, after, grew);
     },
     [core, persistCore, persistSession, replaceSession],
   );

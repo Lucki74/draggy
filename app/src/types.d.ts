@@ -454,6 +454,16 @@ export interface StorageStats {
   attachmentBytes: number;
 }
 
+/** A chat's fields and the messages that changed since it was last saved. */
+export interface ChangedMessagesSave {
+  chat: object;
+  changed: { position: number; message: Message }[];
+  /** How many messages the chat has now. */
+  count: number;
+  /** The reply still being written, which search leaves out until it is finished. */
+  live: string | null;
+}
+
 export interface ChatSearchHit {
   chatId: string;
   messageId: string;
@@ -2562,6 +2572,8 @@ declare global {
         loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
+        /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
+        saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;
         searchChats: (query: string) => Promise<{

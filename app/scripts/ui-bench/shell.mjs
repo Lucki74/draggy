@@ -31,6 +31,7 @@ export function installFakeShell({ chats }) {
       return { success: true };
     },
     "db:save-chat": () => ({ success: true }),
+    "db:save-messages": () => ({ success: true }),
     "providers:list": () => [provider],
     "providers:models": () => ({ success: true, models: [model] }),
     "app:version": () => "0.0.0",

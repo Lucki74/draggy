@@ -1,6 +1,6 @@
 //! Chats and their messages: saving and loading, summaries, deletes, import and full-text search.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::types::Value as SqlValue;
@@ -16,7 +16,7 @@ use crate::js::{
     sqlite_real_text, text_or_empty, utf16_prefix,
 };
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
-use crate::{Storage, StorageError};
+use crate::{Storage, StorageError, search_index};
 
 /// How much of a message's text is indexed. Counted in UTF-16 units, as JavaScript counts string length.
 const SEARCH_BODY_UNITS: usize = 20_000;
@@ -40,8 +40,6 @@ const UPSERT_CHAT: &str =
 const INSERT_MESSAGE: &str =
     "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?2, ?3, ?4, ?5)";
 const INSERT_ATTACHMENT: &str = "INSERT INTO attachments (message_row_id, position, name, type, blob_hash) VALUES (?1, ?2, ?3, ?4, ?5)";
-const INSERT_SEARCH: &str =
-    "INSERT INTO message_search (chat_id, message_id, body) VALUES (?1, ?2, ?3)";
 
 /// One attachment. Its bytes are stored as a blob; `content` is filled in when a chat is loaded.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
@@ -334,6 +332,12 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
     let Some(messages) = chat.messages.as_deref() else {
         return Err(StorageError::MessagesMissing);
     };
+    write_chat_row(conn, chat)?;
+    replace_messages(conn, blob_dir, chat.id.as_deref(), messages)
+}
+
+/// Writes a chat's own fields, leaving its messages alone.
+pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), StorageError> {
     let workspace_id = if chat.workspace_id.is_empty() {
         DEFAULT_WORKSPACE_ID
     } else {
@@ -361,7 +365,7 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
         generation,
         view
     ])?;
-    replace_messages(conn, blob_dir, chat.id.as_deref(), messages)
+    Ok(())
 }
 
 /// The time a save is stamped with: the one sent, or now when none was.
@@ -389,22 +393,98 @@ pub(crate) fn plan_text(plan: Option<&Value>) -> Result<Option<String>, StorageE
         .transpose()?)
 }
 
-/// Replaces a chat's messages, their attachments and their search rows.
+/// A message row as stored, read to tell which messages a save changes.
+struct StoredRow {
+    row_id: i64,
+    position: i64,
+    payload: String,
+}
+
+/// Makes a chat's stored messages match the list. Only the rows that differ are written.
 pub(crate) fn replace_messages(
     conn: &Connection,
     blob_dir: &Path,
     chat_id: Option<&str>,
     messages: &[Message],
 ) -> Result<(), StorageError> {
-    conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;
-    conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
+    let mut stored = stored_rows(conn, chat_id)?;
     let mut seen = HashSet::new();
+    let mut outdated = Vec::new();
+    let mut changed = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         let id = unique_message_id(&message.id, index, &mut seen);
         let position = i64::try_from(index).unwrap_or(i64::MAX);
-        insert_message(conn, blob_dir, chat_id, position, &id, message)?;
+        let Some(row) = stored.remove(&id) else {
+            changed.push((position, id, message, None));
+            continue;
+        };
+        if row.payload == payload_json(message, &id)?
+            && has_attachments(conn, blob_dir, row.row_id, &message.attachments)?
+        {
+            if row.position != position {
+                conn.prepare_cached("UPDATE messages SET position = ?1 WHERE row_id = ?2")?
+                    .execute([position, row.row_id])?;
+            }
+            continue;
+        }
+        outdated.push(id.clone());
+        changed.push((position, id, message, Some(row.row_id)));
     }
-    Ok(())
+    for (id, row) in stored {
+        conn.prepare_cached("DELETE FROM messages WHERE row_id = ?1")?
+            .execute([row.row_id])?;
+        outdated.push(id);
+    }
+    search_index::drop_rows(conn, chat_id, &outdated)?;
+    for (position, id, message, row_id) in changed {
+        write_message(conn, blob_dir, chat_id, position, &id, message, row_id)?;
+        search_index::add_row(conn, chat_id, &id, message)?;
+    }
+    chat_id.map_or(Ok(()), |chat_id| search_index::finish(conn, chat_id))
+}
+
+fn stored_rows(
+    conn: &Connection,
+    chat_id: Option<&str>,
+) -> Result<HashMap<String, StoredRow>, StorageError> {
+    let mut statement = conn
+        .prepare_cached("SELECT id, row_id, position, payload FROM messages WHERE chat_id = ?1")?;
+    let rows = statement
+        .query_map([chat_id], |row| {
+            Ok((
+                text_in(row, 0)?.unwrap_or_default(),
+                StoredRow {
+                    row_id: row.get(1)?,
+                    // A damaged position matches none, so the message is put back in its place.
+                    position: row.get_ref(2)?.as_i64().unwrap_or(-1),
+                    payload: text_in(row, 3)?.unwrap_or_default(),
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Whether a stored message has exactly these attachments, compared by content hash.
+fn has_attachments(
+    conn: &Connection,
+    blob_dir: &Path,
+    row_id: i64,
+    attachments: &[Attachment],
+) -> Result<bool, StorageError> {
+    let stored = attachment_rows(conn, row_id)?;
+    if stored.len() != attachments.len() {
+        return Ok(false);
+    }
+    for ((name, kind, hash), attachment) in stored.iter().zip(attachments) {
+        if *name != attachment.name
+            || *kind != attachment.kind
+            || *hash != write_blob(conn, blob_dir, &attachment.content)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Writes one message row with its attachments and its search row.
@@ -416,11 +496,35 @@ pub(crate) fn insert_message(
     id: &str,
     message: &Message,
 ) -> Result<(), StorageError> {
+    write_message(conn, blob_dir, chat_id, position, id, message, None)?;
+    search_index::add_row(conn, chat_id, id, message)
+}
+
+/// Writes a message and its attachments over the row it is stored in, or as a new row. The index is the caller's.
+pub(crate) fn write_message(
+    conn: &Connection,
+    blob_dir: &Path,
+    chat_id: Option<&str>,
+    position: i64,
+    id: &str,
+    message: &Message,
+    row_id: Option<i64>,
+) -> Result<(), StorageError> {
     let role = role_value(&message.role)?;
     let payload = payload_json(message, id)?;
-    conn.prepare_cached(INSERT_MESSAGE)?
-        .execute(params![id, chat_id, position, role, payload])?;
-    let row_id = conn.last_insert_rowid();
+    let row_id = if let Some(row_id) = row_id {
+        conn.prepare_cached(
+            "UPDATE messages SET position = ?1, role = ?2, payload = ?3 WHERE row_id = ?4",
+        )?
+        .execute(params![position, role, payload, row_id])?;
+        conn.prepare_cached("DELETE FROM attachments WHERE message_row_id = ?1")?
+            .execute([row_id])?;
+        row_id
+    } else {
+        conn.prepare_cached(INSERT_MESSAGE)?
+            .execute(params![id, chat_id, position, role, payload])?;
+        conn.last_insert_rowid()
+    };
 
     for (slot, attachment) in message.attachments.iter().enumerate() {
         let hash = write_blob(conn, blob_dir, &attachment.content)?;
@@ -433,9 +537,6 @@ pub(crate) fn insert_message(
             hash
         ])?;
     }
-
-    conn.prepare_cached(INSERT_SEARCH)?
-        .execute(params![chat_id, id, search_body(message)])?;
     Ok(())
 }
 
@@ -448,7 +549,6 @@ pub(crate) fn reindex(conn: &Connection) -> Result<(), StorageError> {
         let mut names = tx.prepare(
             "SELECT name FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
         )?;
-        let mut insert = tx.prepare(INSERT_SEARCH)?;
         let mut rows = stored.query([])?;
         while let Some(row) = rows.next()? {
             // A message that cannot be read stays out of the index, and the rest still go in.
@@ -466,11 +566,8 @@ pub(crate) fn reindex(conn: &Connection) -> Result<(), StorageError> {
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
-            insert.execute(params![
-                row.get::<_, Option<String>>(1)?,
-                id,
-                search_body(&message)
-            ])?;
+            let chat_id = row.get::<_, Option<String>>(1)?;
+            search_index::add_row(&tx, chat_id.as_deref(), &id, &message)?;
         }
     }
     tx.commit()?;
@@ -508,7 +605,7 @@ fn payload_json(message: &Message, id: &str) -> Result<String, StorageError> {
 }
 
 /// The indexed text: content, text content, then attachment names, joined by newlines and cut at the cap.
-fn search_body(message: &Message) -> String {
+pub(crate) fn search_body(message: &Message) -> String {
     let mut parts = vec![
         indexed_text(message.fields.get("content")),
         indexed_text(message.fields.get("textContent")),
@@ -533,7 +630,7 @@ fn indexed_text(value: Option<&Value>) -> String {
 
 /// A stored message, with what is left of one that was damaged on disk. A save writes back what is shown here, so the
 /// stored text itself is shown when nothing better can be made of it.
-fn read_message(row: &Row<'_>) -> rusqlite::Result<(i64, Message)> {
+pub(crate) fn read_message(row: &Row<'_>) -> rusqlite::Result<(i64, Message)> {
     let row_id = row.get(0)?;
     let payload = text_in(row, 3)?.unwrap_or_default();
     let message = match parse_damaged(row_id, &payload) {
@@ -655,21 +752,43 @@ fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, Sto
     })
 }
 
+/// A message's attachments as stored: name, type and content hash.
+fn attachment_rows(
+    conn: &Connection,
+    row_id: i64,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT name, type, blob_hash FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
+    )?;
+    statement
+        .query_map([row_id], |attachment| {
+            let text = |at| Ok::<_, rusqlite::Error>(text_in(attachment, at)?.unwrap_or_default());
+            Ok((text(0)?, text(1)?, text(2)?))
+        })?
+        .collect()
+}
+
+/// A message's attachments without their content, which is all the search index reads.
+pub(crate) fn attachment_names(
+    conn: &Connection,
+    row_id: i64,
+) -> Result<Vec<Attachment>, StorageError> {
+    Ok(attachment_rows(conn, row_id)?
+        .into_iter()
+        .map(|(name, kind, _)| Attachment {
+            name,
+            kind,
+            ..Attachment::default()
+        })
+        .collect())
+}
+
 fn load_attachments(
     conn: &Connection,
     blob_dir: &Path,
     row_id: i64,
 ) -> Result<Vec<Attachment>, StorageError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT name, type, blob_hash FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
-    )?;
-    let rows = statement
-        .query_map([row_id], |attachment| {
-            let text = |at| Ok::<_, rusqlite::Error>(text_in(attachment, at)?.unwrap_or_default());
-            Ok((text(0)?, text(1)?, text(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
-    Ok(rows
+    Ok(attachment_rows(conn, row_id)?
         .into_iter()
         .map(|(name, kind, hash)| Attachment {
             name,

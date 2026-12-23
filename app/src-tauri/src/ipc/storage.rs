@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
+use draggy_storage::{Chat, MessagesSave, MetricInput, Storage, StorageError, Workspace};
 use draggy_tools::files::{FileOps, OnDisk};
 use draggy_tools::fs_guard::Guard;
 use serde_json::{Map, Value, json};
@@ -31,6 +31,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:load-chats" => db_load_chats);
     register!(registry, "db:open-notice" => db_open_notice);
     register!(registry, "db:save-chat" => db_save_chat);
+    register!(registry, "db:save-messages" => db_save_messages);
     register!(registry, "db:search-chats" => db_search_chats);
     register!(registry, "db:delete-chat" => db_delete_chat);
     register!(registry, "db:clear-chats" => db_clear_chats);
@@ -341,6 +342,24 @@ async fn db_save_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             Some(id) => unless_held(owner.as_deref(), id, save),
             None => save(),
         }
+    })
+    .await
+}
+
+/// Saves the messages that changed. `stale` tells the window the stored chat is not the one it changed.
+async fn db_save_messages(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let save: MessagesSave =
+        match serde_json::from_value(args.into_iter().next().unwrap_or(Value::Null)) {
+            Ok(save) => save,
+            Err(error) => return Ok(refused(&error.to_string())),
+        };
+    let owner = chat_owner(&app);
+    with_storage(&app, "db", closed(), move |storage| {
+        let chat_id = save.chat.id.as_deref().unwrap_or_default();
+        unless_held(owner.as_deref(), chat_id, || {
+            let saved = storage.save_messages(&save)?;
+            Ok(json!({ "success": saved, "stale": !saved }))
+        })
     })
     .await
 }

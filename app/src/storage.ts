@@ -1,4 +1,4 @@
-import type { AppSettings, ChatSession, Message, SearchStep } from "./types";
+import type { AppSettings, ChangedMessagesSave, ChatSession, Message, SearchStep } from "./types";
 import { safeJsonParse, writeLocalStorage } from "./utils";
 import { logRendererEvent } from "./logger";
 import { uiText } from "./i18n";
@@ -23,7 +23,8 @@ export interface SaveOutcome {
 export interface StorageBackend {
   readonly kind: "sqlite" | "localStorage";
   loadSessions(): Promise<ChatSession[]>;
-  saveSession(session: ChatSession): Promise<SaveOutcome>;
+  /** `previous` is the version on disk, which lets a backend write only what changed since. */
+  saveSession(session: ChatSession, previous?: ChatSession): Promise<SaveOutcome>;
   deleteSession(id: string): Promise<void>;
   clearSessions(): Promise<void>;
   searchSessions(query: string): Promise<ChatSearchHit[]>;
@@ -102,12 +103,17 @@ function settleTail<T extends { tail?: Message[] }>(holder: T): T {
   return tail?.some((message, index) => message !== holder.tail?.[index]) ? { ...holder, tail } : holder;
 }
 
+/** Messages settled on load, which still look unfinished on disk until they are saved. */
+const settledOnLoad = new WeakSet<Message>();
+
 /** A conversation as it should look when the app opens. Nothing can be running yet: a turn or a
  * fold cut short by quitting would otherwise spin forever. */
 export function settleSession(session: ChatSession): ChatSession {
   const messages = session.messages?.map((message, index) => {
     const settled = settleMessage(message);
-    return index === session.messages.length - 1 ? markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt))) : settled;
+    const shown = index === session.messages.length - 1 ? markInterrupted(settled, Boolean(message.steps?.some(isOpenPrompt))) : settled;
+    if (shown !== message) settledOnLoad.add(shown);
+    return shown;
   });
   const changed = messages?.some((message, index) => message !== session.messages[index]);
 
@@ -118,7 +124,8 @@ export function settleSession(session: ChatSession): ChatSession {
   };
 }
 
-function stripRuntimeFields(session: ChatSession) {
+/** What a conversation stores beside its messages. */
+function chatFields(session: ChatSession) {
   return {
     id: session.id,
     title: session.title,
@@ -130,8 +137,27 @@ function stripRuntimeFields(session: ChatSession) {
     pinned: Boolean(session.pinned),
     compaction: session.compaction ?? null,
     view: session.view ?? null,
-    messages: session.messages,
   };
+}
+
+const stripRuntimeFields = (session: ChatSession) => ({ ...chatFields(session), messages: session.messages });
+
+/** The messages that differ from the version on disk. Null when some were removed or moved, which takes a full save. */
+function changedMessages(previous: ChatSession, session: ChatSession): ChangedMessagesSave["changed"] | null {
+  if (session.messages.length < previous.messages.length) return null;
+  const changed: ChangedMessagesSave["changed"] = [];
+  for (const [position, message] of session.messages.entries()) {
+    const stored = previous.messages[position];
+    if (stored && stored.id !== message.id) return null;
+    if (stored !== message || settledOnLoad.has(message)) changed.push({ position, message });
+  }
+  return changed;
+}
+
+/** The reply still being written, which search leaves out until it is finished. */
+function liveMessageId(session: ChatSession): string | null {
+  const last = session.messages.at(-1);
+  return session.isGenerating && last?.role === "assistant" ? last.id : null;
 }
 
 const sqliteBackend: StorageBackend = {
@@ -143,8 +169,14 @@ const sqliteBackend: StorageBackend = {
     return result.chats.map(settleSession);
   },
 
-  async saveSession(session) {
-    const result = await window.draggy!.db.saveChat(stripRuntimeFields(session));
+  async saveSession(session, previous) {
+    const db = window.draggy!.db;
+    const changed = previous && changedMessages(previous, session);
+    const partial = changed
+      ? await db.saveMessages({ chat: chatFields(session), changed, count: session.messages.length, live: liveMessageId(session) })
+      : { success: false, stale: true };
+    const result = partial?.stale ? await db.saveChat(stripRuntimeFields(session)) : partial;
+    if (result?.success) for (const message of session.messages) settledOnLoad.delete(message);
     return {
       ok: Boolean(result?.success),
       reason: result?.error ?? uiText("databaseNoResult"),
@@ -315,6 +347,8 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
 }
 
 const SAVE_DELAY_MS = 700;
+/** Text a reply adds can wait longer: a crash loses at most this much of it. */
+const STREAM_SAVE_DELAY_MS = 2000;
 
 type SaveFailure = (session: ChatSession, reason: string) => void;
 
@@ -323,7 +357,7 @@ interface QueuedSave {
   onFailure?: SaveFailure;
 }
 
-const pending = new Map<string, QueuedSave & { timer: ReturnType<typeof setTimeout> }>();
+const pending = new Map<string, QueuedSave & { timer: ReturnType<typeof setTimeout>; dueAt: number }>();
 /** The last write or delete sent for each conversation. `done` never rejects. */
 const inFlight = new Map<string, { session?: ChatSession; done: Promise<unknown> }>();
 /** The last clear of every conversation, which later writes wait for. */
@@ -342,7 +376,7 @@ function afterLast<T>(id: string, step: () => Promise<T>, session?: ChatSession)
 }
 
 function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
-  return afterLast(session.id, () => storageBackend().saveSession(session), session)
+  return afterLast(session.id, () => storageBackend().saveSession(session, written.get(session.id)), session)
     .then((result) => {
       if (result.ok) {
         written.set(session.id, session);
@@ -360,22 +394,25 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
     });
 }
 
-/** Writes the newest version within SAVE_DELAY_MS of the first unsaved change. Later changes
- * never push the write back, or a streaming reply would not be saved until it ends. */
-export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure): void {
+/** Writes the newest version soon after the first unsaved change; `streaming` marks one that only added text.
+ * Later changes never push the write back, or a streaming reply would not be saved until it ends. */
+export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure, streaming = false): void {
+  const delay = streaming ? STREAM_SAVE_DELAY_MS : SAVE_DELAY_MS;
+  const dueAt = Date.now() + delay;
   const queued = pending.get(session.id);
-  if (queued) {
+  if (queued && queued.dueAt <= dueAt) {
     pending.set(session.id, { ...queued, session, onFailure });
     return;
   }
+  if (queued) clearTimeout(queued.timer);
 
   const timer = setTimeout(() => {
     const due = pending.get(session.id);
     pending.delete(session.id);
     if (due) void writeSession(due);
-  }, SAVE_DELAY_MS);
+  }, delay);
 
-  pending.set(session.id, { session, onFailure, timer });
+  pending.set(session.id, { session, onFailure, timer, dueAt });
 }
 
 /** Conversations as they were loaded from disk, which a flush has no need to write back. */

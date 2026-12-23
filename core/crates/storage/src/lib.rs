@@ -18,6 +18,7 @@ mod queues;
 mod recovery;
 mod research;
 mod schema;
+mod search_index;
 pub mod secrets;
 mod videos;
 mod workspaces;
@@ -28,7 +29,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
 
-pub use chat_writes::{ChatMetaPatch, TurnStateSave};
+pub use chat_writes::{ChatMetaPatch, MessagesSave, PlacedMessage, TurnStateSave};
 pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
@@ -114,7 +115,7 @@ impl Storage {
         std::fs::create_dir_all(&blob_dir)?;
 
         let finished = recovery::finish(&db_path)?;
-        let (conn, schema_before, set_aside) = match open_existing(&db_path) {
+        let (mut conn, schema_before, set_aside) = match open_existing(&db_path) {
             Ok(Opened {
                 conn,
                 schema_before,
@@ -141,6 +142,9 @@ impl Storage {
         // After either path: a new file has no rows, and a rebuilt one lacks the default workspace if its table was lost.
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
+        }
+        if let Err(error) = search_index::finish_all(&mut conn) {
+            tracing::error!(target: "storage.open", error = %error, "could not index the messages a crash left out");
         }
         let version = migrate::schema_version(&conn).unwrap_or_else(|error| {
             tracing::warn!(target: "storage.open", error = %error, "could not read the schema version");
