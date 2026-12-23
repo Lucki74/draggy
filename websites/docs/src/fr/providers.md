@@ -20,6 +20,24 @@ ChatGPT et Claude se connectent au lieu de prendre une clé. Draggy atteint chaq
 
 Ajouter OpenAI ou Anthropic demande quelle voie vous voulez : **Se connecter avec votre abonnement** ou **Utiliser une clé d'API**.
 
+## Routage OpenRouter
+
+OpenRouter envoie chaque requête à l'un des hébergeurs qui font tourner le modèle. La section **Routage** de sa page décide lequel la reçoit. Les autres fournisseurs n'ont pas cette section.
+
+| Mode | Ce qu'il demande |
+| --- | --- |
+| Flex | L'hébergeur le moins cher d'abord, capacité flex plus lente comprise. Les autres sont essayés s'il échoue |
+| Équilibré | Le choix d'OpenRouter |
+| Nitro | L'hébergeur le plus rapide d'abord, capacité prioritaire comprise, qui peut coûter plus cher |
+| Exacto | Les hébergeurs qui gèrent le mieux les appels d'outils |
+| Personnalisé | Le niveau de service et l'ordre que vous réglez |
+
+Changer le niveau de service ou l'ordre fait passer le mode à Personnalisé. La même section limite le prix, la vitesse et le délai, choisit les hébergeurs autorisés et leur ordre, et peut réserver les requêtes aux hébergeurs qui ne conservent pas les données ou ne s'en servent pas pour l'entraînement. Une règle peut laisser un modèle sans hébergeur ; la requête échoue alors.
+
+Les règles valent pour tous les modèles OpenRouter. Pour donner les siennes à un modèle, choisissez-le dans **Ces règles s'appliquent à**. La liste contient les modèles de votre sélecteur. Le mode se change aussi depuis le sélecteur de modèle d'une discussion.
+
+**Ce que Draggy envoie** montre les champs exacts ajoutés à la requête. La génération d'images n'utilise pas ces règles.
+
 ## Ce qui va où
 
 | Groupe | Où tourne le modèle | Ce que cela coûte |

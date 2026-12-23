@@ -1644,6 +1644,45 @@ export interface ProviderFailure {
 
 export type ProviderCapability = "tools" | "vision" | "thinking";
 
+export type RoutingMode = "flex" | "balanced" | "nitro" | "exacto" | "custom";
+export type ServiceTier = "flex" | "standard" | "priority" | "ultrafast";
+export type RoutingSort = "automatic" | "price" | "throughput" | "latency" | "exacto";
+export type HostRule = "any" | "only" | "ignore" | "order";
+
+/** How OpenRouter picks a host. The tier and the sort count only in Custom; each other mode sets both. */
+export interface Routing {
+  mode: RoutingMode;
+  serviceTier: ServiceTier;
+  sort: RoutingSort;
+  /** Dollars per million tokens. */
+  maxPriceIn?: number;
+  maxPriceOut?: number;
+  /** Tokens per second. */
+  minThroughput?: number;
+  /** Seconds. */
+  maxLatency?: number;
+  hostRule: HostRule;
+  hosts: string[];
+  allowFallbacks: boolean;
+  requireParameters: boolean;
+  quantizations: string[];
+  zdr: boolean;
+  allowTraining: boolean;
+  distillable: boolean;
+}
+
+/** A model with its own set ignores the defaults. */
+export interface RoutingRules {
+  defaults: Routing;
+  models?: Record<string, Routing>;
+}
+
+/** A company that serves models through OpenRouter. */
+export interface RoutingHost {
+  slug: string;
+  name: string;
+}
+
 /** One provider the user set up, as main shows it: whether a key is stored, never the key. */
 export interface ProviderInstance {
   id: string;
@@ -1663,6 +1702,8 @@ export interface ProviderInstance {
   needsKey: boolean;
   /** Curated models providers.json added after the user last chose theirs. */
   newModels: string[];
+  /** OpenRouter only, once its rules were changed. */
+  routing?: RoutingRules;
   /** Every stored key, listed once there is more than one or the first has a name. */
   keys?: ProviderKey[];
 }
@@ -3169,7 +3210,7 @@ declare global {
         catalog: () => Promise<ProviderCatalogEntry[]>;
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         remove: (id: string) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */
         setKey: (id: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
@@ -3177,6 +3218,8 @@ declare global {
         removeKey: (id: string, slot: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
+        /** OpenRouter only: the hosts its routing rules can name. */
+        hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
         scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
         /** Hears after each port a running scan checks. */

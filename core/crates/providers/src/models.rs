@@ -17,6 +17,7 @@ use crate::js::{count_or_none, truthy};
 use crate::registry::{
     Instance, InstanceConnection, Keystore, KvStore, ModelOverride, Patch, Registry,
 };
+use crate::routing::{self, Host};
 use crate::types::{ErrorKind, ProviderError};
 
 pub const FLAGS: [&str; 3] = ["tools", "vision", "thinking"];
@@ -296,6 +297,21 @@ impl<H: HttpClient> ModelLister<H> {
         Ok(openai::parse_models(
             &self.request(openai::models_request(&adapter), now)?,
         ))
+    }
+
+    /// The hosts an OpenRouter account can name in its routing rules, by name. Asked only when the user opens the list.
+    pub fn hosts<R: ConnectionSource>(
+        &self,
+        registry: &R,
+        instance_id: &str,
+        now: u64,
+    ) -> Result<Vec<Host>, ListError> {
+        let conn = registry
+            .connection_for(instance_id)
+            .filter(|conn| conn.instance.provider_type == routing::PROVIDER)
+            .ok_or_else(|| ListError::Other(format!("{instance_id} has no hosts to list")))?;
+        let answer = self.request(openai::hosts_request(&conn.adapter()), now)?;
+        Ok(routing::parse_hosts(&answer))
     }
 
     /// One request, its answer parsed as JSON. Anything but a 2xx answer is a provider failure.
