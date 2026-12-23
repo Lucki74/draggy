@@ -79,11 +79,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -165,7 +165,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Find where the config is read\n\n[Current time: 12:00]"
+                "content": "Find where the config is read\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -178,7 +178,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Find where the config is read\n\n[Current time: 12:00]"
+                "content": "Find where the config is read\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -425,11 +425,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -547,7 +547,7 @@
               },
               {
                 "role": "tool",
-                "content": "TOOL ERROR (run_subagent): tools must be a comma list of files, code, git, shell, library, skill, web, external.",
+                "content": "TOOL ERROR (run_subagent): tools must be a comma list of files, git, shell, library, skill, web, external.",
                 "toolCallId": "call_0",
                 "toolName": "run_subagent"
               },
@@ -559,7 +559,7 @@
               },
               {
                 "role": "tool",
-                "content": "TOOL RESULT (run_subagent): Subagent failed after 0 tool calls.\nNone of the tool groups asked for are open in this turn, so the subagent did not run.",
+                "content": "TOOL RESULT (run_subagent): Subagent failed after 0 tool calls.\nTOOL ERROR (run_subagent): this chat has no web tools enabled right now, so the subagent was not started. Ask again without them.",
                 "toolCallId": "call_2",
                 "toolName": "run_subagent"
               }
@@ -609,7 +609,7 @@
       }
     },
     {
-      "name": "plan mode refuses a child like any other edit",
+      "name": "plan mode starts a child with read-only tools even when it asks to edit",
       "input": {
         "date": "2026-04-12",
         "now": "12:00",
@@ -684,11 +684,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -705,14 +705,20 @@
                 "id": "call_0",
                 "name": "run_subagent",
                 "arguments": {
-                  "task": "Look around"
+                  "task": "Look around",
+                  "allow_edits": true
                 }
               }
             ]
           },
           {
             "content": [
-              "I cannot start one in plan mode."
+              "Nothing odd."
+            ]
+          },
+          {
+            "content": [
+              "The child found nothing odd."
             ]
           }
         ],
@@ -743,6 +749,19 @@
           {
             "hasSystem": true,
             "tools": [
+              "read_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Look around\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
               "read_file",
               "write_file",
               "run_subagent"
@@ -761,14 +780,15 @@
                     "id": "call_0",
                     "name": "run_subagent",
                     "arguments": {
-                      "task": "Look around"
+                      "task": "Look around",
+                      "allow_edits": true
                     }
                   }
                 ]
               },
               {
                 "role": "tool",
-                "content": "TOOL RESULT (run_subagent): Not allowed. This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.",
+                "content": "TOOL RESULT (run_subagent): Subagent done after 0 tool calls.\nNothing odd.",
                 "toolCallId": "call_0",
                 "toolName": "run_subagent"
               }
@@ -776,8 +796,8 @@
           }
         ],
         "result": {
-          "content": "\nI cannot start one in plan mode.",
-          "textContent": "I cannot start one in plan mode.",
+          "content": "\nThe child found nothing odd.",
+          "textContent": "The child found nothing odd.",
           "loops": 2,
           "exhausted": false,
           "aborted": false,
@@ -787,14 +807,17 @@
           },
           "steps": [
             {
-              "type": "approval",
-              "content": "toolRefused",
+              "type": "subagent",
+              "content": "Look around",
               "isComplete": true,
-              "answer": "no",
-              "approval": {
-                "tool": "run_subagent",
-                "target": null,
-                "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+              "subagent": {
+                "task": "Look around",
+                "label": "Look around",
+                "status": "done",
+                "readOnly": true,
+                "toolCount": 0,
+                "steps": [],
+                "summary": "Nothing odd."
               }
             }
           ],
@@ -813,20 +836,42 @@
             "stepTypes": []
           },
           {
+            "type": "subagent",
+            "status": "queued"
+          },
+          {
+            "type": "childRun",
+            "model": "test-model",
+            "groups": [
+              "files"
+            ],
+            "readOnlyTools": true,
+            "slots": 1,
+            "loopLimit": 75
+          },
+          {
+            "type": "subagent",
+            "status": "running"
+          },
+          {
+            "type": "subagent",
+            "status": "done"
+          },
+          {
             "type": "outOfContext",
             "value": false
           },
           {
             "type": "patch",
-            "textContent": "I cannot start one in plan mode.",
+            "textContent": "The child found nothing odd.",
             "stepTypes": [
-              "approval"
+              "subagent"
             ]
           },
           {
             "type": "metrics",
-            "promptTokens": 120,
-            "responseTokens": 80
+            "promptTokens": 240,
+            "responseTokens": 120
           }
         ]
       }
@@ -907,11 +952,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -1115,11 +1160,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -1305,11 +1350,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -1430,7 +1475,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -1443,7 +1488,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -1475,7 +1520,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -1526,7 +1571,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -1596,7 +1641,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -1685,7 +1730,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read every file\n\n[Current time: 12:00]"
+                "content": "Read every file\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -2055,11 +2100,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -2167,7 +2212,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Job 0\n\n[Current time: 12:00]"
+                "content": "Job 0\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -2180,7 +2225,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Job 1\n\n[Current time: 12:00]"
+                "content": "Job 1\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -2193,7 +2238,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Job 2\n\n[Current time: 12:00]"
+                "content": "Job 2\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -2206,7 +2251,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Job 3\n\n[Current time: 12:00]"
+                "content": "Job 3\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -2384,22 +2429,12 @@
             "status": "queued"
           },
           {
-            "type": "childRun",
-            "model": "test-model",
-            "groups": [
-              "files"
-            ],
-            "readOnlyTools": true,
-            "slots": 1,
-            "loopLimit": 75
+            "type": "subagent",
+            "status": "queued"
           },
           {
             "type": "subagent",
-            "status": "running"
-          },
-          {
-            "type": "subagent",
-            "status": "done"
+            "status": "queued"
           },
           {
             "type": "subagent",
@@ -2424,10 +2459,6 @@
             "status": "done"
           },
           {
-            "type": "subagent",
-            "status": "queued"
-          },
-          {
             "type": "childRun",
             "model": "test-model",
             "groups": [
@@ -2446,8 +2477,22 @@
             "status": "done"
           },
           {
+            "type": "childRun",
+            "model": "test-model",
+            "groups": [
+              "files"
+            ],
+            "readOnlyTools": true,
+            "slots": 1,
+            "loopLimit": 75
+          },
+          {
             "type": "subagent",
-            "status": "queued"
+            "status": "running"
+          },
+          {
+            "type": "subagent",
+            "status": "done"
           },
           {
             "type": "childRun",
@@ -2547,11 +2592,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -2647,7 +2692,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Fix a.txt\n\n[Current time: 12:00]"
+                "content": "Fix a.txt\n\n(You are a subagent and cannot ask questions. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -2660,7 +2705,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Fix a.txt\n\n[Current time: 12:00]"
+                "content": "Fix a.txt\n\n(You are a subagent and cannot ask questions. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -3025,11 +3070,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -3122,7 +3167,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -3135,7 +3180,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -3171,7 +3216,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -3226,7 +3271,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)"
               },
               {
                 "role": "assistant",
@@ -3473,11 +3518,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -3545,7 +3590,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -3753,11 +3798,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -3827,7 +3872,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -4038,11 +4083,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -4212,11 +4257,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -4291,7 +4336,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Write it all out\n\n[Current time: 12:00]"
+                "content": "Write it all out\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -4304,7 +4349,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Write it all out\n\n[Current time: 12:00]"
+                "content": "Write it all out\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -4541,11 +4586,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -4624,7 +4669,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Quick lookup\n\n[Current time: 12:00]"
+                "content": "Quick lookup\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -4637,7 +4682,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Quick lookup\n\n[Current time: 12:00]"
+                "content": "Quick lookup\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               },
               {
                 "role": "assistant",
@@ -4853,11 +4898,11 @@
               },
               "tools": {
                 "type": "string",
-                "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
               },
               "allow_edits": {
                 "type": "boolean",
-                "description": "Set true only when the child must change files. Default false."
+                "description": "Set true only when the child must change files or use shell. Default false."
               }
             },
             "required": [
@@ -4923,7 +4968,7 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Read a.txt\n\n[Current time: 12:00]"
+                "content": "Read a.txt\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
               }
             ]
           },
@@ -4954,7 +4999,7 @@
               },
               {
                 "role": "tool",
-                "content": "TOOL RESULT (run_subagent): Subagent stopped after 1 tool call.\nThe subagent gave no answer.",
+                "content": "TOOL RESULT (run_subagent): Subagent stopped after 1 tool call.\nThe subagent was stopped.",
                 "toolCallId": "call_0",
                 "toolName": "run_subagent"
               }
@@ -4984,7 +5029,7 @@
                 "readOnly": true,
                 "toolCount": 1,
                 "steps": [],
-                "summary": "The subagent gave no answer."
+                "summary": "The subagent was stopped."
               }
             }
           ],
@@ -5053,6 +5098,344 @@
             "type": "metrics",
             "promptTokens": 240,
             "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "two children asked for in one reply each answer their own call",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Look into it."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "read_file",
+            "group": "files",
+            "description": "Read a file.",
+            "usage": "{\"path\": \"...\"} -> the text",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "The file."
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "annotations": {
+              "readOnly": true
+            },
+            "outputs": [
+              "TOOL RESULT (read_file): config = 1"
+            ]
+          },
+          {
+            "name": "write_file",
+            "group": "files",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"text\": \"...\"} -> confirmation",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "The file."
+              },
+              "text": {
+                "type": "string",
+                "description": "The text."
+              }
+            },
+            "required": [
+              "path",
+              "text"
+            ],
+            "annotations": {},
+            "outputs": []
+          },
+          {
+            "name": "run_subagent",
+            "group": "agent",
+            "description": "Hand a self-contained task to a child agent.",
+            "usage": "{\"task\": \"...\"} -> the child's summary",
+            "parameters": {
+              "task": {
+                "type": "string",
+                "description": "The full task for the child, with everything it needs to know. It cannot ask you."
+              },
+              "label": {
+                "type": "string",
+                "description": "A short title for the run, shown to the user."
+              },
+              "tools": {
+                "type": "string",
+                "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
+              },
+              "allow_edits": {
+                "type": "boolean",
+                "description": "Set true only when the child must change files or use shell. Default false."
+              }
+            },
+            "required": [
+              "task"
+            ],
+            "annotations": {}
+          }
+        ],
+        "subagent": {},
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_subagent",
+                "arguments": {
+                  "task": "Read a"
+                }
+              },
+              {
+                "id": "call_1",
+                "name": "run_subagent",
+                "arguments": {
+                  "task": "Read b",
+                  "tools": "code"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "A is fine."
+            ]
+          },
+          {
+            "content": [
+              "B is broken."
+            ]
+          },
+          {
+            "content": [
+              "B needs work."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file",
+              "write_file",
+              "run_subagent"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Look into it.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Read a\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Read b\n\n(You are a subagent and cannot ask questions. You cannot change files or run commands. The agent that started you reads only your last message, up to 4000 characters, so put your whole answer there.)\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file",
+              "write_file",
+              "run_subagent"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Look into it.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_subagent",
+                    "arguments": {
+                      "task": "Read a"
+                    }
+                  },
+                  {
+                    "id": "call_1",
+                    "name": "run_subagent",
+                    "arguments": {
+                      "task": "Read b",
+                      "tools": "code"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_subagent): Subagent done after 0 tool calls.\nA is fine.",
+                "toolCallId": "call_0",
+                "toolName": "run_subagent"
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_subagent): Subagent done after 0 tool calls.\nB is broken.",
+                "toolCallId": "call_1",
+                "toolName": "run_subagent"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nB needs work.",
+          "textContent": "B needs work.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_subagent": 2
+          },
+          "steps": [
+            {
+              "type": "subagent",
+              "content": "Read a",
+              "isComplete": true,
+              "subagent": {
+                "task": "Read a",
+                "label": "Read a",
+                "status": "done",
+                "readOnly": true,
+                "toolCount": 0,
+                "steps": [],
+                "summary": "A is fine."
+              }
+            },
+            {
+              "type": "subagent",
+              "content": "Read b",
+              "isComplete": true,
+              "subagent": {
+                "task": "Read b",
+                "label": "Read b",
+                "status": "done",
+                "readOnly": true,
+                "toolCount": 0,
+                "steps": [],
+                "summary": "B is broken."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "subagent",
+            "status": "queued"
+          },
+          {
+            "type": "subagent",
+            "status": "queued"
+          },
+          {
+            "type": "childRun",
+            "model": "test-model",
+            "groups": [
+              "files"
+            ],
+            "readOnlyTools": true,
+            "slots": 1,
+            "loopLimit": 75
+          },
+          {
+            "type": "subagent",
+            "status": "running"
+          },
+          {
+            "type": "subagent",
+            "status": "done"
+          },
+          {
+            "type": "childRun",
+            "model": "test-model",
+            "groups": [
+              "files"
+            ],
+            "readOnlyTools": true,
+            "slots": 1,
+            "loopLimit": 75
+          },
+          {
+            "type": "subagent",
+            "status": "running"
+          },
+          {
+            "type": "subagent",
+            "status": "done"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "B needs work.",
+            "stepTypes": [
+              "subagent",
+              "subagent"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 360,
+            "responseTokens": 160
           }
         ]
       }

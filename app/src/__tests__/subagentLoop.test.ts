@@ -4,7 +4,7 @@ import { forgetContextSize, forgetModelInfo } from "../llama";
 import { registerSubagentTools } from "../tools/subagent";
 import { messageSubagent, pendingSubagentMessages, stopSubagent } from "../agent/subagentStop";
 import { subagentMessages } from "../chat/subagentMessages";
-import type { ToolEnvironment } from "../tools/registry";
+import type { ToolEnvironment, ToolSpec } from "../tools/registry";
 import { registerTools, resetRegistry } from "../tools/registry";
 import type { AgentHost } from "../agent/agentLoop";
 import type { AppSettings, Message, SearchStep } from "../types";
@@ -19,16 +19,24 @@ interface Turn {
   content?: string;
   /** The model request fails with a server error. */
   fail?: boolean;
-  toolCall?: { name: string; arguments: Record<string, unknown> };
+  toolCall?: ScriptedCall;
+  /** Several calls in one reply. */
+  toolCalls?: ScriptedCall[];
+}
+
+interface ScriptedCall {
+  name: string;
+  arguments: Record<string, unknown>;
 }
 
 /** Streams one scripted pass in llama-server's SSE shape. */
 function sse(turn: Turn): Response {
   const chunks: unknown[] = [];
-  if (turn.toolCall) {
+  const calls = turn.toolCalls ?? (turn.toolCall ? [turn.toolCall] : []);
+  if (calls.length > 0) {
     chunks.push({
       choices: [{
-        delta: { tool_calls: [{ index: 0, id: "call_0", function: { name: turn.toolCall.name, arguments: JSON.stringify(turn.toolCall.arguments) } }] },
+        delta: { tool_calls: calls.map((call, index) => ({ index, id: `call_${index}`, function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) },
         finish_reason: "tool_calls",
       }],
       usage: { prompt_tokens: 10, completion_tokens: 5 },
@@ -101,6 +109,18 @@ function makeHost(answer: "no" | "once" = "no") {
   return { host, approvals, get steps() { return steps; } };
 }
 
+/** Opens the files group, which a child can only be given while the chat has it. */
+const FILES_PROBE: ToolSpec = {
+  name: "list_probe",
+  group: "files",
+  description: "Lists files.",
+  parameters: {},
+  required: [],
+  usage: "{} -> names",
+  annotations: { readOnly: true },
+  run: async () => "TOOL RESULT (list_probe): settings.json",
+};
+
 const PARENT_QUESTION: Message = { id: "u1", role: "user", content: "Where is the config?" };
 
 async function runTurn(
@@ -129,6 +149,7 @@ beforeEach(() => {
   resetTailNotesForTests();
   resetRegistry();
   registerSubagentTools();
+  registerTools([FILES_PROBE]);
   forgetModelInfo(MODEL);
   forgetContextSize(MODEL);
 });
@@ -191,7 +212,7 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     const { steps } = await runTurn(SETTINGS, { ...ENVIRONMENT, allowedGroups: ["agent", "web"] });
     expect(steps.some((step) => step.type === "subagent")).toBe(false);
     expect(requests).toHaveLength(2);
-    expect(JSON.stringify(requests[1].messages)).toContain("did not run");
+    expect(JSON.stringify(requests[1].messages)).toContain("no files tools enabled right now");
   });
 
   it("counts the child's tool calls in the parent turn's statistics", async () => {
@@ -206,14 +227,53 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     expect(result.toolCalls.read_file).toBe(1);
   });
 
-  it("does not start an editing child from a plan-mode turn", async () => {
+  it("starts a child that asks to edit from a plan-mode turn with read-only tools", async () => {
     const requests = scriptModel([
       { toolCall: { name: "run_subagent", arguments: { task: "Fix the config", tools: "files", allow_edits: true } } },
+      { content: "Found the config." },
       { content: "Plan only." },
     ]);
     const { steps } = await runTurn(SETTINGS, ENVIRONMENT, { mode: "plan" });
-    expect(steps.some((step) => step.type === "subagent")).toBe(false);
-    expect(requests.length).toBeGreaterThan(0);
+    const child = steps.find((step) => step.type === "subagent")?.subagent;
+    expect(child).toMatchObject({ status: "done", readOnly: true });
+    expect(JSON.stringify(requests[1].messages)).toContain("You cannot change files or run commands.");
+  });
+
+  it("tells the child that only its last message is read, and shows the plain task on its card", async () => {
+    const requests = scriptModel([SUBAGENT_CALL, { content: "Found." }, { content: "Done." }]);
+    const { steps } = await runTurn();
+    expect(JSON.stringify(requests[1].messages)).toContain("reads only your last message, up to 4000 characters");
+    expect(steps.find((step) => step.type === "subagent")?.subagent?.task).toBe("Find the config file");
+  });
+
+  const threeChildren: Turn = { toolCalls: ["a", "b", "c"].map((task) => ({ name: "run_subagent", arguments: { task, tier: "strong" } })) };
+
+  /** Runs three children asked for in one reply and gives the most that waited on the model at once. */
+  async function mostChildrenAtOnce(concurrency: number): Promise<number> {
+    scriptModel([threeChildren, { content: "One." }, { content: "Two." }, { content: "Three." }, { content: "Done." }]);
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const original = fetchMock.getMockImplementation()!;
+    let live = 0;
+    let most = 0;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (url !== "draggy-ai://chat") return original(url, init);
+      live += 1;
+      most = Math.max(most, live);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      live -= 1;
+      return original(url, init);
+    });
+    // Only children on a cloud model overlap: a local model answers one request at a time.
+    const models = async () => ({ success: true, models: [{ id: "big", contextLength: 32768, capabilities: ["tools"] }] });
+    forgetModelInfo("@cloud-1/big");
+    Object.assign((window as unknown as { draggy: object }).draggy, { providers: { models, list: async () => [] } });
+    const { steps } = await runTurn({ ...SETTINGS, subagentConcurrency: concurrency, subagentModelStrong: "@cloud-1/big" } as AppSettings);
+    expect(steps.filter((step) => step.subagent?.status === "done")).toHaveLength(3);
+    return most;
+  }
+
+  it("runs read-only children asked for in one reply together, up to the limit", async () => {
+    expect(await mostChildrenAtOnce(2)).toBe(2);
   });
 
   it("gives the child only the groups asked for, never the shell tools when files only", async () => {
@@ -224,13 +284,23 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     expect(names).not.toContain("run_subagent");
   });
 
-  it("gives a child no group its parent lacks, even when it asks for one", async () => {
+  it("refuses a child that asks for a group its parent lacks, and says which", async () => {
     const web: Turn = { toolCall: { name: "run_subagent", arguments: { task: "Look it up", label: "Web", tools: "web,files" } } };
-    const requests = scriptModel([web, { content: "Nothing." }, { content: "Done." }]);
-    await runTurn(SETTINGS, { ...ENVIRONMENT, allowedGroups: ["agent", "files"] });
-    const names = requests[1].tools?.map((tool) => tool.function.name) ?? [];
-    expect(names).not.toContain("web_search");
-    expect(names).not.toContain("run_subagent");
+    const requests = scriptModel([web, { content: "Done." }]);
+    const { steps } = await runTurn(SETTINGS, { ...ENVIRONMENT, allowedGroups: ["agent", "files"] });
+    expect(steps.some((step) => step.type === "subagent")).toBe(false);
+    expect(JSON.stringify(requests[1].messages)).toContain("no web tools enabled right now");
+  });
+
+  it("refuses shell to a child that may not edit, since every shell tool can change files", async () => {
+    registerTools([{ ...FILES_PROBE, name: "shell_probe", group: "shell" }]);
+    const requests = scriptModel([
+      { toolCall: { name: "run_subagent", arguments: { task: "Run the tests", tools: "shell" } } },
+      { content: "Done." },
+    ]);
+    const { steps } = await runTurn(SETTINGS, { ...ENVIRONMENT, codeExecution: true });
+    expect(steps.some((step) => step.type === "subagent")).toBe(false);
+    expect(JSON.stringify(requests[1].messages)).toContain("shell needs allow_edits: true");
   });
 
   it("reports a child that fails as a failed summary to the parent", async () => {
@@ -577,6 +647,26 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     expect(child?.subagent?.summary).toContain("Budget reached: $10.00 of $10.00 daily limit spent.");
   });
 
+  it("says a child stopped during a tool call was stopped, not that it had no answer", async () => {
+    const host = makeHost();
+    const stopNow = async () => {
+      stopSubagent(host.steps.find((step) => step.type === "subagent")?.id ?? "");
+      return "TOOL RESULT (stop_probe): done";
+    };
+    registerTools([{ ...FILES_PROBE, name: "stop_probe", run: stopNow }]);
+    scriptModel([
+      { toolCall: { name: "run_subagent", arguments: { task: "Find the config file", tools: "files" } } },
+      { toolCall: { name: "stop_probe", arguments: {} } },
+      { content: "Carried on." },
+    ]);
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [PARENT_QUESTION], compaction: null, signal: new AbortController().signal },
+      host.host,
+    );
+    const child = host.steps.find((step) => step.type === "subagent")?.subagent;
+    expect(child).toMatchObject({ status: "stopped", summary: "The subagent was stopped." });
+  });
+
   it("stops one child from its card while the parent turn carries on", async () => {
     let next = 0;
     let host: ReturnType<typeof makeHost> | null = null;
@@ -601,6 +691,7 @@ describe("child tool groups follow the parent chat and its permission prompts", 
     );
     const child = host.steps.find((step) => step.type === "subagent");
     expect(child?.subagent?.status).toBe("stopped");
+    expect(child?.subagent?.summary).toBe("The subagent was stopped.");
     expect(parent.signal.aborted).toBe(false);
     expect(result.aborted).toBeFalsy();
     expect(result.content).toContain("Carried on without it.");

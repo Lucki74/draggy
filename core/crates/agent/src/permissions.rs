@@ -9,6 +9,7 @@ use crate::command_rules::{
 };
 use crate::js::{is_js_space, trim_js};
 use crate::smart::{Concern, smart_check};
+use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
@@ -144,6 +145,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         return verdict(Decision::Allow, "This tool only reads.");
     }
     if query.mode == PermissionMode::Plan {
+        if query.tool == RUN_SUBAGENT {
+            return verdict(
+                Decision::Allow,
+                "In plan mode a subagent gets read-only tools.",
+            );
+        }
         if annotations.read_only {
             return verdict(
                 Decision::Ask,

@@ -44,9 +44,9 @@ Un turno no tiene límite de llamadas a herramientas. Sigue hasta que el modelo 
 
 ## Subagentes {#subagents}
 
-El modelo puede pasar una tarea independiente, como una búsqueda amplia, a un subagente. Un subagente empieza con un contexto vacío y solo las herramientas que el modelo le da. No puede editar archivos salvo que el modelo lo permita, y devuelve un resumen, no sus pasos. Cada uno aparece como tarjeta en la respuesta. **Detener el subagente** en la tarjeta detiene solo ese subagente, y la respuesta sigue sin él. **Abrir la conversación** en la tarjeta muestra lo que hace el subagente. Mientras se ejecuta puedes escribirle un mensaje allí, y lo lee después de su paso actual. Cuando termina, su conversación es solo de lectura.
+El modelo puede pasar una tarea independiente, como una búsqueda amplia, a un subagente. Un subagente empieza con un contexto vacío y solo las herramientas que el modelo le da. No puede editar archivos ni ejecutar comandos salvo que el modelo lo permita, y nunca en modo plan. Devuelve un resumen, no sus pasos. Cada uno aparece como tarjeta en la respuesta. **Detener el subagente** en la tarjeta detiene solo ese subagente, y la respuesta sigue sin él. **Abrir la conversación** en la tarjeta muestra lo que hace el subagente. Mientras se ejecuta puedes escribirle un mensaje allí, y lo lee después de su paso actual. Cuando termina, su conversación es solo de lectura.
 
-`Ajustes → Code → Preferencias → Subagentes` los desactiva y fija cuántos se ejecutan a la vez y cuántos puede iniciar una respuesta, sin límite por defecto. Con un modelo en este equipo se ejecutan de uno en uno.
+`Ajustes → Code → Preferencias → Subagentes` los desactiva y fija cuántos se ejecutan a la vez y cuántos puede iniciar una respuesta, sin límite por defecto. El que puede editar archivos se ejecuta solo. Con un modelo en este equipo se ejecutan de uno en uno.
 
 Debajo, **Modelos de los subagentes** tiene tres filas, **Débil**, **Medio** y **Fuerte**, cada una con un modelo de un proveedor. El modelo elige una fila para cada subagente: una débil para una consulta sencilla, una fuerte para un razonamiento difícil. Una fila que dejas en **Igual que el modelo activo** usa el modelo del chat. Draggy ejecuta uno de sus propios modelos a la vez, así que solo aparecen modelos de los proveedores.
 

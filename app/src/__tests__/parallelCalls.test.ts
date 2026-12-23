@@ -29,7 +29,7 @@ function harness(calls: Call[], stop: () => boolean = () => false, limit?: numbe
     started,
     finished,
     peak: () => peak,
-    done: runCalls(calls, { parallel: (call) => call.safe, run, stopped: stop, limit }),
+    done: runCalls(calls, { laneOf: (call) => (call.safe ? "read" : null), run, stopped: stop, limit }),
   };
 }
 
@@ -95,7 +95,7 @@ describe("runCalls", () => {
     const calls = batch(6, false);
     const started: number[] = [];
     const results = await runCalls(calls, {
-      parallel: () => false,
+      laneOf: () => null,
       stopped: () => stop,
       run: async (call) => {
         started.push(call.id);
@@ -111,7 +111,7 @@ describe("runCalls", () => {
     const finished: number[] = [];
     await expect(
       runCalls(batch(4), {
-        parallel: () => true,
+        laneOf: () => "read",
         stopped: () => false,
         run: async (call) => {
           await tick();

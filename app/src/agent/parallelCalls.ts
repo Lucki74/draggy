@@ -18,30 +18,41 @@ export function runsInParallel(name: string, annotations: ToolAnnotations, group
   return Boolean(annotations.readOnlyHint ?? annotations.readOnly);
 }
 
+/** What a call may overlap: only neighbours in the same lane go out together. */
+export type Lane = "read" | "subagent";
+
+/** The lane a call runs in, or null for one that runs on its own. The slot queue decides which child agents really
+ * overlap, so an editing one still runs alone. */
+export function callLane(name: string, annotations: ToolAnnotations, group?: string): Lane | null {
+  if (name === "run_subagent") return "subagent";
+  return runsInParallel(name, annotations, group) ? "read" : null;
+}
+
 export interface CallBatch<C, R> {
-  /** Whether this call may overlap the ones next to it. */
-  parallel: (call: C) => boolean;
+  /** The lane this call shares with its neighbours, or null when it runs on its own. */
+  laneOf: (call: C) => Lane | null;
   run: (call: C) => Promise<R>;
   /** True once the turn was stopped: no further call starts. */
   stopped: () => boolean;
   limit?: number;
 }
 
-/** Runs a reply's tool calls. A run of parallel-safe calls goes out together, up to `limit` at once; any
+/** Runs a reply's tool calls. A run of calls in one lane goes out together, up to `limit` at once; any
  * other call waits for everything before it and holds back everything after it, so a write is never
  * reordered past a read. Results come back in the order the calls were written, and a call that never
  * started (the turn was stopped) is `undefined`. If calls throw, the rest of their run still settles
  * before the first error is rethrown. */
 export async function runCalls<C, R>(
   calls: readonly C[],
-  { parallel, run, stopped, limit = MAX_PARALLEL_TOOLS }: CallBatch<C, R>,
+  { laneOf, run, stopped, limit = MAX_PARALLEL_TOOLS }: CallBatch<C, R>,
 ): Promise<(R | undefined)[]> {
   const results: (R | undefined)[] = calls.map(() => undefined);
   const width = Math.max(1, Math.floor(limit));
   let at = 0;
 
   while (at < calls.length && !stopped()) {
-    if (!parallel(calls[at])) {
+    const lane = laneOf(calls[at]);
+    if (!lane) {
       results[at] = await run(calls[at]);
       at++;
       continue;
@@ -49,7 +60,7 @@ export async function runCalls<C, R>(
 
     const start = at;
     let end = at;
-    while (end < calls.length && parallel(calls[end])) end++;
+    while (end < calls.length && laneOf(calls[end]) === lane) end++;
 
     let next = start;
     let failure: { error: unknown } | undefined;

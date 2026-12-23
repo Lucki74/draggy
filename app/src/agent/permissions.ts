@@ -312,6 +312,7 @@ export function decide(query: PermissionQuery): Verdict {
   }
 
   if (mode === "plan") {
+    if (tool === "run_subagent") return { decision: "allow", reason: "In plan mode a subagent gets read-only tools." };
     return isReadOnly
       ? {
           decision: "ask",

@@ -19,11 +19,11 @@ exports[`the tier argument > is left out when no tier runs another model, so the
     },
     "tools": {
      "type": "string",
-     "description": "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files."
+     "description": "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files."
     },
     "allow_edits": {
      "type": "boolean",
-     "description": "Set true only when the child must change files. Default false."
+     "description": "Set true only when the child must change files or use shell. Default false."
     }
    },
    "required": [

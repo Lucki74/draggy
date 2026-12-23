@@ -555,6 +555,100 @@
           ]
         }
       ]
+    },
+    {
+      "name": "child agents in a row are one group, apart from reads and writes",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent"
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent"
+          },
+          {
+            "name": "read_file",
+            "annotations": {
+              "readOnly": true
+            },
+            "group": "files"
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent"
+          },
+          {
+            "name": "write_file",
+            "annotations": {},
+            "group": "files"
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": true,
+          "calls": [
+            0
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            1,
+            2
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            3
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            4
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            5
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            6
+          ]
+        }
+      ]
     }
   ]
 }

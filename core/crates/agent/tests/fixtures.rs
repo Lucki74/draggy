@@ -22,7 +22,7 @@ use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
 use draggy_agent::json::canonical;
 use draggy_agent::parallel_calls::{
-    CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel,
+    CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls, runs_in_parallel,
 };
 use draggy_agent::parsing::{
     ParsedToolCall, TOOL_MARKER_OVERLAP, ToolParser, extract_file_streaming_args, extract_thought,
@@ -367,7 +367,13 @@ fn parallel_calls(input: &Value) -> Value {
         "runsInParallel" => json!(parallel(input)),
         "groups" => {
             let calls = input["calls"].as_array().cloned().unwrap_or_default();
-            let groups = partition_calls(&calls, parallel);
+            let groups = partition_calls(&calls, |call| {
+                call_lane(
+                    call["name"].as_str().unwrap_or_default(),
+                    annotations(&call["annotations"]),
+                    call["group"].as_str(),
+                )
+            });
             Value::Array(
                 groups
                     .into_iter()
