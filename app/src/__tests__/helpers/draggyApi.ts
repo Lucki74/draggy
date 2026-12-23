@@ -278,7 +278,7 @@ export function installFakeDraggyApi(): FakeApi {
     // returns, and the catch-all below answers with a promise.
     onBootModel: () => () => {},
     onBootOpen: bootOpen.subscribe,
-    gguf: new Proxy({ onProgress: ggufProgress.subscribe } as Record<string, unknown>, {
+    gguf: new Proxy({ onProgress: ggufProgress.subscribe, onStage: () => () => {} } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
     onDownloadProgress: () => () => {},
