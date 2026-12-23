@@ -273,6 +273,7 @@ fn log_line(event: &VoiceEvent) -> Option<(&'static str, Value)> {
             transcribe_ms,
             turn_ms,
             ended,
+            ..
         } => Some((
             "utterance",
             json!({
@@ -576,7 +577,15 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let root = manager.root.clone();
     draggy_tools::spawn::withhold_from_children(THREADS_VARIABLE);
     let made = tauri::async_runtime::spawn_blocking(move || match open_session {
-        Some(session) => session.preview(&voice, &text),
+        Some(session) => {
+            let spoken = session.preview(&voice, &text);
+            // Talk may have closed meanwhile, which leaves this the last one to hold the models.
+            if let Some(last) = Arc::into_inner(session) {
+                drop(last);
+                give_memory_back();
+            }
+            spoken
+        }
         None => {
             let mut synthesizer = native::load_synthesizer(&root)?;
             let spoken = speak_whole(synthesizer.as_mut(), &text, &voice, &|| true);
@@ -717,6 +726,8 @@ mod tests {
                 duration_s: 1.0,
                 transcribe_ms: 2,
                 turn_ms: 3,
+                began_ms_ago: 4,
+                ended_ms_ago: 5,
                 ended: true,
             },
             VoiceEvent::TtsDone {

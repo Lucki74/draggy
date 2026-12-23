@@ -7,30 +7,71 @@ const WORDS_PER_SECOND = 4;
 const SLACK_WORDS = 3;
 /** Alike from the start for this many letters is the same word misheard: "starts" and "starting". */
 const STEM_LETTERS = 4;
-const MIN_MATCHED = 0.75;
+/** From this many words on, one in five may be misheard. */
+const LONG_ECHO_WORDS = 5;
+const MIN_MATCHED = 0.8;
+/** Letters in the right place that make two stretches sound alike: "the task" and "the tests". */
+const MIN_ALIKE = 0.7;
+/** Below this many letters, too much sounds like something: "yes" is most of "tests". */
+const MIN_LETTERS = 6;
+
+/** Not in the reply, these are the user's: "don't run the tests" is no echo of "I'll run the tests". */
+const OBJECTION = /^(no|not|cannot|.+n't|never|stop|wait|cancel|enough|hold)$/;
 
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/** "Test" heard as "text". */
+function isOneLetterOff(one: string, other: string): boolean {
+  if (one.length !== other.length || one[0] !== other[0]) return false;
+  return [...one].filter((letter, index) => letter !== other[index]).length === 1;
+}
 
 function isSameWord(one: string, other: string): boolean {
   if (one === other) return true;
   const [short, long] = one.length <= other.length ? [one, other] : [other, one];
-  return (short.length >= 2 && long.startsWith(`${short}'`)) || (short.length >= STEM_LETTERS && one.slice(0, STEM_LETTERS) === other.slice(0, STEM_LETTERS));
+  // "It" and "it's", but not "can" and "can't".
+  if (/^'(s|re|ll|ve|d|m)$/.test(long.startsWith(short) ? long.slice(short.length) : "")) return true;
+  if (short.length < STEM_LETTERS) return false;
+  return one.slice(0, STEM_LETTERS) === other.slice(0, STEM_LETTERS) || isOneLetterOff(one, other);
 }
 
-/** How many of the words come in this order from `start` on, with room for one that was missed. */
-function matchedFrom(start: number, heard: string[], spoken: string[]): number {
+/** The heard words that do not come in this order from `start` on, with room for one that was missed. */
+function strangersFrom(start: number, heard: string[], spoken: string[]): string[] {
   let at = start;
-  let matched = 0;
-  for (const word of heard) {
+  return heard.filter((word) => {
     const next = [at, at + 1].find((index) => index < spoken.length && isSameWord(word, spoken[index]));
-    if (next === undefined) {
-      at++;
-      continue;
-    }
-    matched++;
-    at = next + 1;
+    at = next === undefined ? at + 1 : next + 1;
+    return next === undefined;
+  });
+}
+
+/** The share of the heard letters found in one stretch of `spoken` that begins with a word. */
+function likeness(heard: string[], spoken: string[]): number {
+  const letters = heard.join("");
+  const target = spoken.join("");
+  let row = new Array<number>(target.length + 1).fill(Infinity);
+  let start = 0;
+  for (const word of spoken) {
+    row[start] = 0;
+    start += word.length;
   }
-  return matched;
+  // Edit distance, with the end left open.
+  for (const letter of letters) {
+    const next = [row[0] + 1];
+    for (let at = 1; at <= target.length; at++) {
+      next.push(Math.min(row[at] + 1, next[at - 1] + 1, row[at - 1] + (target[at - 1] === letter ? 0 : 1)));
+    }
+    row = next;
+  }
+  return 1 - Math.min(...row) / letters.length;
+}
+
+/** Whether `heard` only sounds like a stretch of `spoken`, which is enough when it faded together with it. */
+export function soundsLikeOwnVoice(heard: string, spoken: string): boolean {
+  const said = wordsOf(heard);
+  const reply = wordsOf(spoken);
+  if (said.join("").length < MIN_LETTERS || said.some((word) => OBJECTION.test(word) && !reply.includes(word))) return false;
+  return likeness(said, reply) >= MIN_ALIKE;
 }
 
 /** Whether `heard` is a stretch of `spoken`. */
@@ -38,10 +79,14 @@ export function isOwnVoice(heard: string, spoken: string): boolean {
   const said = wordsOf(heard);
   const reply = wordsOf(spoken);
   if (said.length === 0) return false;
-  return reply.some((_, start) => matchedFrom(start, said, reply) / said.length >= MIN_MATCHED);
+  const allowed = said.length < LONG_ECHO_WORDS ? 0 : said.length * (1 - MIN_MATCHED);
+  return reply.some((_, start) => {
+    const strangers = strangersFrom(start, said, reply);
+    return strangers.length <= allowed && !strangers.some((word) => OBJECTION.test(word));
+  });
 }
 
-/** The words around the place a reply stopped, which is all that an echo this long can hold. */
+/** The words around the place a reply had got to, which is all that an echo this long can hold. */
 export function wordsAround(before: string, after: string, seconds: number): string {
   const count = Math.ceil(seconds * WORDS_PER_SECOND) + SLACK_WORDS;
   return [...wordsOf(before).slice(-count), ...wordsOf(after).slice(0, SLACK_WORDS)].join(" ");

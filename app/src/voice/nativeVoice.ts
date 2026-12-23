@@ -133,6 +133,8 @@ export interface NativeVoiceEngine {
   /** Takes effect from the next sentence, without a restart. Answers with the voice now in use. */
   setVoice: (name: string) => Promise<string>;
   duck: (active: boolean) => void;
+  /** Where the reply is, to the word or so, and how long its sound still takes to the ear. */
+  position: () => { spoken: string; unspoken: string; latencyMs: number };
   dispose: () => void;
 }
 
@@ -369,6 +371,11 @@ export async function createNativeVoiceEngine(context: AudioContext, options: Na
     },
 
     duck,
+
+    position() {
+      const { spoken, unspoken } = turn && turn.playedS > 0 ? estimateCut(turn, turn.playedS, false) : { spoken: "", unspoken: "" };
+      return { spoken, unspoken, latencyMs: (context.outputLatency || 0) * 1000 };
+    },
 
     dispose() {
       turn = null;

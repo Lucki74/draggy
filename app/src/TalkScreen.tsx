@@ -482,7 +482,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
           </p>
         )}
 
-        {live && view.hearsItself && (
+        {live && view.hearsItself && !pushToTalk && (
           <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
             {t("voiceHearsItself")}
           </p>

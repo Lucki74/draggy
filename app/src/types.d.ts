@@ -1981,6 +1981,9 @@ export interface LocalVoiceUtterance {
   durationS: number;
   transcribeMs: number;
   turnMs: number;
+  /** How long before the event the voice began and stopped. */
+  beganMsAgo: number;
+  endedMsAgo: number;
   ended: boolean;
 }
 

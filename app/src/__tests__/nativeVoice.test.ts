@@ -126,10 +126,18 @@ async function open(patch: Partial<ConversationConfig> = {}) {
   return talk;
 }
 
-async function hear(text: string) {
-  voice().utterance.emit({ text, durationS: 1, transcribeMs: 120, turnMs: 50, ended: true });
+async function hear(text: string, times: { beganMsAgo?: number; endedMsAgo?: number; durationS?: number } = {}) {
+  voice().utterance.emit({ text, durationS: 1, transcribeMs: 120, turnMs: 50, beganMsAgo: 1500, endedMsAgo: 450, ...times, ended: true });
   await settle();
 }
+
+/** Moves the clock on without waiting. */
+let skipped = 0;
+const now = performance.now.bind(performance);
+const later = (ms: number) => {
+  skipped += ms;
+  vi.spyOn(performance, "now").mockImplementation(() => now() + skipped);
+};
 
 const turnId = () => api().speakStart.mock.calls.at(-1)![0].turnId;
 
@@ -195,6 +203,7 @@ afterEach(async () => {
   talk?.stop();
   await settle();
   talk = null;
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   clearFakeDraggyApi();
@@ -724,25 +733,32 @@ describe("talking over the assistant", () => {
     return api().feed.mock.calls.at(-1)![0].bargeInEnabled;
   };
 
-  it("goes on when it only heard itself, and cannot be silenced by that again", async () => {
+  const linter = { interruptedAtS: 1, spoken: "The linter", unspoken: "takes ten seconds.", wordsHeard: 2 };
+
+  it("goes on when it only heard itself, and cannot be silenced by that for ever", async () => {
     await midReply();
     expect(await feedsBargeIn()).toBe(true);
     voice().bargeIn.emit(bargeIn(early));
     await hear("the build take");
     expect(replies).toHaveLength(1);
     expect(pushed()).toEqual(["two minutes. Then the tests run."]);
+    // Once can be chance, twice in one reply is not.
+    expect(await feedsBargeIn()).toBe(true);
+    synthesise(3);
+    play(1);
+    await hear("two minutes");
     expect(await feedsBargeIn()).toBe(false);
     expect(view().hearsItself).toBeFalsy();
 
-    // The next reply gets a fresh chance, and after a second echo it stays off.
+    // The next reply gets a fresh chance, and after one more echo it stays off.
     await hear("what about the linter");
     expect(replies).toHaveLength(2);
     replies[1].say("The linter takes ten seconds. ");
     synthesise(3);
     play(1);
     expect(await feedsBargeIn()).toBe(true);
-    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, interruptedAtS: 1, spoken: "The linter", unspoken: "takes ten seconds.", wordsHeard: 2 });
-    voice().bargeIn.emit(bargeIn({ interruptedAtS: 1, spoken: "The linter", unspoken: "takes ten seconds.", wordsHeard: 2 }));
+    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...linter });
+    voice().bargeIn.emit(bargeIn(linter));
     await hear("the linter");
     expect(view().hearsItself).toBe(true);
     await hear("and the formatter");
@@ -750,21 +766,124 @@ describe("talking over the assistant", () => {
     expect(await feedsBargeIn()).toBe(false);
   });
 
-  it("does not answer the echo of a reply that has just ended, but does answer the user", async () => {
+  it("knows its own voice misheard when it faded as the reply got quieter", async () => {
+    await midReply();
+    voice().hearingState.emit({ state: "speech" });
+    later(1000);
+    await hear("The bill", { beganMsAgo: 1200, endedMsAgo: 700 });
+    expect(replies).toHaveLength(1);
+    // Said for longer than an echo lasts, it is the user.
+    voice().hearingState.emit({ state: "speech" });
+    later(1000);
+    await hear("The bill", { beganMsAgo: 1200, endedMsAgo: 300 });
+    expect(replies).toHaveLength(2);
+  });
+
+  it("answers the user who repeats its words for longer than an echo lasts", async () => {
+    await midReply();
+    voice().bargeIn.emit(bargeIn(early));
+    await settle();
+    later(1000);
+    await hear("the build takes two minutes", { endedMsAgo: 500 });
+    expect(replies).toHaveLength(2);
+  });
+
+  it("does not take the user's words for its own before any of it has sounded", async () => {
+    await open();
+    await hear("how long is the build");
+    replies[0].say("The build takes two minutes. ");
+    await settle();
+    await hear("the build");
+    expect(replies).toHaveLength(2);
+  });
+
+  it("does not answer its own last words when they silenced it", async () => {
     await midReply();
     replies[0].finish();
     await settle();
-    voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 5 });
-    play(5);
+    const whole = { interruptedAtS: 5, spoken: "The build takes two minutes. Then the tests run.", unspoken: "", wordsHeard: 9 };
+    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...whole });
+    voice().bargeIn.emit(bargeIn(whole));
+    await hear("the tests run");
+    expect(replies).toHaveLength(1);
+    expect(filed.at(-1)).toMatchObject({ role: "assistant", text: whole.spoken });
+    expect(filed.at(-1)!.cut).toBeUndefined();
+    expect(view().activity).toBe("listening");
+  });
+
+  it("takes a yes near the end of its question as the answer, but not before another sentence", async () => {
+    const ask = async (text: string, spoken: string, unspoken: string) => {
+      const at = replies.length;
+      await hear(`question ${at}`);
+      replies[at].say(text);
+      replies[at].finish();
+      synthesise(3);
+      play(1);
+      await settle();
+      const heard = { interruptedAtS: 1, spoken, unspoken, wordsHeard: spoken.split(" ").length };
+      api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...heard });
+      voice().bargeIn.emit(bargeIn(heard));
+      await hear("yes");
+      return replies.length - at - 1;
+    };
+    await open();
+    expect(await ask("Shall I run the tests? ", "Shall I run", "the tests?")).toBe(1);
+    replies.at(-1)!.finish();
     await settle();
+    expect(await ask("Shall I run it? Or do you want to wait. ", "Shall I", "run it? Or do you want to wait.")).toBe(0);
+  });
+
+  it("goes on once when two things ask for it", async () => {
+    await midReply();
+    let answerStop = (_cut: unknown) => {};
+    api().speakStop.mockReturnValue(new Promise((resolve) => (answerStop = resolve)));
+    voice().bargeIn.emit(bargeIn(early));
+    const before = api().speakStart.mock.calls.length;
+    talk!.setInputMode("push-to-talk");
+    voice().hearingState.emit({ state: "listening" });
+    answerStop({ turnId: turnId(), interrupted: true, ...cut });
+    await settle();
+    expect(api().speakStart.mock.calls).toHaveLength(before + 1);
+    expect(pushed()).toEqual(["two minutes. Then the tests run."]);
+  });
+
+  it("keeps what it had left to say when the voice fails after going on", async () => {
+    await midReply();
+    api().speakStart.mockResolvedValue({ success: false, error: "voice file is damaged" });
+    voice().bargeIn.emit(bargeIn(early));
+    await hear("mhm");
+    expect(view().error).toBe("voice file is damaged");
+    talk!.skip();
+    await settle();
+    expect(cutTurn()).toMatchObject({ text: "The build takes", unspoken: "two minutes. Then the tests run.", cut: true });
+  });
+
+  it("does not answer the echo of a reply that has just ended, but does answer the user", async () => {
+    const heardOut = async () => {
+      const at = replies.length - 1;
+      replies[at].finish();
+      await settle();
+      voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 5 });
+      play(6);
+      await settle();
+    };
+    await midReply();
+    await heardOut();
     expect(filed).toHaveLength(2);
     // It began well before the end, so it was picked up while the reply sounded.
-    voice().utterance.emit({ text: "Then the tests run.", durationS: 1.5, transcribeMs: 120, turnMs: 50, ended: true });
-    await settle();
+    await hear("Then the tests run.");
     expect(replies).toHaveLength(1);
-    voice().utterance.emit({ text: "The tests.", durationS: 0.2, transcribeMs: 0, turnMs: 0, ended: true });
-    await settle();
+    // The same words, begun after it.
+    await hear("The tests.", { beganMsAgo: 400, endedMsAgo: 100 });
     expect(replies).toHaveLength(2);
+
+    replies[1].say("Then the tests run. ");
+    synthesise(5);
+    await heardOut();
+    // Begun over it, but gone on with for long after.
+    later(1000);
+    await hear("Then the tests run.", { beganMsAgo: 1800, endedMsAgo: 100 });
+    expect(replies).toHaveLength(3);
   });
 
   it("files a held reply as cut when Talk ends", async () => {
