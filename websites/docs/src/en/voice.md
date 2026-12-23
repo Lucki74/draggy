@@ -31,6 +31,6 @@ Listening runs on your machine. In English, the voice pack listens with Cohere T
 
 ## When it goes wrong
 
-- **It interrupts itself.** Its own voice is reaching the microphone. Use headphones.
+- **It interrupts itself.** Its own voice is reaching the microphone. Use headphones. In English, Draggy notices this and finishes its reply. If it happens again, you can no longer talk over it until you open Talk again.
 - **It is slow.** The Talk screen shows the reply time in milliseconds. If it stays high, try a smaller talk model.
 - **"Basic detection".** The neural speech detector did not load, so a simpler one is in use.

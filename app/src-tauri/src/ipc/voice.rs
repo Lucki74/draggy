@@ -164,12 +164,33 @@ async fn close_session(app: &AppHandle) -> Result<(), IpcError> {
     let session = lock(&manager.session).take();
     if let Some(session) = session {
         // Its threads finish the step they are in first, which takes too long for this thread.
-        tauri::async_runtime::spawn_blocking(move || drop(session))
-            .await
-            .map_err(|error| IpcError::Failed(error.to_string()))?;
+        tauri::async_runtime::spawn_blocking(move || {
+            drop(session);
+            give_memory_back();
+        })
+        .await
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
         app.state::<AppState>().diag.info(SCOPE, "closed", None);
     }
     Ok(())
+}
+
+/// The allocator keeps what the models freed, hundreds of megabytes, until it is asked for it. Windows gives it back
+/// by itself.
+fn give_memory_back() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone and a goal of 0 ask every zone for all the free memory it can spare.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes no pointer and only touches memory that is free.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// The main page is loading: the one before it is gone, and never said it was done with its session.
@@ -558,7 +579,10 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Some(session) => session.preview(&voice, &text),
         None => {
             let mut synthesizer = native::load_synthesizer(&root)?;
-            speak_whole(synthesizer.as_mut(), &text, &voice, &|| true)
+            let spoken = speak_whole(synthesizer.as_mut(), &text, &voice, &|| true);
+            drop(synthesizer);
+            give_memory_back();
+            spoken
         }
     })
     .await

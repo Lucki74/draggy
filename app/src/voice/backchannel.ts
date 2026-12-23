@@ -39,7 +39,7 @@ export function isBackchannel(text: string, language: string): boolean {
     // A typographic apostrophe becomes a plain one and both stay put, so
     // "d'accord" is matched as the single word it is.
     .replace(/’/g, "'")
-    .replace(/[.!?,;:"“”`()[\]{}…—–]/g, " ")
+    .replace(/[.!?,;:"“”`()[\]{}…—–-]/g, " ")
     .replace(/[。！？、，]/g, " ")
     .trim();
 

@@ -83,6 +83,8 @@ export interface ConversationView {
   availableVoices?: string[];
   inputMode?: VoiceInputMode;
   pushToTalkHeld?: boolean;
+  /** The microphone picks up the assistant's own voice, so talking over it is off. */
+  hearsItself?: boolean;
   /** The latest reply that was cut short, until the next one starts to sound. */
   lastInterrupted?: { atS: number; spoken: string; unspoken: string } | null;
 }

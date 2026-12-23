@@ -492,10 +492,17 @@ describe("talking over the assistant", () => {
     api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...cut });
   }
 
-  it("silences the voice and stops the model at once", async () => {
+  /** Talks over the reply and says something that is a turn. */
+  async function cutIn(event: Parameters<typeof bargeIn>[0] = early) {
+    voice().bargeIn.emit(bargeIn(event));
+    await hear("hold on");
+  }
+  const cutTurn = () => filed.filter((turn) => turn.role === "assistant").at(-1);
+
+  it("silences the voice at once, and stops the model once there are words", async () => {
     await midReply();
     voice().bargeIn.emit(bargeIn(early));
-    expect(replies[0].request.signal.aborted).toBe(true);
+    expect(replies[0].request.signal.aborted).toBe(false);
     const out = new Float32Array(128);
     play(0.05);
     player!.process([], [[out]]);
@@ -510,13 +517,15 @@ describe("talking over the assistant", () => {
     play(0.3);
     player!.process([], [[out]]);
     expect(Math.max(...out)).toBe(0);
+    await hear("hold on");
+    expect(replies[0].request.signal.aborted).toBe(true);
+    expect(replies).toHaveLength(2);
   });
 
   it("files exactly what was heard, and what was not", async () => {
     await midReply();
-    voice().bargeIn.emit(bargeIn(early));
-    await settle();
-    expect(filed.at(-1)).toMatchObject({
+    await cutIn();
+    expect(cutTurn()).toMatchObject({
       role: "assistant",
       text: "The build takes",
       cut: true,
@@ -530,9 +539,8 @@ describe("talking over the assistant", () => {
   it("counts words that were written but never reached the voice as not heard", async () => {
     await midReply();
     replies[0].say("And after that");
-    voice().bargeIn.emit(bargeIn(early));
-    await settle();
-    expect(filed.at(-1)).toMatchObject({ text: "The build takes", unspoken: "two minutes. Then the tests run. And after that" });
+    await cutIn();
+    expect(cutTurn()).toMatchObject({ text: "The build takes", unspoken: "two minutes. Then the tests run. And after that" });
   });
 
   it("tells the model where it was cut in the very next request", async () => {
@@ -564,8 +572,8 @@ describe("talking over the assistant", () => {
     expect(filed).toHaveLength(1);
     voice().bargeIn.emit(bargeIn(early));
     play(5);
-    await settle();
-    expect(filed).toHaveLength(2);
+    await hear("hold on");
+    expect(filed).toHaveLength(3);
     expect(filed[1]).toMatchObject({ text: "The build takes", cut: true });
   });
 
@@ -588,10 +596,9 @@ describe("talking over the assistant", () => {
     // The voice failed, but the reply is still being written.
     voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 5 });
     play(5);
-    voice().bargeIn.emit(bargeIn(early));
-    await settle();
+    await cutIn();
     expect(api().speakStop).not.toHaveBeenCalled();
-    expect(filed.at(-1)).toMatchObject({ text: "The build", cut: true, interruptedAtS: 2.1 });
+    expect(cutTurn()).toMatchObject({ text: "The build", cut: true, interruptedAtS: 2.1 });
   });
 
   it("takes an interruption that was on its way when the input mode changed", async () => {
@@ -612,9 +619,8 @@ describe("talking over the assistant", () => {
     replies[0].finish();
     await settle();
     expect(filed).toHaveLength(1);
-    voice().bargeIn.emit(bargeIn(early));
-    await settle();
-    expect(filed.at(-1)).toMatchObject({ text: "The build takes", unspoken: "two minutes. Then the tests run. One more thing.", cut: true });
+    await cutIn();
+    expect(cutTurn()).toMatchObject({ text: "The build takes", unspoken: "two minutes. Then the tests run. One more thing.", cut: true });
   });
 
   it("ignores a barge-in about a reply that is already over", async () => {
@@ -627,14 +633,147 @@ describe("talking over the assistant", () => {
     expect(replies[1].request.signal.aborted).toBe(false);
   });
 
-  it("carries on over an mhm, but takes the same word as an answer when nothing is being said", async () => {
+  const pushed = () => api().speakPush.mock.calls.filter(([call]) => call.turnId === turnId()).map(([call]) => call.text.trim());
+
+  it("carries on over an mhm too short to silence it, but takes it as an answer when nothing is being said", async () => {
     await midReply();
     await hear("yeah");
     expect(replies).toHaveLength(1);
     expect(replies[0].request.signal.aborted).toBe(false);
-    voice().bargeIn.emit(bargeIn(early));
+    talk!.skip();
+    await settle();
     await hear("yeah");
     expect(replies).toHaveLength(2);
+  });
+
+  it("goes on from the word it stopped at when an mhm silenced it", async () => {
+    await midReply();
+    const before = turnId();
+    voice().bargeIn.emit(bargeIn(early));
+    await settle();
+    // Written while it is silent, and spoken after what was left.
+    replies[0].say("Then it ships. ");
+    await hear("Mm-hmm.");
+    expect(replies).toHaveLength(1);
+    expect(turnId()).not.toBe(before);
+    expect(pushed()).toEqual(["two minutes. Then the tests run. Then it ships."]);
+    expect(filed).toHaveLength(1);
+    expect(view().lastInterrupted).toBeNull();
+
+    synthesise(3);
+    expect(view().activity).toBe("speaking");
+    replies[0].finish();
+    await settle();
+    expect(api().speakFlush.mock.calls.at(-1)![0]).toEqual({ turnId: turnId() });
+    voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 3 });
+    play(4);
+    await settle();
+    expect(filed[1]).toMatchObject({ role: "assistant", text: "The build takes two minutes. Then the tests run. Then it ships." });
+    expect(filed[1].cut).toBeUndefined();
+  });
+
+  it("goes on after a cough, which no words follow", async () => {
+    await midReply();
+    replies[0].finish();
+    await settle();
+    voice().hearingState.emit({ state: "speech" });
+    voice().bargeIn.emit(bargeIn(early));
+    voice().hearingState.emit({ state: "transcribing" });
+    await settle();
+    expect(pushed()).toEqual(["The build takes two minutes.", "Then the tests run."]);
+    voice().hearingState.emit({ state: "listening" });
+    await settle();
+    expect(pushed()).toEqual(["two minutes. Then the tests run."]);
+    expect(api().speakFlush.mock.calls.at(-1)![0]).toEqual({ turnId: turnId() });
+  });
+
+  it("counts from the start of the reply when it is cut after going on", async () => {
+    await midReply();
+    voice().bargeIn.emit(bargeIn(early));
+    await hear("mhm");
+    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, interruptedAtS: 1.1, spoken: "two minutes.", unspoken: "Then the tests run.", wordsHeard: 2 });
+    await cutIn({ interruptedAtS: 1, spoken: "two", unspoken: "minutes. Then the tests run.", wordsHeard: 1 });
+    expect(cutTurn()).toMatchObject({ text: "The build takes two minutes.", unspoken: "Then the tests run.", wordsHeard: 5, cut: true });
+    expect(cutTurn()!.interruptedAtS).toBeCloseTo(3.5);
+  });
+
+  it("takes a yes over its last word as the answer to it", async () => {
+    await midReply();
+    replies[0].finish();
+    await settle();
+    const whole = { interruptedAtS: 5, spoken: "The build takes two minutes. Then the tests run.", unspoken: "", wordsHeard: 9 };
+    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...whole });
+    voice().bargeIn.emit(bargeIn(whole));
+    await hear("yes");
+    expect(replies).toHaveLength(2);
+    expect(replies[1].request.turns.at(-1)).toEqual({ role: "user", content: "yes" });
+  });
+
+  it("goes on when the input mode changes before the words come", async () => {
+    await midReply();
+    voice().bargeIn.emit(bargeIn(early));
+    talk!.setInputMode("push-to-talk");
+    await settle();
+    expect(pushed()).toEqual(["two minutes. Then the tests run."]);
+    expect(replies[0].request.signal.aborted).toBe(false);
+  });
+
+  const feedsBargeIn = async () => {
+    onFrame(frameOf(0.1));
+    await settle();
+    return api().feed.mock.calls.at(-1)![0].bargeInEnabled;
+  };
+
+  it("goes on when it only heard itself, and cannot be silenced by that again", async () => {
+    await midReply();
+    expect(await feedsBargeIn()).toBe(true);
+    voice().bargeIn.emit(bargeIn(early));
+    await hear("the build take");
+    expect(replies).toHaveLength(1);
+    expect(pushed()).toEqual(["two minutes. Then the tests run."]);
+    expect(await feedsBargeIn()).toBe(false);
+    expect(view().hearsItself).toBeFalsy();
+
+    // The next reply gets a fresh chance, and after a second echo it stays off.
+    await hear("what about the linter");
+    expect(replies).toHaveLength(2);
+    replies[1].say("The linter takes ten seconds. ");
+    synthesise(3);
+    play(1);
+    expect(await feedsBargeIn()).toBe(true);
+    api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, interruptedAtS: 1, spoken: "The linter", unspoken: "takes ten seconds.", wordsHeard: 2 });
+    voice().bargeIn.emit(bargeIn({ interruptedAtS: 1, spoken: "The linter", unspoken: "takes ten seconds.", wordsHeard: 2 }));
+    await hear("the linter");
+    expect(view().hearsItself).toBe(true);
+    await hear("and the formatter");
+    expect(replies).toHaveLength(3);
+    expect(await feedsBargeIn()).toBe(false);
+  });
+
+  it("does not answer the echo of a reply that has just ended, but does answer the user", async () => {
+    await midReply();
+    replies[0].finish();
+    await settle();
+    voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 5 });
+    play(5);
+    await settle();
+    expect(filed).toHaveLength(2);
+    // It began well before the end, so it was picked up while the reply sounded.
+    voice().utterance.emit({ text: "Then the tests run.", durationS: 1.5, transcribeMs: 120, turnMs: 50, ended: true });
+    await settle();
+    expect(replies).toHaveLength(1);
+    voice().utterance.emit({ text: "The tests.", durationS: 0.2, transcribeMs: 0, turnMs: 0, ended: true });
+    await settle();
+    expect(replies).toHaveLength(2);
+  });
+
+  it("files a held reply as cut when Talk ends", async () => {
+    await midReply();
+    voice().bargeIn.emit(bargeIn(early));
+    talk!.stop();
+    await settle();
+    expect(cutTurn()).toMatchObject({ text: "The build takes", cut: true });
+    expect(replies[0].request.signal.aborted).toBe(true);
   });
 
   it("takes a short command that ended before it counted as a barge-in", async () => {

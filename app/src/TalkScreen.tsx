@@ -482,6 +482,12 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
           </p>
         )}
 
+        {live && view.hearsItself && (
+          <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
+            {t("voiceHearsItself")}
+          </p>
+        )}
+
         {/* Diagnostics: which model answers, which voice, and whether the neural detector and GPU
             synthesis loaded. */}
         {live && (
@@ -497,7 +503,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
             )}
             {view.voice === "cloud" && (
               <>
-                <span aria-hidden>┬À</span>
+                <span aria-hidden>·</span>
                 <span title={`${view.cloudChars} ${t("cloudChars")}`}>{t("cloudMarker")}</span>
               </>
             )}
