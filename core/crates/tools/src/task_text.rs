@@ -220,6 +220,15 @@ pub fn parse_state(output: &str, marker: &str) -> (String, Option<ShellState>) {
         return (output.to_string(), None);
     }
 
+    // A here document that was never closed swallowed the epilogue and printed it, so nothing in it is a report.
+    let line = output[..first_report].rfind('\n').map_or(0, |at| at + 1);
+    if output[line..first_report].starts_with("printf '")
+        && let Some(at) = output[..line].rfind("__dg_rc=")
+    {
+        let before = output[..at].strip_suffix('\n').unwrap_or(&output[..at]);
+        return (before.to_string(), None);
+    }
+
     // The report starts on its own line; a newline the epilogue added before it is not the command's.
     let mut cut = first_report;
     if output[..cut].ends_with('\n') {
