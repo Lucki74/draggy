@@ -103,10 +103,8 @@ async fn evaluate_value(cdp: &impl Cdp, expression: &str) -> Value {
 pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Result<(), Fail> {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
     let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
-    let mods: Vec<&str> = key.modifiers.clone();
-    let mask = modifier_mask(&mods);
-    let command = mods.iter().any(|m| *m == "control" || *m == "meta");
-    let text = key.char.clone().filter(|_| !command);
+    let mask = modifier_mask(&key.modifiers);
+    let text = key.char.clone().filter(|_| !key.is_command());
     let mut up = json!({ "type": "keyUp", "key": key.key, "modifiers": mask });
     if let Some((code, windows)) = &key.code {
         up["code"] = json!(code);
@@ -116,6 +114,9 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
     down["type"] = json!("keyDown");
     if let Some(text) = &text {
         down["text"] = json!(text);
+    }
+    if let Some(edit) = key.edit_command().filter(|_| cfg!(target_os = "macos")) {
+        down["commands"] = json!([edit]);
     }
     for _ in 0..times {
         cdp.call("Input.dispatchKeyEvent", down.clone()).await?;
@@ -128,6 +129,7 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
 
 /// Presses a key for the agent. Enter and Space can submit a form or press a button, so `ask` hears
 /// why such a press needs the user's word first. Each repeat is checked, as a press can move the focus.
+/// Clipboard shortcuts are refused: they would read or replace what the user copied.
 pub async fn press_key_asking<F, Fut>(
     cdp: &impl Cdp,
     spec: &str,
@@ -139,6 +141,12 @@ where
     Fut: Future<Output = Result<(), Fail>>,
 {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
+    if key.uses_clipboard() {
+        return Err(Fail::new(
+            "invalid_key",
+            "The agent cannot copy, cut or paste, since that uses the user's own clipboard. Type the text with browser_type instead.",
+        ));
+    }
     let Some(activation) = key.activation() else {
         return press_key(cdp, spec, repeat).await;
     };
@@ -599,8 +607,8 @@ mod tests {
             ),
             (
                 "a",
-                json!({ "type": "keyDown", "key": "a", "modifiers": 0, "text": "a" }),
-                json!({ "type": "keyUp", "key": "a", "modifiers": 0 }),
+                json!({ "type": "keyDown", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 0, "text": "a" }),
+                json!({ "type": "keyUp", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 0 }),
             ),
         ] {
             let cdp = FakeCdp::default();
@@ -610,6 +618,29 @@ mod tests {
                 [down, up],
                 "{spec}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn select_all_is_named_only_where_chrome_needs_it() {
+        let cdp = FakeCdp::default();
+        press_key(&cdp, "Control+A", None).await.unwrap();
+        let sent = cdp.params_of("Input.dispatchKeyEvent");
+        let named = cfg!(target_os = "macos").then(|| json!(["selectAll"]));
+        assert_eq!(sent[0].get("commands"), named.as_ref());
+        assert_eq!(sent[0]["key"], "a");
+        assert!(sent[0].get("text").is_none());
+        assert!(sent[1].get("commands").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_agent_never_reaches_the_users_clipboard() {
+        for spec in ["Control+V", "Meta+c", "Shift+Insert"] {
+            let cdp = FakeCdp::default();
+            let allow = |_| async { Ok(()) };
+            let err = press_key_asking(&cdp, spec, None, allow).await.unwrap_err();
+            assert_eq!(err.code, "invalid_key", "{spec}");
+            assert!(cdp.methods().is_empty(), "{spec}");
         }
     }
 

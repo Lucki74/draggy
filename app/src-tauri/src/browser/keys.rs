@@ -58,7 +58,7 @@ impl fmt::Display for KeyError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedKey {
     pub key: String,
-    /// The DOM code and the Windows key code. None for a typed character, which its text is enough for.
+    /// The DOM code and the Windows key code. None for a character that is not a Latin letter or a digit.
     pub code: Option<(String, u32)>,
     pub modifiers: Vec<&'static str>,
     pub char: Option<String>,
@@ -77,6 +77,38 @@ impl ParsedKey {
         match self.key.as_str() {
             "Enter" => Some(Activation::Enter),
             " " => Some(Activation::Space),
+            _ => None,
+        }
+    }
+
+    fn held(&self, name: &str) -> bool {
+        self.modifiers.contains(&name)
+    }
+
+    /// True when control or meta is held, which makes a shortcut of the key instead of text.
+    pub fn is_command(&self) -> bool {
+        self.held("control") || self.held("meta")
+    }
+
+    /// True for the copy, cut and paste shortcuts of any system. They reach the user's own clipboard.
+    pub fn uses_clipboard(&self) -> bool {
+        match self.key.to_ascii_lowercase().as_str() {
+            "c" | "x" | "v" => self.is_command(),
+            "insert" => self.is_command() || self.held("shift"),
+            "delete" => self.held("shift"),
+            _ => false,
+        }
+    }
+
+    /// The edit a shortcut stands for. Chrome on macOS makes these edits only when they are named.
+    pub fn edit_command(&self) -> Option<&'static str> {
+        if !self.is_command() || self.held("alt") {
+            return None;
+        }
+        match (self.key.as_str(), self.held("shift")) {
+            ("a", false) => Some("selectAll"),
+            ("z", false) => Some("undo"),
+            ("Z", true) | ("y", false) => Some("redo"),
             _ => None,
         }
     }
@@ -149,17 +181,37 @@ pub fn parse_key(spec: &str) -> Result<ParsedKey, KeyError> {
         });
     }
     if key_part.chars().count() == 1 {
-        return Ok(ParsedKey {
+        let mut parsed = ParsedKey {
             key: key_part.to_owned(),
-            code: None,
+            code: character_code(key_part),
             modifiers,
             char: Some(key_part.to_owned()),
-        });
+        };
+        // Pages look for "a" on Control+A, and for "A" only when Shift is held too.
+        if parsed.is_command() {
+            parsed.key = if parsed.held("shift") {
+                key_part.to_ascii_uppercase()
+            } else {
+                key_part.to_ascii_lowercase()
+            };
+        }
+        return Ok(parsed);
     }
     Err(KeyError {
         code: "invalid_key",
         message: format!("\"{key_part}\" is not a key Draggy knows."),
     })
+}
+
+/// The DOM code and the Windows key code of a Latin letter or a digit.
+fn character_code(character: &str) -> Option<(String, u32)> {
+    let upper = character.to_ascii_uppercase();
+    let byte = *upper.as_bytes().first()?;
+    match byte {
+        b'A'..=b'Z' => Some((format!("Key{upper}"), u32::from(byte))),
+        b'0'..=b'9' => Some((format!("Digit{upper}"), u32::from(byte))),
+        _ => None,
+    }
 }
 
 /// The number of a function key, F1 to F12 only.
@@ -219,9 +271,61 @@ mod tests {
     #[test]
     fn modifiers_are_collected_and_aliased() {
         let key = parse_key("Ctrl+Cmd+A").unwrap();
-        assert_eq!(key.key, "A");
+        assert_eq!(key.key, "a");
         assert_eq!(key.modifiers, vec!["control", "meta"]);
         assert_eq!(key.char.as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn letters_and_digits_carry_their_codes() {
+        let code = |spec: &str| parse_key(spec).unwrap().code;
+        assert_eq!(code("Control+a"), Some(("KeyA".to_owned(), 65)));
+        assert_eq!(code("Meta+Z"), Some(("KeyZ".to_owned(), 90)));
+        assert_eq!(code("7"), Some(("Digit7".to_owned(), 55)));
+        assert_eq!(code("/"), None);
+        assert_eq!(code("é"), None);
+        assert_eq!(parse_key("A").unwrap().key, "A");
+        assert_eq!(parse_key("Control+Shift+z").unwrap().key, "Z");
+    }
+
+    #[test]
+    fn every_clipboard_shortcut_is_known() {
+        let clipboard = |spec: &str| parse_key(spec).unwrap().uses_clipboard();
+        for spec in [
+            "Control+C",
+            "Meta+c",
+            "Control+x",
+            "Cmd+V",
+            "Control+Shift+V",
+            "Meta+Alt+Shift+v",
+            "Control+Insert",
+            "Shift+Insert",
+            "Shift+Delete",
+        ] {
+            assert!(clipboard(spec), "{spec}");
+        }
+        for spec in ["c", "Shift+V", "Alt+x", "Insert", "Delete", "Control+A"] {
+            assert!(!clipboard(spec), "{spec}");
+        }
+    }
+
+    #[test]
+    fn edit_shortcuts_name_their_edit() {
+        let edit = |spec: &str| parse_key(spec).unwrap().edit_command();
+        assert_eq!(edit("Control+A"), Some("selectAll"));
+        assert_eq!(edit("Meta+a"), Some("selectAll"));
+        assert_eq!(edit("Control+Z"), Some("undo"));
+        assert_eq!(edit("Meta+Shift+z"), Some("redo"));
+        assert_eq!(edit("Control+Y"), Some("redo"));
+        for spec in [
+            "a",
+            "Shift+A",
+            "Control+Shift+A",
+            "Control+Alt+Z",
+            "Control+V",
+        ] {
+            assert_eq!(edit(spec), None, "{spec}");
+        }
     }
 
     #[test]
