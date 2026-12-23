@@ -1,0 +1,239 @@
+/** Runs the built app in headless Chrome with a stand-in for the Rust side, replays replies at fixed speeds
+ * and prints frame times, long tasks, React commits, memory and bytes sent over IPC.
+ *
+ *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--skip-build] */
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { chromium } from "playwright";
+import { installFakeShell } from "./ui-bench/shell.mjs";
+import { attachmentChat, latestChat, longChat, smallChats, streamedReply } from "./ui-bench/seed.mjs";
+
+const args = process.argv.slice(2);
+const option = (name) => {
+  const at = args.indexOf(`--${name}`);
+  return at < 0 ? undefined : args[at + 1];
+};
+const only = option("only")?.split(",");
+const wants = (name) => !only || only.includes(name);
+
+const REGRESSION = 1.2;
+const STREAM_SPEEDS = option("speeds")?.split(",").map(Number) ?? [50, 200, 1000];
+const CHARS_PER_TOKEN = 4;
+const STREAM_SECONDS = 12;
+/** A page that cannot keep up is reported as it stands instead of holding up the run. */
+const STREAM_LIMIT_MS = 40_000;
+/** A shared CI machine jitters by a few milliseconds, so a change below this is never a regression. */
+const NOISE = { ms: 12, count: 10, mb: 5, percent: 3 };
+
+const buildDir = path.join(tmpdir(), "draggy-ui-bench");
+if (!args.includes("--skip-build") || !existsSync(path.join(buildDir, "index.html"))) {
+  const built = spawnSync("npx", ["vite", "build", "--outDir", `"${buildDir}"`, "--emptyOutDir", "--logLevel", "error"], {
+    stdio: "inherit",
+    shell: true,
+  });
+  if (built.status !== 0) process.exit(built.status ?? 1);
+}
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".woff2": "font/woff2", ".json": "application/json" };
+
+let speed = 200;
+
+function streamReply(response) {
+  const tokensPerSecond = speed;
+  const text = streamedReply(tokensPerSecond * CHARS_PER_TOKEN * STREAM_SECONDS);
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  const startedAt = performance.now();
+  let sent = 0;
+  const timer = setInterval(() => {
+    const due = Math.min(text.length, Math.floor(((performance.now() - startedAt) / 1000) * tokensPerSecond) * CHARS_PER_TOKEN);
+    let events = "";
+    for (; sent < due; sent += CHARS_PER_TOKEN) {
+      events += `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text.slice(sent, sent + CHARS_PER_TOKEN) } }] })}\n\n`;
+    }
+    if (events) response.write(events);
+    if (sent < text.length) return;
+    clearInterval(timer);
+    response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  }, 5);
+  response.on("close", () => clearInterval(timer));
+}
+
+const server = createServer((request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+  if (pathname === "/__gateway/chat") {
+    request.resume();
+    request.on("end", () => streamReply(response));
+    return;
+  }
+  const file = path.join(buildDir, pathname === "/" ? "index.html" : pathname);
+  if (!file.startsWith(buildDir) || !existsSync(file)) {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, { "Content-Type": MIME[path.extname(file)] ?? "application/octet-stream" });
+  response.end(readFileSync(file));
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ channel: process.env.UI_BENCH_CHANNEL ?? "chrome", headless: true });
+
+async function openApp(chats) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => console.error("page error:", error.stack));
+  page.on("console", (entry) => args.includes("--verbose") && console.error(entry.text()));
+  await page.addInitScript(installFakeShell, { chats });
+  await page.goto(origin);
+  await page.waitForSelector("[data-region=composer] form textarea", { timeout: 10_000 });
+  await page.waitForTimeout(1500);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Performance.enable");
+  return { page, cdp, close: () => context.close() };
+}
+
+async function counters(cdp) {
+  const { metrics } = await cdp.send("Performance.getMetrics");
+  return Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
+}
+
+async function heapMb(cdp) {
+  await cdp.send("HeapProfiler.collectGarbage");
+  return (await counters(cdp)).JSHeapUsedSize / 1024 / 1024;
+}
+
+const round = (value) => Math.round(value * 10) / 10;
+
+async function openChat(page, title) {
+  await page.evaluate(() => window.__bench.reset());
+  const opened = await page.evaluate(async (wanted) => {
+    const row = [...document.querySelectorAll("button, a, [role=button]")].find((element) => element.textContent?.trim().startsWith(wanted));
+    if (!row) throw new Error(`No sidebar row titled ${wanted}`);
+    const startedAt = performance.now();
+    row.click();
+    while (!document.querySelector("[data-region=transcript] table")) await new Promise(requestAnimationFrame);
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    return performance.now() - startedAt;
+  }, title);
+  await page.waitForTimeout(1500);
+  return { openMs: round(opened), longestTaskMs: round((await page.evaluate(() => window.__bench.read())).longestTask) };
+}
+
+async function scrollChat(page) {
+  await page.evaluate(() => window.__bench.reset());
+  await page.mouse.move(640, 300);
+  for (let step = 0; step < 60; step += 1) {
+    await page.mouse.wheel(0, step < 30 ? -900 : 900);
+    await page.waitForTimeout(16);
+  }
+  const read = await page.evaluate(() => window.__bench.read());
+  return { frameP95Ms: round(read.frameP95), longestTaskMs: round(read.longestTask) };
+}
+
+async function streamAt(page, cdp, tokensPerSecond) {
+  if (option("profile")) await cdp.send("Profiler.enable"), await cdp.send("Profiler.start");
+  speed = tokensPerSecond;
+  const composer = page.locator("[data-region=composer] form textarea");
+  await composer.fill("Compare the two storage designs and show the code.");
+  await composer.press("Enter");
+  await page.waitForFunction(() => window.__bench.streaming(), undefined, { timeout: 8_000 });
+  await page.evaluate(() => window.__bench.reset());
+  const before = await counters(cdp);
+  const startedAt = Date.now();
+  while (await page.evaluate(() => window.__bench.streaming())) {
+    if (Date.now() - startedAt > STREAM_LIMIT_MS) break;
+    await composer.press("a");
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(700);
+  if (option("shot")) await page.screenshot({ path: option("shot") });
+  const seconds = (Date.now() - startedAt) / 1000;
+  const after = await counters(cdp);
+  const read = await page.evaluate(() => window.__bench.read());
+  if (option("profile")) writeFileSync(option("profile"), JSON.stringify((await cdp.send("Profiler.stop")).profile));
+  await composer.fill("");
+  return {
+    frameP95Ms: round(read.frameP95),
+    longestTaskMs: round(read.longestTask),
+    longTaskTotalMs: round(read.longTaskTotal),
+    typingP95Ms: round(read.typingP95),
+    seconds: round(seconds),
+    commits: read.commits,
+    cpuPercent: round(((after.TaskDuration - before.TaskDuration) / seconds) * 100),
+    ipcMb: round(read.ipcBytes / 1024 / 1024),
+  };
+}
+
+async function idleAt(page, cdp) {
+  await page.evaluate(() => window.__bench.reset(false));
+  const before = await counters(cdp);
+  await page.waitForTimeout(4000);
+  const after = await counters(cdp);
+  return { idleCpuPercent: round(((after.TaskDuration - before.TaskDuration) / 4) * 100) };
+}
+
+const results = {};
+
+const scenarios = [
+  async () => {
+    if (!wants("memory")) return;
+    const { page, cdp, close } = await openApp(smallChats(200));
+    results["200 chats"] = { heapMb: round(await heapMb(cdp)), ...(await idleAt(page, cdp)) };
+    await close();
+  },
+  async () => {
+    if (!wants("attachments")) return;
+    const { page, cdp, close } = await openApp([latestChat(), attachmentChat()]);
+    results["20 MB of attachments"] = { ...(await openChat(page, "Attachment chat")), heapMb: round(await heapMb(cdp)) };
+    await close();
+  },
+  async () => {
+    if (!wants("open")) return;
+    const { page, cdp, close } = await openApp([latestChat(), longChat()]);
+    results["500 messages"] = { ...(await openChat(page, "Long chat")), heapMb: round(await heapMb(cdp)) };
+    results["500 messages, scrolling"] = await scrollChat(page);
+    await close();
+  },
+  ...STREAM_SPEEDS.map((tokensPerSecond) => async () => {
+    if (!wants("stream")) return;
+    const { page, cdp, close } = await openApp([latestChat(), longChat()]);
+    await openChat(page, "Long chat");
+    results[`${tokensPerSecond} tokens/s`] = await streamAt(page, cdp, tokensPerSecond);
+    await close();
+  }),
+];
+
+/** One at a time: scenarios that share the machine would measure each other. */
+let failed = false;
+try {
+  for (const run of scenarios) await run();
+} catch (error) {
+  console.error(error);
+  failed = true;
+} finally {
+  await browser.close();
+  server.close();
+}
+
+for (const [scenario, values] of Object.entries(results)) {
+  console.log(`${scenario.padEnd(26)}${Object.entries(values).map(([name, value]) => `${name} ${value}`).join("  ")}`);
+}
+if (option("out")) writeFileSync(option("out"), `${JSON.stringify(results, null, 2)}\n`);
+
+if (option("compare")) {
+  const baseline = JSON.parse(readFileSync(option("compare"), "utf8"));
+  for (const [scenario, values] of Object.entries(baseline)) {
+    for (const [name, before] of Object.entries(values)) {
+      const after = results[scenario]?.[name];
+      if (after === undefined) continue;
+      const slack = name.endsWith("Ms") ? NOISE.ms : name.endsWith("Mb") ? NOISE.mb : name.endsWith("Percent") ? NOISE.percent : NOISE.count;
+      if (after <= before * REGRESSION || after - before <= slack) continue;
+      console.error(`Regression in ${scenario}: ${name} went from ${before} to ${after}`);
+      failed = true;
+    }
+  }
+}
+process.exit(failed ? 1 : 0);
