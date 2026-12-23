@@ -11,11 +11,11 @@ import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 const en = (key: string) => translations.en[key];
 const FILE = "/data/Draggy/draggy.db.corrupt-1";
 
-function openSetup(notice: unknown = null) {
+function openSetup(notice: unknown = null, page = "/?onboarding=true") {
   installFakeDraggyApi();
   const api = window.draggy as unknown as Record<string, unknown>;
   api.db = { ...(api.db as object), openNotice: vi.fn(async () => notice) };
-  window.history.pushState(null, "", "/?onboarding=true");
+  window.history.pushState(null, "", page);
   render(<App />);
 }
 
@@ -56,6 +56,16 @@ describe("a damaged database that came back empty", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: en("onbSkip") })));
     await waitFor(() => expect(document.querySelector("[data-region=composer]")).toBeTruthy());
     expect(screen.queryByText(new RegExp(FILE))).toBeNull();
+  });
+});
+
+describe("the same notice in the app", () => {
+  it("shows at the top, away from the send button", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ language: "en", modelName: "qwen3:8b" }));
+    openSetup({ key: "chatsLocked", values: { file: FILE } }, "/");
+
+    const notice = await screen.findByRole("alert");
+    expect(notice.className).toContain("!bottom-auto top-14");
   });
 });
 

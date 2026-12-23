@@ -48,6 +48,7 @@ interface ChatScreenProps {
   settings: AppSettings;
   onPatchSettings: (patch: Partial<AppSettings>) => void;
   noLimits?: boolean;
+  imageReady?: boolean;
   onNoLimits?: (on: boolean) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
@@ -94,6 +95,7 @@ export default function ChatScreen({
   settings,
   onPatchSettings,
   noLimits,
+  imageReady,
   onNoLimits,
   permissionMode,
   planReturn,
@@ -282,6 +284,7 @@ export default function ChatScreen({
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}
       noLimits={noLimits}
+      imageReady={imageReady}
       onNoLimits={onNoLimits}
       onPermissionMode={onPermissionMode}
       workContext={workContext}
@@ -306,6 +309,7 @@ export default function ChatScreen({
   return (
     <div
       ref={toolbarRef}
+      data-chat-screen
       className="w-full h-full flex flex-col bg-surface-canvas relative"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}

@@ -209,6 +209,8 @@ export function Transcript({
         onScroll={handleScroll}
         {...scrollInput}
         className="flex-1 overflow-y-auto p-6 pt-10"
+        // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
+        style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
         <div ref={contentRef} className="space-y-6">
         {chat.messages.map((msg, idx) => msg.notice === "skill_draft" ? null : (

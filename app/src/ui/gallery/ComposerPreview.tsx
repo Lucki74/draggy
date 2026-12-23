@@ -48,6 +48,8 @@ export function ComposerPreview({
     effort = "medium",
     toolsUnavailable = false,
     surface = "code",
+    imageReady,
+    slashMatches = [],
 }: {
     generating?: boolean;
     variant?: "home" | "dock";
@@ -71,6 +73,8 @@ export function ComposerPreview({
     /** A model without tools, which turns the Code tab to its warning. */
     toolsUnavailable?: boolean;
     surface?: "chat" | "code";
+    imageReady?: boolean;
+    slashMatches?: ComposerProps["slashMatches"];
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
     const [input, setInput] = useState("");
@@ -89,7 +93,8 @@ export function ComposerPreview({
         notice: null,
         micState: "idle",
         micDetail: "",
-        slashMatches: [],
+        slashMatches,
+        imageReady,
         activeSlashIndex: 0,
         modelInfo: null,
         modelProvider: null,

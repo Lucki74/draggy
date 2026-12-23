@@ -1142,6 +1142,8 @@ export interface GitStatus {
   /** Whether a git is installed at all. */
   available: boolean;
   isRepo: boolean;
+  /** The project's folder is not where it was. */
+  folderMissing?: boolean;
   branch?: string | null;
   detached?: boolean;
   upstream?: string | null;

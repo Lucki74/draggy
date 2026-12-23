@@ -292,6 +292,16 @@ describe("opening a saved chat", () => {
     expect(gap()).toBeLessThanOrEqual(1);
   });
 
+  it("turns the browser's own scroll anchoring off only while it follows the end", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector<HTMLElement>(".overflow-y-auto")!;
+    expect(scroller.getAttribute("style")).toContain("overflow-anchor: none");
+
+    fireEvent.wheel(scroller, { deltaY: -100 });
+    expect(scroller.getAttribute("style") ?? "").not.toContain("overflow-anchor");
+  });
+
   it("stays put after a scrollbar or keyboard scroll up too", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
