@@ -26,7 +26,7 @@ La carte du dépôt connaît les symboles du projet et ce qui les appelle, et l'
 
 ## GitHub
 
-`Paramètres → Code → Préférences` a **Se connecter** pour GitHub. Il ouvre github.com, où vous saisissez le code que Draggy affiche. L'agent peut alors ouvrir des pull requests et lire les commentaires de revue, les issues et les journaux de CI, et la carte d'une pull request a un bouton **Corriger la CI**.
+L'extension **GitHub** demande un jeton d'accès personnel. Avec lui, l'agent peut aussi ouvrir des pull requests et lire les commentaires de revue, les issues et les journaux de CI, et la carte d'une pull request a un bouton **Corriger la CI**.
 
 ## Le dossier du chat
 

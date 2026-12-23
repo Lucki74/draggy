@@ -1111,14 +1111,6 @@ export interface GitChange {
   unstaged: boolean;
 }
 
-export interface GithubDeviceCode {
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
-  interval: number;
-  expiresIn: number;
-}
-
 export interface GithubCheck {
   id: number;
   name: string;
@@ -2670,14 +2662,6 @@ declare global {
       };
 
       github: {
-        /** Whether a token is kept and whose it is. The token itself never reaches the renderer. */
-        status: () => Promise<{ signedIn: boolean; login?: string | null; deviceFlow: boolean }>;
-        setToken: (token: string) => Promise<{ success: boolean; error?: string; login?: string }>;
-        signOut: () => Promise<{ success: boolean }>;
-        deviceStart: () => Promise<{ success: boolean; error?: string; code?: GithubDeviceCode }>;
-        devicePoll: (
-          deviceCode: string,
-        ) => Promise<{ status: "pending" | "slowDown" | "done" | "failed"; login?: string; error?: string }>;
         /** One GitHub tool for the web loop, run by the Rust tool group. */
         tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
         pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;

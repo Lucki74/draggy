@@ -26,7 +26,7 @@ El mapa del repositorio conoce los símbolos del proyecto y quién los llama, y 
 
 ## GitHub
 
-`Ajustes → Code → Preferencias` tiene **Iniciar sesión** para GitHub. Abre github.com, donde escribes el código que muestra Draggy. El agente puede entonces abrir pull requests y leer comentarios de revisión, issues y registros de CI, y la tarjeta de un pull request tiene un botón **Arreglar CI**.
+La extensión **GitHub** pide un token de acceso personal. Con él, el agente también puede abrir pull requests y leer comentarios de revisión, issues y registros de CI, y la tarjeta de un pull request tiene un botón **Arreglar CI**.
 
 ## La carpeta del chat
 
