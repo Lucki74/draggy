@@ -152,6 +152,14 @@ describe("a setting that is out of sight", () => {
     expect(screen.getByRole("tab", { name: "Skills" }).getAttribute("aria-selected")).toBe("true");
   });
 
+  it("counts a button that is on the page as showing", async () => {
+    open("general");
+    type("add routine");
+    press("Enter");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Add routine"));
+    expect(within(document.activeElement as HTMLElement).getByRole("button", { name: "Add routine" })).toBeTruthy();
+  });
+
   it("leads to its card with a word on why when the page does not show it", async () => {
     open("general", { voiceEngine: "system" });
     type("voice pack");

@@ -15,7 +15,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   webSearchPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
   statistics: ["usage, costs, spending, tokens used, history", "utilisation, coûts, dépenses, tokens utilisés, consommation", "uso, costes, gasto, tokens usados, consumo", "использование, расходы, затраты, потрачено токенов"],
   memoryPage: ["remember, what it knows about me, facts", "souvenirs, retenir, ce qu'il sait de moi", "recuerdos, recordar, lo que sabe de mí", "воспоминания, запомнить, что знает обо мне"],
-  data: ["storage, disk space, privacy, delete everything", "stockage, espace disque, vie privée, tout supprimer", "almacenamiento, espacio en disco, privacidad, borrar todo", "хранилище, место на диске, приватность, удалить всё"],
+  data: ["storage, disk space, privacy, delete everything, telemetry, tracking, what is saved about me", "stockage, espace disque, vie privée, tout supprimer, télémétrie, suivi, ce qui est enregistré sur moi", "almacenamiento, espacio en disco, privacidad, borrar todo, telemetría, rastreo, lo que se guarda sobre mí", "хранилище, место на диске, приватность, удалить всё, телеметрия, слежка, что хранится обо мне"],
   diagnostics: ["debug, troubleshooting, crash, bug report", "débogage, dépannage, plantage, rapport de bug", "depuración, solución de problemas, fallo, informe de error", "отладка, неполадки, сбой, отчёт об ошибке"],
   extensions: ["plugins, add-ons, integrations", "plugins, modules, intégrations", "plugins, complementos, integraciones", "плагины, дополнения, интеграции"],
   remoteAccess: ["phone, mobile, smartphone, tablet, QR code", "téléphone, mobile, smartphone, tablette, code QR", "teléfono, móvil, celular, tableta, código QR", "телефон, смартфон, мобильный, планшет, QR-код"],
@@ -32,7 +32,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   updateFromMain: ["beta channel, nightly, dev build, preview, early access", "bêta, version de développement, préversion, accès anticipé", "beta, versión de desarrollo, versión preliminar, acceso anticipado", "бета, сборка разработчиков, ранний доступ"],
   updateAutoAtStartup: ["automatic updates, update by itself, stop updating", "mises à jour automatiques, arrêter les mises à jour", "actualizaciones automáticas, dejar de actualizar", "автоматические обновления, автообновление, отключить обновления"],
   updateVersions: ["version number, build, about, which version", "numéro de version, à propos, quelle version", "número de versión, acerca de, qué versión", "номер версии, сборка, о программе, какая версия"],
-  updateLocalEngine: ["GPU, graphics card, llama.cpp, CUDA, Vulkan, Metal, NVIDIA, AMD", "GPU, carte graphique, llama.cpp, CUDA, Vulkan, NVIDIA, AMD", "GPU, tarjeta gráfica, llama.cpp, CUDA, Vulkan, NVIDIA, AMD", "GPU, видеокарта, llama.cpp, CUDA, Vulkan, NVIDIA, AMD"],
+  updateLocalEngine: ["GPU, graphics card, llama.cpp, CUDA, Vulkan, Metal, NVIDIA, AMD, CPU, processor", "GPU, carte graphique, llama.cpp, CUDA, Vulkan, NVIDIA, AMD, CPU, processeur", "GPU, tarjeta gráfica, llama.cpp, CUDA, Vulkan, NVIDIA, AMD, CPU, procesador", "GPU, видеокарта, llama.cpp, CUDA, Vulkan, NVIDIA, AMD, CPU, процессор"],
   updateSandboxImage: ["VM image, Debian, sandbox version", "image de la VM, Debian", "imagen de la VM, Debian", "образ виртуальной машины, Debian"],
 
   // General
@@ -48,7 +48,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
 
   // Models
   installed: ["my models, delete a model, uninstall, unload, free up space", "mes modèles, supprimer un modèle, désinstaller, libérer de l'espace", "mis modelos, borrar un modelo, desinstalar, liberar espacio", "мои модели, удалить модель, освободить место"],
-  downloadModel: ["get a model, install a model, new model, Hugging Face, add model, find models", "installer un modèle, nouveau modèle, Hugging Face, ajouter un modèle", "instalar un modelo, nuevo modelo, Hugging Face, añadir modelo, bajar modelo", "установить модель, новая модель, Hugging Face, добавить модель, загрузить модель"],
+  downloadModel: ["get a model, install a model, new model, Hugging Face, add model, find models, RAM, VRAM, which model fits my computer", "installer un modèle, nouveau modèle, Hugging Face, ajouter un modèle, RAM, VRAM, mémoire vive, quel modèle pour mon ordinateur", "instalar un modelo, nuevo modelo, Hugging Face, añadir modelo, bajar modelo, RAM, VRAM, memoria RAM, qué modelo cabe en mi equipo", "установить модель, новая модель, Hugging Face, добавить модель, загрузить модель, RAM, VRAM, оперативная память, какая модель подойдёт компьютеру"],
   planModel: ["planning, plan mode model", "planification, mode plan", "planificación, modo plan", "планирование, режим плана"],
   summaryModel: ["summarize, compaction model", "résumer, modèle de compactage", "resumir, modelo de compactación", "сводка, краткое содержание, модель сжатия"],
   auxModel: ["second model, helper model, small model, background model", "second modèle, petit modèle, modèle d'appoint", "segundo modelo, modelo pequeño, modelo de apoyo", "вторая модель, маленькая модель, фоновая модель"],
@@ -61,7 +61,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
 
   // Providers
   addProvider: ["API key, OpenAI key, Anthropic key, connect a provider, cloud model, sign in, add account", "clé API, clé OpenAI, clé Anthropic, connecter un fournisseur, modèle cloud, se connecter, ajouter un compte", "clave API, clave de OpenAI, clave de Anthropic, conectar un proveedor, modelo en la nube, iniciar sesión, añadir cuenta", "API-ключ, ключ OpenAI, ключ Anthropic, подключить провайдера, облачная модель, войти, добавить аккаунт"],
-  apiKeysGroup: ["saved keys, remove key", "clés enregistrées, supprimer une clé", "claves guardadas, quitar una clave", "сохранённые ключи, удалить ключ"],
+  apiKeysGroup: ["saved keys, remove key, password, credentials", "clés enregistrées, supprimer une clé, mot de passe, identifiants", "claves guardadas, quitar una clave, contraseña, credenciales", "сохранённые ключи, удалить ключ, пароль, учётные данные"],
   groupPlans: ["ChatGPT plan, Claude subscription, log in", "abonnement ChatGPT, abonnement Claude, connexion", "plan de ChatGPT, suscripción a Claude, iniciar sesión", "подписка ChatGPT, подписка Claude, вход"],
   onThisComputer: ["Ollama, LM Studio, local servers, vLLM", "Ollama, LM Studio, serveurs locaux", "Ollama, LM Studio, servidores locales", "Ollama, LM Studio, локальные серверы"],
 
@@ -163,7 +163,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   githubSignedIn: ["GitHub sign out, log out, disconnect GitHub", "déconnexion GitHub, se déconnecter", "cerrar sesión de GitHub, desconectar GitHub", "выйти из GitHub, отключить GitHub"],
   githubDevice: ["GitHub login, log in to GitHub, connect GitHub", "connexion GitHub, connecter GitHub", "conectar GitHub, entrar en GitHub", "вход в GitHub, подключить GitHub"],
   githubAccessToken: ["GitHub token, PAT, personal access token", "jeton GitHub, PAT", "token de GitHub, PAT", "токен GitHub, PAT, персональный токен"],
-  defaultPermission: ["default permission mode, ask before edits, auto accept, plan only, full access", "mode d'autorisation par défaut, demander avant de modifier, accepter automatiquement, plan seul", "modo de permisos predeterminado, preguntar antes de editar, aceptar automáticamente, solo plan", "режим разрешений по умолчанию, спрашивать перед правками, принимать автоматически, только план"],
+  defaultPermission: ["default permission mode, ask before edits, auto accept, plan only, full access, YOLO mode", "mode d'autorisation par défaut, demander avant de modifier, accepter automatiquement, plan seul, mode YOLO", "modo de permisos predeterminado, preguntar antes de editar, aceptar automáticamente, solo plan, modo YOLO", "режим разрешений по умолчанию, спрашивать перед правками, принимать автоматически, только план, режим YOLO"],
 
   // Talk
   talkModel: ["model for voice chat", "modèle pour la conversation vocale", "modelo para la conversación por voz", "модель для разговора"],
@@ -173,7 +173,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   cloudVoiceName: ["cloud voice, speaker", "voix cloud", "voz en la nube", "облачный голос"],
   voicePack: ["download voice, offline voice, speech recognition, transcription", "télécharger la voix, voix hors ligne, reconnaissance vocale, transcription", "descargar la voz, voz sin conexión, reconocimiento de voz, transcripción", "скачать голос, голос офлайн, распознавание речи, расшифровка"],
   voicePreview: ["test voice, listen, sample", "tester la voix, extrait", "probar la voz, muestra", "проверить голос, образец"],
-  voiceInputMode: ["microphone, mic, push to talk, hands-free, walkie-talkie, listening, dictation", "microphone, micro, appuyer pour parler, mains libres, écoute, dictée", "micrófono, micro, pulsar para hablar, manos libres, escucha, dictado", "микрофон, нажми и говори, без рук, рация, слушать, диктовка"],
+  voiceInputMode: ["microphone, mic, push to talk, hands-free, walkie-talkie, listening, dictation, keyboard, keyboard shortcut, shortcut, hotkey, key to hold", "microphone, micro, appuyer pour parler, mains libres, écoute, dictée, clavier, raccourci clavier, raccourci, touche à maintenir", "micrófono, micro, pulsar para hablar, manos libres, escucha, dictado, teclado, atajo de teclado, atajo, tecla que se mantiene", "микрофон, нажми и говори, без рук, рация, слушать, диктовка, клавиатура, горячая клавиша, сочетание клавиш, удерживать клавишу"],
   voiceSounds: ["breaths, laughs, human sounds", "souffles, rires, sons humains", "respiraciones, risas, sonidos humanos", "вздохи, смех, живые звуки"],
   interfaceSounds: ["sound effects, beeps, mute, chime, turn off sounds", "effets sonores, bips, couper le son, muet", "efectos de sonido, pitidos, silenciar, quitar el sonido", "звуковые эффекты, сигналы, выключить звук, без звука"],
   speed: ["voice speed, talk faster, talk slower, speaking rate", "vitesse de la voix, parler plus vite, parler plus lentement, débit", "velocidad de la voz, hablar más rápido, hablar más lento", "скорость голоса, говорить быстрее, говорить медленнее, темп речи"],
@@ -207,7 +207,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   projectName: ["rename project", "renommer le projet", "renombrar el proyecto", "переименовать проект"],
   projectFolder: ["project path, location, where is the project", "chemin du projet, emplacement", "ruta del proyecto, ubicación", "путь к проекту, расположение"],
   projectDocuments: ["project files, project knowledge", "fichiers du projet, connaissances du projet", "archivos del proyecto, conocimiento del proyecto", "файлы проекта, знания проекта"],
-  permissionMode: ["project permission mode, ask first, auto accept edits, plan only", "mode d'autorisation du projet, demander d'abord, accepter les modifications", "modo de permisos del proyecto, preguntar antes, aceptar cambios", "режим разрешений проекта, спрашивать сначала, принимать правки"],
+  permissionMode: ["project permission mode, ask first, auto accept edits, plan only, YOLO mode", "mode d'autorisation du projet, demander d'abord, accepter les modifications, mode YOLO", "modo de permisos del proyecto, preguntar antes, aceptar cambios, modo YOLO", "режим разрешений проекта, спрашивать сначала, принимать правки, режим YOLO"],
   removeProject: ["delete project, close project", "supprimer le projet", "eliminar el proyecto, borrar proyecto", "убрать проект, стереть проект"],
   smartApprovals: ["auto approve, stop asking, fewer prompts, risk", "approuver automatiquement, arrêter de demander, moins de questions, risque", "aprobar automáticamente, dejar de preguntar, menos preguntas, riesgo", "одобрять автоматически, перестать спрашивать, меньше вопросов, риск"],
   smartApprovalsRemove: ["delete risk model, free space", "effacer le modèle de risque", "borrar el modelo de riesgo", "стереть модель риска"],
