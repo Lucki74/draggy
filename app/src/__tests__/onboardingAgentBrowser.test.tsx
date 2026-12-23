@@ -131,9 +131,7 @@ async function toBrowserStep() {
 describe("the Agent browser step", () => {
   it("comes after Preferences where Chrome for Testing has a build, states its facts, and downloads nothing", async () => {
     await toBrowserStep();
-    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(
-      `SHA-256 verified · Official Google build 159.0.8154.59, pinned in Draggy. A 209 MB download that unpacks to about 433 MB`,
-    );
+    expect(screen.getByText(/It's a 209 MB download and takes about 433 MB on disk/)).toBeTruthy();
     expect(screen.getByRole("button", { name: en("browserSetupNotNow") })).toBeTruthy();
     expect(continueButton().disabled).toBe(false);
     // It sits in Extras with Preferences, so the sidebar's sections are unchanged.

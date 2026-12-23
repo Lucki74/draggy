@@ -238,7 +238,7 @@ impl Cancel {
         *self.0.borrow()
     }
 
-    async fn cancelled(&self) {
+    pub async fn cancelled(&self) {
         let mut signal = self.0.subscribe();
         let _ = signal.wait_for(|set| *set).await;
     }

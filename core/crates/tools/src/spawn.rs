@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 pub use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -26,7 +26,7 @@ const CREATE_SUSPENDED: u32 = 0x0000_0004;
 
 static ADOPTER: std::sync::OnceLock<Adopter> = std::sync::OnceLock::new();
 
-static WITHHELD_VAR: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+static WITHHELD_VARS: std::sync::RwLock<Vec<&'static str>> = std::sync::RwLock::new(Vec::new());
 
 #[cfg(target_os = "linux")]
 static SERVER_ARMER: std::sync::OnceLock<fn(&mut Command)> = std::sync::OnceLock::new();
@@ -46,18 +46,30 @@ pub fn set_adopter(adopter: Adopter) {
     let _ = ADOPTER.set(adopter);
 }
 
-/// Names a variable the app set on itself for its own libraries, so no child it starts inherits it. Set once.
+/// Names a variable the app set on itself for its own libraries, so no child it starts inherits it.
 pub fn withhold_from_children(name: &'static str) {
-    let _ = WITHHELD_VAR.set(name);
+    let mut names = WITHHELD_VARS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !names.contains(&name) {
+        names.push(name);
+    }
 }
 
-/// True for the variable `withhold_from_children` named, for spawners outside this module such as the terminal's PTY.
+/// True for a variable `withhold_from_children` named, for spawners outside this module such as the terminal's PTY.
 pub fn withheld_from_children(name: &str) -> bool {
-    WITHHELD_VAR.get() == Some(&name)
+    WITHHELD_VARS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&name)
 }
 
-fn remove_withheld_var(command: &mut std::process::Command) {
-    if let Some(name) = WITHHELD_VAR.get() {
+fn remove_withheld_vars(command: &mut std::process::Command) {
+    for name in WITHHELD_VARS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+    {
         command.env_remove(name);
     }
 }
@@ -77,7 +89,7 @@ pub fn end_job(pid: u32) -> bool {
 /// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended
 /// and runs only once it is in its job, so nothing it starts can escape the job.
 pub fn spawn_command(mut command: Command) -> io::Result<Child> {
-    remove_withheld_var(command.as_std_mut());
+    remove_withheld_vars(command.as_std_mut());
     let suspended = cfg!(windows) && ADOPTER.get().is_some();
     #[cfg(windows)]
     if suspended {
@@ -90,7 +102,7 @@ pub fn spawn_command(mut command: Command) -> io::Result<Child> {
 
 /// `spawn_command` for the blocking callers.
 fn spawn_std(mut command: std::process::Command) -> io::Result<StdChild> {
-    remove_withheld_var(&mut command);
+    remove_withheld_vars(&mut command);
     let suspended = cfg!(windows) && ADOPTER.get().is_some();
     #[cfg(windows)]
     {
@@ -249,7 +261,7 @@ pub fn hidden_command<S: AsRef<OsStr>>(
     let mut command = Command::new(program);
     command.args(args);
     setup(&mut command);
-    remove_withheld_var(command.as_std_mut());
+    remove_withheld_vars(command.as_std_mut());
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -803,7 +815,7 @@ pub fn spawn_task_blocking(
 pub fn output_blocking(program: &str, args: &[String]) -> io::Result<std::process::Output> {
     let mut command = std::process::Command::new(program);
     command.args(args).stderr(Stdio::null());
-    remove_withheld_var(&mut command);
+    remove_withheld_vars(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -995,8 +1007,14 @@ mod tests {
     #[tokio::test]
     async fn children_do_not_inherit_the_variable_the_app_set_for_itself() {
         withhold_from_children("DRAGGY_TEST_APP_ONLY");
-        let script = r#"printf '%s|%s' "$DRAGGY_TEST_APP_ONLY" "$DRAGGY_TEST_USER""#;
-        let env = [("DRAGGY_TEST_APP_ONLY", "1"), ("DRAGGY_TEST_USER", "1")];
+        withhold_from_children("DRAGGY_TEST_APP_TOO");
+        let script =
+            r#"printf '%s|%s' "$DRAGGY_TEST_APP_ONLY$DRAGGY_TEST_APP_TOO" "$DRAGGY_TEST_USER""#;
+        let env = [
+            ("DRAGGY_TEST_APP_ONLY", "1"),
+            ("DRAGGY_TEST_APP_TOO", "1"),
+            ("DRAGGY_TEST_USER", "1"),
+        ];
         let hidden = hidden_command("/bin/sh", &["-c", script], |command| {
             command.envs(env);
         })

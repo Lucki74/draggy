@@ -45,8 +45,24 @@ export const DEFAULT_NEURAL_VOICE = "F1";
  * those keep their gender rather than falling back to whoever is first. */
 export function resolveNeuralVoice(id: string | null | undefined): string {
   if (id && NEURAL_VOICES.some((voice) => voice.id === id)) return id;
-  if (id && /^[ab]m_/.test(id)) return "M1";
+  if (id && (/^[ab]m_/.test(id) || isLocalPhononVoice(id))) return "M1";
   return DEFAULT_NEURAL_VOICE;
+}
+
+/** The voices of the local English stack (Phonon-31m-en, Apache-2.0), default first. */
+export const LOCAL_PHONON_VOICES = ["Miles", "Easton", "Russell", "Trevor", "Micah", "Preston", "Sterling"] as const;
+
+export type LocalPhononVoice = (typeof LOCAL_PHONON_VOICES)[number];
+
+export const DEFAULT_LOCAL_PHONON_VOICE: LocalPhononVoice = "Miles";
+
+function isLocalPhononVoice(id: string): id is LocalPhononVoice {
+  return (LOCAL_PHONON_VOICES as readonly string[]).includes(id);
+}
+
+/** A saved voice as one of the local ones. A Supertonic id, kept for the other languages, reads as the default. */
+export function resolveLocalPhononVoice(id: string | null | undefined): LocalPhononVoice {
+  return id && isLocalPhononVoice(id) ? id : DEFAULT_LOCAL_PHONON_VOICE;
 }
 
 /** A stable 32-bit seed from a voice id. */

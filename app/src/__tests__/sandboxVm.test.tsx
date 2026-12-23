@@ -540,7 +540,7 @@ describe("the download question on a Mac", () => {
     testing.render(<Notice t={t} />);
     testing.fireEvent.click(testing.screen.getByRole("button", { name: "sandboxSetUp" }));
     expect(testing.screen.getByText("sandboxConfirmBodyMac")).toBeTruthy();
-    expect(translations.en.sandboxConfirmBodyMac).toMatch(/kernel.*4\.3 GB/);
+    expect(translations.en.sandboxConfirmBodyMac).toMatch(/kernel.*4\.6 GB/);
     testing.cleanup();
   });
 });

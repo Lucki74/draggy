@@ -5,15 +5,19 @@ import { isBackchannel } from "./backchannel";
 import { startCapture } from "./capture";
 import {
   HISTORY_TURNS,
+  PAINT_INTERVAL_MS,
   PARTIAL_BUDGET_MS,
   PARTIAL_INTERVAL_MS,
   SAMPLE_RATE,
+  SEED_CHARS,
 } from "./constants";
 import { createGate } from "./gate";
 import { createNeuralVoice, isNeuralVoiceAvailable } from "./neuralVoice";
 import { createCloudVoice } from "./cloudVoice";
 import type { CloudFailure } from "./cloudVoice";
-import { generateReply, summariseResults } from "./reply";
+import { generateReply, searchTheWeb } from "./reply";
+import { openNativeConversation } from "./nativeConversation";
+import { usesNativeVoice, wireTurns } from "./nativeVoice";
 import { createSpeaker } from "./speaker";
 import { createSystemVoice, isSystemVoiceSupported } from "./systemVoice";
 import { planTalkModel, warmTalkModel } from "./talkModel";
@@ -25,6 +29,7 @@ import type { Speaker } from "./speaker";
 import { logRendererEvent, logSwallow } from "../logger";
 import type { Detector, DetectorKind } from "./vad";
 import type { VoiceEngine, VoiceEngineId } from "./voiceEngine";
+import type { VoiceInputMode } from "../types";
 
 /** The conversation, arranged around the gap between falling silent and hearing a reply. Every
  * stage overlaps the one before; this file is only the wiring. */
@@ -44,6 +49,11 @@ export interface Utterance {
   text: string;
   /** The user took the turn back before this one finished. */
   cut?: boolean;
+  /** On a cut turn of the local voice, whose `text` is then only what was heard: when it broke off,
+   * the rest of what it was saying, and how many words got through. */
+  interruptedAtS?: number;
+  unspoken?: string;
+  wordsHeard?: number;
 }
 
 export interface ConversationView {
@@ -67,6 +77,14 @@ export interface ConversationView {
   replyMs: number | null;
   /** Where that time went on the last turn. Durations only, never text or audio. */
   stages: ReplyStages | null;
+  /** The local Rust stack is hearing and speaking. The fields below are set only then. */
+  nativeVoice?: boolean;
+  activeVoice?: string;
+  availableVoices?: string[];
+  inputMode?: VoiceInputMode;
+  pushToTalkHeld?: boolean;
+  /** The latest reply that was cut short, until the next one starts to sound. */
+  lastInterrupted?: { atS: number; spoken: string; unspoken: string } | null;
 }
 
 export interface ReplyStages {
@@ -107,6 +125,8 @@ export interface ConversationConfig {
   signal?: AbortSignal;
   /** The chat this conversation continues, oldest first, so the model knows what came before. */
   history?: { role: "user" | "assistant"; text: string }[];
+  /** How the local voice takes a turn. Hands-free unless set. */
+  inputMode?: VoiceInputMode;
 }
 
 export interface ConversationStrings {
@@ -134,16 +154,15 @@ export interface Conversation {
   setMuted: (muted: boolean) => void;
   /** Drop the reply in progress without ending the conversation. */
   skip: () => void;
+  /** Speaks the next reply in another local voice, without a restart. Only the local voice can. */
+  setVoice: (name: string) => Promise<void>;
+  setInputMode: (mode: VoiceInputMode) => void;
+  /** While held, everything said is one turn; letting go hands it over. */
+  setPushToTalk: (held: boolean) => void;
   /** Microphone level, read every frame by the interface without a render. */
   level: () => number;
   view: () => ConversationView;
 }
-
-/** A long chat message is cut to this many characters before it seeds a spoken conversation. */
-const SEED_CHARS = 1200;
-
-/** How often streamed reply text may trigger a render. */
-const PAINT_INTERVAL_MS = 80;
 
 export function emptyConversationView(): ConversationView {
   return {
@@ -198,6 +217,7 @@ export async function openConversation(
   const model = planFor(config);
   if (!model) throw new Error(hooks.strings.noModel);
   let view: ConversationView = { ...emptyConversationView(), stage: "starting" };
+  if (usesNativeVoice(config)) return openNativeConversation(config, hooks, { ...view, model });
 
   let capture: Capture | null = null;
   let detector: Detector | null = null;
@@ -340,14 +360,6 @@ export async function openConversation(
     hooks.onTurn?.(turn);
   };
 
-  const wireTurns = () =>
-    history.map((turn) => ({
-      role: turn.role,
-      content: turn.cut
-        ? `${turn.text} [cut off here, the user started speaking]`
-        : turn.text,
-    }));
-
   /** Ends the answer in flight. Whatever was already said is kept, so the model can see what the
    * user actually heard before they interrupted. */
   const abandon = (interrupted: boolean) => {
@@ -367,16 +379,6 @@ export async function openConversation(
         text: said,
         cut: interrupted || undefined,
       });
-    }
-  };
-
-  const searchTheWeb = async (query: string): Promise<string> => {
-    try {
-      const results = (await window.draggy?.searchWeb(query)) ?? [];
-      return summariseResults(results);
-    } catch (error) {
-      logRendererEvent("renderer.voice", "WARN", "web search failed", { error });
-      return "";
     }
   };
 
@@ -434,7 +436,7 @@ export async function openConversation(
         {
           model: answering,
           system,
-          turns: wireTurns(),
+          turns: wireTurns(history),
           searchEnabled: config.searchEnabled,
           signal: current.controller.signal,
           search: searchTheWeb,
@@ -809,6 +811,11 @@ export async function openConversation(
       abandon(false);
       setActivity("listening");
     },
+
+    // These voices are fixed when the conversation opens, and the gate here only listens hands-free.
+    setVoice: async () => {},
+    setInputMode() {},
+    setPushToTalk() {},
 
     level: () => level,
 

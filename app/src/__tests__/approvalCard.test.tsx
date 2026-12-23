@@ -235,7 +235,7 @@ describe("a command that would run on this computer because no sandbox is ready"
     sandbox.status = { state: "missing", bytes: 188_000_000 };
     render(<ApprovalCard step={fallback("notSetUp")} t={t} />);
     expect(screen.getByText(/the Linux kernel that starts it, about 188 MB in all/)).toBeTruthy();
-    expect(screen.getByText(/about 4.3 GB on this Mac/)).toBeTruthy();
+    expect(screen.getByText(/about 4.6 GB on this Mac/)).toBeTruthy();
   });
 
   it("asks plainly for a rerouted run_command once the sandbox becomes ready while it waits, since it then runs there", () => {

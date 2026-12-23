@@ -1111,14 +1111,6 @@ export interface GitChange {
   unstaged: boolean;
 }
 
-export interface GithubDeviceCode {
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
-  interval: number;
-  expiresIn: number;
-}
-
 export interface GithubCheck {
   id: number;
   name: string;
@@ -1939,6 +1931,121 @@ export interface SandboxGitNotice {
   gitOff: SandboxGitOff | null;
 }
 
+export type VoiceInputMode = "hands-free" | "push-to-talk";
+
+/** The local voice pack: what is on disk, what is still coming, and whether a session holds it. */
+export interface LocalVoiceStatus {
+  /** False on a processor the voice engine cannot run on; nothing is worth downloading then. */
+  supported: boolean;
+  installed: boolean;
+  downloading: boolean;
+  active: boolean;
+  totalBytes: number;
+  downloadedBytes: number;
+  missingFiles: string[];
+  voices: string[];
+  defaultVoice: string;
+  activeVoice: string;
+  modelsDir: string;
+}
+
+export interface LocalVoiceDownloadProgress {
+  file: string;
+  loaded: number;
+  total: number;
+  percent: number;
+  filesDone: number;
+  filesTotal: number;
+}
+
+/** Where speech broke off, by what reached the listener rather than by what was synthesised. */
+export interface LocalVoiceCutpoint {
+  turnId: number;
+  interrupted: boolean;
+  interruptedAtS: number;
+  spoken: string;
+  unspoken: string;
+  wordsHeard: number;
+}
+
+export interface LocalVoiceUtterance {
+  text: string;
+  durationS: number;
+  transcribeMs: number;
+  turnMs: number;
+  ended: boolean;
+}
+
+export type LocalVoiceHearingState = "listening" | "speech" | "checking_turn" | "transcribing";
+
+export interface LocalVoiceTtsFrame {
+  turnId: number;
+  pcm: number[];
+  sampleRate: number;
+  sentenceIndex: number;
+  durationS: number;
+}
+
+export interface LocalVoiceTtsDone {
+  turnId: number;
+  error?: string;
+  totalDurationS: number;
+}
+
+/** A model that failed while listening. The conversation goes on without its answer. */
+export interface LocalVoiceEngineFailure {
+  stage: "voice_detection" | "end_of_turn" | "speech_to_text";
+  kind: string;
+}
+
+/** The local CPU voice stack in Rust. Every `on*` returns a cleanup function. */
+export interface LocalVoiceApi {
+  status: () => Promise<LocalVoiceStatus>;
+  download: () => Promise<{ success: boolean; error?: string; cancelled?: boolean }>;
+  cancelDownload: () => Promise<{ success: boolean }>;
+  open: (options?: { voice?: string }) => Promise<{
+    success: boolean;
+    sampleRate?: number;
+    voices?: string[];
+    activeVoice?: string;
+    defaultVoice?: string;
+    hearingThreads?: number;
+    ttsThreads?: number;
+    error?: string;
+  }>;
+  close: () => Promise<{ success: boolean }>;
+  /** 32 ms of 16 kHz mono float samples, little-endian, as base64. */
+  feed: (payload: {
+    pcmBase64: string;
+    assistantSpeaking: boolean;
+    bargeInEnabled: boolean;
+    pushToTalkActive?: boolean;
+  }) => Promise<{ prob: number; speaking: boolean }>;
+  /** `pending`: something said is still on its way to being an utterance. */
+  commit: () => Promise<{ success: boolean; pending?: boolean }>;
+  resetHearing: () => Promise<{ success: boolean }>;
+  speakStart: (payload: { turnId: number; voice?: string; rate?: number }) => Promise<{ success: boolean; error?: string }>;
+  speakPush: (payload: { turnId: number; text: string }) => Promise<{ success: boolean; error?: string }>;
+  speakFlush: (payload: { turnId: number }) => Promise<{ success: boolean }>;
+  speakStop: (payload: { turnId: number; playedS?: number; interrupted?: boolean }) => Promise<LocalVoiceCutpoint>;
+  playbackProgress: (payload: { turnId: number; playedS: number; active: boolean }) => void;
+  voices: () => Promise<{ voices: string[]; active: string; default: string }>;
+  setVoice: (name: string) => Promise<{ success: boolean; voice?: string; previous?: string; error?: string }>;
+  preview: (payload: { voice: string; text: string }) => Promise<{
+    success: boolean;
+    pcm?: number[];
+    sampleRate?: number;
+    error?: string;
+  }>;
+  onDownloadProgress: (callback: (progress: LocalVoiceDownloadProgress) => void) => () => void;
+  onBargeIn: (callback: (cut: LocalVoiceCutpoint & { interrupted: true }) => void) => () => void;
+  onUtterance: (callback: (utterance: LocalVoiceUtterance) => void) => () => void;
+  onHearingState: (callback: (hearing: { state: LocalVoiceHearingState }) => void) => () => void;
+  onTtsFrames: (callback: (frame: LocalVoiceTtsFrame) => void) => () => void;
+  onTtsDone: (callback: (done: LocalVoiceTtsDone) => void) => () => void;
+  onEngineFailed: (callback: (failure: LocalVoiceEngineFailure) => void) => () => void;
+}
+
 export interface AppSettings {
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
@@ -1991,6 +2098,8 @@ export interface AppSettings {
   cloudVoice: string;
   cloudModel: string;
   voiceRate: number;
+  /** How a turn is taken in the local voice mode: by talking, or by holding a key while talking. */
+  voiceInputMode: VoiceInputMode;
   /** Breaths, sighs, hums and laughs in Talk, so the voice sounds like a person rather than a reader. */
   voiceSounds: boolean;
   /** Short chimes when Talk is ready or ends and when the microphone is muted. */
@@ -2553,14 +2662,6 @@ declare global {
       };
 
       github: {
-        /** Whether a token is kept and whose it is. The token itself never reaches the renderer. */
-        status: () => Promise<{ signedIn: boolean; login?: string | null; deviceFlow: boolean }>;
-        setToken: (token: string) => Promise<{ success: boolean; error?: string; login?: string }>;
-        signOut: () => Promise<{ success: boolean }>;
-        deviceStart: () => Promise<{ success: boolean; error?: string; code?: GithubDeviceCode }>;
-        devicePoll: (
-          deviceCode: string,
-        ) => Promise<{ status: "pending" | "slowDown" | "done" | "failed"; login?: string; error?: string }>;
         /** One GitHub tool for the web loop, run by the Rust tool group. */
         tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
         pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;
@@ -3050,6 +3151,8 @@ declare global {
         /** Returns a cleanup function. */
         onFrames: (callback: (frame: { turnId: number; pcm: Int16Array; sampleRate: number }) => void) => () => void;
       };
+
+      voice: LocalVoiceApi;
 
       images: {
         cloudModels: () => Promise<{ providers: { id: string; name: string; models: string[] }[] }>;

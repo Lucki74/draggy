@@ -15,17 +15,19 @@ Use a headset, so the microphone does not pick up its own voice.
 | Key | Action |
 | --- | --- |
 | `Esc` | End the conversation |
-| `Space` | Mute or unmute the microphone |
+| `Space` | Mute or unmute the microphone. With **Push to talk**, hold it while you speak |
 
 Use the buttons on the Talk screen to skip the reply or show the transcript.
 
 ## Voices
 
-**Basic** uses the voices your operating system provides. **Natural** is a neural voice that runs on your computer. It is downloaded from Hugging Face the first time, and speaks English, French and Spanish. Speed has four steps: 0.9x, 1x, 1.1x and 1.25x. Russian keeps the system voice.
+**Basic** uses the voices your operating system provides. **Natural** is a neural voice that runs on your computer. It is downloaded from Hugging Face the first time, and speaks English, French, Spanish and Russian. Speed has four steps: 0.9x, 1x, 1.1x and 1.25x.
+
+In English, **Natural** uses a voice pack of about 630 MB. Talk asks before it downloads it, and checks every file. You get seven voices and can change voice while you talk. The microphone is hands-free unless you pick **Push to talk**, on the Talk screen or in Talk settings.
 
 **Cloud** sends the reply text, and not your speech, to OpenAI or Google Gemini, so that provider's voice can speak it. You agree to each provider first. If a cloud voice fails mid-reply, a local voice finishes it. In Talk settings you pick the cloud voice model and voice name.
 
-Listening runs on your machine, with Whisper base, or Moonshine base for English. Your audio is not uploaded.
+Listening runs on your machine. In English, the voice pack listens with Cohere Transcribe Nano, and the other voices use Moonshine base. Other languages use Whisper base. Your audio is not uploaded.
 
 ## When it goes wrong
 

@@ -824,6 +824,17 @@ mod tests {
     }
 
     #[test]
+    fn the_real_pin_publishes_every_tier_and_a_new_sandbox_gets_standard() {
+        for arch in ["amd64", "arm64"] {
+            for kind in [ImageKind::Disk, ImageKind::Tarball] {
+                let catalog = Catalog::from_pin(&real_pin(), Some(arch), kind);
+                assert!(catalog.tiers().iter().all(|tier| tier.pinned), "{arch}");
+                assert_eq!(catalog.default_tier(), SandboxTier::Standard, "{arch}");
+            }
+        }
+    }
+
+    #[test]
     fn a_published_tier_has_its_own_files_and_the_same_fallbacks() {
         let mut pin = real_pin();
         pin.tiers.full.arm64.disk = Pinned {

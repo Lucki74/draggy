@@ -47,6 +47,8 @@ export function ComposerPreview({
     onNoLimits,
     effort = "medium",
     toolsUnavailable = false,
+    thinkingUnavailable = false,
+    modelInfo = null,
     surface = "code",
 }: {
     generating?: boolean;
@@ -70,6 +72,9 @@ export function ComposerPreview({
     effort?: EffortLevel;
     /** A model without tools, which turns the Code tab to its warning. */
     toolsUnavailable?: boolean;
+    /** A model without thinking, whose gauge asks before it lights. */
+    thinkingUnavailable?: boolean;
+    modelInfo?: ComposerProps["modelInfo"];
     surface?: "chat" | "code";
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
@@ -91,9 +96,9 @@ export function ComposerPreview({
         micDetail: "",
         slashMatches: [],
         activeSlashIndex: 0,
-        modelInfo: null,
+        modelInfo,
         modelProvider: null,
-        thinkingUnavailable: false,
+        thinkingUnavailable,
         toolsUnavailable,
         permissionMode: mode,
         contextView: VIEW,

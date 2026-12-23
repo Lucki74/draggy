@@ -6,7 +6,7 @@
 * Language servers report errors to the agent after each edit.
 * A side model handles titles, summaries and quick subagents.
 * Each task can get its own git worktree and branch.
-* Sign in with GitHub to open PRs and fix CI.
+* The GitHub extension token lets the agent open PRs and fix CI.
 * The repo map knows symbols and who calls them.
 * Projects can search their own folders of documents.
 * Remote access lets a phone or computer chat with Draggy.
