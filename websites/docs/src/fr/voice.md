@@ -15,17 +15,19 @@ Utilisez un casque, pour que le micro ne capte pas sa propre voix.
 | Touche | Action |
 | --- | --- |
 | `Échap` | Terminer la conversation |
-| `Espace` | Couper ou réactiver le micro |
+| `Espace` | Couper ou réactiver le micro. Avec **Appuyer pour parler**, maintenez-la pendant que vous parlez |
 
 Utilisez les boutons de l'écran Parler pour passer la réponse ou afficher la transcription.
 
 ## Voix
 
-**Basique** utilise les voix que fournit votre système d'exploitation. **Naturelle** est une voix neuronale qui tourne sur votre ordinateur. Elle est téléchargée depuis Hugging Face la première fois, et parle anglais, français et espagnol. La vitesse a quatre paliers : 0,9x, 1x, 1,1x et 1,25x. Le russe garde la voix du système.
+**Basique** utilise les voix que fournit votre système d'exploitation. **Naturelle** est une voix neuronale qui tourne sur votre ordinateur. Elle est téléchargée depuis Hugging Face la première fois, et parle anglais, français, espagnol et russe. La vitesse a quatre paliers : 0,9x, 1x, 1,1x et 1,25x.
+
+En anglais, **Naturelle** utilise un pack vocal d'environ 630 Mo. Parler demande votre accord avant de le télécharger, et vérifie chaque fichier. Vous avez sept voix, et pouvez en changer pendant la conversation. Le micro reste en mains libres, sauf si vous choisissez **Appuyer pour parler**, sur l'écran Parler ou dans les réglages Parler.
 
 **Cloud** envoie le texte de la réponse, et non votre voix, à OpenAI ou Google Gemini, pour que la voix de ce fournisseur puisse la prononcer. Vous acceptez chaque fournisseur au préalable. Si une voix cloud échoue en cours de réponse, une voix locale termine la réponse. Dans les réglages Parler, vous choisissez le modèle et le nom de la voix cloud.
 
-L'écoute tourne sur votre machine, avec Whisper base, ou Moonshine base pour l'anglais. Votre audio n'est pas envoyé.
+L'écoute tourne sur votre machine. En anglais, le pack vocal écoute avec Cohere Transcribe Nano, et les autres voix utilisent Moonshine base. Les autres langues utilisent Whisper base. Votre audio n'est pas envoyé.
 
 ## Quand ça se passe mal
 

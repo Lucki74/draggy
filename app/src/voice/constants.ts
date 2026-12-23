@@ -53,6 +53,12 @@ export const OUTPUT_PROB_BONUS = 0.15;
 /** Conversation turns kept in the prompt. */
 export const HISTORY_TURNS = 16;
 
+/** A long chat message is cut to this many characters before it seeds a spoken conversation. */
+export const SEED_CHARS = 1200;
+
+/** How often streamed reply text may trigger a render. */
+export const PAINT_INTERVAL_MS = 80;
+
 /** The GGUF engine keeps the voice model resident for the length of a conversation. */
 export const KEEP_ALIVE = "30m";
 

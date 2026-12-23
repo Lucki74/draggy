@@ -63,7 +63,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     label: "chatMode",
     pages: [
       { id: "chat", label: "preferences", icon: "chat-circle", keywords: ["model", "thinking", "webAccess", "customInstructions"] },
-      { id: "talk", label: "talk", icon: "waveform", keywords: ["voiceEngine", "naturalVoice", "systemVoice", "talkModel", "speed", "voiceSounds"] },
+      { id: "talk", label: "talk", icon: "waveform", keywords: ["voiceEngine", "naturalVoice", "systemVoice", "talkModel", "speed", "voiceSounds", "voicePack", "voiceInputMode"] },
       { id: "library", label: "library", icon: "books", keywords: ["enableLibrary", "indexedFolders"] },
     ],
   },

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
+import { resolveLocalPhononVoice, resolveNeuralVoice } from "../voice/neuralVoice";
 
 afterEach(() => localStorage.clear());
 
@@ -24,5 +25,22 @@ describe("the default voice engine", () => {
   it("keeps a named system voice", () => {
     save({ voiceEngine: "system", voiceName: "Microsoft Zira" });
     expect(loadSettings()).toMatchObject({ voiceEngine: "system", voiceName: "Microsoft Zira" });
+  });
+});
+
+describe("one saved voice for both voice sets", () => {
+  it("is Miles in English until a local voice is picked", () => {
+    expect(resolveLocalPhononVoice(loadSettings().neuralVoice)).toBe("Miles");
+    expect(resolveLocalPhononVoice("Trevor")).toBe("Trevor");
+    expect(resolveLocalPhononVoice(undefined)).toBe("Miles");
+  });
+
+  it("stays a man's voice where the local ones do not speak the language", () => {
+    expect(resolveNeuralVoice("Trevor")).toBe("M1");
+    expect(resolveNeuralVoice("F3")).toBe("F3");
+  });
+
+  it("listens hands-free until told otherwise", () => {
+    expect(loadSettings().voiceInputMode).toBe("hands-free");
   });
 });

@@ -84,6 +84,10 @@ Tauri merges `src-tauri/tauri.linux.conf.json` over `tauri.conf.json` on Linux. 
 
 Without `APPDATA` the data folder is `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy`.
 
+### CMake
+
+The local voice (`core/crates/voice`, feature `native`) builds transcribe.cpp from source, so building the app needs CMake and a C++ compiler on every system. Run cargo from `app/src-tauri/`: its `.cargo/config.toml` keeps that library from being tuned to the machine that builds it.
+
 ## Two kinds of tests
 
 The parent workspace directory `../temp` (at the root of `draggy`) is reserved for running tests with cargo and scratch test outputs. Keep it clean after tests.

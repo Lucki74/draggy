@@ -107,6 +107,23 @@ describe("player ring", () => {
     expect(kept).toBe(300);
   });
 
+  it("counts what was played, not what waits or the silence around it", () => {
+    const ring = createPlayerRing(RATE);
+    ring.write(tone(0.5, RATE), RATE);
+    pull(ring, 100);
+    expect(ring.stats().played).toBe(100 * QUANTUM);
+    expect(ring.stats().played + ring.stats().buffered).toBe(0.5 * RATE);
+    ring.cancel();
+    pull(ring, 100);
+    expect(ring.stats().played).toBe(100 * QUANTUM);
+
+    ring.begin();
+    ring.write(tone(0.2, RATE), RATE);
+    ring.finish();
+    pull(ring, 400);
+    expect(ring.stats().played).toBe(0.2 * RATE);
+  });
+
   it("refuses audio that would overflow a minute", () => {
     const ring = createPlayerRing(RATE);
     expect(ring.write(tone(40, RATE), RATE)).toBe(true);
