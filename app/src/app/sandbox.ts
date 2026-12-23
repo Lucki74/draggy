@@ -4,7 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { logRendererError, swallowed } from "../logger";
 import type { CommandSandbox } from "../tools/registry";
-import type { SandboxGitNotice, SandboxStatus, SandboxTierId, SandboxTierInfo } from "../types";
+import type { SandboxGitNotice, SandboxProgress, SandboxSetupFailure, SandboxStatus, SandboxTierId, SandboxTierInfo } from "../types";
 
 export interface SandboxState {
   status: SandboxStatus;
@@ -13,6 +13,10 @@ export interface SandboxState {
   installing: boolean;
   /** Why the last setup failed, as the main process said it. */
   failure: string | null;
+  /** The reason core gave for `failure`, which the texts for people come from. */
+  failureReason: SandboxSetupFailure | null;
+  /** How far the running setup's download is, null before its first report. */
+  progress: SandboxProgress | null;
   /** WSL's step failed while Windows reported no internet, which the notice says in place of the exit code. */
   wslOffline: boolean;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
@@ -32,6 +36,8 @@ let state: SandboxState = {
   checking: false,
   installing: false,
   failure: null,
+  failureReason: null,
+  progress: null,
   wslOffline: false,
   bootFailure: null,
   workspaceId: null,
@@ -91,12 +97,14 @@ function startSetup(run: (api: NonNullable<Window["draggy"]>["sandbox"]) => Prom
   const api = window.draggy?.sandbox;
   if (!api) return Promise.resolve();
   setup ??= (async () => {
-    publish({ installing: true, failure: null, wslOffline: false });
+    publish({ installing: true, failure: null, failureReason: null, progress: null, wslOffline: false });
+    const stopListening = api.onProgress?.((progress) => publish({ progress }));
     try {
       await run(api);
     } finally {
+      stopListening?.();
       setup = null;
-      publish({ installing: false });
+      publish({ installing: false, progress: null });
     }
   })();
   return setup;
@@ -163,7 +171,7 @@ export async function chooseSandboxTier(tier: SandboxTierId): Promise<boolean> {
   if (state.status.selectedTier === tier) return true;
   // Checking until the status names the tier, so the setup's line does not flash a failure meanwhile.
   publish({ checking: true });
-  let answer: { success: boolean; error?: string };
+  let answer: Awaited<ReturnType<typeof api.setTier>>;
   try {
     answer = await api.setTier(tier);
   } catch (error) {
@@ -171,9 +179,11 @@ export async function chooseSandboxTier(tier: SandboxTierId): Promise<boolean> {
     answer = { success: false, error: String(error) };
   }
   if (!answer.success) {
-    publish({ checking: false, failure: answer.error ?? "" });
+    publish({ checking: false, failure: answer.error ?? "", failureReason: answer.failure ?? null });
     return false;
   }
+  // The failure named the tier before, so it says nothing about this one.
+  publish({ failure: null, failureReason: null });
   await refreshSandbox();
   return true;
 }
@@ -192,12 +202,45 @@ export function sandboxTools(status: SandboxStatus): string[] | undefined {
 async function download(api: NonNullable<Window["draggy"]>["sandbox"], tier?: SandboxTierId): Promise<void> {
   try {
     const answer = await (tier ? api.install(tier) : api.install());
-    publish({ failure: answer.success ? null : (answer.error ?? "") });
+    publish(
+      answer.success
+        ? { failure: null, failureReason: null }
+        : { failure: answer.error ?? "", failureReason: answer.failure ?? null },
+    );
   } catch (error) {
     logRendererError("sandbox", "install failed", error);
     publish({ failure: String(error) });
   }
   await refreshSandbox();
+}
+
+/** Deletes the downloaded sandbox, only after the user confirmed. Resolves to why it failed, null when it worked. */
+export async function removeSandbox(): Promise<string | null> {
+  const api = window.draggy?.sandbox;
+  if (!api) return null;
+  let failure: string | null = null;
+  try {
+    const answer = await api.remove();
+    if (!answer.success) failure = answer.error ?? "";
+  } catch (error) {
+    logRendererError("sandbox", "removal failed", error);
+    failure = String(error);
+  }
+  if (failure === null) publish({ failure: null, failureReason: null, bootFailure: null });
+  await refreshSandbox();
+  return failure;
+}
+
+/** The state of Draggy's own sandbox, also while commands go to Docker or an SSH host. */
+export function ownSandbox(status: SandboxStatus): SandboxStatus {
+  return status.vmState ? ({ ...status, state: status.vmState } as SandboxStatus) : status;
+}
+
+/** The tier to offer when the chosen one is not published: Minimal, which every release since the first has carried. */
+export function tierInstead({ status, failureReason }: SandboxState): SandboxTierInfo | null {
+  if (failureReason?.reason !== "notPublished" || !failureReason.tier || failureReason.tier === "minimal") return null;
+  if (ownSandbox(status).state === "ready") return null;
+  return sandboxTiers(status).find((tier) => tier.id === "minimal" && tier.pinned) ?? null;
 }
 
 /** Keeps what core reported about git in a project, after each command and when a chat opens. */
@@ -241,6 +284,20 @@ export async function commandPlace(yolo: boolean): Promise<CommandSandbox | unde
   return commandSandbox(state.status, yolo, state);
 }
 
+/** Boots the open chat's VM again, for the button beside a boot failure. */
+let lastBoot: (() => Promise<void>) | null = null;
+
+export async function retryBoot(): Promise<void> {
+  publish({ checking: true });
+  try {
+    await lastBoot?.();
+  } catch (error) {
+    logRendererError("sandbox", "boot failed", error);
+  } finally {
+    publish({ checking: false });
+  }
+}
+
 /** A VM's first start takes seconds, so it boots as soon as a chat whose commands go to it is open. The chat's git
  * notice is read then too, since an earlier VM may have left a repository. */
 export function useVmBoot(chat: {
@@ -262,10 +319,11 @@ export function useVmBoot(chat: {
   }, [runsCommands, workspaceId, chatId, chatFolder]);
   useEffect(() => {
     if (commands !== "vm" || !runsCommands) return;
-    void window.draggy?.sandbox
-      ?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network })
-      .then((answer) => publish({ bootFailure: answer.success ? null : (answer.error ?? null) }))
-      .catch(swallowed("sandbox", "the first command boots the VM instead"));
+    lastBoot = async () => {
+      const answer = await window.draggy?.sandbox?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network });
+      if (answer) publish({ bootFailure: answer.success ? null : (answer.error ?? null) });
+    };
+    void lastBoot().catch(swallowed("sandbox", "the first command boots the VM instead"));
   }, [commands, runsCommands, workspaceId, chatId, chatFolder, network]);
 }
 

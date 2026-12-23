@@ -3,6 +3,7 @@ import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
+import { sandboxFailureText } from "../settings/sandboxFailure";
 import type { Concern } from "../agent/smart";
 
 interface ApprovalCardProps {
@@ -22,7 +23,8 @@ const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 /** A command that would run on this computer because no sandbox is ready: why, what setting it up downloads, and only
  * the choices for this one command, the setup first where it is what is missing. */
 function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
-  const { status, failure } = useSandbox();
+  const sandbox = useSandbox();
+  const { status } = sandbox;
   const place = approval?.sandbox;
   if (!place) return null;
   // A sandbox that became ready while the card waited takes a rerouted run_command, so the card asks plainly.
@@ -43,7 +45,7 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
       : place === "notSetUp"
       ? t("sandboxCardNotSetUp")
       : place === "failed"
-        ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`
+        ? `${t("sandboxCardFailed")} ${sandboxFailureText(sandbox, t) ?? (status.state === "failed" ? status.error : "")}`
         : place === "unavailable"
           ? t("sandboxCardUnavailable")
           : null;

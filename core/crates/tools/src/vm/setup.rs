@@ -14,7 +14,7 @@ const VZ_PIN: &str = include_str!("../../../../../app/scripts/sandbox-vz-pin.jso
 const PACKAGE: &str = include_str!("../../../../../app/package.json");
 const RELEASES: &str = "https://github.com/Lucki74/draggy/releases";
 /// The tier the user chose, beside the images, so the app and the CLI boot the same one.
-const TIER_FILE: &str = "tier.json";
+pub(crate) const TIER_FILE: &str = "tier.json";
 
 #[derive(Deserialize)]
 struct Package {
@@ -161,6 +161,71 @@ pub struct Download {
     pub file: String,
     pub size: u64,
     pub sha256: String,
+}
+
+/// Why a setup did not finish. The app words each reason for people; `Display` is for the log and for programs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "reason", rename_all = "camelCase")]
+pub enum SetupError {
+    /// Every source answered that it has no such file. `tier` names the image that is missing, None another file.
+    #[error("{}", tier.map_or_else(|| "A sandbox file is not published yet.".to_owned(), not_published))]
+    NotPublished { tier: Option<SandboxTier> },
+    /// No source could be reached.
+    #[error("{detail}")]
+    Offline { detail: String },
+    /// The download began and then stopped.
+    #[error("{detail}")]
+    Interrupted { detail: String },
+    /// The server answered with an error other than a missing file.
+    #[error("{detail}")]
+    Server { status: u16, detail: String },
+    #[error("{file} does not match its pinned SHA-256, so it was deleted.")]
+    Mismatch { file: String },
+    /// `needed` is 0 when the disk filled up during the setup and the size was not worked out.
+    #[error("The disk is full. The setup needs {needed} bytes and {free} are free.")]
+    DiskFull { needed: u64, free: u64 },
+    #[error("{detail}")]
+    Other { detail: String },
+}
+
+impl SetupError {
+    /// Names the tier whose image is not published, which only the caller of the download knows.
+    pub(crate) fn of_tier(self, tier: SandboxTier) -> Self {
+        match self {
+            Self::NotPublished { tier: None } => Self::NotPublished { tier: Some(tier) },
+            other => other,
+        }
+    }
+
+    /// An unpack that failed, by the words of the OS or of `zstd`, which is all a finished program leaves.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn unpack(error: &str) -> Self {
+        if error.contains("No space left on device") {
+            return Self::DiskFull { needed: 0, free: 0 };
+        }
+        Self::from(format!("The root disk could not be unpacked: {error}"))
+    }
+}
+
+impl From<String> for SetupError {
+    fn from(detail: String) -> Self {
+        Self::Other { detail }
+    }
+}
+
+impl From<&str> for SetupError {
+    fn from(detail: &str) -> Self {
+        Self::from(detail.to_owned())
+    }
+}
+
+impl From<io::Error> for SetupError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::StorageFull => Self::DiskFull { needed: 0, free: 0 },
+            _ => Self::from(error.to_string()),
+        }
+    }
 }
 
 /// Why no VM can start here. Callers turn each into their own text.
@@ -328,23 +393,23 @@ impl Catalog {
 
     /// Saves `tier` in `dir` as the one to set up and boot. A tier with no image here is refused rather than set up
     /// as another.
-    pub fn save(&self, dir: &Path, tier: SandboxTier) -> Result<(), String> {
+    pub fn save(&self, dir: &Path, tier: SandboxTier) -> Result<(), SetupError> {
         self.check(tier)?;
-        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(dir)?;
         let body = serde_json::to_string(&SavedTier { tier }).map_err(|error| error.to_string())?;
         let part = dir.join(format!("{TIER_FILE}.part"));
-        std::fs::write(&part, body).map_err(|error| error.to_string())?;
+        std::fs::write(&part, body)?;
         std::fs::rename(&part, dir.join(TIER_FILE)).map_err(|error| {
             let _ = std::fs::remove_file(&part);
-            error.to_string()
+            error.into()
         })
     }
 
     /// Refuses a tier with no image here, before anything is downloaded or saved.
-    pub fn check(&self, tier: SandboxTier) -> Result<(), String> {
+    pub fn check(&self, tier: SandboxTier) -> Result<(), SetupError> {
         match self.download(tier) {
             Some(_) => Ok(()),
-            None => Err(not_published(tier)),
+            None => Err(SetupError::NotPublished { tier: Some(tier) }),
         }
     }
 }
@@ -375,7 +440,7 @@ pub(crate) fn has_minimal_disk(dir: &Path) -> bool {
     })
 }
 
-pub(crate) fn not_published(tier: SandboxTier) -> String {
+fn not_published(tier: SandboxTier) -> String {
     format!(
         "The {} sandbox is not published yet for this computer, so nothing was downloaded.",
         tier.as_str()
@@ -470,16 +535,80 @@ fn vz_pin() -> Option<BootFiles> {
     })
 }
 
+/// The free space a setup needs for an image of `download` bytes: the download and what it unpacks to beside it.
+pub fn space_needed(download: u64) -> u64 {
+    // Measured: APFS stores 4.6 GB of the 8 GiB disk whatever the tier, and other systems up to 5.5 times the download.
+    let unpacked = if cfg!(target_os = "macos") {
+        4_600_000_000
+    } else {
+        download.saturating_mul(6)
+    };
+    download.saturating_add(unpacked)
+}
+
+/// Deletes what a setup that was cut off left in `dir`, so a stopped download does not keep its space. Call it with the
+/// install's lock held.
+pub(crate) fn remove_partials(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // WSL imports the tarball under its own name, which stays when Draggy quits during the import.
+        let tarball = name.starts_with("draggy-sandbox-") && name.ends_with(".tar.zst");
+        if name.ends_with(".zst.part") || name == UNPACKING || tarball {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Where a root disk is unpacked before it gets its name.
+pub(crate) const UNPACKING: &str = "root.unpacking";
+
+/// Deletes the disks, kernels and saved tier in `dir`, found by the names only this code gives them. A running VM boots
+/// from its own copy, so it keeps working.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn remove_installed(dir: &Path) -> Result<(), SetupError> {
+    remove_partials(dir);
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        let name = name.to_string_lossy();
+        if name.starts_with("sandbox-vz-") && path.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else if name == TIER_FILE
+            || (name.starts_with("draggy-sandbox-") && name.ends_with(".ext4"))
+        {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// The space the files in `dir` take. A running VM's copy in `run` is left out: on APFS it shares the image's blocks.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn stored_bytes(dir: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.file_name() != "run")
+        .filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
+        .map(|(path, stat)| {
+            if stat.is_dir() {
+                stored_bytes(&path)
+            } else {
+                stat.blocks() * 512
+            }
+        })
+        .sum()
+}
+
 pub async fn fetch_checked<F, Fut>(
     dir: &Path,
     fetch: &F,
     download: &Download,
-) -> Result<PathBuf, String>
+) -> Result<PathBuf, SetupError>
 where
     F: Fn(Download, PathBuf) -> Fut,
-    Fut: Future<Output = Result<(), String>>,
+    Fut: Future<Output = Result<(), SetupError>>,
 {
-    let mut first_error = None;
+    let mut failure = None;
     let mut mismatched = false;
     for url in std::iter::once(&download.url).chain(&download.fallbacks) {
         let source = Download {
@@ -495,18 +624,23 @@ where
             }
             Err(error) => {
                 tracing::warn!(target: "tools.vm", %url, %error, "sandbox download failed");
-                first_error.get_or_insert(error);
+                if matches!(error, SetupError::DiskFull { .. }) {
+                    return Err(error);
+                }
+                // A source that lacks the file says less than one that could not be asked.
+                if !matches!(error, SetupError::NotPublished { .. }) {
+                    failure.get_or_insert(error);
+                }
             }
         }
     }
     // A file that came but was wrong says more than another source's 404.
     if mismatched {
-        return Err(format!(
-            "{} does not match its pinned SHA-256, so it was deleted.",
-            download.file
-        ));
+        return Err(SetupError::Mismatch {
+            file: download.file.clone(),
+        });
     }
-    Err(first_error.unwrap_or_default())
+    Err(failure.unwrap_or(SetupError::NotPublished { tier: None }))
 }
 
 /// `None` when the file came but did not match its pin, and was deleted.
@@ -514,19 +648,22 @@ async fn fetch_one<F, Fut>(
     dir: &Path,
     fetch: &F,
     download: &Download,
-) -> Result<Option<PathBuf>, String>
+) -> Result<Option<PathBuf>, SetupError>
 where
     F: Fn(Download, PathBuf) -> Fut,
-    Fut: Future<Output = Result<(), String>>,
+    Fut: Future<Output = Result<(), SetupError>>,
 {
     let part = dir.join(format!("{}.part", download.file));
     let _ = std::fs::remove_file(&part);
-    fetch(download.clone(), part.clone()).await?;
+    if let Err(error) = fetch(download.clone(), part.clone()).await {
+        // What came of a download that failed is never used, and it can be hundreds of megabytes.
+        let _ = std::fs::remove_file(&part);
+        return Err(error);
+    }
     let path = part.clone();
     let hash = tokio::task::spawn_blocking(move || sha256_file(&path))
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())??;
     if hash != download.sha256 {
         let _ = std::fs::remove_file(&part);
         return Ok(None);
@@ -630,16 +767,23 @@ mod tests {
     async fn fetch_from(
         download: &Download,
         right: &'static [u8],
-    ) -> (Result<PathBuf, String>, Vec<String>, tempfile::TempDir) {
+    ) -> (Result<PathBuf, SetupError>, Vec<String>, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("dir");
         let asked = std::sync::Mutex::new(Vec::new());
         let fetch = |source: Download, dest: PathBuf| {
             asked.lock().expect("asked").push(source.url.clone());
             async move {
                 match source.url.as_str() {
-                    "good" => std::fs::write(&dest, right).map_err(|error| error.to_string()),
-                    "wrong" => std::fs::write(&dest, b"other").map_err(|error| error.to_string()),
-                    url => Err(format!("{url}: 404 Not Found")),
+                    "good" => Ok(std::fs::write(&dest, right)?),
+                    "wrong" => Ok(std::fs::write(&dest, b"other")?),
+                    "cut" => {
+                        std::fs::write(&dest, b"di")?;
+                        Err(SetupError::Interrupted {
+                            detail: "cut: reset".into(),
+                        })
+                    }
+                    "full" => Err(io::Error::from(io::ErrorKind::StorageFull).into()),
+                    _ => Err(SetupError::NotPublished { tier: None }),
                 }
             }
         };
@@ -661,7 +805,7 @@ mod tests {
         let download = sourced(&["own", "wrong", "gone"], b"disk");
         let (result, asked, dir) = fetch_from(&download, b"disk").await;
         assert_eq!(
-            result.expect_err("fails"),
+            result.expect_err("fails").to_string(),
             "disk does not match its pinned SHA-256, so it was deleted."
         );
         assert_eq!(asked, ["own", "wrong", "gone"]);
@@ -669,10 +813,109 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn when_no_source_has_the_file_the_first_error_is_reported() {
+    async fn a_file_no_source_has_is_not_published() {
         let download = sourced(&["own", "gone"], b"disk");
         let (result, _, _dir) = fetch_from(&download, b"disk").await;
-        assert_eq!(result.expect_err("fails"), "own: 404 Not Found");
+        assert_eq!(
+            result.expect_err("fails"),
+            SetupError::NotPublished { tier: None }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_source_that_failed_is_reported_over_ones_that_lack_the_file_and_leaves_no_part() {
+        let download = sourced(&["own", "cut", "gone"], b"disk");
+        let (result, asked, dir) = fetch_from(&download, b"disk").await;
+        assert_eq!(
+            result.expect_err("fails"),
+            SetupError::Interrupted {
+                detail: "cut: reset".into()
+            }
+        );
+        assert_eq!(asked, ["own", "cut", "gone"], "the next sources are asked");
+        assert!(!dir.path().join("disk.part").exists());
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_ends_the_download_at_once() {
+        let download = sourced(&["full", "good"], b"disk");
+        let (result, asked, _dir) = fetch_from(&download, b"disk").await;
+        assert!(matches!(result, Err(SetupError::DiskFull { .. })));
+        assert_eq!(asked, ["full"]);
+    }
+
+    /// The renderer words each reason from this fixture's JSON; settings tests on the TypeScript side read the same.
+    #[test]
+    fn each_reason_reaches_the_renderer_as_the_shared_fixture_says() {
+        let reasons = [
+            SetupError::NotPublished {
+                tier: Some(SandboxTier::Standard),
+            },
+            SetupError::NotPublished { tier: None },
+            SetupError::Offline {
+                detail: "dns".into(),
+            },
+            SetupError::Interrupted {
+                detail: "reset".into(),
+            },
+            SetupError::Server {
+                status: 503,
+                detail: "busy".into(),
+            },
+            SetupError::Mismatch {
+                file: "disk".into(),
+            },
+            SetupError::DiskFull {
+                needed: 6_000_000_000,
+                free: 1_000_000_000,
+            },
+            SetupError::DiskFull { needed: 0, free: 0 },
+            SetupError::from("zstd broke"),
+        ];
+        let raw = include_str!("../../../../../shared/fixtures/sandbox/setup-failures.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("parses");
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert_eq!(cases.len(), reasons.len());
+        for (case, reason) in cases.iter().zip(reasons) {
+            assert_eq!(
+                serde_json::to_value(reason).expect("json"),
+                case["failure"],
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn removal_deletes_only_the_setups_own_files() {
+        let dir = tempfile::tempdir().expect("dir");
+        let own = [
+            "draggy-sandbox-standard-trixie-20261130-arm64.ext4",
+            "draggy-sandbox-trixie-20261130-arm64.ext4.zst.part",
+            "root.unpacking",
+            "tier.json",
+        ];
+        for name in own.iter().chain(&["install.lock", "notes.txt"]) {
+            std::fs::write(dir.path().join(name), "x").expect("writes");
+        }
+        let boot = dir.path().join("sandbox-vz-20261130T000000Z-1");
+        std::fs::create_dir(&boot).expect("mkdir");
+        std::fs::write(boot.join("Image"), vec![1u8; 1 << 20]).expect("writes");
+        std::fs::create_dir(dir.path().join("run")).expect("mkdir");
+        std::fs::write(dir.path().join("run/1-0.ext4"), vec![1u8; 4 << 20]).expect("writes");
+        let stored = stored_bytes(dir.path());
+        assert!((1 << 20..3 << 20).contains(&stored), "{stored}");
+        remove_installed(dir.path()).expect("removes");
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("reads")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["install.lock", "notes.txt", "run"]);
+        remove_installed(dir.path()).expect("nothing left is fine");
+        remove_installed(&dir.path().join("none")).expect("no folder is fine");
     }
 
     #[test]
@@ -935,7 +1178,8 @@ mod tests {
 
         let refused = catalog
             .save(dir.path(), SandboxTier::Full)
-            .expect_err("refused");
+            .expect_err("refused")
+            .to_string();
         assert!(
             refused.contains("full sandbox is not published yet"),
             "{refused}"

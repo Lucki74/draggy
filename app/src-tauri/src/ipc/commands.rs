@@ -25,6 +25,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:setTier" => sandbox_set_tier);
+    register!(registry, "sandbox:remove" => sandbox_remove);
+    register!(registry, "sandbox:storage" => sandbox_storage);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
@@ -72,7 +74,28 @@ async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     // A tier switches a set-up sandbox once its image is in place; none sets up the chosen tier.
     let tier = args.first().and_then(Value::as_str);
-    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref(), tier).await)
+    let emitter = app.clone();
+    let on_progress = move |received: u64, total: u64| {
+        let progress = json!({ "received": received, "total": total });
+        emit(&emitter, "sandbox:progress", progress);
+    };
+    Ok(vm::install(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        tier,
+        on_progress,
+    )
+    .await)
+}
+
+/// Deletes the downloaded sandbox. The renderer calls it only after the user confirmed.
+async fn sandbox_remove(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::remove(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// The disk space the sandbox takes, for Settings.
+async fn sandbox_storage(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::storage(&data_dir(&app), resource_dir(&app).as_deref()))
 }
 
 /// Picks the sandbox tier the next install downloads. Nothing is downloaded here.

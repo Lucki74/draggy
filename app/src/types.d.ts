@@ -1905,8 +1905,29 @@ export type SandboxStatus = (
   backend?: SandboxBackend;
   /** Why the chosen backend cannot run a command now, so commands fall back to Draggy's own sandbox. */
   fallback?: string;
-  vmState?: string;
+  vmState?: "ready" | "missing" | "needsWsl" | "unavailable" | "failed" | "macos";
 };
+
+/** Why a sandbox setup failed, as core names it; `sandboxFailureText` words each for people. */
+export type SandboxSetupFailure =
+  | { reason: "notPublished"; tier: SandboxTierId | null }
+  | { reason: "offline" | "interrupted" | "other"; detail: string }
+  | { reason: "server"; status: number; detail: string }
+  | { reason: "mismatch"; file: string }
+  /** Bytes; `needed` is 0 when the disk filled up and the size is not known. */
+  | { reason: "diskFull"; needed: number; free: number };
+
+/** Bytes received and in all, over every file of a setup. */
+export interface SandboxProgress {
+  received: number;
+  total: number;
+}
+
+/** Bytes; null where the system does not say. */
+export interface SandboxStorage {
+  bytes: number | null;
+  freeBytes: number | null;
+}
 
 /** Where commands run: Draggy's own sandbox, a Docker container or a host from `~/.ssh/config`. */
 export type SandboxBackend = "vm" | "docker" | "ssh";
@@ -2888,9 +2909,15 @@ declare global {
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
          * With `tier`, switches a set-up sandbox: the tier before keeps running until the new one is in place, and
          * stays when the download fails. */
-        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
+        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure }>;
+        /** How far the running download is. */
+        onProgress: (callback: (progress: SandboxProgress) => void) => Unsubscribe;
+        /** Deletes the downloaded sandbox and the saved tier. Call it only after the user confirmed. */
+        remove: () => Promise<{ success: boolean; error?: string }>;
+        /** The disk space the sandbox takes and what is free beside it. */
+        storage: () => Promise<SandboxStorage>;
         /** Picks the tier the next install downloads, without downloading. A tier not published yet is refused. */
-        setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
+        setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
         installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
         /** Boots the VM of the chat's folder ahead of its first command. */

@@ -154,6 +154,8 @@ export interface WorkContext {
     activeProjectId?: string;
     onSelectProject?: (id: string) => void;
     onNewProject?: () => void;
+    /** Opens the Sandbox page of Settings, from the sandbox's notice. */
+    onSandboxSettings?: () => void;
     /** Project files whose name contains the text, as paths relative to the folder. */
     searchFiles?: (name: string) => Promise<string[]>;
 }

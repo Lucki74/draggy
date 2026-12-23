@@ -263,6 +263,7 @@ export function MainColumn({
                                           activeProjectId: active.id,
                                           onSelectProject: onSelectWorkspace,
                                           onNewProject,
+                                          onSandboxSettings: () => onOpenSettings("sandbox"),
                                           searchFiles,
                                       }
                                     : undefined

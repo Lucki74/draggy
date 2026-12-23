@@ -566,7 +566,7 @@ describe("the command sandbox", () => {
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     machine.finish("gpt-oss-20b-GGUF.gguf");
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
-    expect(await screen.findByText(en("onbSandboxFailed"))).toBeTruthy();
+    expect(await screen.findByText("Disk full")).toBeTruthy();
     expect(screen.getByRole("button", { name: en("retry") })).toBeTruthy();
     expect(start.disabled).toBe(true);
 

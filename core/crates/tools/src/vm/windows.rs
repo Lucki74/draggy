@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::VmConfig;
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{Catalog, ImageKind, fetch_checked, names_minimal};
-pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
+use super::setup::{Catalog, ImageKind, TIER_FILE, fetch_checked, names_minimal, remove_partials};
+pub use super::setup::{Download, SandboxTier, SetupError, Status, TierInfo, Unavailable};
 use super::wslc::{self, WslcConfig, WslcSandbox};
 use crate::spawn;
 
@@ -140,7 +140,7 @@ impl Setup {
     }
 
     /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused.
-    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), SetupError> {
         self.images.save(&self.dir, tier)?;
         self.forget();
         Ok(())
@@ -148,10 +148,10 @@ impl Setup {
 
     /// Imports `tier`, and only then saves it, so a ready sandbox keeps running its tier until the new image is in
     /// WSL, and still does when the download fails. Run it only after the user agreed to the download.
-    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         self.images.check(tier)?;
         self.install_as(Some(tier), fetch).await
@@ -372,20 +372,24 @@ impl Setup {
 
     /// Downloads the image with `fetch`, checks its SHA-256 against the pin and imports it into the user's WSL
     /// session. Never runs the administrator step: WSL must be set up already.
-    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
+    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         self.install_as(None, fetch).await
     }
 
     /// `install` of `tier`, or of the chosen tier with None. A switch from a ready tier checks WSL for the new image,
     /// since the status names only the tier saved.
-    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    async fn install_as<F, Fut>(
+        &self,
+        tier: Option<SandboxTier>,
+        fetch: F,
+    ) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         let _one_at_a_time = self.installing.lock().await;
         self.forget();
@@ -397,9 +401,9 @@ impl Setup {
             Status::Ready | Status::Missing { .. } => {}
             Status::NeedsWsl { .. } => return Err("WSL is not installed yet.".into()),
             Status::Unavailable { reason } => {
-                return Err(format!("The sandbox cannot start here ({reason:?})."));
+                return Err(format!("The sandbox cannot start here ({reason:?}).").into());
             }
-            Status::Failed { error } => return Err(error),
+            Status::Failed { error } => return Err(error.into()),
         }
         let download = self.images.download(tier);
         let (Some(image), Some(download)) = (download.as_ref().and_then(image_of), download) else {
@@ -408,10 +412,11 @@ impl Setup {
         if tier != chosen && self.has_image(&image).await == Some(true) {
             return self.done(tier);
         }
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&self.dir)?;
+        remove_partials(&self.dir);
         let part = match fetch_checked(&self.dir, &fetch, &download).await {
             Ok(part) => part,
-            Err(error) => return self.not_installed(error),
+            Err(error) => return self.not_installed(error.of_tier(tier)),
         };
         let tarball = self.dir.join(&download.file);
         let result = match std::fs::rename(&part, &tarball) {
@@ -426,26 +431,65 @@ impl Setup {
         self.forget();
         match result {
             Ok(output) if output.success => self.done(tier),
-            Ok(output) => {
-                self.not_installed(format!("The image could not be imported: {}", output.text))
+            Ok(output) => self
+                .not_installed(format!("The image could not be imported: {}", output.text).into()),
+            Err(error) => {
+                self.not_installed(format!("The image could not be imported: {error}").into())
             }
-            Err(error) => self.not_installed(format!("The image could not be imported: {error}")),
         }
     }
 
     /// A failed download or import drops the resume marker, so the next start asks first instead of downloading again.
-    fn not_installed(&self, error: String) -> Result<(), String> {
+    fn not_installed(&self, error: SetupError) -> Result<(), SetupError> {
         let _ = std::fs::remove_file(self.requested());
         Err(error)
     }
 
     /// Saves the tier that is set up, so a later default does not replace it. An earlier tier's image stays in WSL.
-    fn done(&self, tier: SandboxTier) -> Result<(), String> {
+    fn done(&self, tier: SandboxTier) -> Result<(), SetupError> {
         let _ = std::fs::remove_file(self.requested());
         self.images.save(&self.dir, tier)?;
         self.forget();
         tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
+    }
+
+    /// Deletes every sandbox image from WSL and the saved tier, so the next setup starts over. WSL itself stays.
+    pub async fn remove(&self) -> Result<(), SetupError> {
+        let _one_at_a_time = self.installing.lock().await;
+        self.forget();
+        if self.wslc().is_file() {
+            let names = self
+                .images_listed()
+                .await
+                .ok_or("WSL did not list its images, so nothing was removed.")?;
+            for name in names {
+                if !name.starts_with("draggy-sandbox:") {
+                    continue;
+                }
+                let output = self
+                    .wslc_call(&["image", "remove", "--force", &name], wslc::ANSWER)
+                    .await?;
+                if !output.success {
+                    return Err(output.text.into());
+                }
+            }
+        }
+        remove_partials(&self.dir);
+        for file in [self.requested(), self.dir.join(TIER_FILE)] {
+            match std::fs::remove_file(file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The image is in WSL's own disk, whose use by one image WSL does not report.
+    pub fn stored(&self) -> Option<u64> {
+        None
     }
 
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
@@ -985,7 +1029,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             })
             .await
             .expect_err("WSL is missing");
-        assert_eq!(error, "WSL is not installed yet.");
+        assert_eq!(error.to_string(), "WSL is not installed yet.");
         assert!(!fetched.into_inner());
         assert!(
             !machine.calls().contains("powershell"),
@@ -1015,9 +1059,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             "wsl/wslc.exe",
             r#"case "$1 $2" in "image inspect") echo "Образ не найден."; exit 1;; "image list") exit 0;; import*) exit 0;; esac"#,
         );
-        let fetch = |_: Download, dest: PathBuf| async move {
-            std::fs::write(dest, "image").map_err(|error| error.to_string())
-        };
+        let fetch = |_: Download, dest: PathBuf| async move { Ok(std::fs::write(dest, "image")?) };
         std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
         let setup = machine.setup().with_download(download_of("image"));
         assert!(setup.resume_pending());
@@ -1063,7 +1105,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         machine.program(
             "wsl/wslc.exe",
             &format!(
-                r#"case "$1 $2" in "image inspect") grep -qx "$3" '{0}' && exit 0; echo "not found"; exit 1;; "image list") while read -r name; do echo "{{\"Repository\":\"${{name%%:*}}\",\"Tag\":\"${{name#*:}}\"}}"; done < '{0}';; import*) echo "$3" >> '{0}';; esac"#,
+                r#"case "$1 $2" in "image inspect") grep -qx "$3" '{0}' && exit 0; echo "not found"; exit 1;; "image list") while read -r name; do echo "{{\"Repository\":\"${{name%%:*}}\",\"Tag\":\"${{name#*:}}\"}}"; done < '{0}';; "image remove") grep -vx "$4" '{0}' > '{0}.new'; mv '{0}.new' '{0}';; import*) echo "$3" >> '{0}';; esac"#,
                 has.display()
             ),
         );
@@ -1085,7 +1127,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
                 .nth(2)
                 .unwrap_or_default()
                 .to_owned();
-            std::fs::write(dest, body).map_err(|error| error.to_string())
+            Ok(std::fs::write(dest, body)?)
         };
         setup.install(fetch).await.expect("imports");
         assert!(
@@ -1125,7 +1167,8 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let error = setup
             .install_tier(SandboxTier::Full, fetch)
             .await
-            .expect_err("refused");
+            .expect_err("refused")
+            .to_string();
         assert!(
             error.contains("full sandbox is not published yet"),
             "{error}"
@@ -1150,14 +1193,14 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
     }
 
     #[cfg(unix)]
-    async fn fetch_tier(download: Download, dest: PathBuf) -> Result<(), String> {
+    async fn fetch_tier(download: Download, dest: PathBuf) -> Result<(), SetupError> {
         let body = download
             .file
             .split('-')
             .nth(2)
             .unwrap_or_default()
             .to_owned();
-        std::fs::write(dest, body).map_err(|error| error.to_string())
+        Ok(std::fs::write(dest, body)?)
     }
 
     #[cfg(unix)]
@@ -1169,10 +1212,11 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         setup.install(fetch_tier).await.expect("imports");
         let error = setup
             .install_tier(SandboxTier::Minimal, |_, _| async {
-                Err::<(), _>("cancelled".to_owned())
+                Err("cancelled".into())
             })
             .await
-            .expect_err("fails");
+            .expect_err("fails")
+            .to_string();
         assert!(error.contains("cancelled"), "{error}");
         assert_eq!(setup.tier(), SandboxTier::Standard);
         assert_eq!(setup.status().await, Status::Ready);
@@ -1189,7 +1233,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         // Back to an image WSL already has: nothing is downloaded.
         setup
             .install_tier(SandboxTier::Standard, |_, _| async {
-                Err::<(), _>("no download".to_owned())
+                Err("no download".into())
             })
             .await
             .expect("already in WSL");
@@ -1213,6 +1257,32 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         assert!(machine.path("data").join("tier.json").is_file());
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_removal_deletes_every_sandbox_image_and_no_other() {
+        let machine = fake::Machine::new();
+        let has = images_wslc(&machine);
+        let setup = tiered(&machine);
+        setup.install(fetch_tier).await.expect("imports");
+        let kept = std::fs::read_to_string(&has).expect("images");
+        std::fs::write(
+            &has,
+            format!("{kept}draggy-sandbox:trixie-20250101-amd64\ndebian:13\n"),
+        )
+        .expect("writes");
+        let cut_off = machine.path("data").join("draggy-sandbox-x.tar.zst");
+        std::fs::write(&cut_off, "half").expect("writes");
+        setup.remove().await.expect("removes");
+        assert_eq!(
+            std::fs::read_to_string(&has).expect("images"),
+            "debian:13\n"
+        );
+        assert!(!cut_off.exists());
+        assert!(!machine.path("data").join("tier.json").exists());
+        assert_eq!(setup.status().await, Status::Missing { bytes: 8 });
+        assert_eq!(setup.tier(), SandboxTier::Standard, "back to the default");
+    }
+
     /// A resumed setup that fails would otherwise download the image again at every start without asking.
     #[cfg(unix)]
     #[tokio::test]
@@ -1223,16 +1293,18 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
             r#"case "$1 $2" in "image inspect") echo "not found"; exit 1;; "image list") exit 0;; import*) echo "Access is denied."; exit 1;; esac"#,
         );
         let setup = machine.setup().with_download(download_of("image"));
-        let offline = |_: Download, _: PathBuf| async { Err("offline".to_owned()) };
+        let offline = |_: Download, _: PathBuf| async { Err("offline".into()) };
         std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
         setup.install(offline).await.expect_err("no download");
         assert!(!setup.resume_pending(), "a failed download");
 
-        let fetch = |_: Download, dest: PathBuf| async move {
-            std::fs::write(dest, "image").map_err(|error| error.to_string())
-        };
+        let fetch = |_: Download, dest: PathBuf| async move { Ok(std::fs::write(dest, "image")?) };
         std::fs::write(machine.path("data").join(REQUESTED), "").expect("writes");
-        let error = setup.install(fetch).await.expect_err("no import");
+        let error = setup
+            .install(fetch)
+            .await
+            .expect_err("no import")
+            .to_string();
         assert!(error.contains("Access is denied."), "{error}");
         assert!(!setup.resume_pending(), "a failed import");
     }
@@ -1253,7 +1325,7 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         let fetches = std::sync::atomic::AtomicUsize::new(0);
         let fetch = |_: Download, dest: PathBuf| {
             fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async move { std::fs::write(dest, "image").map_err(|error| error.to_string()) }
+            async move { Ok(std::fs::write(dest, "image")?) }
         };
         let setup = machine.setup().with_download(download_of("image"));
         let (first, second) = tokio::join!(setup.install(fetch), setup.install(fetch));

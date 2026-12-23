@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use super::git_guard::Guarded;
 use super::pool::{IDLE_STOP, Pool};
 use super::setup::{
-    BootFiles, Catalog, ImageKind, boot_files, fetch_checked, has_minimal_disk, not_published,
+    BootFiles, Catalog, ImageKind, UNPACKING, boot_files, fetch_checked, has_minimal_disk,
+    remove_installed, remove_partials, stored_bytes,
 };
-pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
+pub use super::setup::{Download, SandboxTier, SetupError, Status, TierInfo, Unavailable};
 use super::vz::{VzConfig, VzSandbox};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
@@ -132,22 +133,22 @@ impl Setup {
 
     /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused rather
     /// than set up as Minimal, and so is every tier on an Intel Mac.
-    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), SetupError> {
         if boot_files().is_none() {
-            return Err(not_published(tier));
+            return Err(SetupError::NotPublished { tier: Some(tier) });
         }
         self.images.save(&self.dir, tier)
     }
 
     /// Downloads and unpacks `tier`, and only then saves it, so a ready sandbox keeps booting its tier until the new
     /// one is in place, and still does when the download fails. Run it only after the user agreed to the download.
-    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         if self.download_for(tier).is_none() {
-            return Err(not_published(tier));
+            return Err(SetupError::NotPublished { tier: Some(tier) });
         }
         self.install_as(Some(tier), fetch).await
     }
@@ -227,48 +228,53 @@ impl Setup {
 
     /// Fetches each missing file with `fetch`, checks its SHA-256 against the pin, then unpacks the root disk. Run it
     /// only after the user agreed to the download.
-    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
+    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         self.install_as(None, fetch).await
     }
 
     /// `install` of `tier`, or of the chosen tier with None.
-    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    async fn install_as<F, Fut>(
+        &self,
+        tier: Option<SandboxTier>,
+        fetch: F,
+    ) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
+        let _lock = self.lock().await?;
+        // Read once the lock is held, or an install that waited for a switch would bring the tier before back.
         let tier = tier.unwrap_or_else(|| self.tier());
         let wanted = self
             .wanted_for(tier)
             .ok_or("The sandbox does not run on this processor.")?;
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        // The app and the CLI may install at once: the second waits here, then finds the files in place.
-        let lock = self.dir.join("install.lock");
-        let _lock = tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::create(lock)?;
-            file.lock().map(|()| file)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
+        remove_partials(&self.dir);
         let keep: Vec<PathBuf> = wanted.iter().map(|file| file.path.clone()).collect();
         for file in wanted {
             if file.path.is_file() {
                 continue;
             }
-            let part = fetch_checked(&self.dir, &fetch, &file.download).await?;
+            let part = fetch_checked(&self.dir, &fetch, &file.download)
+                .await
+                .map_err(|error| {
+                    if file.disk {
+                        error.of_tier(tier)
+                    } else {
+                        error
+                    }
+                })?;
             if !file.disk {
                 if let Some(parent) = file.path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                    std::fs::create_dir_all(parent)?;
                 }
-                std::fs::rename(&part, &file.path).map_err(|error| error.to_string())?;
+                std::fs::rename(&part, &file.path)?;
                 continue;
             }
-            let unpacking = self.dir.join("root.unpacking");
+            let unpacking = self.dir.join(UNPACKING);
             let from = part.clone();
             let to = unpacking.clone();
             let result = tokio::task::spawn_blocking(move || unpack_sparse(&from, &to))
@@ -278,14 +284,38 @@ impl Setup {
             let _ = std::fs::remove_file(&part);
             if let Err(error) = result {
                 let _ = std::fs::remove_file(&unpacking);
-                return Err(format!("The root disk could not be unpacked: {error}"));
+                return Err(SetupError::unpack(&error));
             }
-            std::fs::rename(&unpacking, &file.path).map_err(|error| error.to_string())?;
+            std::fs::rename(&unpacking, &file.path)?;
         }
         self.images.save(&self.dir, tier)?;
         self.remove_old_pins(&keep);
         tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
+    }
+
+    /// The app and the CLI may use the folder at once, so the second waits here, then finds it as the first left it.
+    async fn lock(&self) -> Result<std::fs::File, SetupError> {
+        std::fs::create_dir_all(&self.dir)?;
+        let lock = self.dir.join("install.lock");
+        let file = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::create(lock)?;
+            file.lock().map(|()| file)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok(file)
+    }
+
+    /// Deletes the downloaded sandbox and the saved tier, so the next setup starts over.
+    pub async fn remove(&self) -> Result<(), SetupError> {
+        let _lock = self.lock().await?;
+        remove_installed(&self.dir)
+    }
+
+    /// The disk space the downloaded sandbox takes.
+    pub fn stored(&self) -> Option<u64> {
+        Some(stored_bytes(&self.dir))
     }
 
     /// Deletes the disks and kernel folders of earlier pins and other tiers, found by the names only this code gives
@@ -671,13 +701,11 @@ mod tests {
         let error = setup
             .install(|download, dest| {
                 fetched.lock().expect("log").push(dest.clone());
-                async move {
-                    std::fs::write(&dest, format!("not {}", download.file))
-                        .map_err(|error| error.to_string())
-                }
+                async move { Ok(std::fs::write(&dest, format!("not {}", download.file))?) }
             })
             .await
-            .expect_err("refused");
+            .expect_err("refused")
+            .to_string();
         assert!(
             error.contains("does not match its pinned SHA-256"),
             "{error}"
@@ -707,8 +735,7 @@ mod tests {
                 most.fetch_max(busy.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 busy.fetch_sub(1, Ordering::SeqCst);
-                std::fs::write(&dest, format!("not {}", download.file))
-                    .map_err(|error| error.to_string())
+                Ok(std::fs::write(&dest, format!("not {}", download.file))?)
             }
         };
         let other = self::setup(dir.path(), true);
@@ -718,6 +745,105 @@ mod tests {
             "both files fail their pin"
         );
         assert_eq!(most.load(Ordering::SeqCst), 1, "one download at a time");
+    }
+
+    /// A setup asked for while a switch runs, as after a page reload, must not bring the tier before back.
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn an_install_that_waited_for_a_switch_keeps_the_new_tier() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let packed = ruzstd::encoding::compress_to_vec(
+            &b"standard disk"[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let standard = Download {
+            url: "https://example.invalid/standard".into(),
+            fallbacks: Vec::new(),
+            file: "draggy-sandbox-standard-trixie-20261130-arm64.ext4.zst".into(),
+            size: packed.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(&packed)),
+        };
+        let setup = setup(dir.path(), true).with_images(
+            Catalog::pinned(ImageKind::Disk).with(SandboxTier::Standard, Some(standard)),
+        );
+        setup.set_tier(SandboxTier::Minimal).expect("saves");
+        for file in setup.wanted().expect("pinned") {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        let switch = setup.install_tier(SandboxTier::Standard, |_, dest: PathBuf| {
+            let packed = packed.clone();
+            async move {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                Ok(std::fs::write(dest, packed)?)
+            }
+        });
+        let waiting = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            setup
+                .install(|_, _| async { Err("the tier before was fetched".into()) })
+                .await
+        };
+        let (switched, waited) = tokio::join!(switch, waiting);
+        assert_eq!((switched, waited), (Ok(()), Ok(())));
+        assert_eq!(setup.tier(), SandboxTier::Standard);
+        assert_eq!(setup.status(), Status::Ready);
+    }
+
+    /// The default was pinned before any release carried it: the setup names that tier, and the one the user then picks
+    /// goes on with the files already here.
+    #[cfg(target_arch = "aarch64")]
+    #[tokio::test]
+    async fn an_unpublished_tier_is_named_and_another_can_be_set_up_then_removed() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let packed = ruzstd::encoding::compress_to_vec(
+            &b"minimal disk"[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        let minimal = Download {
+            url: "https://example.invalid/minimal".into(),
+            fallbacks: Vec::new(),
+            file: "draggy-sandbox-trixie-20261130-arm64.ext4.zst".into(),
+            size: packed.len() as u64,
+            sha256: hex::encode(sha2::Sha256::digest(&packed)),
+        };
+        let setup = setup(dir.path(), true).with_images(
+            Catalog::pinned(ImageKind::Disk).with(SandboxTier::Minimal, Some(minimal)),
+        );
+        let [kernel, initramfs, _] = setup.wanted().expect("pinned");
+        for file in [&kernel, &initramfs] {
+            std::fs::create_dir_all(file.path.parent().expect("folder")).expect("mkdir");
+            std::fs::write(&file.path, "").expect("writes");
+        }
+        let vm = dir.path().join("vm");
+        std::fs::write(vm.join("draggy-sandbox-full-old.ext4.zst.part"), "cut off")
+            .expect("writes");
+        let missing =
+            |_: Download, _: PathBuf| async { Err(SetupError::NotPublished { tier: None }) };
+        let error = setup.install(missing).await.expect_err("not published");
+        let standard = Some(SandboxTier::Standard);
+        assert_eq!(error, SetupError::NotPublished { tier: standard });
+        assert!(!vm.join("draggy-sandbox-full-old.ext4.zst.part").exists());
+        assert_eq!(
+            setup.tier(),
+            SandboxTier::Standard,
+            "nothing else was picked"
+        );
+
+        setup
+            .install_tier(SandboxTier::Minimal, |_, dest: PathBuf| {
+                let packed = packed.clone();
+                async move { Ok(std::fs::write(dest, packed)?) }
+            })
+            .await
+            .expect("installs");
+        assert_eq!(setup.status(), Status::Ready);
+        assert!(setup.stored().is_some_and(|bytes| bytes > 0));
+        setup.remove().await.expect("removes");
+        assert!(matches!(setup.status(), Status::Missing { .. }));
+        assert_eq!(setup.tier(), SandboxTier::Standard, "back to the default");
     }
 
     /// Each pin names its own disk and kernel folder, so an install drops those of earlier pins and nothing else.
@@ -747,7 +873,7 @@ mod tests {
         std::fs::create_dir_all(&others[1]).expect("mkdir");
         std::fs::write(&others[2], "").expect("writes");
         setup
-            .install(|_, _| async { Err("nothing is missing".to_owned()) })
+            .install(|_, _| async { Err("nothing is missing".into()) })
             .await
             .expect("installed");
         assert!(
@@ -795,7 +921,10 @@ mod tests {
         }
         assert_eq!(setup.status(), Status::Ready);
 
-        let refused = setup.set_tier(SandboxTier::Full).expect_err("unpublished");
+        let refused = setup
+            .set_tier(SandboxTier::Full)
+            .expect_err("unpublished")
+            .to_string();
         assert!(
             refused.contains("full sandbox is not published yet"),
             "{refused}"
@@ -804,10 +933,11 @@ mod tests {
 
         let failed = setup
             .install_tier(SandboxTier::Standard, |_, _| async {
-                Err::<(), _>("cancelled".to_owned())
+                Err("cancelled".into())
             })
             .await
-            .expect_err("fails");
+            .expect_err("fails")
+            .to_string();
         assert!(failed.contains("cancelled"), "{failed}");
         assert_eq!(
             setup.tier(),
@@ -823,7 +953,7 @@ mod tests {
                 |download: Download, dest: PathBuf| {
                     fetched.lock().expect("log").push(download.file.clone());
                     let packed = packed.clone();
-                    async move { std::fs::write(dest, packed).map_err(|error| error.to_string()) }
+                    async move { Ok(std::fs::write(dest, packed)?) }
                 },
             )
             .await
@@ -856,7 +986,10 @@ mod tests {
                 .iter()
                 .all(|tier| !tier.pinned && tier.download_bytes.is_none())
         );
-        let refused = setup.set_tier(SandboxTier::Minimal).expect_err("refused");
+        let refused = setup
+            .set_tier(SandboxTier::Minimal)
+            .expect_err("refused")
+            .to_string();
         assert!(refused.contains("not published yet"), "{refused}");
         assert!(!dir.path().join("vm/tier.json").exists());
     }

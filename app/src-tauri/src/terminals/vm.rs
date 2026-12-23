@@ -11,8 +11,9 @@ mod host {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
+    use draggy_models::download::{Env, SystemEnv};
     use draggy_tools::shell::{CommandRequest, NO_LIMIT_MS, run_in_vm};
     use draggy_tools::spawn::CancelToken;
     use draggy_tools::vm::Sandbox;
@@ -22,7 +23,9 @@ mod host {
     #[cfg(target_os = "macos")]
     use draggy_tools::vm::macos::{MacPool as HostPool, Setup};
     use draggy_tools::vm::pool::{IDLE_STOP, Pool};
-    use draggy_tools::vm::setup::{Download, SandboxTier, Status, TierInfo};
+    use draggy_tools::vm::setup::{
+        Download, SandboxTier, SetupError, Status, TierInfo, space_needed,
+    };
     use draggy_tools::vm::ssh::{self, SshConfig, SshPool, SyncHook};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
@@ -97,6 +100,10 @@ mod host {
     const LAUNCHER: &str = "draggy-sandbox";
     /// A download that sends nothing for this long is given up.
     const STALL: Duration = Duration::from_secs(30);
+    /// How often a running download reports how far it is.
+    const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+    /// How long a removal waits for running commands before it deletes the image under them.
+    const REMOVE_WAIT: Duration = Duration::from_secs(10);
     /// WSL's own install downloads its package, so it gets as long as the image import.
     #[cfg(windows)]
     const WSL_STEP: Duration = Duration::from_secs(30 * 60);
@@ -220,7 +227,7 @@ mod host {
             return Some(error);
         }
         (!docker::has_image(program, image).await).then(|| {
-            "The Docker image is not downloaded yet. Download it in Settings, Code.".to_owned()
+            "The Docker image is not downloaded yet. Download it in Settings, Sandbox.".to_owned()
         })
     }
 
@@ -365,7 +372,7 @@ mod host {
             },
             Backend::Ssh if choice.host().is_some() => Route::Ssh,
             Backend::Ssh => Route::Vm {
-                fallback: Some("No SSH host is picked in Settings, Code.".to_owned()),
+                fallback: Some("No SSH host is picked in Settings, Sandbox.".to_owned()),
             },
         }
     }
@@ -400,7 +407,9 @@ mod host {
     pub async fn set_tier(data_dir: &Path, resource_dir: Option<&Path>, tier: &str) -> Value {
         let vms = vms(data_dir, resource_dir);
         let before = vms.setup.tier();
-        let picked = parse_tier(tier).and_then(|tier| vms.setup.set_tier(tier));
+        let picked = parse_tier(tier)
+            .map_err(SetupError::from)
+            .and_then(|tier| vms.setup.set_tier(tier));
         match picked {
             Ok(()) => {
                 if vms.setup.tier() != before && current(&vms.setup).await == Status::Ready {
@@ -408,8 +417,13 @@ mod host {
                 }
                 json!({ "success": true })
             }
-            Err(error) => json!({ "success": false, "error": error }),
+            Err(error) => failed(&error),
         }
+    }
+
+    /// `failure` holds the reason, which the renderer words for people; `error` is for the log.
+    fn failed(error: &SetupError) -> Value {
+        json!({ "success": false, "error": error.to_string(), "failure": error })
     }
 
     fn parse_tier(tier: &str) -> Result<SandboxTier, String> {
@@ -447,18 +461,37 @@ mod host {
     }
 
     /// Sets up the chosen tier, or switches a sandbox to `tier`: the old tier keeps running commands until the new
-    /// one is in place, and stays when the download fails.
+    /// one is in place, and stays when the download fails. `on_progress` hears the bytes received and in all.
     pub async fn install(
         data_dir: &Path,
         resource_dir: Option<&Path>,
         tier: Option<&str>,
+        on_progress: impl Fn(u64, u64) + Send + Sync,
     ) -> Value {
         let vms = vms(data_dir, resource_dir);
-        let before = (current(&vms.setup).await == Status::Ready).then(|| vms.setup.tier());
-        let installed = match tier.map(parse_tier).transpose() {
-            Ok(Some(tier)) => vms.setup.install_tier(tier, fetch).await,
-            Ok(None) => vms.setup.install(fetch).await,
-            Err(error) => Err(error),
+        let status = current(&vms.setup).await;
+        let before = (status == Status::Ready).then(|| vms.setup.tier());
+        let tier = match tier.map(parse_tier).transpose() {
+            Ok(tier) => tier,
+            Err(error) => return failed(&error.into()),
+        };
+        let image = image_bytes(&vms.setup.tiers(), tier.unwrap_or(vms.setup.tier()));
+        let needed = match (&status, tier) {
+            (Status::Ready, None) => 0,
+            (Status::Ready, Some(tier)) if Some(tier) == before => 0,
+            // Only the kernel files are left, which take what they download.
+            (Status::Missing { bytes }, _) if *bytes < image => *bytes,
+            _ => space_needed(image),
+        };
+        let free = SystemEnv.free_bytes(data_dir);
+        if let Some(free) = free.filter(|&free| free < needed) {
+            return failed(&SetupError::DiskFull { needed, free });
+        }
+        let meter = Meter::new(image, on_progress);
+        let fetch = |download: Download, dest: PathBuf| meter.fetch(download, dest);
+        let installed = match tier {
+            Some(tier) => vms.setup.install_tier(tier, fetch).await,
+            None => vms.setup.install(fetch).await,
         };
         match installed {
             Ok(()) => {
@@ -468,12 +501,94 @@ mod host {
                 }
                 json!({ "success": true })
             }
-            Err(error) => json!({ "success": false, "error": error }),
+            Err(SetupError::DiskFull { needed: 0, .. }) => failed(&SetupError::DiskFull {
+                needed,
+                free: SystemEnv.free_bytes(data_dir).unwrap_or(0),
+            }),
+            Err(error) => failed(&error),
         }
     }
 
-    async fn fetch(download: Download, dest: PathBuf) -> Result<(), String> {
-        fetch_within(download, dest, STALL).await
+    fn image_bytes(tiers: &[TierInfo], tier: SandboxTier) -> u64 {
+        tiers
+            .iter()
+            .find(|info| info.id == tier)
+            .and_then(|info| info.download_bytes)
+            .unwrap_or(0)
+    }
+
+    /// Deletes the downloaded sandbox. Its VMs stop first, each once its running commands end.
+    pub async fn remove(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        let vms = vms(data_dir, resource_dir);
+        let stopping = vms.pool.retire_all();
+        let _ = tokio::time::timeout(REMOVE_WAIT, async {
+            for vm in stopping {
+                let _ = vm.await;
+            }
+        })
+        .await;
+        match vms.setup.remove().await {
+            Ok(()) => json!({ "success": true }),
+            Err(error) => failed(&error),
+        }
+    }
+
+    /// The space the sandbox takes, null where the system does not say, and what is free beside it.
+    pub fn storage(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
+        json!({
+            "bytes": vms(data_dir, resource_dir).setup.stored(),
+            "freeBytes": SystemEnv.free_bytes(data_dir),
+        })
+    }
+
+    /// Adds up the files of one setup, so its progress runs once from nothing to all.
+    struct Meter<P> {
+        image: u64,
+        on_progress: P,
+        /// Finished files by name: a source that fails its check is followed by the same file from the next.
+        done: Mutex<HashMap<String, u64>>,
+        reported: Mutex<Option<Instant>>,
+    }
+
+    impl<P: Fn(u64, u64) + Send + Sync> Meter<P> {
+        fn new(image: u64, on_progress: P) -> Self {
+            Self {
+                image,
+                on_progress,
+                done: Mutex::new(HashMap::new()),
+                reported: Mutex::new(None),
+            }
+        }
+
+        async fn fetch(&self, download: Download, dest: PathBuf) -> Result<(), SetupError> {
+            let (file, size) = (download.file.clone(), download.size);
+            fetch_within(download, dest, STALL, |received| {
+                self.report(&file, size, received);
+            })
+            .await?;
+            lock(&self.done).insert(file, size);
+            Ok(())
+        }
+
+        fn report(&self, file: &str, size: u64, received: u64) {
+            let mut reported = lock(&self.reported);
+            if received < size && reported.is_some_and(|at| at.elapsed() < PROGRESS_EVERY) {
+                return;
+            }
+            *reported = Some(Instant::now());
+            let done: u64 = lock(&self.done)
+                .iter()
+                .filter(|(name, _)| *name != file)
+                .map(|(_, size)| size)
+                .sum();
+            // The image comes last, after the kernel files a Mac needs.
+            let rest = if file.starts_with("draggy-sandbox-") {
+                0
+            } else {
+                self.image
+            };
+            (self.on_progress)(done + received, done + size + rest);
+        }
     }
 
     /// Fails when the server sends nothing for `stall` or more than the pinned size.
@@ -481,31 +596,48 @@ mod host {
         download: Download,
         dest: PathBuf,
         stall: Duration,
-    ) -> Result<(), String> {
+        on_received: impl Fn(u64),
+    ) -> Result<(), SetupError> {
         use std::io::Write;
 
-        let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", download.url);
         let mut response = reqwest::Client::builder()
             .connect_timeout(stall)
             .read_timeout(stall)
             .build()
-            .map_err(|error| failed(&error))?
+            .map_err(|error| error.to_string())?
             .get(&download.url)
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|error| failed(&error))?;
-        let mut file = std::fs::File::create(&dest).map_err(|error| failed(&error))?;
+            .map_err(|error| SetupError::Offline {
+                detail: error.to_string(),
+            })?;
+        let status = response.status().as_u16();
+        if matches!(status, 404 | 410) {
+            return Err(SetupError::NotPublished { tier: None });
+        }
+        if let Err(error) = response.error_for_status_ref() {
+            return Err(SetupError::Server {
+                status,
+                detail: error.to_string(),
+            });
+        }
+        let mut file = std::fs::File::create(&dest)?;
         let mut received = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|error| failed(&error))? {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| SetupError::Interrupted {
+                detail: error.to_string(),
+            })?
+        {
             received += chunk.len() as u64;
             if received > download.size {
-                return Err(failed(&format!(
-                    "sent more than the pinned {} bytes",
-                    download.size
-                )));
+                return Err(SetupError::Mismatch {
+                    file: download.file,
+                });
             }
-            file.write_all(&chunk).map_err(|error| failed(&error))?;
+            file.write_all(&chunk)?;
+            on_received(received);
         }
         Ok(())
     }
@@ -866,13 +998,17 @@ mod host {
 
         /// Answers one request with `length` as Content-Length, then `body`, then holds the connection open.
         fn serve(length: usize, body: Vec<u8>) -> Download {
+            answer("200 OK", length, body)
+        }
+
+        fn answer(status: &'static str, length: usize, body: Vec<u8>) -> Download {
             let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
             let url = format!("http://{}/disk", listener.local_addr().expect("address"));
             std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().expect("accepts");
                 let mut request = [0u8; 4096];
                 let _ = stream.read(&mut request);
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(&body);
                 std::thread::sleep(Duration::from_secs(5));
@@ -894,10 +1030,12 @@ mod host {
                 serve(100, vec![1; 10]),
                 dir.path().join("disk"),
                 Duration::from_millis(300),
+                |_| {},
             )
             .await
             .expect_err("stalls");
             assert!(started.elapsed() < Duration::from_secs(3), "{error}");
+            assert!(matches!(error, SetupError::Interrupted { .. }), "{error:?}");
         }
 
         #[tokio::test]
@@ -907,10 +1045,83 @@ mod host {
                 serve(1000, vec![1; 1000]),
                 dir.path().join("disk"),
                 Duration::from_secs(5),
+                |_| {},
             )
             .await
             .expect_err("too much");
-            assert!(error.contains("more than the pinned 100 bytes"), "{error}");
+            assert!(matches!(error, SetupError::Mismatch { .. }), "{error:?}");
+        }
+
+        #[tokio::test]
+        async fn each_way_a_download_fails_has_its_own_reason() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let fetch = async |download| {
+                fetch_within(
+                    download,
+                    dir.path().join("disk"),
+                    Duration::from_secs(2),
+                    |_| {},
+                )
+                .await
+                .expect_err("fails")
+            };
+            assert_eq!(
+                fetch(answer("404 Not Found", 0, Vec::new())).await,
+                SetupError::NotPublished { tier: None }
+            );
+            let busy = fetch(answer("503 Service Unavailable", 0, Vec::new())).await;
+            assert!(
+                matches!(busy, SetupError::Server { status: 503, .. }),
+                "{busy:?}"
+            );
+            let closed = TcpListener::bind("127.0.0.1:0").expect("binds");
+            let url = format!("http://{}/disk", closed.local_addr().expect("address"));
+            drop(closed);
+            let gone = fetch(Download {
+                url,
+                ..serve(1, Vec::new())
+            })
+            .await;
+            assert!(matches!(gone, SetupError::Offline { .. }), "{gone:?}");
+        }
+
+        #[tokio::test]
+        async fn progress_runs_once_over_all_the_files() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let heard = Mutex::new(Vec::new());
+            let meter = Meter::new(100, |received, total| {
+                lock(&heard).push((received, total));
+            });
+            let kernel = Download {
+                file: "Image".into(),
+                size: 40,
+                ..serve(40, vec![1; 40])
+            };
+            let image = || Download {
+                file: "draggy-sandbox-x.ext4.zst".into(),
+                ..serve(100, vec![1; 100])
+            };
+            // The image comes twice, as when the first source's file fails its check.
+            for download in [kernel, image(), image()] {
+                let dest = dir.path().join(&download.file);
+                meter.fetch(download, dest).await.expect("arrives");
+            }
+            let heard = lock(&heard);
+            assert!(heard.contains(&(40, 140)), "{heard:?}");
+            assert_eq!(heard.last(), Some(&(140, 140)), "{heard:?}");
+            assert!(heard.iter().all(|&(_, total)| total == 140), "{heard:?}");
+        }
+
+        #[test]
+        fn a_failure_carries_its_reason_for_the_renderer() {
+            let answer = failed(&SetupError::NotPublished {
+                tier: Some(SandboxTier::Standard),
+            });
+            assert_eq!(answer["success"], false);
+            assert_eq!(
+                answer["failure"],
+                json!({ "reason": "notPublished", "tier": "standard" })
+            );
         }
     }
 }
@@ -952,8 +1163,13 @@ pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup
 /// the Draggy installer began before Windows restarted. It never runs an administrator step.
-pub async fn install(data_dir: &Path, resource_dir: Option<&Path>, tier: Option<&str>) -> Value {
-    host::install(data_dir, resource_dir, tier).await
+pub async fn install(
+    data_dir: &Path,
+    resource_dir: Option<&Path>,
+    tier: Option<&str>,
+    on_progress: impl Fn(u64, u64) + Send + Sync,
+) -> Value {
+    host::install(data_dir, resource_dir, tier, on_progress).await
 }
 
 /// Picks the tier the next install downloads, without downloading. An unpublished tier is refused rather than set
@@ -979,8 +1195,8 @@ pub async fn prepare(
 }
 
 pub use host::{
-    Choice, Recorder, VmRun, backend, cancel, cancel_all, pull_docker, run, set_backend,
-    start_background, stop_all,
+    Choice, Recorder, VmRun, backend, cancel, cancel_all, pull_docker, remove, run, set_backend,
+    start_background, stop_all, storage,
 };
 
 #[cfg(test)]

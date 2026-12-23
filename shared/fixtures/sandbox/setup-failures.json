@@ -1,0 +1,81 @@
+{
+  "area": "sandbox",
+  "description": "Why a sandbox setup failed: the JSON core/crates/tools/src/vm/setup.rs sends for each reason, and the English text app/src/settings/sandboxFailure.ts shows for it.",
+  "cases": [
+    {
+      "name": "a tier whose image no release has",
+      "failure": {
+        "reason": "notPublished",
+        "tier": "standard"
+      },
+      "text": "the files for Standard are not on Draggy's download page yet. Try again later, or pick other tools."
+    },
+    {
+      "name": "a kernel file no release has",
+      "failure": {
+        "reason": "notPublished",
+        "tier": null
+      },
+      "text": "some files are not on Draggy's download page yet. Try again later."
+    },
+    {
+      "name": "no connection",
+      "failure": {
+        "reason": "offline",
+        "detail": "dns"
+      },
+      "text": "Draggy could not reach its download page. Check your internet connection and try again."
+    },
+    {
+      "name": "a download that stopped",
+      "failure": {
+        "reason": "interrupted",
+        "detail": "reset"
+      },
+      "text": "the download stopped before the end. Check your internet connection and try again."
+    },
+    {
+      "name": "a server error",
+      "failure": {
+        "reason": "server",
+        "status": 503,
+        "detail": "busy"
+      },
+      "text": "Draggy's download page answered with an error (503). Try again in a few minutes."
+    },
+    {
+      "name": "a file that is not the pinned one",
+      "failure": {
+        "reason": "mismatch",
+        "file": "disk"
+      },
+      "text": "the downloaded file is not the one this version of Draggy expects, so Draggy deleted it. Try again later."
+    },
+    {
+      "name": "too little space before the download",
+      "failure": {
+        "reason": "diskFull",
+        "needed": 6000000000,
+        "free": 1000000000
+      },
+      "text": "there is not enough free space. The setup needs 6.0 GB, and 1.0 GB is free. Make some room and try again."
+    },
+    {
+      "name": "a disk that filled up during the setup",
+      "failure": {
+        "reason": "diskFull",
+        "needed": 0,
+        "free": 0
+      },
+      "text": "the disk is full. Make some room and try again."
+    },
+    {
+      "name": "anything else",
+      "failure": {
+        "reason": "other",
+        "detail": "zstd broke"
+      },
+      "text": "zstd broke"
+    }
+  ]
+}

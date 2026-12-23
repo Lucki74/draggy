@@ -166,7 +166,10 @@ where
             });
         }
         let result = vm.exec(request, cancel, limits).await;
-        if let Err(SandboxError::Agent(_) | SandboxError::Gone(_)) = &result {
+        // An agent that ended a run without an exit is gone too, as after `kill -9 -1` in the guest.
+        if let Err(SandboxError::Agent(_) | SandboxError::Gone(_) | SandboxError::Protocol(_)) =
+            &result
+        {
             self.retire(project, &busy.slot);
         }
         result
@@ -231,8 +234,8 @@ where
     }
 
     /// Lets every VM go once its running commands end, as after the sandbox switched tiers, so the next command
-    /// boots from what the setup names now.
-    pub fn retire_all(&self) {
+    /// boots from what the setup names now. Each handle ends once its VM has stopped.
+    pub fn retire_all(&self) -> Vec<tokio::task::JoinHandle<()>> {
         let all: Vec<Arc<Slot<B>>> = {
             let mut slots = self
                 .slots
@@ -240,9 +243,9 @@ where
                 .unwrap_or_else(|poison| poison.into_inner());
             slots.drain().map(|(_, slot)| slot).collect()
         };
-        for slot in all {
-            tokio::spawn(stop_when_free(slot));
-        }
+        all.into_iter()
+            .map(|slot| tokio::spawn(stop_when_free(slot)))
+            .collect()
     }
 
     /// Stops every VM, for app exit. Gives up after STOP_ALL, since a hung backend or a boot in flight would hold
@@ -337,6 +340,9 @@ mod tests {
             // Gone on the first VM only, as after WSL forgot it.
             if request.command == "gone" && self.log.starts.load(Ordering::SeqCst) == 1 {
                 return Err(SandboxError::Gone("not found".into()));
+            }
+            if request.command == "no exit" {
+                return Err(SandboxError::Protocol("closed without an exit".into()));
             }
             if request.command == "unreachable" {
                 return Err(SandboxError::Agent(
@@ -603,6 +609,30 @@ mod tests {
             log.stops.load(Ordering::SeqCst),
             1,
             "the dead one is stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_vm_whose_agent_ended_a_run_without_an_exit_is_replaced() {
+        let (pool, log) = pool(IDLE_STOP);
+        let project = Path::new("/p");
+        for (command, runs) in [("no exit", false), ("true", true)] {
+            let output = pool
+                .exec(
+                    project,
+                    false,
+                    &run(command),
+                    &CancelToken::new(),
+                    CaptureLimits::unbounded(),
+                )
+                .await;
+            assert_eq!(output.is_ok(), runs, "{command}");
+        }
+        assert_eq!(log.starts.load(Ordering::SeqCst), 2, "a new VM booted");
+        assert_eq!(
+            log.execs.load(Ordering::SeqCst),
+            2,
+            "a run that may have started is not run again"
         );
     }
 
