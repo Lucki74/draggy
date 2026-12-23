@@ -43,7 +43,7 @@ export function Choice({
       {icon && <span className="mt-0.5 flex-shrink-0 text-text-secondary">{icon}</span>}
       <span className="min-w-0 flex-1">
         <span className={`flex items-center gap-2 font-medium text-text-primary group-disabled:text-text-secondary ${large ? "text-[0.9375rem] leading-6" : "text-[0.875rem] leading-5"}`}>
-          <span className="min-w-0 truncate">{title}</span>
+          <span className="min-w-0 break-words">{title}</span>
           {marker && (
             <span className="flex-shrink-0 rounded-pill bg-surface-raised px-2 py-0.5 text-[0.6875rem] font-medium leading-4 text-text-secondary">
               {marker}
