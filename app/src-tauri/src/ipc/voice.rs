@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,8 +30,6 @@ const SCOPE: &str = "voice";
 /// The speaking library sets this for the whole process. A command the user runs must not inherit it.
 const THREADS_VARIABLE: &str = "RAYON_NUM_THREADS";
 const NOT_OPEN: &str = "Voice is not open.";
-/// How long a session waits, on closing, for a call that still uses it.
-const LAST_FRAME_WAIT: Duration = Duration::from_secs(1);
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "voice:status" => status);
@@ -57,12 +55,35 @@ struct Download {
     loaded: Arc<AtomicU64>,
 }
 
+/// Hands freed memory back when it goes, so it is declared to go after the models.
+struct ReturnsMemory;
+
+impl Drop for ReturnsMemory {
+    fn drop(&mut self) {
+        give_memory_back();
+    }
+}
+
+/// An open session. Whoever lets go of it last frees the models, then the memory they took.
+struct OpenSession {
+    session: VoiceSession,
+    _memory: ReturnsMemory,
+}
+
+impl std::ops::Deref for OpenSession {
+    type Target = VoiceSession;
+
+    fn deref(&self) -> &VoiceSession {
+        &self.session
+    }
+}
+
 /// The one voice session of the app, its files, and the download of them. Made empty: no model is loaded.
 pub struct VoiceManager {
     root: PathBuf,
     /// Held while models load or are freed, so an open, a close and a preview never overlap.
     lifecycle: tokio::sync::Mutex<()>,
-    session: Mutex<Option<Arc<VoiceSession>>>,
+    session: Mutex<Option<Arc<OpenSession>>>,
     active_voice: Mutex<String>,
     download: Mutex<Option<Download>>,
 }
@@ -82,7 +103,7 @@ impl VoiceManager {
         }
     }
 
-    fn session(&self) -> Option<Arc<VoiceSession>> {
+    fn session(&self) -> Option<Arc<OpenSession>> {
         lock(&self.session).clone()
     }
 
@@ -166,17 +187,9 @@ async fn close_session(app: &AppHandle) -> Result<(), IpcError> {
     let session = lock(&manager.session).take();
     if let Some(session) = session {
         // Its threads finish the step they are in first, which takes too long for this thread.
-        tauri::async_runtime::spawn_blocking(move || {
-            // A frame on its way in would otherwise free the models after the memory was handed back.
-            let since = Instant::now();
-            while Arc::strong_count(&session) > 1 && since.elapsed() < LAST_FRAME_WAIT {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            drop(session);
-            give_memory_back();
-        })
-        .await
-        .map_err(|error| IpcError::Failed(error.to_string()))?;
+        tauri::async_runtime::spawn_blocking(move || drop(session))
+            .await
+            .map_err(|error| IpcError::Failed(error.to_string()))?;
         app.state::<AppState>().diag.info(SCOPE, "closed", None);
     }
     Ok(())
@@ -389,7 +402,10 @@ async fn open(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .await
         .map_err(|error| IpcError::Failed(error.to_string()))?;
         match started {
-            Ok(session) => *lock(&manager.session) = Some(Arc::new(session)),
+            Ok(session) => *lock(&manager.session) = Some(Arc::new(OpenSession {
+                session,
+                _memory: ReturnsMemory,
+            })),
             Err(error) => {
                 diag.warn(SCOPE, "open failed", Some(json!({ "error": error.kind })));
                 return Ok(failed(error));
@@ -584,21 +600,11 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let root = manager.root.clone();
     draggy_tools::spawn::withhold_from_children(THREADS_VARIABLE);
     let made = tauri::async_runtime::spawn_blocking(move || match open_session {
-        Some(session) => {
-            let spoken = session.preview(&voice, &text);
-            // Talk may have closed meanwhile, which leaves this the last one to hold the models.
-            if let Some(last) = Arc::into_inner(session) {
-                drop(last);
-                give_memory_back();
-            }
-            spoken
-        }
+        Some(session) => session.preview(&voice, &text),
         None => {
+            let _memory = ReturnsMemory;
             let mut synthesizer = native::load_synthesizer(&root)?;
-            let spoken = speak_whole(synthesizer.as_mut(), &text, &voice, &|| true);
-            drop(synthesizer);
-            give_memory_back();
-            spoken
+            speak_whole(synthesizer.as_mut(), &text, &voice, &|| true)
         }
     })
     .await

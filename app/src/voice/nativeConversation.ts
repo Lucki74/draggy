@@ -135,6 +135,8 @@ export async function openNativeConversation(
   let answer: Answer | null = null;
   let marks: Marks | null = null;
   let echoes = 0;
+  /** Matches that could as well have been the user, since the user last said something of their own. */
+  let doubts = 0;
   /** The last reply was heard to its end and never came back, so this microphone does not hear them. */
   let wasClean = false;
   /** The last reply that sounded, whose echo may still be on its way. */
@@ -405,10 +407,15 @@ export async function openNativeConversation(
 
   const holding = () => view.pushToTalkHeld === true || tail !== null;
 
-  const noteEcho = () => {
-    echoes++;
+  const noteEcho = (isDoubtful: boolean) => {
     wasClean = false;
     if (answer) answer.echoes++;
+    // Quick answers in a row are no reason to stop listening over every reply to come.
+    if (isDoubtful) {
+      doubts++;
+      return;
+    }
+    echoes++;
     logRendererEvent("renderer.voice", "WARN", "the microphone hears the reply", { echoes });
     if (echoes >= MAX_ECHOES) publish({ hearsItself: true });
   };
@@ -440,10 +447,11 @@ export async function openNativeConversation(
     if (isEcho(utterance)) {
       // The user could have said these too. The first time it is taken for them, and an echo comes again.
       const isDoubtful = isRetort(utterance.text) || (isAsked && countWords(utterance.text) <= MAX_ANSWER_WORDS);
-      const isTurn = isDoubtful && echoes === 0;
-      noteEcho();
+      const isTurn = isDoubtful && echoes === 0 && doubts === 0;
+      noteEcho(isDoubtful);
       return !isTurn;
     }
+    doubts = 0;
     if (!current || !isBackchannel(utterance.text, config.language)) return false;
     if (!current.generated) return true;
     return left ? !isAsked : !current.held;
@@ -652,6 +660,7 @@ export async function openNativeConversation(
         level = value;
       },
       onFrame,
+      onLost: hooks.onMicLost,
     });
     guard();
 

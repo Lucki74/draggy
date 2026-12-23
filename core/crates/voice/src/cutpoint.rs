@@ -20,12 +20,31 @@ fn has_words(text: &str) -> bool {
         .any(|letter| letter.is_alphanumeric() || letter == '_')
 }
 
+/// Full stops that end no sentence, as `ABBREVIATION` in `chunker.ts` has them. A cut there is heard as a breath.
+const ABBREVIATIONS: [&str; 22] = [
+    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "approx", "fig", "no", "inc",
+    "ltd", "jr", "sr", "dept", "univ", "al", "a.m", "p.m",
+];
+
+fn ends_on_abbreviation(sentence: &[char]) -> bool {
+    let Some((&'.', before)) = sentence.split_last() else {
+        return false;
+    };
+    let start = before
+        .iter()
+        .rposition(|letter| letter.is_whitespace())
+        .map_or(0, |at| at + 1);
+    let word: String = before[start..].iter().collect::<String>().to_lowercase();
+    ABBREVIATIONS.contains(&word.as_str())
+}
+
 /// Every piece of the text in order: sentences, and long ones cut at commas or spaces. Some may hold no words.
 fn pieces(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut sentence: Vec<char> = Vec::new();
     for letter in text.chars() {
-        let after_end = matches!(sentence.last(), Some('.' | '!' | '?' | '…'));
+        let after_end = matches!(sentence.last(), Some('.' | '!' | '?' | '…'))
+            && !ends_on_abbreviation(&sentence);
         if letter == '\n' || (letter.is_whitespace() && after_end) {
             split_long(&sentence, &mut found);
             sentence.clear();
@@ -290,6 +309,18 @@ mod tests {
         );
         assert_eq!(sentences("One.\n---\nTwo."), ["One.", "Two."]);
         assert!(sentences(" ... ").is_empty());
+    }
+
+    #[test]
+    fn an_abbreviation_ends_no_sentence() {
+        for text in [
+            "Ask Dr. Smith about it.",
+            "Use a tool, e.g. ripgrep, for that.",
+            "It is faster vs. the old one.",
+        ] {
+            assert_eq!(sentences(text), [text]);
+        }
+        assert_eq!(sentences("I see. It works."), ["I see.", "It works."]);
     }
 
     #[test]

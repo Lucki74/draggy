@@ -494,6 +494,12 @@ pub fn run() {
                 // On macOS closing the window keeps the app running, as Mac apps do; Cmd-Q quits it.
                 if cfg!(target_os = "macos") {
                     let _ = window.hide();
+                    // Talk stops listening then.
+                    ipc::emit(
+                        window.app_handle(),
+                        "window-closed",
+                        serde_json::Value::Null,
+                    );
                     return;
                 }
                 begin_quit(window.app_handle());

@@ -170,3 +170,26 @@ describe("cancelling Talk while it prepares", () => {
     await expect(opened).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+describe("a yes on the older voices", () => {
+  it("is an answer when no reply is in progress, and carries one on otherwise", async () => {
+    const { opened, steps } = start();
+    await vi.waitFor(() => expect(steps).toContain("speech"));
+    speechReady();
+    await vi.waitFor(() => expect(steps).toContain("warming"));
+    warmed();
+    await opened;
+    transcribeSamples.mockResolvedValue("yes");
+
+    let finish: () => void = () => {};
+    generateReply.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    events.onSpeechEnd(sample);
+    await vi.waitFor(() => expect(generateReply).toHaveBeenCalledOnce());
+
+    // The reply is being written now, so the same word only means "go on".
+    events.onSpeechEnd(sample);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(generateReply).toHaveBeenCalledOnce();
+    finish();
+  });
+});

@@ -10,6 +10,13 @@ describe("telling the assistant's own voice from the user's", () => {
     }
   });
 
+  it("allows a letter misheard in a longer word, and one word in five of a long stretch", () => {
+    expect(isOwnVoice("the texts run", "then the tests run again")).toBe(true);
+    expect(isOwnVoice("the text run", "then the tests run again")).toBe(false);
+    expect(isOwnVoice("at the best runner because it starts", reply)).toBe(true);
+    expect(isOwnVoice("the best runner", reply)).toBe(false);
+  });
+
   it("does not mistake the user for it, even about the same things", () => {
     for (const heard of ["stop", "wait, what test runner?", "no, start with the network", "why for every file?", "single", ""]) {
       expect(isOwnVoice(heard, wordsAround("First, look at the test runner, because it", "starts a new process", 1)), heard).toBe(false);

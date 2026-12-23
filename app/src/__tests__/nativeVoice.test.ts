@@ -67,8 +67,11 @@ vi.mock("../voice/reply", async (importOriginal) => ({
 
 const { openConversation } = await import("../voice/conversation");
 
+/** Every volume the voice was told to go to. */
+const ramps: number[] = [];
+
 function fakeContext(): AudioContext {
-  const param = () => ({ value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} });
+  const param = () => ({ value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime: (value: number) => void ramps.push(value) });
   const node = () => ({ connect() {}, disconnect() {} });
   const context = {
     sampleRate: RATE,
@@ -823,6 +826,28 @@ describe("talking over the assistant", () => {
   ])("takes %s over “%s” for the user once, and after that for its echo", async (said, reply, heardWords) => {
     expect(await sayOver(reply, heardWords, said, 400)).toBe(true);
     expect(await sayOver(reply, heardWords, said, 400)).toBe(false);
+  });
+
+  it("goes on listening over its replies after several quick answers that it had said itself", async () => {
+    for (let turn = 0; turn < 4; turn++) await sayOver("No, the build is fine as it is.", 1, "No.", 400);
+    expect(view().hearsItself).toBeFalsy();
+    await hear("go ahead then", { beganMsAgo: 700, endedMsAgo: 400 });
+    expect(await feedsBargeIn()).toBe(true);
+  });
+
+  it("gets quieter for a voice, and back up when it was nothing or had its say", async () => {
+    await midReply();
+    for (const after of ["listening", "words"]) {
+      ramps.length = 0;
+      voice().hearingState.emit({ state: "speech" });
+      expect(ramps.at(-1)).toBeLessThan(1);
+      if (after === "listening") voice().hearingState.emit({ state: "listening" });
+      else {
+        voice().hearingState.emit({ state: "transcribing" });
+        await hear("mhm");
+      }
+      expect(ramps.at(-1), after).toBe(1);
+    }
   });
 
   it("never takes When it for the user", async () => {

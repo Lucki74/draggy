@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{Value, json};
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, PhysicalPosition,
     PhysicalSize, Position, Rect, Size, Url, Webview, WebviewUrl,
@@ -588,6 +588,15 @@ fn add_tab_at(app: &AppHandle, owner: TabOwner, at: Option<usize>) -> Result<Web
     Ok(webview)
 }
 
+/// No page gets the microphone or the camera. A Mac grants them to the whole app, and its web views then say yes to
+/// every page that asks. Anything else keeps the web view's own answer.
+fn page_permission(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        PermissionKind::Microphone | PermissionKind::Camera => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
+}
+
 /// A hidden child webview of the main window, allowed to browse only http, https and about pages, and no private
 /// address in the agent's tabs.
 fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview, String> {
@@ -606,6 +615,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     let hook_ran = Arc::new(AtomicBool::new(false));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
+        .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window({
             let hook_ran = hook_ran.clone();
             move |url: Url, _features| {
@@ -2606,6 +2616,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     let opener = app.clone();
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
+        .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window(move |url: Url, _features| {
             open_from_main_window(&opener, url);
             NewWindowResponse::Deny
