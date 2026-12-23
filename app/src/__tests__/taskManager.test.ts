@@ -1577,15 +1577,19 @@ describe("notes handed to a running turn", () => {
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
   });
 
-  it("go when the turn is stopped", () => {
+  it("wait at the front of the queue when the turn is stopped, and are not sent", () => {
     const { host } = createHost();
     const manager = createTaskManager(host);
 
     manager.send("chat-1", "first");
+    manager.enqueue("chat-1", "queued");
     manager.steer("chat-1", "use tabs");
     manager.stop("chat-1");
 
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
+    expect(manager.queues()["chat-1"].map((item) => item.content)).toEqual(["use tabs", "queued"]);
+    expect(manager.running()).toEqual([]);
+    expect(pending).toHaveLength(1);
   });
 });
 

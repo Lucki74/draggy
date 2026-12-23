@@ -143,7 +143,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
 
       {command ? (
         <>
-          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t(approval.tool === "task_input" ? "approvalTaskInput" : "approvalRunCommand")}</p>
           <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
             {approval.target}
           </pre>

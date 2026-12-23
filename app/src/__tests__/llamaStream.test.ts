@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   accumulateToolCalls,
   finalizeToolCalls,
@@ -11,6 +11,7 @@ import {
   sseToLlamaChunks,
 } from "../ai/llamaStream";
 import type { StreamChunk } from "../ai/llamaStream";
+import * as logger from "../logger";
 
 describe("llamaStream tool accumulator", () => {
   it("accumulates fragmented argument deltas across multiple chunks", () => {
@@ -126,6 +127,19 @@ describe("readLlamaSseStream", () => {
     const toolChunk = collected.find((c) => c.toolCalls && c.toolCalls.length > 0);
     expect(toolChunk).toBeDefined();
     expect(toolChunk?.toolCalls?.[0]).toEqual({ name: "search", args: { q: "test" } });
+  });
+
+  it("warns about a broken piece by its length and keeps the rest of the reply", async () => {
+    const write = vi.spyOn(logger, "logRendererEvent").mockImplementation(() => {});
+    const lines = ['data: {"secret plan\n\n', "data:\n\n", 'data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n', "data: [DONE]\n\n"];
+    const collected: StreamChunk[] = [];
+    await readLlamaSseStream(createMockReader(lines), "m", 8192, (chunk) => {
+      collected.push(chunk);
+    });
+
+    expect(collected.map((chunk) => chunk.content).filter(Boolean)).toEqual(["ok"]);
+    expect(write.mock.calls).toEqual([["chat", "WARN", "skipped a broken piece of a reply", { chars: 13 }]]);
+    write.mockRestore();
   });
 
   it("yields normalised chunks through sseToLlamaChunks", async () => {

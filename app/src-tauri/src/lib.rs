@@ -28,14 +28,16 @@ pub mod tray;
 pub mod tts;
 
 use std::collections::hash_map::RandomState;
+use std::ffi::OsString;
 use std::hash::{BuildHasher, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use draggy_diagnostics::{Config, Diagnostics, SystemClock, TracingBridge};
 use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub struct AppState {
     pub agent: Arc<agent::Runs>,
@@ -297,6 +299,24 @@ fn startup_failed(message: &str) -> ! {
     std::process::exit(1);
 }
 
+/// The data folder, made if it is missing, and what was carried over from an older install. The error is for the user.
+fn prepare_data_dir(appdata: Option<OsString>) -> Result<(PathBuf, Vec<String>), String> {
+    let data_dir = paths::data_dir(appdata)
+        .map_err(|error| format!("Draggy cannot find its data folder: {error}."))?;
+    // Before anything writes, so a legacy folder moves into an empty one.
+    let adopted = data_dir
+        .parent()
+        .map(|parent| paths::adopt_legacy_data_folder(parent, &data_dir))
+        .unwrap_or_default();
+    std::fs::create_dir_all(data_dir.join("logs")).map_err(|error| {
+        format!(
+            "Draggy cannot write to its data folder {}: {error}. Check that you may change this folder and that the disk is not full, then open Draggy again.",
+            data_dir.display()
+        )
+    })?;
+    Ok((data_dir, adopted))
+}
+
 /// Apps opened from Finder or a desktop launcher get a bare PATH without Homebrew or ~/.local/bin,
 /// so commands, MCP servers and git would not be found. The login shell's PATH replaces it.
 #[cfg(unix)]
@@ -399,13 +419,19 @@ pub fn run() {
     });
     builder
         .setup(move |app| {
-            let data_dir = paths::data_dir(std::env::var_os("APPDATA"))?;
-            // Before anything writes, so a legacy folder moves into an empty one.
-            let adopted = data_dir
-                .parent()
-                .map(|parent| paths::adopt_legacy_data_folder(parent, &data_dir))
-                .unwrap_or_default();
-            std::fs::create_dir_all(data_dir.join("logs"))?;
+            let (data_dir, adopted) = match prepare_data_dir(std::env::var_os("APPDATA")) {
+                Ok(prepared) => prepared,
+                // An error returned from here would be a panic, and with no window yet nobody would see it.
+                Err(message) => {
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(message)
+                        .title("Draggy")
+                        .kind(MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             let diag = Arc::new(open_log(&data_dir));
             // Core's crates log through `tracing`; without this their warnings and the sandbox's retries reach no file.
             TracingBridge::new(Arc::clone(&diag)).install();
@@ -615,6 +641,27 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_data_folder_that_cannot_be_made_is_named_with_the_reason() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocked = dir.path().join("a-file");
+        std::fs::write(&blocked, "in the way").expect("write");
+
+        let message = prepare_data_dir(Some(blocked.clone().into())).expect_err("no folder");
+
+        let reason = std::fs::create_dir_all(blocked.join("Draggy")).expect_err("no folder");
+        assert!(message.contains(&blocked.join("Draggy").display().to_string()));
+        assert!(message.contains(&reason.to_string()), "{message}");
+    }
+
+    #[test]
+    fn a_missing_data_folder_is_made() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (made, adopted) = prepare_data_dir(Some(dir.path().into())).expect("a folder");
+        assert!(made.join("logs").is_dir());
+        assert!(adopted.is_empty());
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

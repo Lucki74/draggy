@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MessageItem from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
@@ -118,6 +118,13 @@ export function Transcript({
     setScrolledAway(!value);
   };
 
+  /** Content that shrinks moves the box up by itself; its late scroll event must not read as the user scrolling up. */
+  const acceptShrink = () => {
+    const box = scrollContainerRef.current;
+    if (box) lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
+  };
+  useLayoutEffect(acceptShrink, [chat.messages]);
+
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
   // Scrolling up clears isAtBottom, which leaves the view where the user put it.
   useEffect(() => {
@@ -131,6 +138,7 @@ export function Transcript({
     box.scrollTop = box.scrollHeight;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      acceptShrink();
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {

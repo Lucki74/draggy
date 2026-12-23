@@ -304,6 +304,25 @@ describe("opening a saved chat", () => {
     expect(top).toBe(300);
   });
 
+  it("keeps following when a row goes and a card comes before the browser reports the move", () => {
+    withLayout();
+    const chat = savedChat("c1");
+    const { container, rerender } = render(transcript(chat));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+
+    // The shorter transcript moves the box up by itself; the card lands before that scroll event is handled.
+    height = 800;
+    top = 400;
+    rerender(transcript({ ...chat, messages: [...chat.messages] }));
+    height = 1100;
+    fireEvent.scroll(scroller);
+    grow(1100);
+
+    expect(gap()).toBeLessThanOrEqual(1);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
   it("lets go of the old chat's observer on a switch and on unmount", () => {
     withLayout();
     const { rerender, unmount } = render(transcript(savedChat("c1")));

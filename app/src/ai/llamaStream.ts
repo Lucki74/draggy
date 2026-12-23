@@ -1,4 +1,5 @@
 import { safeJsonParse } from "../utils";
+import { logRendererEvent } from "../logger";
 import { tokenRate, wallTotalMs, type GenerationMetrics } from "../llama";
 import { readTokenUsage } from "../stats/tokenUsage";
 import { engineUnreachable, type EngineResult } from "./engineErrors";
@@ -239,6 +240,13 @@ export interface SseRawPayload {
   provider_state?: ProviderState;
 }
 
+/** One `data:` event. A piece that cannot be read is skipped, and the log says so by its length only. */
+function streamPiece(data: string): SseRawPayload | null {
+  const piece = safeJsonParse<SseRawPayload>(data);
+  if (!piece && data) logRendererEvent("chat", "WARN", "skipped a broken piece of a reply", { chars: data.length });
+  return piece;
+}
+
 const isGatewayEvent = (payload: SseRawPayload) =>
   Boolean(payload.draggy_retry || payload.error || payload.provider_state);
 
@@ -314,7 +322,7 @@ export async function readLlamaSseStream(
         return;
       }
 
-      const payload = safeJsonParse<SseRawPayload>(dataStr);
+      const payload = streamPiece(dataStr);
       if (!payload) continue;
 
       if (isGatewayEvent(payload)) {
@@ -430,7 +438,7 @@ export async function* sseToLlamaChunks(
         return;
       }
 
-      const payload = safeJsonParse<SseRawPayload>(data);
+      const payload = streamPiece(data);
       if (!payload) continue;
       if (isGatewayEvent(payload)) {
         yield { retry: payload.draggy_retry, error: gatewayError(payload.error), provider_state: payload.provider_state };

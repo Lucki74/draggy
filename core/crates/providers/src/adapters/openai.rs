@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::common::{
     Connection, Decoder, Flow, ListedModel, Stream, arguments_text, content_value, count, cut_off,
     either, function_tools, hosted, level_of, non_empty, output_limit, quirk, refusal,
-    response_arguments_text, text_of, text_or_empty, think_of,
+    response_arguments_text, stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -214,7 +214,7 @@ impl Decoder for OpenAiDecoder {
             self.done = true;
             return Ok(Flow::DropRest);
         }
-        let Ok(json) = serde_json::from_str::<Value>(data) else {
+        let Some(json) = stream_piece(data) else {
             return Ok(Flow::Continue);
         };
         if truthy(json.get("error")) {

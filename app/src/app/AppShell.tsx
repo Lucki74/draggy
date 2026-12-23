@@ -39,7 +39,7 @@ import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
 import { syncMcpTools } from "../tools/mcp";
 import type { McpServerState } from "../tools/mcp";
-import { useSessions } from "./useSessions";
+import { storageProblemText, useSessions } from "./useSessions";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { rulesFor } from "../agent/permissionRules";
@@ -1424,7 +1424,6 @@ export default function AppShell({
     <OpenOutsideContext.Provider value={openOutside}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
-      <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
         t={t}
         onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
@@ -1452,6 +1451,7 @@ export default function AppShell({
         viewMode={transcriptView}
         onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
+      <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
         {compare !== undefined && (
@@ -1539,7 +1539,7 @@ export default function AppShell({
           open={Boolean(store.chatStorageProblem)}
           onClose={store.dismissChatStorageProblem}
           tone="danger"
-          title={store.chatStorageProblem ? Object.entries(store.chatStorageProblem.values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(store.chatStorageProblem.key)) : undefined}
+          title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 
         <Toast

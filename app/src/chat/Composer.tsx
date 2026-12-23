@@ -43,6 +43,8 @@ import { effectiveEffort, nextEffort } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
 
 const MAX_INPUT_HEIGHT = 200;
+/** A short window caps the field sooner, so the buttons under it stay in view. */
+const inputCap = () => Math.min(MAX_INPUT_HEIGHT, window.innerHeight / 4);
 /** In Chat the context wheel joins the row once the window is half full. */
 const CHAT_CONTEXT_SHOWN_AT = 50;
 
@@ -50,9 +52,9 @@ const CHAT_CONTEXT_SHOWN_AT = 50;
 function fitHeight(field: HTMLTextAreaElement) {
     const prevScroll = field.scrollTop;
     field.style.height = "auto";
-    const nextHeight = Math.min(field.scrollHeight, MAX_INPUT_HEIGHT);
+    const nextHeight = Math.min(field.scrollHeight, inputCap());
     field.style.height = `${nextHeight}px`;
-    field.style.overflowY = field.scrollHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
+    field.style.overflowY = field.scrollHeight > inputCap() ? "auto" : "hidden";
     field.scrollTop = prevScroll;
 }
 
@@ -319,6 +321,8 @@ export function Composer({
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (!modHeld(event) || !event.shiftKey || event.altKey) return;
+            // An open dialog, such as the YOLO confirmation, is answered first.
+            if (document.querySelector('[aria-modal="true"]')) return;
             const key = event.key.toLowerCase();
             if (key === "e" && !thinkingUnavailable) {
                 event.preventDefault();
@@ -863,7 +867,7 @@ export function Composer({
                                 placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
                                 className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                                 rows={1}
-                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `${MAX_INPUT_HEIGHT}px` }}
+                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
                             />
                         </div>
 

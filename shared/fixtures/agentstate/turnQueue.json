@@ -2114,7 +2114,7 @@
       }
     },
     {
-      "name": "stopping drops the notes",
+      "name": "stopping puts the unread notes in the queue",
       "input": {
         "model": "qwen3:8b",
         "ops": [
@@ -2135,7 +2135,13 @@
         ]
       },
       "expected": {
-        "queues": {},
+        "queues": {
+          "a": [
+            {
+              "content": "note"
+            }
+          ]
+        },
         "steers": {},
         "steered": [],
         "returned": [],

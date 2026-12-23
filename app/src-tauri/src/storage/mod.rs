@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use draggy_diagnostics::Diagnostics;
 use draggy_storage::{Storage, StorageError};
-use rusqlite::ErrorCode;
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde_json::{Value, json};
 
 /// A chat folder id: ASCII word characters and dashes.
@@ -37,10 +37,12 @@ impl Db {
             Ok(storage) => {
                 let notice = storage.set_aside().map(|kept| {
                     diag.warn("storage", "chat database was damaged and set aside", None);
-                    notice(
-                        "chatsSetAside",
-                        json!({ "file": kept.display().to_string() }),
-                    )
+                    let key = if messages_lost(kept, &file) {
+                        "chatsSetAsideLost"
+                    } else {
+                        "chatsSetAside"
+                    };
+                    notice(key, json!({ "file": kept.display().to_string() }))
                 });
                 (Some(Arc::new(storage)), notice)
             }
@@ -105,6 +107,24 @@ impl Db {
 
     pub fn set_show_setup(&self, show: bool) {
         self.show_setup.store(show, Ordering::SeqCst);
+    }
+}
+
+/// Whether the damaged file holds chats or messages the rebuilt one lacks, or ones that can no longer be read.
+fn messages_lost(damaged: &Path, rebuilt: &Path) -> bool {
+    let rows = |file: &Path| -> rusqlite::Result<(i64, i64)> {
+        let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // Reads the rows themselves: an index can still count rows whose page is gone.
+        conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM chats NOT INDEXED WHERE LENGTH(title) >= 0),
+                    (SELECT COUNT(*) FROM messages NOT INDEXED WHERE LENGTH(payload) >= 0)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    };
+    match (rows(damaged), rows(rebuilt)) {
+        (Ok(old), Ok(new)) => old.0 > new.0 || old.1 > new.1,
+        _ => true,
     }
 }
 
@@ -232,9 +252,53 @@ mod tests {
         assert_eq!(
             db.notice(),
             Some(
-                json!({ "key": "chatsSetAside", "values": { "file": kept.display().to_string() } })
+                json!({ "key": "chatsSetAsideLost", "values": { "file": kept.display().to_string() } })
             )
         );
+    }
+
+    /// The notice after a chat with one message is saved, `damage` is done to the file, and it is opened again.
+    fn notice_after(damage: impl FnOnce(&Path, &Connection)) -> Value {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let diag = test_diag(dir.path());
+        drop(Storage::open(dir.path()).expect("open"));
+        let file = dir.path().join("draggy.db");
+        let conn = Connection::open(&file).expect("open file");
+        conn.execute_batch(
+            "INSERT INTO chats (id, title, updated_at) VALUES ('c1', 'Notes', 1);
+             INSERT INTO messages (id, chat_id, position, role, payload) VALUES ('m1', 'c1', 0, 'user', '{}');
+             PRAGMA wal_checkpoint(TRUNCATE)",
+        )
+        .expect("one message");
+        damage(&file, &conn);
+        drop(conn);
+
+        let db = Db::open(dir.path(), &diag);
+        assert!(db.handle().expect("it opens").set_aside().is_some());
+        db.notice().expect("a notice")
+    }
+
+    #[test]
+    fn a_rebuild_that_kept_every_message_does_not_speak_of_lost_ones() {
+        let notice = notice_after(|_, conn| {
+            conn.execute_batch("DROP TABLE message_search_data")
+                .expect("break the search index");
+        });
+        assert_eq!(notice["key"], "chatsSetAside");
+    }
+
+    #[test]
+    fn a_rebuild_that_lost_messages_says_so() {
+        let notice = notice_after(|file, conn| {
+            let number = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0));
+            let root = number("SELECT rootpage FROM sqlite_master WHERE name = 'messages'");
+            let size = number("PRAGMA page_size").expect("page size");
+            let start = usize::try_from((root.expect("root page") - 1) * size).expect("offset");
+            let mut bytes = std::fs::read(file).expect("read file");
+            bytes[start..start + 100].fill(0xEE);
+            std::fs::write(file, bytes).expect("damage the table");
+        });
+        assert_eq!(notice["key"], "chatsSetAsideLost");
     }
 
     #[test]

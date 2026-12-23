@@ -250,6 +250,16 @@ pub struct Stream<D: Decoder> {
     stopped: bool,
 }
 
+/// One `data:` event as JSON. A piece that cannot be read is skipped, and the log says so by its length only.
+pub(super) fn stream_piece(data: &str) -> Option<Value> {
+    let piece = serde_json::from_str(data).ok();
+    if piece.is_none() && !data.is_empty() {
+        let chars = data.chars().count();
+        tracing::warn!(target: "providers.stream", chars, "skipped a broken piece of a reply");
+    }
+    piece
+}
+
 impl<D: Decoder> Stream<D> {
     pub fn new(decoder: D) -> Self {
         Self {

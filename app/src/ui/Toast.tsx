@@ -95,7 +95,7 @@ export function Toast({
     >
       {icon && <span className="flex-shrink-0">{icon}</span>}
       <div className="min-w-0 flex-1">
-        {title && <p className="font-medium text-text-primary">{title}</p>}
+        {title && <p className="font-medium wrap-anywhere text-text-primary">{title}</p>}
         {description && <p className="text-[0.75rem] leading-4 text-text-secondary">{description}</p>}
         {children}
       </div>

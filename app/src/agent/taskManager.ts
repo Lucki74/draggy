@@ -1026,12 +1026,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         );
         context?.onEnded?.(chatId, { aborted: controller.signal.aborted, failed });
 
-        // Notes the turn ended before reading wait at the front of the queue.
-        const unread = steers.get(chatId);
-        if (unread && unread.length > 0) {
-          setSteers(chatId, []);
-          setQueue(chatId, [...unread.map((content) => ({ id: generateId(), content })), ...queueOf(chatId)]);
-        }
+        queueUnreadSteers(chatId);
 
         // The user is now reading rather than waiting, which is the only
         // moment folding is free.
@@ -1300,6 +1295,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     for (const listener of [...steerListeners]) listener();
   }
 
+  /** Notes the turn ended before reading wait at the front of the queue. */
+  function queueUnreadSteers(chatId: string) {
+    const unread = steers.get(chatId);
+    if (!unread) return;
+    setSteers(chatId, []);
+    setQueue(chatId, [...unread.map((content) => ({ id: generateId(), content })), ...queueOf(chatId)]);
+  }
+
   function queueOf(chatId: string): QueuedMessage[] {
     return queueMap.get(chatId) ?? [];
   }
@@ -1537,7 +1540,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn parked on a question cannot notice the abort until the question is
     // answered, so stopping answers it.
     refuseWaiting(chatId);
-    setSteers(chatId, []);
+    queueUnreadSteers(chatId);
     const wasParked = parked.has(chatId);
     cancelParked(chatId);
 
