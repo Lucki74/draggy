@@ -21,9 +21,9 @@ fn has_words(text: &str) -> bool {
 }
 
 /// Full stops that end no sentence, as `ABBREVIATION` in `chunker.ts` has them. A cut there is heard as a breath.
-const ABBREVIATIONS: [&str; 22] = [
-    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "approx", "fig", "no", "inc",
-    "ltd", "jr", "sr", "dept", "univ", "al", "a.m", "p.m",
+const ABBREVIATIONS: [&str; 19] = [
+    "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "approx", "fig", "inc",
+    "ltd", "jr", "sr", "dept", "univ", "al",
 ];
 
 fn ends_on_abbreviation(sentence: &[char]) -> bool {
@@ -35,7 +35,8 @@ fn ends_on_abbreviation(sentence: &[char]) -> bool {
         .rposition(|letter| letter.is_whitespace())
         .map_or(0, |at| at + 1);
     let word: String = before[start..].iter().collect::<String>().to_lowercase();
-    ABBREVIATIONS.contains(&word.as_str())
+    let word = word.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+    ABBREVIATIONS.contains(&word)
 }
 
 /// Every piece of the text in order: sentences, and long ones cut at commas or spaces. Some may hold no words.
@@ -317,10 +318,15 @@ mod tests {
             "Ask Dr. Smith about it.",
             "Use a tool, e.g. ripgrep, for that.",
             "It is faster vs. the old one.",
+            "Pick an editor (e.g. Zed) first.",
         ] {
             assert_eq!(sentences(text), [text]);
         }
         assert_eq!(sentences("I see. It works."), ["I see.", "It works."]);
+        assert_eq!(
+            sentences("No. That will not work."),
+            ["No.", "That will not work."]
+        );
     }
 
     #[test]

@@ -183,11 +183,11 @@ describe("a yes on the older voices", () => {
 
     let finish: () => void = () => {};
     generateReply.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
-    events.onSpeechEnd(sample);
+    events.onSpeechEnd(sample, 1000);
     await vi.waitFor(() => expect(generateReply).toHaveBeenCalledOnce());
 
     // The reply is being written now, so the same word only means "go on".
-    events.onSpeechEnd(sample);
+    events.onSpeechEnd(sample, 1000);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(generateReply).toHaveBeenCalledOnce();
     finish();

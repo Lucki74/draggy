@@ -3873,6 +3873,17 @@ mod popout_routing_tests {
     ];
 
     #[test]
+    fn no_page_gets_the_microphone_or_the_camera() {
+        for kind in [PermissionKind::Microphone, PermissionKind::Camera] {
+            assert!(matches!(page_permission(kind), PermissionResponse::Deny));
+        }
+        assert!(matches!(
+            page_permission(PermissionKind::Geolocation),
+            PermissionResponse::Default
+        ));
+    }
+
+    #[test]
     fn the_agent_controls_belong_to_the_main_window_alone() {
         let registered = crate::ipc::Registry::build().channels();
         for channel in AGENT_CONTROLS {
