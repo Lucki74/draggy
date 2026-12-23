@@ -19,6 +19,8 @@ interface Input {
   runs: AgentRuns;
   workspaces: Workspace[];
   environment: ToolEnvironment;
+  /** The workspaces with documents to search. */
+  indexedWorkspaces: string[];
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   /** False until the chats and projects have loaded, so no run starts on half a picture. */
@@ -30,13 +32,13 @@ type RemotePrompt = { text: string; code: boolean; chatId: string; workspaceId: 
 type RemoteReply = { chatId: string; turn: number; text: string; started: boolean; timer?: ReturnType<typeof setTimeout> };
 
 /** The tools a chat in `workspace` gets, whichever workspace is on screen. */
-function environmentFor(base: ToolEnvironment, workspace: Workspace, code: boolean): ToolEnvironment {
+function environmentFor(base: ToolEnvironment, workspace: Workspace, code: boolean, libraryReady: boolean): ToolEnvironment {
   const hasCommands = Boolean(window.draggy?.commands);
   return {
     ...base,
     canRunCommands: code && hasCommands,
     canElevate: false,
-    libraryReady: base.libraryReady && !code,
+    libraryReady,
     chatFolder: !code && !workspace.rootPath && hasCommands,
     hasFolder: Boolean(workspace.rootPath),
     projectRoot: workspace.rootPath ?? undefined,
@@ -74,7 +76,7 @@ export function useBackgroundChats(input: Input) {
 
   const startRoutine = useCallback(
     (id: string) => {
-      const { store, runs, workspaces, environment, settings, t } = latest.current;
+      const { store, runs, workspaces, environment, indexedWorkspaces, settings, t } = latest.current;
       const routine = routinesRef.current.find((one) => one.id === id);
       if (!routine || running.current.has(id)) return;
       const workspace = workspaces.find((one) => one.id === routine.workspaceId);
@@ -96,7 +98,7 @@ export function useBackgroundChats(input: Input) {
       patchRoutine(id, { lastStatus: "running", lastChatId: chatId, lastRunAt: now });
       runs.setChatContext(chatId, {
         workspaceId: workspace.id,
-        environment: environmentFor(environment, workspace, isProject(workspace)),
+        environment: environmentFor(environment, workspace, isProject(workspace), settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
         // The most a routine may do is the mode saved on it. Nobody answers a prompt, so a call that
         // needs approval is refused.
         permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace) },
@@ -222,7 +224,7 @@ export function useBackgroundChats(input: Input) {
 
     function startPrompt(deviceId: string, prompt: RemotePrompt) {
       if (active.has(deviceId) || finalizing.has(deviceId)) return;
-      const { runs, workspaces, environment, settings, t } = latest.current;
+      const { runs, workspaces, environment, indexedWorkspaces, settings, t } = latest.current;
       const workspace = workspaces.find((one) => one.id === prompt.workspaceId && isProject(one));
       if (!workspace) {
         tell(deviceId, { t: "notice", text: t("noProjectsYet") });
@@ -237,7 +239,7 @@ export function useBackgroundChats(input: Input) {
       const chatId = prompt.chatId;
       runs.setChatContext(chatId, {
         workspaceId: workspace.id,
-        environment: environmentFor(environment, workspace, prompt.code),
+        environment: environmentFor(environment, workspace, prompt.code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
         permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace) },
         endsWithTurn: true,
         onUpdate: (reply) => {

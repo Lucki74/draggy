@@ -231,8 +231,16 @@ impl Drop for RunClaim {
     }
 }
 
+/// An argument as text, empty when the window left it out: over IPC a missing one arrives as null.
+fn given(value: Option<&Value>) -> String {
+    value
+        .filter(|value| !value.is_null())
+        .map(|value| js_string(Some(value)))
+        .unwrap_or_default()
+}
+
 async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let workspace = js_string(args.first());
+    let workspace = given(args.first());
     let dir = data_dir(&app);
     let result = db(&dir, move |s| {
         let scope = (!workspace.is_empty()).then_some(workspace);
@@ -271,13 +279,13 @@ async fn pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
 
 async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let source = js_string(args.first());
-    let model = js_string(args.get(1));
+    let model = given(args.get(1));
     let model = if model.is_empty() {
         DEFAULT_EMBED_MODEL.to_owned()
     } else {
         model
     };
-    let workspace = js_string(args.get(2));
+    let workspace = given(args.get(2));
     let workspace = if workspace.is_empty() {
         DEFAULT_WORKSPACE.to_owned()
     } else {
@@ -533,17 +541,17 @@ enum Prepared {
 }
 
 pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let query = js_string(args.first()).trim().to_owned();
+    let query = given(args.first()).trim().to_owned();
     let limit = args.get(1).and_then(Value::as_f64).unwrap_or(0.0) as i64;
-    let model_arg = js_string(args.get(2));
+    let model_arg = given(args.get(2));
     let options = args.get(3);
     let source = options
         .and_then(|o| o.get("source"))
-        .map(|v| js_string(Some(v)))
+        .map(|v| given(Some(v)))
         .filter(|s| !s.is_empty());
     let workspace = options
         .and_then(|o| o.get("workspaceId"))
-        .map(|v| js_string(Some(v)))
+        .map(|v| given(Some(v)))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned());
     if query.is_empty() {
@@ -699,6 +707,13 @@ async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn an_argument_the_window_left_out_is_empty() {
+        assert_eq!(given(None), "");
+        assert_eq!(given(Some(&Value::Null)), "");
+        assert_eq!(given(Some(&json!("qwen"))), "qwen");
+    }
 
     /// The tests share one store, so a test that writes passages holds this while another counts them.
     static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
