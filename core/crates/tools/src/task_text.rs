@@ -261,11 +261,18 @@ pub fn parse_state(output: &str, marker: &str) -> (String, Option<ShellState>) {
 }
 
 /// Hides the state report from output that is still arriving in pieces. `push` returns the text that is safe
-/// to show; a marker split across two pieces is held back until it can be told from ordinary text.
+/// to show; a marker split across two pieces is held back until it can be told from ordinary text. What follows the
+/// report comes from a program the command left running, so it is shown.
 pub struct StateFilter {
     tag: String,
+    end_tag: String,
     held: String,
+    /// The report has begun and its last line has not come yet.
     hidden: bool,
+    /// The report has been read to its end.
+    reported: bool,
+    /// The rest of the stream goes elsewhere.
+    released: bool,
     /// Some output has gone out, so held text is not at the start of the stream.
     passed: bool,
 }
@@ -274,17 +281,26 @@ impl StateFilter {
     pub fn new(marker: &str) -> Self {
         Self {
             tag: format!("{marker}:cwd:"),
+            end_tag: format!("{marker}:end"),
             held: String::new(),
             hidden: false,
+            reported: false,
+            released: false,
             passed: false,
         }
     }
 
     pub fn push(&mut self, chunk: &str) -> String {
-        if self.hidden {
+        if self.released {
             return String::new();
         }
+        if self.reported {
+            return chunk.to_string();
+        }
         self.held.push_str(chunk);
+        if self.hidden {
+            return self.after_report();
+        }
         if let Some(at) = self.held.find(&self.tag) {
             self.hidden = true;
             let mut shown = self.held[..at].to_string();
@@ -294,7 +310,8 @@ impl StateFilter {
                     shown.pop();
                 }
             }
-            self.held.clear();
+            self.held.drain(..at);
+            shown.push_str(&self.after_report());
             return shown;
         }
         let split = self.report_start();
@@ -302,6 +319,25 @@ impl StateFilter {
         self.held.drain(..split);
         self.passed |= !shown.is_empty();
         shown
+    }
+
+    /// What came after the report's last line, once that line is whole. The report itself is dropped as it arrives.
+    fn after_report(&mut self) -> String {
+        if let Some(at) = self.held.find(&self.end_tag) {
+            let Some(line) = self.held[at..].find('\n') else {
+                return String::new();
+            };
+            let rest = self.held.split_off(at + line + 1);
+            self.held.clear();
+            (self.hidden, self.reported) = (false, true);
+            return rest;
+        }
+        let mut keep = self.held.len().saturating_sub(self.end_tag.len());
+        while !self.held.is_char_boundary(keep) {
+            keep -= 1;
+        }
+        self.held.drain(..keep);
+        String::new()
     }
 
     /// Where a tail of the held text that may still grow into the report begins, the line break before it included.
@@ -329,8 +365,8 @@ impl StateFilter {
             .strip_prefix("\r\n")
             .or_else(|| held.strip_prefix('\n'));
         let starts_line = after_break.map_or(!self.passed, |line| !line.is_empty());
-        let hidden = std::mem::replace(&mut self.hidden, true);
-        if hidden || (moved && starts_line) {
+        self.released = true;
+        if self.hidden || (moved && starts_line) {
             return String::new();
         }
         held
@@ -388,6 +424,21 @@ pub fn apply_env_diff(base: &BTreeMap<String, String>, diff: &EnvDiff) -> BTreeM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_of_a_program_left_running_shows_after_the_report() {
+        let stream = "one\nDG01:cwd:/x\nDG01:env:A=é\nDG01:end\ntwo\nthree\n";
+        for size in 1..stream.len() {
+            let mut filter = StateFilter::new("DG01");
+            let letters: Vec<char> = stream.chars().collect();
+            let mut shown = String::new();
+            for piece in letters.chunks(size) {
+                shown.push_str(&filter.push(&piece.iter().collect::<String>()));
+            }
+            shown.push_str(&filter.end());
+            assert_eq!(shown, "onetwo\nthree\n", "in pieces of {size}");
+        }
+    }
 
     #[test]
     fn output_is_shown_at_once_and_only_a_possible_report_waits() {
