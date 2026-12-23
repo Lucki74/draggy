@@ -476,12 +476,12 @@ mod host {
             Err(error) => return failed(&error.into()),
         };
         let image = image_bytes(&vms.setup.tiers(), tier.unwrap_or(vms.setup.tier()));
-        let needed = match (&status, tier) {
-            (Status::Ready, None) => 0,
-            (Status::Ready, Some(tier)) if Some(tier) == before => 0,
+        let (needed, image) = match (&status, tier) {
+            (Status::Ready, None) => (0, 0),
+            (Status::Ready, Some(tier)) if Some(tier) == before => (0, 0),
             // Only the kernel files are left, which take what they download.
-            (Status::Missing { bytes }, _) if *bytes < image => *bytes,
-            _ => space_needed(image),
+            (Status::Missing { bytes }, _) if *bytes < image => (*bytes, 0),
+            _ => (space_needed(image), image),
         };
         let free = SystemEnv.free_bytes(data_dir);
         if let Some(free) = free.filter(|&free| free < needed) {
@@ -501,10 +501,10 @@ mod host {
                 }
                 json!({ "success": true })
             }
-            Err(SetupError::DiskFull { needed: 0, .. }) => failed(&SetupError::DiskFull {
-                needed,
-                free: SystemEnv.free_bytes(data_dir).unwrap_or(0),
-            }),
+            Err(error @ SetupError::DiskFull { .. }) => {
+                let now = SystemEnv.free_bytes(data_dir);
+                failed(&now.map_or(error, |free| SetupError::DiskFull { needed, free }))
+            }
             Err(error) => failed(&error),
         }
     }
@@ -543,6 +543,7 @@ mod host {
 
     /// Adds up the files of one setup, so its progress runs once from nothing to all.
     struct Meter<P> {
+        /// The image still to come after the kernel files, 0 when it is here already.
         image: u64,
         on_progress: P,
         /// Finished files by name: a source that fails its check is followed by the same file from the next.

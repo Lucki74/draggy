@@ -7902,7 +7902,7 @@ export const translations: Record<string, Record<string, string>> = {
     sandboxFailMismatch: "скачан не тот файл, который ожидает эта версия Draggy, поэтому Draggy удалил его. Повторите попытку позже.",
     sandboxFailDisk: "не хватает свободного места. Для настройки нужно {needed}, а свободно {free}. Освободите место и повторите попытку.",
     sandboxFailDiskFull: "диск заполнен. Освободите место и повторите попытку.",
-    sandboxUseTier: "Взять «{tier}» ({size})",
+    sandboxUseTier: "Использовать «{tier}» ({size})",
     sandboxDisk: "Место на диске",
     sandboxDiskUsed: "Песочница занимает {size}.",
     sandboxDiskWsl: "WSL хранит песочницу на собственном диске.",
