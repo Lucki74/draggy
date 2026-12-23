@@ -409,6 +409,32 @@ fn make_unreadable(dir: &Path, table: &str) {
     fs::write(&file, bytes).expect("scribble the table");
 }
 
+/// Overwrites one of the pages a table's rows are on, leaving the rest readable.
+fn make_one_page_unreadable(dir: &Path, table: &str) {
+    let file = dir.join("draggy.db");
+    let root: i64 = {
+        let conn = rusqlite::Connection::open(&file).expect("open file");
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .expect("checkpoint");
+        conn.query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+            [table],
+            |row| row.get(0),
+        )
+        .expect("root page")
+    };
+    let mut bytes = fs::read(&file).expect("read file");
+    let page = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let start = (usize::try_from(root).expect("page number") - 1) * page;
+    assert_eq!(bytes[start], 5, "the table spans more than one page");
+    // The second of the pages below the root: a cell starts with the number of its page.
+    let cell = start + usize::from(u16::from_be_bytes([bytes[start + 14], bytes[start + 15]]));
+    let child = u32::from_be_bytes(bytes[cell..cell + 4].try_into().expect("page number"));
+    let start = (child as usize - 1) * page;
+    bytes[start..start + 100].fill(0xEE);
+    fs::write(&file, bytes).expect("scribble the page");
+}
+
 /// Every row of every table a person's data lives in, as text, by table. A search index's inner tables are left out.
 fn rows(file: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
     let conn = rusqlite::Connection::open(file).expect("open file");
@@ -579,6 +605,48 @@ fn a_table_that_cannot_be_read_is_dropped_and_the_rest_kept() {
     assert!(store.load_chat("keep").expect("read").is_some());
     assert!(store.get_value("providers").expect("read").is_some());
     assert_eq!(store.list_research_runs(None, 10).expect("list").len(), 2);
+}
+
+#[test]
+fn one_unreadable_page_costs_only_the_rows_on_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    let many = |table: &str| {
+        rusqlite::Connection::open(dir.path().join("draggy.db"))
+            .expect("open file")
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect("count")
+    };
+    damage(
+        dir.path(),
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+         INSERT INTO messages (id, chat_id, position, role, payload)
+           SELECT 'more-' || i, 'keep', 1000 + i, 'user', json_object('id', 'more-' || i, 'role', 'user', 'content', hex(zeroblob(200))) FROM n;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+         INSERT INTO kv (key, value) SELECT 'more-' || i, hex(zeroblob(100)) FROM n;",
+    );
+    let before = (many("messages"), many("kv"));
+    make_one_page_unreadable(dir.path(), "messages");
+    make_one_page_unreadable(dir.path(), "kv");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(quarantined(dir.path()).len(), 1, "it was rebuilt");
+    let after = (many("messages"), many("kv"));
+    assert!(
+        after.0 < before.0 && after.0 > before.0 - 20,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        after.1 < before.1 && after.1 > before.1 - 40,
+        "{before:?} {after:?}"
+    );
+    assert_eq!(store.list_metrics(0.0).expect("statistics").len(), 1);
+    for key in ["metrics_backfilled", "research_library_migrated_v1"] {
+        assert!(store.get_value(key).expect("read").is_some(), "{key}");
+    }
 }
 
 #[test]

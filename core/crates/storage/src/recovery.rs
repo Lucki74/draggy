@@ -110,9 +110,12 @@ fn salvage(conn: &Connection, damaged: &Path) -> Result<usize, StorageError> {
     let mut copied = HashSet::new();
     for table in copied_tables(conn)? {
         match copy_table(conn, &table) {
-            Ok(total) => {
+            Ok((total, whole)) => {
                 rescued += total;
-                copied.insert(table);
+                // Part of the settings can lack a pass marker, so only whole settings say which passes ran.
+                if whole || (total > 0 && table != "kv") {
+                    copied.insert(table);
+                }
             }
             Err(error) => pass_over(error, &table, "copy")?,
         }
@@ -222,8 +225,49 @@ fn copied_tables(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         })
 }
 
-/// Copies the columns both files have. Returns the rows the table holds after the copy.
-fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
+/// The most copies tried in one damaged table, so a file that is mostly unreadable ends too.
+const SALVAGE_TRIES: usize = 100_000;
+
+/// Copies a damaged table by row number, halving a stretch that fails until only its unreadable rows are left out.
+/// Each copy is its own transaction: one failed read inside a longer one makes every later write in it fail.
+fn copy_readable_rows(conn: &Connection, table: &str, copy: &str) -> Result<(), StorageError> {
+    let read = |sql: &str| {
+        conn.query_row(sql, [], |row| row.get::<_, Option<i64>>(0))
+            .ok()
+            .flatten()
+    };
+    let first = read(&format!("SELECT MIN(rowid) FROM damaged.\"{table}\"")).unwrap_or(0);
+    let last = read(&format!("SELECT MAX(rowid) FROM damaged.\"{table}\""))
+        .or_else(|| {
+            read(&format!(
+                "SELECT MAX(seq) FROM damaged.sqlite_sequence WHERE name = '{table}'"
+            ))
+        })
+        .unwrap_or(i64::from(u32::MAX));
+    let mut copying = conn.prepare(&format!("{copy} AND rowid BETWEEN ?1 AND ?2"))?;
+    let mut stretches = vec![(first, last)];
+    let mut skipped = 0_u64;
+    for _ in 0..SALVAGE_TRIES {
+        let Some((from, to)) = stretches.pop() else {
+            break;
+        };
+        match copying.execute([from, to]).map_err(StorageError::from) {
+            Ok(_) => {}
+            Err(error) if !error.is_damage() => return Err(error),
+            Err(_) if from >= to => skipped += 1,
+            Err(_) => {
+                let middle = from + (to - from) / 2;
+                stretches.push((middle + 1, to));
+                stretches.push((from, middle));
+            }
+        }
+    }
+    tracing::warn!(target: "storage.recover", table, skipped, untried = stretches.len(), "copied the rows that can still be read");
+    Ok(())
+}
+
+/// Copies the columns both files have. Returns the rows the table holds after the copy, and whether none were left out.
+fn copy_table(conn: &Connection, table: &str) -> Result<(usize, bool), StorageError> {
     let columns = |schema: &str| -> rusqlite::Result<Vec<String>> {
         let mut statement = conn.prepare(&format!(
             "SELECT name FROM pragma_table_info('{table}', '{schema}')"
@@ -232,7 +276,7 @@ fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
     };
     let old = columns("damaged")?;
     if old.is_empty() {
-        return Ok(0);
+        return Ok((0, true));
     }
     let shared = columns("main")?
         .into_iter()
@@ -242,19 +286,29 @@ fn copy_table(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
         .join(", ");
     let skipped = if table == "kv" {
         let keys = PASS_MARKERS.map(|(key, _)| key);
-        format!(" WHERE key NOT IN ('{}')", keys.join("', '"))
+        format!("key NOT IN ('{}')", keys.join("', '"))
     } else {
-        String::new()
+        "1".to_owned()
     };
-    conn.execute_batch(&format!(
-        "INSERT OR IGNORE INTO main.\"{table}\" ({shared}) SELECT {shared} FROM damaged.\"{table}\"{skipped}"
-    ))?;
-    conn.query_row(
+    // NOT INDEXED reads the rows themselves, so a damaged index costs none of them.
+    let copy = format!(
+        "INSERT OR IGNORE INTO main.\"{table}\" ({shared}) SELECT {shared} FROM damaged.\"{table}\" NOT INDEXED WHERE {skipped}"
+    );
+    let whole = match conn.execute(&copy, []).map_err(StorageError::from) {
+        Ok(_) => true,
+        Err(error) if error.is_damage() => {
+            tracing::warn!(target: "storage.recover", table, error = %error, "part of a table cannot be read");
+            copy_readable_rows(conn, table, &copy)?;
+            false
+        }
+        Err(error) => return Err(error),
+    };
+    let total: i64 = conn.query_row(
         &format!("SELECT COUNT(*) FROM main.\"{table}\""),
         [],
-        |row| row.get::<_, i64>(0),
-    )
-    .map(|total| usize::try_from(total).unwrap_or(0))
+        |row| row.get(0),
+    )?;
+    Ok((usize::try_from(total).unwrap_or(0), whole))
 }
 
 /// Builds a fresh database beside the damaged one, fills it with what can be rescued, and only then moves the damaged
