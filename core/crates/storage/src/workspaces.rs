@@ -222,9 +222,12 @@ pub(crate) fn ensure_default(conn: &Connection) -> Result<(), StorageError> {
         params![DEFAULT_WORKSPACE_ID, now],
     )?;
     // Only a project may run above turbo. Older builds let chats and the default workspace run YOLO
-    // (auto) or other modes Chat has no control to leave, so every non-project row is brought down.
+    // (auto) or other modes Chat has no control to leave, so every non-project row is brought down. A row with a folder
+    // and a damaged kind is still a project, and turbo could be looser than what was chosen for it.
     let capped = conn.execute(
-        "UPDATE workspaces SET permission_mode = 'turbo' WHERE kind <> 'project' AND permission_mode <> 'turbo'",
+        "UPDATE workspaces SET permission_mode = 'turbo'
+         WHERE kind <> 'project' AND permission_mode <> 'turbo'
+           AND (CAST(kind AS TEXT) = 'chat' OR root_path IS NULL OR root_path = '')",
         [],
     )?;
     if capped > 0 {
@@ -249,15 +252,20 @@ fn workspace_from_row(row: &Row<'_>) -> rusqlite::Result<Workspace> {
         _ => Vec::new(),
     };
 
+    let kind = text(2)?;
+    let root_path = text(3)?.filter(|path| !path.is_empty());
     Ok(Workspace {
         id: text(0)?.unwrap_or_default(),
         name: text(1)?.unwrap_or_default(),
-        kind: if text(2)?.as_deref() == Some("project") {
+        // A row with a folder is a project, even when its kind is damaged.
+        kind: if kind.as_deref() == Some("project")
+            || (kind.as_deref() != Some("chat") && root_path.is_some())
+        {
             WorkspaceKind::Project
         } else {
             WorkspaceKind::Chat
         },
-        root_path: text(3)?.filter(|path| !path.is_empty()),
+        root_path,
         // A damaged mode reads as the strictest one the app starts with.
         permission_mode: text(4)?
             .filter(|mode| !mode.is_empty() && !mode.contains('\u{FFFD}'))
@@ -289,7 +297,8 @@ mod tests {
              CREATE TABLE chats (id TEXT PRIMARY KEY, workspace_id TEXT);
              INSERT INTO workspaces VALUES ('default', '', 'chat', NULL, 'auto', NULL, NULL, 0, 0);
              INSERT INTO workspaces VALUES ('chat-2', '', 'chat', NULL, 'auto', NULL, NULL, 0, 0);
-             INSERT INTO workspaces VALUES ('proj', 'p', 'project', '/p', 'auto', NULL, NULL, 0, 0);",
+             INSERT INTO workspaces VALUES ('proj', 'p', 'project', '/p', 'auto', NULL, NULL, 0, 0);
+             INSERT INTO workspaces VALUES ('damaged', 'p', x'70ff', '/p', 'ask', NULL, NULL, 0, 0);",
         )
         .expect("schema");
 
@@ -306,5 +315,6 @@ mod tests {
         assert_eq!(mode("default"), "turbo");
         assert_eq!(mode("chat-2"), "turbo");
         assert_eq!(mode("proj"), "auto");
+        assert_eq!(mode("damaged"), "ask");
     }
 }

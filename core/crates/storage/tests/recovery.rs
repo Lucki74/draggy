@@ -943,7 +943,7 @@ fn a_value_of_another_type_or_a_damaged_project_hides_nothing_else() {
          INSERT INTO messages (id, chat_id, position, role, payload) VALUES
            ('broken', 'keep', 1003, 'assistant', x'7b22ff');
          UPDATE workspaces SET name = CAST(x'6fff' AS TEXT), root_path = CAST(x'2fff' AS TEXT), permission_mode = CAST(x'6175ff6f' AS TEXT),
-           settings = CAST(x'7bff' AS TEXT), created_at = 'then' WHERE id = 'one';"#,
+           settings = CAST(x'7bff' AS TEXT), created_at = 'then', kind = x'70ff' WHERE id = 'one';"#,
     );
 
     assert_eq!(store.load_chats().expect("load").len(), chats);
@@ -958,6 +958,7 @@ fn a_value_of_another_type_or_a_damaged_project_hides_nothing_else() {
         (one.name.as_str(), one.permission_mode.as_str()),
         ("o\u{FFFD}", "ask")
     );
+    assert_eq!(one.kind, WorkspaceKind::Project);
     let two = listed.iter().find(|one| one.id == "two").expect("whole");
     assert_eq!(two.root_path.as_deref(), Some("/p/two"));
 
