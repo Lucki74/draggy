@@ -131,7 +131,16 @@ function StatusGroup({ sandbox, language, t }: PartProps) {
   const { installing, progress } = sandbox;
   return (
     <Group title={t("sandboxStatus")}>
-      <Row label={label} description={text} icon={<Icon name={icon} size={18} className={tone} />}>
+      <Row
+        label={t("sandboxTitle")}
+        icon={<Icon name={icon} size={18} className={tone} />}
+        description={
+          <>
+            <span className="block text-text-primary">{label}</span>
+            {text}
+          </>
+        }
+      >
         <StatusActions sandbox={sandbox} language={language} t={t} onSetUp={() => setAsking(true)} />
       </Row>
       {installing && (

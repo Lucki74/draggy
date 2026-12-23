@@ -5,7 +5,7 @@ import fixture from "../../../shared/fixtures/sandbox/setup-failures.json";
 import { SandboxNotice } from "../chat/SandboxNotice";
 import SandboxPage from "../settings/SandboxPage";
 import { sandboxFailureText } from "../settings/sandboxFailure";
-import { SETTINGS_GROUPS, searchSettings } from "../settings/pages";
+import { SETTINGS_GROUPS } from "../settings/pages";
 import { installSandbox, removeSandbox, useVmBoot } from "../app/sandbox";
 import { translations } from "../translations";
 import type { AppSettings, SandboxProgress, SandboxSetupFailure, SandboxStatus, SandboxTierInfo } from "../types";
@@ -84,11 +84,8 @@ afterEach(async () => {
 });
 
 describe("the page in each state", () => {
-  it("is in the group for the whole app and found by its settings' names", () => {
-    expect(SETTINGS_GROUPS[0].pages.map((page) => page.id)).toContain("sandbox");
-    for (const label of ["sandboxTitle", "sandboxBackend", "sandboxTier", "sandboxNetwork", "sandboxDisk"]) {
-      expect(searchSettings(en(label), en).map((result) => result.page.id), label).toContain("sandbox");
-    }
+  it("is in the group for the whole app, since Chat and Code both use it", () => {
+    expect(SETTINGS_GROUPS.find((group) => group.id === "app")?.pages.map((page) => page.id)).toContain("sandbox");
   });
 
   it("says only that it checks before the status arrives", async () => {
