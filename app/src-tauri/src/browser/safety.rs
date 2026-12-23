@@ -55,21 +55,36 @@ pub fn sensitive_field(attrs: &Value) -> Option<&'static str> {
 
 /// Why a click or submit needs the user's word, or None for an ordinary one.
 pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<String> {
-    if input_type == "submit" {
-        tracing::debug!(target: SCOPE, category = "form-submit", role, "click needs user word");
-        return Some("submits a form".to_owned());
+    let submits = input_type == "submit";
+    if (submits || CLICKABLE.contains(&role))
+        && let Some(why) = risky_name(name)
+    {
+        return Some(why);
     }
-    if !CLICKABLE.contains(&role) {
+    submits.then(|| {
+        tracing::debug!(target: SCOPE, category = "form-submit", role, "click needs user word");
+        SUBMIT_WHY.to_owned()
+    })
+}
+
+/// Why pressing a button or link of this name needs the user's word, or None when the name says nothing of the kind.
+fn risky_name(name: &str) -> Option<String> {
+    if !RISKY_LATIN.is_match(name) && !RISKY_CJK.is_match(name) {
         return None;
     }
-    if RISKY_LATIN.is_match(name) || RISKY_CJK.is_match(name) {
-        tracing::debug!(target: SCOPE, category = "pays-deletes-sends-posts", role, "click needs user word");
-        let shown: String = name.chars().take(40).collect();
-        return Some(format!(
-            "looks like it pays, deletes, sends or posts (\"{shown}\")"
-        ));
-    }
-    None
+    tracing::debug!(target: SCOPE, category = "pays-deletes-sends-posts", "action needs user word");
+    let shown: String = name.chars().take(40).collect();
+    Some(format!(
+        "looks like it pays, deletes, sends or posts (\"{shown}\")"
+    ))
+}
+
+/// What a press of a form's submit button is asked about with, when its name says no more.
+const SUBMIT_WHY: &str = "submits a form";
+
+/// Whether a question is only about sending a form, so a yes to it for the session does not cover paying or deleting.
+pub fn only_submits(why: &str) -> bool {
+    matches!(why, SUBMIT_WHY | ENTER_WHY)
 }
 
 /// What a press of Enter outside a known button or link is asked about with.
@@ -88,7 +103,7 @@ pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
         (Activation::Space, "field" | "page") => None,
         (Activation::Enter, _) => {
             tracing::debug!(target: SCOPE, category = "form-submit", kind, "press needs user word");
-            Some(ENTER_WHY.to_owned())
+            Some(risky_name(field("submits")).unwrap_or_else(|| ENTER_WHY.to_owned()))
         }
         (Activation::Space, _) => {
             tracing::debug!(target: SCOPE, category = "unknown-focus", kind, "press needs user word");
@@ -259,6 +274,29 @@ mod tests {
         assert!(risky_action("textbox", "Pay", "").is_none());
         assert!(risky_action("button", "Save", "").is_none());
         assert!(risky_action("textbox", "", "submit").is_some());
+    }
+
+    #[test]
+    fn a_yes_to_sending_a_form_does_not_cover_paying() {
+        let search = risky_action("button", "Search", "submit").unwrap();
+        let pay = risky_action("button", "Pay now", "submit").unwrap();
+        assert!(only_submits(&search));
+        assert!(!only_submits(&pay));
+
+        let enter = |submits: &str| {
+            let focus = json!({"kind": "field", "submits": submits});
+            risky_press(Activation::Enter, &focus).unwrap()
+        };
+        assert!(only_submits(&enter("Search")));
+        assert!(only_submits(&enter("")));
+        assert_eq!(enter("Pay now"), pay);
+        assert!(
+            risky_press(
+                Activation::Space,
+                &json!({"kind": "field", "submits": "Pay now"})
+            )
+            .is_none()
+        );
     }
 
     #[test]

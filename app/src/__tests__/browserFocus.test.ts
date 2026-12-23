@@ -33,7 +33,15 @@ describe("what has the focus", () => {
     ["a div that acts as a button", '<div role="button" tabindex="0" id="x">Delete</div>', "#x", { kind: "control", role: "button", name: "Delete" }],
     ["something unknown", '<div tabindex="0" id="x">?</div>', "#x", { kind: "unknown" }],
   ])("names %s", (_what, html, focused, expected) => {
-    expect(show(html, focused)).toEqual(expected);
+    expect(show(html, focused)).toEqual({ origin: location.origin, ...expected });
+  });
+
+  it.each([
+    ["a field", '<form><input id="x"><button type="button">Show</button><button>Pay now</button><button>Later</button></form>'],
+    ["a checkbox", '<form><input type="checkbox" id="x"><input type="submit" value="Pay now"></form>'],
+    ["a field tied to a form elsewhere", '<input id="x" form="f"><form id="f"><input type="image" alt="Pay now"></form>'],
+  ])("says what Enter in %s would press", (_what, html) => {
+    expect(show(html, "#x").submits).toBe("Pay now");
   });
 
   it("joins every label an icon button has", () => {

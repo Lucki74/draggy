@@ -1946,7 +1946,8 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
                 ));
             }
             if submit {
-                confirm(&gate, &cdp, "submits a form").await?;
+                let why = act::enter_why(&*cdp, &object).await?;
+                confirm(&gate, &cdp, &why).await?;
             }
             let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
             Ok(json!({ "value": value, "landed": landed }))
@@ -2146,10 +2147,10 @@ async fn site_gate(app: &AppHandle, url: &str) -> bool {
 /// A click or submit that pays, deletes or sends needs the user's word unless they trust the site.
 async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
     let origin = safety::origin_of(url);
-    // Enter in a search box is asked about too, so a yes to it for the session does not cover paying or deleting.
-    let granted = |origin: &str| match why {
-        safety::ENTER_WHY => format!("enter {origin}"),
-        _ => origin.to_owned(),
+    // A search box is asked about too, so a yes to sending a form for the session does not cover paying or deleting.
+    let granted = |origin: &str| match safety::only_submits(why) {
+        true => format!("submit {origin}"),
+        false => origin.to_owned(),
     };
     if let Some(origin) = origin.as_deref() {
         let trusted = with_grants(app, |g| g.standing(origin) == Standing::Trusted);

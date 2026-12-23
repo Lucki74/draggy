@@ -136,6 +136,14 @@ where
     Ok(())
 }
 
+/// Why Enter in the field behind `object_id` needs the user's word. The field is given the focus first, as typing does.
+pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<String, Fail> {
+    call_on(cdp, object_id, "function() { this.focus(); }").await?;
+    let focus = pages::evaluate(cdp, FOCUS).await?;
+    Ok(safety::risky_press(keys::Activation::Enter, &focus)
+        .unwrap_or_else(|| safety::ENTER_WHY.to_owned()))
+}
+
 /// Clicks a point on the page with a button, one to three times.
 pub async fn click_at(
     cdp: &impl Cdp,
