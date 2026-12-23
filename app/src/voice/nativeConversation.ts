@@ -5,7 +5,7 @@ import { createSentenceChunker, speakableText } from "./chunker";
 import { HISTORY_TURNS, PAINT_INTERVAL_MS, SEED_CHARS } from "./constants";
 import { NATIVE_CHUNKS, createCallQueue, createNativeVoiceEngine, encodeFloat32Base64, isTurn, wireTurns } from "./nativeVoice";
 import { LOCAL_PHONON_VOICES, resolveLocalPhononVoice } from "./neuralVoice";
-import { isCommand, isOwnVoice, soundsLikeOwnVoice, wordsAround } from "./ownVoice";
+import { isOwnVoice, isRetort, isStop, soundsLikeOwnVoice, wordsAround } from "./ownVoice";
 import { generateReply, searchTheWeb } from "./reply";
 import { warmTalkModel } from "./talkModel";
 import { stripCues } from "./vocalSounds";
@@ -37,8 +37,10 @@ const FADE_MS = 450;
 /** An answer may start this long before a reply ends. Anything earlier was said over it. */
 const OVERLAP_MS = 500;
 
-/** Words left of a question, and words said, that make it an answer: "Python or Rust?" and "Rust". */
-const MAX_LEFT_WORDS = 3;
+/** Voice this long before the first word it finds is counted in by Rust, and a reply can sound that quickly. */
+const PREROLL_MS = 150;
+
+/** Up to this many words can answer a question by repeating a part of it: "Python or Rust?" and "Rust". */
 const MAX_ANSWER_WORDS = 4;
 
 /** The notes sit in the model's own turns, and a small model repeats what it finds there. */
@@ -133,6 +135,8 @@ export async function openNativeConversation(
   let answer: Answer | null = null;
   let marks: Marks | null = null;
   let echoes = 0;
+  /** The last reply was heard to its end and never came back, so this microphone does not hear them. */
+  let wasClean = false;
   /** The last reply that sounded, whose echo may still be on its way. */
   let lastHeard = { text: "", endedAt: 0, echoBeforeAt: 0 };
   /** When the reply last got quieter for a voice. */
@@ -219,6 +223,7 @@ export async function openNativeConversation(
     if (answer !== current || !current.generated || !current.voiced) return;
     answer = null;
     lastHeard = { text: current.text, endedAt, echoBeforeAt: endedAt - OVERLAP_MS };
+    wasClean = current.echoes === 0 && !pushToTalk() && !view.muted;
     const text = current.text.trim();
     if (text) file({ id: current.id, role: "assistant", text });
     settle();
@@ -334,6 +339,8 @@ export async function openNativeConversation(
       echoes: 0,
       soundedAt: Infinity,
     };
+    if (wasClean) echoes = 0;
+    wasClean = false;
     const startedAt = performance.now();
     const mine = () => !closed && answer === current;
     answer = current;
@@ -400,6 +407,7 @@ export async function openNativeConversation(
 
   const noteEcho = () => {
     echoes++;
+    wasClean = false;
     if (answer) answer.echoes++;
     logRendererEvent("renderer.voice", "WARN", "the microphone hears the reply", { echoes });
     if (echoes >= MAX_ECHOES) publish({ hearsItself: true });
@@ -415,7 +423,7 @@ export async function openNativeConversation(
       return isOver && isOwn(wordsAround(lastHeard.text, "", durationS));
     }
     const { heard, held, heldAt, rest, soundedAt } = answer;
-    if (beganAt < soundedAt) return false;
+    if (beganAt + PREROLL_MS < soundedAt) return false;
     if (held) return isOverBy(heldAt) && isOwn(wordsAround(heard.text, rest.join(" "), durationS));
     return isOwn(wordsAround(`${heard.text} ${spoken}`, unspoken, (performance.now() - beganAt) / 1000));
   };
@@ -424,16 +432,17 @@ export async function openNativeConversation(
   const isNoTurn = async (utterance: Heard) => {
     const current = answer;
     await (current ? current.held : cutting);
-    if (answer !== current || isCommand(utterance.text)) return false;
+    if (answer !== current || isStop(utterance.text)) return false;
     const left = current ? (current.held ? current.rest.join(" ") : (engine?.position().unspoken ?? "")) : "";
     const asked = left || (current?.held ? current.heard.text : current ? "" : lastHeard.text);
     // Only the end of a question is left. "main.ts?" is one sentence.
     const isAsked = current?.generated !== false && /\?\W*$/.test(asked) && (!left || !/[.!?]\W*\s\W*\p{Lu}/u.test(left));
-    // One of the words it asked about is an answer, unless this microphone is known to hear the reply.
-    const isAnswer = isAsked && echoes === 0 && countWords(left) <= MAX_LEFT_WORDS && countWords(utterance.text) <= MAX_ANSWER_WORDS;
-    if (!isAnswer && isEcho(utterance)) {
+    if (isEcho(utterance)) {
+      // The user could have said these too. The first time it is taken for them, and an echo comes again.
+      const isDoubtful = isRetort(utterance.text) || (isAsked && countWords(utterance.text) <= MAX_ANSWER_WORDS);
+      const isTurn = isDoubtful && echoes === 0;
       noteEcho();
-      return true;
+      return !isTurn;
     }
     if (!current || !isBackchannel(utterance.text, config.language)) return false;
     if (!current.generated) return true;

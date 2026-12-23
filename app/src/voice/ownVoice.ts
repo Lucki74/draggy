@@ -21,17 +21,23 @@ const MIN_LETTERS = 6;
 
 /** Not in the reply, these are the user's: "don't run the tests" is no echo of "I'll run the tests". */
 const OBJECTION = /^(no|not|cannot|.+n't|never|stop|wait|cancel|enough|hold)$/;
+const STOP = /^(stop|wait|cancel|enough|hold)$/;
 const QUESTION = /^(what|why|how|when|where|who|which)$/;
-/** Said along with one of those: "stop it", "wait a second", "hold on". */
+/** Said along with a stop: "stop it", "wait a second", "hold on". */
 const FILLER = /^(it|that|please|on|now|a|second|minute|there)$/;
 
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
 
-/** Whether it only asks the reply to stop or to explain. Those are the user's even when the reply says them too. */
-export function isCommand(text: string): boolean {
+/** Whether it only asks the reply to stop. That is the user even when the reply says it too: they must always be able to. */
+export function isStop(text: string): boolean {
   const words = wordsOf(text);
-  const isOne = (word: string) => OBJECTION.test(word) || QUESTION.test(word);
-  return words.some(isOne) && words.every((word) => isOne(word) || FILLER.test(word));
+  return words.some((word) => STOP.test(word)) && words.every((word) => OBJECTION.test(word) || FILLER.test(word));
+}
+
+/** "No." and "What?", which a reply can begin with and a user can say over it. */
+export function isRetort(text: string): boolean {
+  const words = wordsOf(text);
+  return words.length > 0 && words.every((word) => OBJECTION.test(word) || QUESTION.test(word));
 }
 
 function isOneLetterOff(one: string, other: string): boolean {
@@ -85,7 +91,7 @@ function likeness(heard: string[], spoken: string[], first?: string): number {
 export function soundsLikeOwnVoice(heard: string, spoken: string): boolean {
   const said = wordsOf(heard);
   const reply = wordsOf(spoken);
-  if (isCommand(heard) || said.join("").length < MIN_LETTERS) return false;
+  if (isStop(heard) || said.join("").length < MIN_LETTERS) return false;
   if (said.some((word) => OBJECTION.test(word) && !reply.includes(word))) return false;
   return likeness(said, reply) >= MIN_ALIKE || likeness(said, reply, said[0]) >= MIN_ALIKE_AFTER_FIRST;
 }
@@ -94,7 +100,9 @@ export function soundsLikeOwnVoice(heard: string, spoken: string): boolean {
 export function isOwnVoice(heard: string, spoken: string): boolean {
   const said = wordsOf(heard);
   const reply = wordsOf(spoken);
-  if (said.length === 0 || isCommand(heard)) return false;
+  if (said.length === 0 || isStop(heard)) return false;
+  // Nothing around a single word bears it out: "commit" is not "command", but "start" may be "starts".
+  if (said.length === 1 && !reply.some((word) => word === said[0] || (isSameWord(word, said[0]) && (word.startsWith(said[0]) || said[0].startsWith(word))))) return false;
   const allowed = said.length < LONG_ECHO_WORDS ? 0 : said.length * (1 - MIN_MATCHED);
   return reply.some((_, start) => {
     const strangers = strangersFrom(start, said, reply);

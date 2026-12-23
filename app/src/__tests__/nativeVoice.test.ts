@@ -801,8 +801,67 @@ describe("talking over the assistant", () => {
     const heard = { interruptedAtS: 1, spoken: "The build", unspoken: "takes two minutes.", wordsHeard: 2 };
     api().speakStop.mockResolvedValue({ turnId: turnId(), interrupted: true, ...heard });
     voice().bargeIn.emit(bargeIn(heard));
-    await hear("the build", { beganMsAgo: 1100, endedMsAgo: 50 });
+    await hear("the build", { beganMsAgo: 1400, endedMsAgo: 50 });
     expect(replies).toHaveLength(2);
+  });
+
+  it("knows its own first words, which Rust counts from a little before them", async () => {
+    await open();
+    await hear("how long is the build");
+    replies[0].say("The build takes two minutes. ");
+    synthesise(3);
+    play(1);
+    later(1000);
+    await hear("the build", { beganMsAgo: 1100, endedMsAgo: 50 });
+    expect(replies).toHaveLength(1);
+  });
+
+  it.each([
+    ["Should I", "Should I run the tests?", 2],
+    ["No.", "No, the build is fine as it is.", 1],
+    ["What", "What happens is that the build waits.", 1],
+  ])("takes %s over “%s” for the user once, and after that for its echo", async (said, reply, heardWords) => {
+    expect(await sayOver(reply, heardWords, said, 400)).toBe(true);
+    expect(await sayOver(reply, heardWords, said, 400)).toBe(false);
+  });
+
+  it("never takes When it for the user", async () => {
+    expect(await sayOver("When it finishes, run the tests.", 2, "When it", 400)).toBe(false);
+  });
+
+  it("does not go on answering the late echo of its own question", async () => {
+    const ask = async (at: number) => {
+      replies[at].say("Should I run the tests? ");
+      replies[at].finish();
+      await settle();
+      synthesise(2);
+      later(2000);
+      voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 2 });
+      play(3);
+      await settle();
+      await hear("Run the tests.", { beganMsAgo: 1300, endedMsAgo: 100 });
+      return replies.length - at - 1;
+    };
+    await open();
+    await hear("anything else");
+    expect(await ask(0)).toBe(1);
+    expect(await ask(1)).toBe(0);
+  });
+
+  it("gives the user the benefit of the doubt again after a reply that never came back", async () => {
+    const question = "Should I write it in Python or Rust?";
+    expect(await sayOver(question, 7, "Rust.", 400)).toBe(true);
+    const at = replies.length - 1;
+    replies[at].say("Rust it is. ");
+    replies[at].finish();
+    await settle();
+    synthesise(1);
+    voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 1 });
+    play(2);
+    later(2000);
+    await settle();
+    await hear("and the other one", { beganMsAgo: 700, endedMsAgo: 400 });
+    expect(await sayOver(question, 7, "Rust.", 400)).toBe(true);
   });
 
   /** A whole reply with a second of it heard, and then the user, in the order and at the times Rust sends it. */
@@ -847,6 +906,7 @@ describe("talking over the assistant", () => {
 
   it.each([
     ["Rust.", "Should I write it in Python or Rust?", 7],
+    ["Spaces.", "Should I use tabs or spaces in the new config file?", 6],
     ["Python.", "Should I write it in Python or Rust?", 7],
     ["Yes.", "Should I update main.ts?", 2],
     ["The build.", "Do you want the build or the tests?", 8],

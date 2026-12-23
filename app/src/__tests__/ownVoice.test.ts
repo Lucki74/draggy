@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isCommand, isOwnVoice, soundsLikeOwnVoice, wordsAround } from "../voice/ownVoice";
+import { isOwnVoice, isRetort, isStop, soundsLikeOwnVoice, wordsAround } from "../voice/ownVoice";
 
 const reply = "First, look at the test runner, because it starts a new process for every single file.";
 
@@ -42,16 +42,27 @@ describe("telling the assistant's own voice from the user's", () => {
     }
   });
 
-  it("never takes a command for it, whatever the reply says", () => {
-    const reply = "There is no need to stop. The next step is to wait, if you want me to hold on. What you do is up to you.";
-    for (const heard of ["Stop.", "Wait.", "No.", "What?", "Hold on.", "stop it", "wait a second"]) {
-      expect(isCommand(heard), heard).toBe(true);
+  it("never takes a stop for it, whatever the reply says", () => {
+    const reply = "There is no need to stop. The next step is to wait, if you want me to hold on. That is enough of it.";
+    for (const heard of ["Stop.", "Wait.", "Enough.", "Hold on.", "stop it", "no, stop", "wait a second"]) {
+      expect(isStop(heard), heard).toBe(true);
       expect(isOwnVoice(heard, reply) || soundsLikeOwnVoice(heard, reply), heard).toBe(false);
     }
-    for (const heard of ["the next step", "it", "stop the build", ""]) expect(isCommand(heard), heard).toBe(false);
+    for (const heard of ["the next step", "it", "stop the build", "no", ""]) expect(isStop(heard), heard).toBe(false);
     expect(isOwnVoice("wait for the tests", "I am waiting for the tests")).toBe(false);
     // One letter off is another word when it is this short.
     expect(isOwnVoice("stop the tests", "The next step the tests take")).toBe(false);
+  });
+
+  it("knows what both a reply and a user begin with", () => {
+    for (const heard of ["No.", "What?", "Why not?", "How"]) expect(isRetort(heard), heard).toBe(true);
+    for (const heard of ["When it", "No build", "it", ""]) expect(isRetort(heard), heard).toBe(false);
+  });
+
+  it("wants more of a single word", () => {
+    expect(isOwnVoice("Commit.", "run this command")).toBe(false);
+    expect(isOwnVoice("Proceed.", "starts a new process")).toBe(false);
+    expect(isOwnVoice("Start.", "starts a new process")).toBe(true);
   });
 
   it("looks only where the reply stopped", () => {
