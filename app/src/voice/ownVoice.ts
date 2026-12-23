@@ -7,27 +7,41 @@ const WORDS_PER_SECOND = 4;
 const SLACK_WORDS = 3;
 /** Alike from the start for this many letters is the same word misheard: "starts" and "starting". */
 const STEM_LETTERS = 4;
+/** "Tests" heard as "texts". In shorter words one letter makes another word: "stop" and "step". */
+const MISHEARD_LETTERS = 5;
 /** From this many words on, one in five may be misheard. */
 const LONG_ECHO_WORDS = 5;
 const MIN_MATCHED = 0.8;
 /** Letters in the right place that make two stretches sound alike: "the task" and "the tests". */
-const MIN_ALIKE = 0.7;
+const MIN_ALIKE = 0.8;
+/** Enough when the first word was heard right. */
+const MIN_ALIKE_AFTER_FIRST = 0.71;
 /** Below this many letters, too much sounds like something: "yes" is most of "tests". */
 const MIN_LETTERS = 6;
 
 /** Not in the reply, these are the user's: "don't run the tests" is no echo of "I'll run the tests". */
 const OBJECTION = /^(no|not|cannot|.+n't|never|stop|wait|cancel|enough|hold)$/;
+const QUESTION = /^(what|why|how|when|where|who|which)$/;
+/** Said along with one of those: "stop it", "wait a second", "hold on". */
+const FILLER = /^(it|that|please|on|now|a|second|minute|there)$/;
 
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
 
-/** "Test" heard as "text". */
+/** Whether it only asks the reply to stop or to explain. Those are the user's even when the reply says them too. */
+export function isCommand(text: string): boolean {
+  const words = wordsOf(text);
+  const isOne = (word: string) => OBJECTION.test(word) || QUESTION.test(word);
+  return words.some(isOne) && words.every((word) => isOne(word) || FILLER.test(word));
+}
+
 function isOneLetterOff(one: string, other: string): boolean {
-  if (one.length !== other.length || one[0] !== other[0]) return false;
+  if (one.length < MISHEARD_LETTERS || one.length !== other.length || one[0] !== other[0]) return false;
   return [...one].filter((letter, index) => letter !== other[index]).length === 1;
 }
 
 function isSameWord(one: string, other: string): boolean {
   if (one === other) return true;
+  if (OBJECTION.test(one) || OBJECTION.test(other)) return false;
   const [short, long] = one.length <= other.length ? [one, other] : [other, one];
   // "It" and "it's", but not "can" and "can't".
   if (/^'(s|re|ll|ve|d|m)$/.test(long.startsWith(short) ? long.slice(short.length) : "")) return true;
@@ -45,15 +59,16 @@ function strangersFrom(start: number, heard: string[], spoken: string[]): string
   });
 }
 
-/** The share of the heard letters found in one stretch of `spoken` that begins with a word. */
-function likeness(heard: string[], spoken: string[]): number {
-  const letters = heard.join("");
-  const target = spoken.join("");
+/** The share of the heard letters found in one stretch of `spoken` that begins with a word, or with `first`. */
+function likeness(heard: string[], spoken: string[], first?: string): number {
+  const lettersOf = (words: string[]) => words.join("").replaceAll("'", "");
+  const letters = lettersOf(heard);
+  const target = lettersOf(spoken);
   let row = new Array<number>(target.length + 1).fill(Infinity);
   let start = 0;
   for (const word of spoken) {
-    row[start] = 0;
-    start += word.length;
+    if (first === undefined || word === first) row[start] = 0;
+    start += lettersOf([word]).length;
   }
   // Edit distance, with the end left open.
   for (const letter of letters) {
@@ -70,15 +85,16 @@ function likeness(heard: string[], spoken: string[]): number {
 export function soundsLikeOwnVoice(heard: string, spoken: string): boolean {
   const said = wordsOf(heard);
   const reply = wordsOf(spoken);
-  if (said.join("").length < MIN_LETTERS || said.some((word) => OBJECTION.test(word) && !reply.includes(word))) return false;
-  return likeness(said, reply) >= MIN_ALIKE;
+  if (isCommand(heard) || said.join("").length < MIN_LETTERS) return false;
+  if (said.some((word) => OBJECTION.test(word) && !reply.includes(word))) return false;
+  return likeness(said, reply) >= MIN_ALIKE || likeness(said, reply, said[0]) >= MIN_ALIKE_AFTER_FIRST;
 }
 
 /** Whether `heard` is a stretch of `spoken`. */
 export function isOwnVoice(heard: string, spoken: string): boolean {
   const said = wordsOf(heard);
   const reply = wordsOf(spoken);
-  if (said.length === 0) return false;
+  if (said.length === 0 || isCommand(heard)) return false;
   const allowed = said.length < LONG_ECHO_WORDS ? 0 : said.length * (1 - MIN_MATCHED);
   return reply.some((_, start) => {
     const strangers = strangersFrom(start, said, reply);

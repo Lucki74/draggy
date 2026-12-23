@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOwnVoice, soundsLikeOwnVoice, wordsAround } from "../voice/ownVoice";
+import { isCommand, isOwnVoice, soundsLikeOwnVoice, wordsAround } from "../voice/ownVoice";
 
 const reply = "First, look at the test runner, because it starts a new process for every single file.";
 
@@ -37,9 +37,21 @@ describe("telling the assistant's own voice from the user's", () => {
       expect(isOwnVoice(heard, start), heard).toBe(false);
       expect(soundsLikeOwnVoice(heard, start), heard).toBe(true);
     }
-    for (const heard of ["stop the test", "what about linting", "what tests?", "the linter", "yes", "why?", ""]) {
+    for (const heard of ["stop the test", "what about linting", "what tests?", "the linter", "run the tests", "fix the tests", "start again", "new project", "yes", "why?", ""]) {
       expect(soundsLikeOwnVoice(heard, start), heard).toBe(false);
     }
+  });
+
+  it("never takes a command for it, whatever the reply says", () => {
+    const reply = "There is no need to stop. The next step is to wait, if you want me to hold on. What you do is up to you.";
+    for (const heard of ["Stop.", "Wait.", "No.", "What?", "Hold on.", "stop it", "wait a second"]) {
+      expect(isCommand(heard), heard).toBe(true);
+      expect(isOwnVoice(heard, reply) || soundsLikeOwnVoice(heard, reply), heard).toBe(false);
+    }
+    for (const heard of ["the next step", "it", "stop the build", ""]) expect(isCommand(heard), heard).toBe(false);
+    expect(isOwnVoice("wait for the tests", "I am waiting for the tests")).toBe(false);
+    // One letter off is another word when it is this short.
+    expect(isOwnVoice("stop the tests", "The next step the tests take")).toBe(false);
   });
 
   it("looks only where the reply stopped", () => {

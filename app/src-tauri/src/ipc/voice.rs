@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,6 +30,8 @@ const SCOPE: &str = "voice";
 /// The speaking library sets this for the whole process. A command the user runs must not inherit it.
 const THREADS_VARIABLE: &str = "RAYON_NUM_THREADS";
 const NOT_OPEN: &str = "Voice is not open.";
+/// How long a session waits, on closing, for a call that still uses it.
+const LAST_FRAME_WAIT: Duration = Duration::from_secs(1);
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "voice:status" => status);
@@ -165,6 +167,11 @@ async fn close_session(app: &AppHandle) -> Result<(), IpcError> {
     if let Some(session) = session {
         // Its threads finish the step they are in first, which takes too long for this thread.
         tauri::async_runtime::spawn_blocking(move || {
+            // A frame on its way in would otherwise free the models after the memory was handed back.
+            let since = Instant::now();
+            while Arc::strong_count(&session) > 1 && since.elapsed() < LAST_FRAME_WAIT {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             drop(session);
             give_memory_back();
         })
