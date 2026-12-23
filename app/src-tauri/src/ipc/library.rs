@@ -533,11 +533,7 @@ async fn index_file<E: Embedder>(
 enum Prepared {
     Empty,
     UnknownSource(Vec<Value>),
-    Ready {
-        source_id: Option<i64>,
-        model: String,
-        allowed: Vec<i64>,
-    },
+    Ready { model: String, allowed: Vec<i64> },
 }
 
 pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -564,32 +560,24 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         if s.total_chunks()? == 0 {
             return Ok(Prepared::Empty);
         }
-        let source_id = match source.as_deref() {
-            Some(name) => match s.resolve_source(name)? {
-                Some(id) => Some(id),
-                None => return Ok(Prepared::UnknownSource(s.list_sources(None)?)),
-            },
-            None => None,
-        };
+        let mut allowed = s.scope_ids(&scope)?;
+        if let Some(name) = source.as_deref() {
+            match s.resolve_source(name, &allowed)? {
+                Some(id) => allowed = vec![id],
+                None => return Ok(Prepared::UnknownSource(s.list_sources(Some(&scope))?)),
+            }
+        }
         let model = if model_arg.is_empty() {
             s.meta("embed_model")?
                 .unwrap_or_else(|| DEFAULT_EMBED_MODEL.to_owned())
         } else {
             model_arg
         };
-        let mut allowed = s.scope_ids(&scope)?;
-        if let Some(id) = source_id {
-            allowed.retain(|allowed| *allowed == id);
-        }
-        Ok(Prepared::Ready {
-            source_id,
-            model,
-            allowed,
-        })
+        Ok(Prepared::Ready { model, allowed })
     })
     .await;
 
-    let (source_id, model, allowed) = match prepared {
+    let (model, allowed) = match prepared {
         Ok(Prepared::Empty) => return Ok(json!({ "success": true, "results": [], "empty": true })),
         Ok(Prepared::UnknownSource(rows)) => {
             let paths: Vec<Value> = rows.iter().map(|row| row["path"].clone()).collect();
@@ -597,11 +585,7 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
                 json!({ "success": true, "results": [], "unknownSource": true, "sources": paths }),
             );
         }
-        Ok(Prepared::Ready {
-            source_id,
-            model,
-            allowed,
-        }) => (source_id, model, allowed),
+        Ok(Prepared::Ready { model, allowed }) => (model, allowed),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
 
@@ -632,9 +616,9 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let hits = db(&dir, move |s| {
         let vector_hits = match external_hits {
             Some(hits) => hits,
-            None => rank_chunks(&vector, s.matrix(&key)?, CANDIDATE_DEPTH, source_id),
+            None => rank_chunks(&vector, s.matrix(&key)?, CANDIDATE_DEPTH, &allowed),
         };
-        let keyword = s.keyword_candidates(&query, source_id, CANDIDATE_DEPTH);
+        let keyword = s.keyword_candidates(&query, &allowed, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
         Ok(hits
@@ -1003,13 +987,9 @@ mod tests {
         .expect("index");
         assert_eq!(outcome["indexed"], json!(2));
         let mut hits = db(dir.path(), move |s| {
-            let keyword = s.keyword_candidates("courier depot", None, CANDIDATE_DEPTH);
             let allowed = s.scope_ids("project-a")?;
-            let hits = s.hydrate(&fuse(&[], &keyword, 5))?;
-            Ok(hits
-                .into_iter()
-                .filter(|hit| allowed.contains(&hit.source_id))
-                .collect::<Vec<_>>())
+            let keyword = s.keyword_candidates("courier depot", &allowed, CANDIDATE_DEPTH);
+            s.hydrate(&fuse(&[], &keyword, 5))
         })
         .await
         .expect("search");
