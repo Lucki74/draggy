@@ -50,6 +50,7 @@ export const defaultSettings: AppSettings = {
   voiceSounds: true,
   interfaceSounds: false,
   voiceRate: 1,
+  voiceInputMode: "hands-free",
   searchProvider: "auto",
   researchModelStart: true,
   researchMaxDepth: "deep",

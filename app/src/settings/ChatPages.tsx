@@ -9,10 +9,13 @@ import { selectableModels } from "../modelKinds";
 import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { effortOptions, newChatStartOptions, webOptions } from "./pages";
 import { allowedEfforts } from "../ai/effort";
-import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveNeuralVoice } from "../voice/neuralVoice";
-import { previewVoice } from "../voice/preview";
+import { usesNativeVoice } from "../voice/nativeVoice";
+import { LOCAL_PHONON_VOICES, NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "../voice/neuralVoice";
+import { previewLocalVoice, previewVoice } from "../voice/preview";
+import { useVoicePack, voicePackProgress, type VoicePack } from "../voice/useVoicePack";
 import { isSystemVoiceSupported, listVoices } from "../voice/systemVoice";
 import { DEFAULT_WORKSPACE_ID } from "../workspaces";
+import { formatBytes } from "../formatBytes";
 import { modelKey, modelOptions, resolveChoice, splitModelKey, voiceOptions, type CloudProvider } from "./cloudChoice";
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
@@ -330,12 +333,54 @@ function CloudVoiceRows({
   );
 }
 
+/** The local voice pack: ready, on its way, or a button that fetches it. */
+function VoicePackRow({ pack, language, t }: { pack: VoicePack; language: string; t: Translate }) {
+  if (pack.downloading) {
+    return (
+      <Row label={t("voicePack")} description={voicePackProgress(pack, t)}>
+        <Button onClick={pack.cancel}>{t("cancel")}</Button>
+      </Row>
+    );
+  }
+  if (!pack.status) {
+    if (pack.error === null) return null;
+    return (
+      <Row label={t("voicePack")} description={pack.error || t("voicePackUnreadable")}>
+        <Button onClick={pack.refresh}>{t("retry")}</Button>
+      </Row>
+    );
+  }
+  if (pack.status.installed) {
+    return (
+      <Row label={t("voicePack")} description={t("voicePackHint")}>
+        <Badge>{t("voicePackReady").replace("{count}", String(pack.status.voices.length || LOCAL_PHONON_VOICES.length))}</Badge>
+      </Row>
+    );
+  }
+  const size = formatBytes(pack.status.totalBytes, language);
+  return (
+    <Row
+      label={t("voicePack")}
+      description={pack.error !== null ? pack.error || t("downloadFailed") : `${t("voicePackHint")} ${size}`.trim()}
+    >
+      <Button onClick={pack.download}>{t("download")}</Button>
+    </Row>
+  );
+}
+
 export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const stopPreview = useRef<(() => void) | null>(null);
 
   useEffect(() => () => stopPreview.current?.(), []);
+
+  const neuralPossible = isNeuralVoiceAvailable(settings.language);
+  const cloud = settings.voiceEngine === "cloud";
+  const neural = settings.voiceEngine === "neural" && neuralPossible;
+  const native = usesNativeVoice({ language: settings.language, engine: settings.voiceEngine });
+  const pack = useVoicePack(native);
 
   const togglePreview = () => {
     if (previewing) {
@@ -343,16 +388,26 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
       return;
     }
     setPreviewing(true);
-    stopPreview.current = previewVoice({
-      voice: resolveNeuralVoice(settings.neuralVoice),
-      language: settings.language,
-      rate: settings.voiceRate || 1,
-      text: t("voiceSample"),
-      onDone: () => {
-        stopPreview.current = null;
-        setPreviewing(false);
-      },
-    });
+    setPreviewError(null);
+    const onDone = () => {
+      stopPreview.current = null;
+      setPreviewing(false);
+    };
+    stopPreview.current = native
+      ? previewLocalVoice({
+          voice: resolveLocalPhononVoice(settings.neuralVoice),
+          rate: settings.voiceRate || 1,
+          text: t("voiceSample"),
+          onDone,
+          onError: setPreviewError,
+        })
+      : previewVoice({
+          voice: resolveNeuralVoice(settings.neuralVoice),
+          language: settings.language,
+          rate: settings.voiceRate || 1,
+          text: t("voiceSample"),
+          onDone,
+        });
   };
 
   useEffect(() => {
@@ -363,13 +418,12 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
     return () => speechSynthesis.removeEventListener("voiceschanged", refresh);
   }, [settings.language]);
 
-  const neuralPossible = isNeuralVoiceAvailable(settings.language);
-  const cloud = settings.voiceEngine === "cloud";
-  const neural = settings.voiceEngine === "neural" && neuralPossible;
   const cloudProviders = useCloudProviders(cloud);
   const rate = settings.voiceRate || 1;
 
-  const voices = neural
+  const voices = native
+    ? LOCAL_PHONON_VOICES.map((voice) => ({ id: voice, label: voice }))
+    : neural
     ? NEURAL_VOICES.map((voice) => ({
         id: voice.id,
         label: voice.name,
@@ -416,11 +470,18 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
           />
         </Row>
         {cloud && <CloudVoiceRows settings={settings} onUpdate={onUpdate} state={cloudProviders} t={t} />}
+        {native && <VoicePackRow pack={pack} language={settings.language} t={t} />}
         {!cloud && (
         <Row label={t("voiceLabel")}>
           <Select
             label={t("voiceLabel")}
-            value={neural ? resolveNeuralVoice(settings.neuralVoice) : settings.voiceName}
+            value={
+              native
+                ? resolveLocalPhononVoice(settings.neuralVoice)
+                : neural
+                  ? resolveNeuralVoice(settings.neuralVoice)
+                  : settings.voiceName
+            }
             options={voices}
             placeholder={t("automatic")}
             onChange={(id) => onUpdate(neural ? { neuralVoice: id } : { voiceName: id })}
@@ -428,17 +489,32 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
         </Row>
         )}
         {neural && (
-          <Row label={t("voicePreview")}>
-            <Button onClick={togglePreview}>{previewing ? t("voicePreviewStop") : t("voicePreviewPlay")}</Button>
+          <Row label={t("voicePreview")} description={previewError === null ? undefined : previewError || t("voicePreviewFailed")}>
+            <Button onClick={togglePreview} disabled={native && !pack.status?.installed}>{previewing ? t("voicePreviewStop") : t("voicePreviewPlay")}</Button>
           </Row>
         )}
-        <Row label={t("voiceSounds")}>
-          <Toggle
-            label={t("voiceSounds")}
-            checked={settings.voiceSounds !== false}
-            onChange={(voiceSounds) => onUpdate({ voiceSounds })}
-          />
-        </Row>
+        {native ? (
+          <Row label={t("voiceInputMode")} description={t("voiceInputModeHint")}>
+            <Segmented
+              label={t("voiceInputMode")}
+              value={settings.voiceInputMode ?? "hands-free"}
+              options={[
+                { id: "hands-free", label: t("handsFree") },
+                { id: "push-to-talk", label: t("pushToTalk") },
+              ]}
+              onChange={(voiceInputMode) => onUpdate({ voiceInputMode })}
+            />
+          </Row>
+        ) : (
+          // The local voices perform no breaths or laughs, so there is nothing to switch.
+          <Row label={t("voiceSounds")}>
+            <Toggle
+              label={t("voiceSounds")}
+              checked={settings.voiceSounds !== false}
+              onChange={(voiceSounds) => onUpdate({ voiceSounds })}
+            />
+          </Row>
+        )}
         <Row label={t("interfaceSounds")}>
           <Toggle
             label={t("interfaceSounds")}
