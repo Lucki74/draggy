@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use crate::columns::{number_in, text_in};
 use crate::js::{
     de_items, de_number, de_optional_text, de_text, js_trim, now_millis, parse_json, ser_number,
 };
@@ -241,35 +242,30 @@ pub(crate) fn ensure_default(conn: &Connection) -> Result<(), StorageError> {
 
 /// Reads a row the way Electron-era builds did: unreadable JSON falls back to nothing, not to an error.
 fn workspace_from_row(row: &Row<'_>) -> rusqlite::Result<Workspace> {
-    let kind: String = row.get("kind")?;
-    let settings = parse_json(row.get::<_, Option<String>>("settings")?.as_deref())
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let grants = match parse_json(row.get::<_, Option<String>>("grants")?.as_deref()) {
+    let text = |at| text_in(row, at);
+    let settings = parse_json(text(5)?.as_deref()).unwrap_or_else(|| Value::Object(Map::new()));
+    let grants = match parse_json(text(6)?.as_deref()) {
         Some(Value::Array(items)) => items,
         _ => Vec::new(),
     };
-    let permission: String = row.get("permission_mode")?;
 
     Ok(Workspace {
-        id: row.get("id")?,
-        name: row.get("name")?,
-        kind: if kind == "project" {
+        id: text(0)?.unwrap_or_default(),
+        name: text(1)?.unwrap_or_default(),
+        kind: if text(2)?.as_deref() == Some("project") {
             WorkspaceKind::Project
         } else {
             WorkspaceKind::Chat
         },
-        root_path: row
-            .get::<_, Option<String>>("root_path")?
-            .filter(|path| !path.is_empty()),
-        permission_mode: if permission.is_empty() {
-            "ask".to_string()
-        } else {
-            permission
-        },
+        root_path: text(3)?.filter(|path| !path.is_empty()),
+        // A damaged mode reads as the strictest one the app starts with.
+        permission_mode: text(4)?
+            .filter(|mode| !mode.is_empty() && !mode.contains('\u{FFFD}'))
+            .unwrap_or_else(|| "ask".to_string()),
         settings,
         grants,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
+        created_at: number_in(row, 7)?,
+        updated_at: number_in(row, 8)?,
     })
 }
 

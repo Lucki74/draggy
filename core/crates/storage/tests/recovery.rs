@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::Path;
 
-use draggy_storage::{Chat, CheckpointInput, SCHEMA_VERSION, Storage, StorageError};
+use draggy_storage::{
+    Chat, CheckpointInput, SCHEMA_VERSION, Storage, StorageError, Workspace, WorkspaceKind,
+};
 use serde_json::json;
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -915,4 +917,53 @@ fn a_damaged_byte_hides_no_chat_and_a_save_keeps_what_is_left() {
     store.save_chat(&chat).expect("save");
     let again = store.load_chat("keep").expect("load").expect("the chat");
     assert_eq!(shown(&again), want);
+}
+
+#[test]
+fn a_value_of_another_type_or_a_damaged_project_hides_nothing_else() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = filled(dir.path());
+    let project = |id: &str| Workspace {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        kind: WorkspaceKind::Project,
+        root_path: Some(format!("/p/{id}")),
+        permission_mode: "auto".to_owned(),
+        ..Workspace::default()
+    };
+    store.save_workspace(&project("one")).expect("save");
+    store.save_workspace(&project("two")).expect("save");
+    let (chats, projects) = (
+        store.load_chats().expect("load").len(),
+        store.list_workspaces().expect("list").len(),
+    );
+    damage(
+        dir.path(),
+        r#"UPDATE chats SET title = x'4869ff', updated_at = 'soon', pinned = 'yes', is_out_of_context = x'01' WHERE id = 'keep';
+         INSERT INTO messages (id, chat_id, position, role, payload) VALUES
+           ('broken', 'keep', 1003, 'assistant', x'7b22ff');
+         UPDATE workspaces SET name = CAST(x'6fff' AS TEXT), root_path = CAST(x'2fff' AS TEXT), permission_mode = CAST(x'6175ff6f' AS TEXT),
+           settings = CAST(x'7bff' AS TEXT), created_at = 'then' WHERE id = 'one';"#,
+    );
+
+    assert_eq!(store.load_chats().expect("load").len(), chats);
+    assert_eq!(store.load_chat_summaries().expect("load").len(), chats);
+    let chat = store.load_chat("keep").expect("load").expect("the chat");
+    assert_eq!((chat.title.as_str(), chat.updated_at), ("Hi\u{FFFD}", 0.0));
+
+    let listed = store.list_workspaces().expect("list");
+    assert_eq!(listed.len(), projects);
+    let one = listed.iter().find(|one| one.id == "one").expect("damaged");
+    assert_eq!(
+        (one.name.as_str(), one.permission_mode.as_str()),
+        ("o\u{FFFD}", "ask")
+    );
+    let two = listed.iter().find(|one| one.id == "two").expect("whole");
+    assert_eq!(two.root_path.as_deref(), Some("/p/two"));
+
+    let exported = store
+        .session_json("keep")
+        .expect("export")
+        .expect("the chat");
+    assert!(exported.contains(r#""id":"broken""#), "{exported}");
 }

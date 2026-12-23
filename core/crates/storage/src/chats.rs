@@ -3,13 +3,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rusqlite::types::{Value as SqlValue, ValueRef};
+use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row, params};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::blobs::{collect_garbage, read_blob, write_blob};
+use crate::columns::{number_in, text_in};
 use crate::js::{
     de_flag, de_number, de_text, is_truthy, js_text, now_millis, parse_any, parse_json, ser_number,
     sqlite_real_text, text_or_empty, utf16_prefix,
@@ -209,8 +210,8 @@ impl Storage {
                 Ok(ChatSummary {
                     id: text_in(row, 0)?,
                     title: text_in(row, 1)?.unwrap_or_default(),
-                    updated_at: row.get(2)?,
-                    is_out_of_context: row.get::<_, i64>(3)? != 0,
+                    updated_at: number_in(row, 2)?,
+                    is_out_of_context: number_in(row, 3)? != 0.0,
                     workspace_id: or_default_workspace(text_in(row, 4)?),
                     message_count: row.get(5)?,
                 })
@@ -530,45 +531,60 @@ fn indexed_text(value: Option<&Value>) -> String {
     }
 }
 
-/// A text column as far as it can be read: a damaged byte becomes a replacement mark and costs nothing else.
-fn text_in(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<String>> {
-    match row.get_ref(at)? {
-        ValueRef::Text(bytes) => Ok(Some(String::from_utf8_lossy(bytes).into_owned())),
-        _ => row.get(at),
-    }
-}
-
 /// A stored message, with what is left of one that was damaged on disk. A save writes back what is shown here, so the
 /// stored text itself is shown when nothing better can be made of it.
 fn read_message(row: &Row<'_>) -> rusqlite::Result<(i64, Message)> {
     let row_id = row.get(0)?;
     let payload = text_in(row, 3)?.unwrap_or_default();
-    let error = match parse_any(&payload) {
-        Ok(message) => return Ok((row_id, message)),
+    let message = match parse_damaged(row_id, &payload) {
+        Some(message) => message,
+        None => Message {
+            id: text_in(row, 1)?.unwrap_or_default(),
+            role: Value::String(text_in(row, 2)?.unwrap_or_default()),
+            fields: Map::from_iter([("content".to_owned(), Value::String(payload))]),
+            attachments: Vec::new(),
+        },
+    };
+    Ok((row_id, message))
+}
+
+/// A message's stored text as an object, the same way `read_message` reads it.
+pub(crate) fn read_payload(row: &Row<'_>) -> rusqlite::Result<(i64, Map<String, Value>)> {
+    let row_id = row.get(0)?;
+    let payload = text_in(row, 3)?.unwrap_or_default();
+    let message = match parse_damaged(row_id, &payload) {
+        Some(message) => message,
+        None => Map::from_iter([
+            ("id".to_owned(), text_in(row, 1)?.into()),
+            ("role".to_owned(), text_in(row, 2)?.into()),
+            ("content".to_owned(), payload.into()),
+        ]),
+    };
+    Ok((row_id, message))
+}
+
+/// Reads stored JSON, once more without its control characters when that fails.
+fn parse_damaged<T: serde::de::DeserializeOwned>(row_id: i64, payload: &str) -> Option<T> {
+    let error = match parse_any(payload) {
+        Ok(message) => return Some(message),
         Err(error) => error,
     };
     tracing::warn!(target: "storage.chats", row_id, error = %error, "a stored message is damaged");
-    let printable = payload.replace(|c: char| c.is_ascii_control(), "\u{FFFD}");
-    let message = parse_any(&printable).unwrap_or_else(|_| Message {
-        id: text_in(row, 1).ok().flatten().unwrap_or_default(),
-        role: Value::String(text_in(row, 2).ok().flatten().unwrap_or_default()),
-        fields: Map::from_iter([("content".to_owned(), Value::String(payload))]),
-        attachments: Vec::new(),
-    });
-    Ok((row_id, message))
+    parse_any(&payload.replace(|c: char| c.is_ascii_control(), "\u{FFFD}")).ok()
 }
 
 /// The messages of a chat in order. When the file is damaged they are read one by one, and one that cannot be is left
 /// out.
-fn chat_messages(
+pub(crate) fn chat_messages<T>(
     conn: &Connection,
     chat_id: Option<&str>,
-) -> Result<Vec<(i64, Message)>, StorageError> {
+    read: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, StorageError> {
     let mut statement = conn.prepare_cached(
         "SELECT row_id, id, role, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
     )?;
     let all = statement
-        .query_map([chat_id], read_message)?
+        .query_map([chat_id], read)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(StorageError::from);
     match all {
@@ -587,7 +603,7 @@ fn chat_messages(
         .collect();
     Ok(ids
         .into_iter()
-        .filter_map(|id| one.query_row([id], read_message).ok())
+        .filter_map(|id| one.query_row([id], read).ok())
         .collect())
 }
 
@@ -602,12 +618,12 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
             Ok(ChatRow {
                 id: text_in(row, 0)?,
                 title: text_in(row, 1)?.unwrap_or_default(),
-                updated_at: row.get(2)?,
-                is_out_of_context: row.get::<_, i64>(3)? != 0,
+                updated_at: number_in(row, 2)?,
+                is_out_of_context: number_in(row, 3)? != 0.0,
                 compaction: text_in(row, 4)?,
                 workspace_id: text_in(row, 5)?,
                 plan: text_in(row, 6)?,
-                pinned: row.get::<_, i64>(7)? != 0,
+                pinned: number_in(row, 7)? != 0.0,
                 generation: text_in(row, 8)?,
                 view: text_in(row, 9)?,
             })
@@ -616,7 +632,7 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
 }
 
 fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, StorageError> {
-    let stored = chat_messages(conn, row.id.as_deref())?;
+    let stored = chat_messages(conn, row.id.as_deref(), read_message)?;
     let mut messages = Vec::with_capacity(stored.len());
     for (row_id, mut message) in stored {
         message.attachments = load_attachments(conn, blob_dir, row_id)?;

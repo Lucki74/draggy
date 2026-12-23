@@ -5,6 +5,7 @@ mod blobs;
 mod chat_writes;
 mod chats;
 mod checkpoints;
+mod columns;
 mod export;
 mod import;
 mod js;
