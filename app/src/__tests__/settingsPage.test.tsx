@@ -133,8 +133,7 @@ describe("the settings menu", () => {
 
 describe("the command line tool row", () => {
   const mac = { state: "free", link: "/usr/local/bin/draggy", onPath: true };
-  const installHint =
-    "Adds the draggy command so a code editor such as Zed can run Draggy's coding agent. You do not need this if you only use the Draggy app.";
+  const installHint = "Adds a draggy command line interface (CLI) for using Draggy from a code editor such as Zed.";
   const installedHint =
     "Installed at /usr/local/bin/draggy. Point your code editor at draggy acp. Run draggy acp --setup in a terminal to choose a model.";
 
