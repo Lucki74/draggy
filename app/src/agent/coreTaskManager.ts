@@ -150,7 +150,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: host.getSettings(),
+      settings: context?.settings ?? host.getSettings(),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
@@ -233,7 +233,6 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const context = contexts.get(event.chatId);
     if (event.revision !== undefined) {
       sessions.applyTurnPatch(event);
-      if (event.type === "patch") context?.onUpdate?.(event.textContent);
       return;
     }
     switch (event.type) {

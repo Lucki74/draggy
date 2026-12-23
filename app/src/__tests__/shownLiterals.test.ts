@@ -62,6 +62,14 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
   { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with a title and text, or replace and remove with an id."'] },
   {
+    file: "remote/host.ts",
+    reason: "a code the paired device turns into a sentence",
+    literals: ['"failed"'],
+  },
+  { file: "remote/ui/RemoteApp.tsx", reason: "a code that is turned into a sentence", literals: ['"not_found"'] },
+  { file: "remote/ui/photo.ts", reason: "a photo that cannot be read shows the general failure", literals: ['"no canvas"'] },
+  { file: "remote/ui/remoteContext.ts", reason: "a mistake in the code, which no user can cause", literals: ['"useRemoteTools needs RemoteContext"'] },
+  {
     file: "tools/tasks.ts",
     reason: "tool results for the model",
     literals: [

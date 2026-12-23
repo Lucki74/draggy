@@ -1,0 +1,12 @@
+import type { RemoteApi, RemoteCallName, RemoteEvents } from "../protocol";
+
+export type ConnectionStatus = "connecting" | "connected" | "offline" | "refused" | "elsewhere";
+
+/** The encrypted link, held by the page the relay serves (`shared/remote-client/client.js`). */
+export interface RemoteConnection {
+  readonly status: ConnectionStatus;
+  onStatus: (listener: (status: ConnectionStatus) => void) => () => void;
+  on: <Name extends keyof RemoteEvents>(name: Name, listener: (value: RemoteEvents[Name]) => void) => () => void;
+  call: <Name extends RemoteCallName>(name: Name, args: RemoteApi[Name]["args"]) => Promise<RemoteApi[Name]["result"]>;
+  retry: () => void;
+}

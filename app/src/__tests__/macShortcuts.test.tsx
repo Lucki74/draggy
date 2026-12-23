@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "../App";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { SETTINGS_KEY } from "../storage";

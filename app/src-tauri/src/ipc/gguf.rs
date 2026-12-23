@@ -339,7 +339,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     state.diag.info(
         "gguf",
         &format!(
-            "gguf:start context={}",
+            "gguf:start model={model_arg} context={}",
             context.map_or_else(|| "undefined".to_owned(), |c| c.to_string())
         ),
         None,
@@ -478,7 +478,9 @@ async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
-    state.diag.info("gguf", "gguf:delete requested", None);
+    state
+        .diag
+        .info("gguf", &format!("gguf:delete requested: {filename}"), None);
     let dir = state.engines.models_dir.clone();
     let removed =
         delete_gguf_model(&dir, &filename).map_err(|error| IpcError::Failed(error.to_string()))?;
@@ -550,9 +552,11 @@ async fn fetch_family_draft(app: &AppHandle, model_path: &std::path::Path) {
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
-    state
-        .diag
-        .info("gguf", "gguf:cancel-download requested", None);
+    state.diag.info(
+        "gguf",
+        &format!("gguf:cancel-download requested: {filename}"),
+        None,
+    );
     if let Some(downloader) = state.engines.models_dl.as_ref() {
         downloader.cancel(&state.engines.models_dir, &filename, false);
     }

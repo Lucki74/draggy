@@ -910,7 +910,6 @@ export interface RemoteDevice {
   pairedAt: number;
   lastSeen: number | null;
   online: boolean;
-  workspaceId?: string | null;
 }
 
 export interface RemoteStatus {
@@ -926,20 +925,13 @@ export interface RemoteStatus {
   devices: RemoteDevice[];
 }
 
-/** What a paired device sends, already decrypted and checked by the app. */
-export type RemoteDeviceMessage =
-  | { t: "prompt"; text: string; code?: boolean }
-  | { t: "new"; text?: string; code?: boolean }
-  | { t: "stop" }
-  | { t: "answer"; id: string; allow: boolean };
-
-/** What the app sends a paired device. */
-export type RemoteAppMessage =
-  | { t: "reply"; text: string; more?: boolean }
-  | { t: "replySnapshot"; text: string; reset?: boolean; more?: boolean }
-  | { t: "status"; working: boolean }
-  | { t: "approval"; id: string; text: string }
-  | { t: "notice"; text: string };
+/** One request from a paired device, already decrypted. The window decides what it may do. */
+export interface RemoteCall {
+  deviceId: string;
+  id: number;
+  name: string;
+  args: unknown;
+}
 
 export interface ApiServerStatus {
   success: boolean;
@@ -2121,9 +2113,6 @@ export interface AppSettings {
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
   routines: import("./routines/store").Routine[];
-  /** Project the chats of paired devices open in, and whether they start in Chat or Code. */
-  remoteWorkspaceId: string;
-  remoteMode: "chat" | "code";
   /** Digest of each project hooks file the user trusted, keyed by project root. */
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
@@ -2296,9 +2285,10 @@ declare global {
         pairCancel: () => Promise<RemoteStatus>;
         revoke: (deviceId: string) => Promise<RemoteStatus>;
         revokeAll: () => Promise<RemoteStatus>;
-        assignWorkspace: (deviceId: string, workspaceId?: string) => Promise<RemoteStatus>;
-        send: (deviceId: string, message: RemoteAppMessage) => Promise<{ success: boolean }>;
-        onMessage: (callback: (message: { deviceId: string; message: RemoteDeviceMessage }) => void) => () => void;
+        reply: (reply: { deviceId: string; id: number; value?: unknown; error?: string }) => Promise<{ success: boolean }>;
+        /** An empty device id reaches every connected device. */
+        push: (push: { deviceId: string; name: string; value: unknown }) => Promise<{ success: boolean }>;
+        onCall: (callback: (call: RemoteCall) => void) => () => void;
         onStatus: (callback: (status: RemoteStatus) => void) => () => void;
       };
       tier: {
@@ -3141,17 +3131,6 @@ declare global {
         catalogue: () => Promise<{
           success: boolean;
           servers: McpCatalogueEntry[];
-        }>;
-        remote: () => Promise<{
-          success: boolean;
-          servers: {
-            id: string;
-            name?: string | null;
-            enabled: boolean;
-            configured: boolean;
-            status?: string;
-            tools?: number;
-          }[];
         }>;
         config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig> }>;
         save: (

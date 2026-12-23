@@ -16,6 +16,8 @@ interface PermissionPickerProps {
   toolsUnavailable?: boolean;
   /** Asks to turn tools on, then carries on with the pick after a yes. */
   onEnableTools: (carryOn: () => void) => void;
+  /** Whether commands run outside a sandbox, when the computer that runs them is not this one. */
+  commandsOutside?: boolean;
   t: (key: string) => string;
 }
 
@@ -36,10 +38,12 @@ export default function PermissionPicker({
   onPick,
   toolsUnavailable = false,
   onEnableTools,
+  commandsOutside,
   t,
 }: PermissionPickerProps) {
   const [askYolo, setAskYolo] = useState(false);
-  const onTheMac = commandsOnTheMac(useSandbox().status);
+  const here = commandsOnTheMac(useSandbox().status);
+  const onTheMac = commandsOutside ?? here;
   const modes = permissionModes(onTheMac);
   const current = modes.find((one) => one.id === mode) ?? modes[1];
   const title = `${t("permissionMode")}: ${t(current.label)} (${keyLabel("Mod+Shift+M")})${toolsUnavailable ? `. ${t("needsToolModel")}` : ""}`;

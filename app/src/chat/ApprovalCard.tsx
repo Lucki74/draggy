@@ -5,8 +5,9 @@ import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
 import type { Concern } from "../agent/smart";
+import { CONCERN_KEY } from "./concerns";
 
-interface ApprovalCardProps {
+export interface ApprovalCardProps {
   step: SearchStep;
   t: (key: string) => string;
   onAnswer?: (approvalId: string, answer: ApprovalAnswer) => void;
@@ -77,18 +78,6 @@ const isTyping = (target: EventTarget | null) =>
 
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
-/** Why smart approvals asked about a command. */
-const CONCERN_KEY: Record<Concern, string> = {
-  deletesOutside: "riskDeletesOutside",
-  networkWrite: "riskNetworkWrite",
-  credentialPath: "riskCredentialPath",
-  packageInstall: "riskPackageInstall",
-  diskTool: "riskDiskTool",
-  systemTool: "riskSystemTool",
-  model: "riskFlagged",
-  unrated: "riskUnrated",
-};
-
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
@@ -113,7 +102,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   useEffect(() => {
     if (!pending || !approvalId) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      // A digit an open menu, a question or an earlier card took is not an answer here.
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
       const index = Number(event.key) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
       event.preventDefault();

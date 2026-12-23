@@ -1,35 +1,60 @@
 import path from "node:path";
-import { defineConfig } from "vite";
+import { gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import type { PluginOption } from "vite";
+
+/** Everything is one module the PC sends over the encrypted link, so styles go in with the code. */
+function oneFile(fileName: string): PluginOption {
+  return {
+    name: "remote-one-file",
+    enforce: "post",
+    generateBundle(_, bundle) {
+      let styles = "";
+      let code = "";
+      for (const [name, output] of Object.entries(bundle)) {
+        if (output.type === "chunk") code += output.code;
+        else if (name.endsWith(".css")) styles += String(output.source);
+        else this.error(`${name} was not put inside the remote interface`);
+        delete bundle[name];
+      }
+      const style = `{const s=document.createElement("style");s.textContent=${JSON.stringify(styles)};document.head.append(s)}\n`;
+      this.emitFile({ type: "asset", fileName, source: gzipSync(style + code, { level: 9 }) });
+    },
+  };
+}
+
+/** Browsers that open the page all read woff2, so KaTeX's older copies of each font stay out. */
+function onlyWoff2(): PluginOption {
+  return {
+    name: "remote-only-woff2",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.includes("katex") || !id.endsWith(".css")) return null;
+      return code.replace(/,url\([^)]*\) format\("(?:woff|truetype)"\)/g, "");
+    },
+  };
+}
+
+const source = path.resolve("src");
 
 export default defineConfig({
-  plugins: [react()],
-  base: "./",
+  publicDir: false,
+  plugins: [onlyWoff2(), react(), oneFile("remote-ui.js.gz")],
   resolve: {
     dedupe: ["react", "react-dom"],
+    alias: [
+      // A phone opens links itself, where the app asks the system browser.
+      { find: /^.*\/platform\/externalLinks$/, replacement: path.join(source, "remote/ui/links.ts") },
+    ],
   },
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
   build: {
-    outDir: "dist-remote",
-    emptyOutDir: true,
-    sourcemap: false,
-    rollupOptions: {
-      input: {
-        remote: path.resolve(__dirname, "remote.html"),
-      },
-      output: {
-        entryFileNames: "[name].js",
-        chunkFileNames: "assets/[name]-[hash].js",
-        assetFileNames: (asset) => {
-          const name = asset.names[0] ?? "asset";
-          if (name.endsWith(".css")) return "assets/[name][extname]";
-          return "assets/[name]-[hash][extname]";
-        },
-        manualChunks(id: string) {
-          if (id.includes("node_modules/react") || id.includes("node_modules/react-dom") || id.includes("node_modules/scheduler")) {
-            return "react";
-          }
-        },
-      },
-    },
+    outDir: "dist",
+    emptyOutDir: false,
+    assetsInlineLimit: () => true,
+    cssCodeSplit: false,
+    lib: { entry: path.join(source, "remote/ui/main.tsx"), formats: ["es"], fileName: "remote-ui" },
+    rollupOptions: { output: { inlineDynamicImports: true } },
   },
 });

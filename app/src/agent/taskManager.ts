@@ -121,12 +121,12 @@ export interface ChatContext {
   permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
+  /** The settings of its own project and mode, else those of the workspace on screen. */
+  settings?: AppSettings;
   /** Nobody is there to answer: a call that needs approval is refused and a question is dismissed. */
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
-  /** The current reply text changed while the turn is running. */
-  onUpdate?: (text: string) => void;
   /** The turn is over, stopped or not. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean }) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
@@ -387,6 +387,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return agent?.model ?? planned;
   }
 
+  const settingsOf = (chatId: string) => chatContexts.get(chatId)?.settings ?? host.getSettings();
+
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
     else chatContexts.delete(chatId);
@@ -490,7 +492,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           session,
           active,
           model,
-          settings: host.getSettings(),
+          settings: settingsOf(chatId),
           manual,
           signal,
           onStarted: (tokens) => {
@@ -664,9 +666,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn that was replaced or stopped and replaced may still be unwinding; its writes are dropped.
     const live = () => latest.get(chatId) === controller;
     const patch = (change: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
-      if (!live()) return;
-      host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
-      if (change.textContent !== undefined) context?.onUpdate?.(change.textContent);
+      if (live()) host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
     };
 
     const history = modelHistory(options.isContinuation ? laid.messages : laid.messages.slice(0, -1));
@@ -746,7 +746,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const request = {
         correlationId,
         model,
-        settings: host.getSettings(),
+        settings: settingsOf(chatId),
         environment,
         messages: history,
         isContinuation: Boolean(options.isContinuation),
@@ -1050,7 +1050,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             if (!failed && queueOf(chatId).length > 0) waitForTurn(chatId);
           } else if (failed) {
             // Retry has to see the whole conversation; only a window that cannot grow is folded first, as /compact would.
-            if (failedKind === "context" && (host.getSettings().fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
+            if (failedKind === "context" && (settingsOf(chatId).fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
           } else if (!dispatchNext(chatId)) {
             void compactChat(chatId, false);
             void wakeForEnded(chatId);

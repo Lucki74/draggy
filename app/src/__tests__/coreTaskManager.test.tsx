@@ -6,7 +6,7 @@ import type { CoreAgentEvent, CoreEventBody } from "../agent/coreBridge";
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { CoreSessionWriter } from "../agent/coreTaskManager";
 import type { TaskHost, TaskManager } from "../agent/taskManager";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
