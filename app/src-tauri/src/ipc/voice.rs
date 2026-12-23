@@ -548,11 +548,10 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if let Err(error) = installed_voice(&voice, &manifest::installed_voices(&manager.root)) {
         return Ok(failed(error));
     }
+    // Read once any opening is over, or a sample asked for meanwhile would load the voice a second time.
+    let alone = manager.lifecycle.lock().await;
     let open_session = manager.session();
-    let _alone = match open_session {
-        Some(_) => None,
-        None => Some(manager.lifecycle.lock().await),
-    };
+    let _alone = open_session.is_none().then_some(alone);
     let root = manager.root.clone();
     draggy_tools::spawn::withhold_from_children(THREADS_VARIABLE);
     let made = tauri::async_runtime::spawn_blocking(move || match open_session {
