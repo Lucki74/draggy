@@ -409,7 +409,11 @@ pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource 
 
 /// A project's folder for the tools that read it here, with Draggy's own data folder kept out as the app's file and
 /// git channels keep it out. A project can contain it, as a home folder does.
-fn project_context(root: &Path, data: &Path, runtime: tokio::runtime::Handle) -> WorkspaceContext {
+pub(crate) fn project_context(
+    root: &Path,
+    data: &Path,
+    runtime: tokio::runtime::Handle,
+) -> WorkspaceContext {
     WorkspaceContext::new(root.to_path_buf(), runtime).with_guard(Guard::new([data.to_path_buf()]))
 }
 
