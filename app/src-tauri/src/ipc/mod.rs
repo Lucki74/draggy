@@ -32,7 +32,7 @@ mod call_log;
 mod chats;
 mod cli_link;
 mod colibri;
-mod commands;
+pub(crate) mod commands;
 mod documents;
 mod e2e_dialog;
 pub(crate) mod files;

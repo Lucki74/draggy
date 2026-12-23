@@ -33,6 +33,24 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sandbox:pullDocker" => sandbox_pull_docker);
 }
 
+/// Whether the sandbox may have the network now. A reply keeps the settings it began with, so a switch turned off
+/// since is read from the saved ones.
+pub(crate) fn network_allowed(app: &AppHandle) -> bool {
+    let raw = app
+        .state::<AppState>()
+        .storage
+        .handle()
+        .and_then(|db| db.get_value(crate::theme::SETTINGS_KEY).ok().flatten());
+    network_allowed_in(raw.as_deref())
+}
+
+/// Only a saved "off" counts: missing or broken settings leave the choice to the caller.
+fn network_allowed_in(raw: Option<&str>) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|settings| settings.get("sandboxNetwork")?.as_bool())
+        != Some(false)
+}
+
 /// Where the model's commands run: a project folder, or the chat's own folder for a chat with none.
 async fn command_root(
     app: &AppHandle,
@@ -122,7 +140,7 @@ async fn sandbox_prepare(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     else {
         return Ok(json!({ "success": false }));
     };
-    let network = !from_chat && flag(options, "vmNetwork");
+    let network = !from_chat && flag(options, "vmNetwork") && network_allowed(&app);
     Ok(vm::prepare(
         &data_dir(&app),
         resource_dir(&app).as_deref(),
@@ -183,7 +201,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             command,
             shell: opt_text(options, "shell"),
             timeout: option(options, "timeoutMs").and_then(Value::as_f64),
-            network: !from_chat && flag(options, "vmNetwork"),
+            network: !from_chat && flag(options, "vmNetwork") && network_allowed(&app),
             on_output: Arc::new(move |chunk: &str| {
                 emit(
                     &output_app,
@@ -307,6 +325,19 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_switched_off_mid_reply_is_off_for_the_next_command() {
+        for (raw, allowed) in [
+            (Some(r#"{"sandboxNetwork":false}"#), false),
+            (Some(r#"{"sandboxNetwork":true}"#), true),
+            (Some("{}"), true),
+            (Some("not json"), true),
+            (None, true),
+        ] {
+            assert_eq!(network_allowed_in(raw), allowed, "{raw:?}");
+        }
+    }
 
     #[test]
     fn only_an_approved_command_leaves_the_sandbox() {
