@@ -444,8 +444,8 @@ describe("the preferences step", () => {
     expect(order.some((entry) => entry.startsWith("image"))).toBe(false);
 
     finish("gpt-oss-20b-GGUF.gguf");
-    // A 12 GB card with 64 GB of RAM holds Qwen-Image 2.1 at Q8.
-    await waitFor(() => expect(order).toContain("image unsloth/Qwen-Image-2.1-GGUF:Q8_0"));
+    // A 12 GB card with 64 GB of RAM holds ERNIE-Image Turbo at Q8.
+    await waitFor(() => expect(order).toContain("image unsloth/ERNIE-Image-Turbo-GGUF:Q8_0"));
   });
 });
 
