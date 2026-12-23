@@ -30,7 +30,7 @@ section: fix
 | Значки моделей в «Статистике» | Hugging Face, аватар организации локальной модели, если не подошёл значок семейства, хранится на диске для каждой организации |
 | Список провайдеров | draggy.org, не чаще раза в день, после включения облачного провайдера |
 | Браузер агента на macOS и Linux | Google (storage.googleapis.com), загрузка Chrome for Testing, после вашего согласия |
-| Вход через GitHub | github.com для кода входа, затем api.github.com для pull request'ов, issues и CI |
+| Инструменты GitHub | api.github.com для pull request'ов, issues и CI |
 | Умные подтверждения | Hugging Face для модели риска и GitHub для ONNX Runtime, после вашего согласия |
 | Без ограничений | GitHub (uv и llama.cpp), PyPI и Hugging Face, когда вы собираете модель на своём компьютере |
 | Команды в Docker | Docker Hub, образ Debian, после вашего согласия |
