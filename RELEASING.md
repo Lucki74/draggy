@@ -103,9 +103,11 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
    file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
-3. A changed pin is in no published release until the next build, and nothing hosts its files in between. To test
-   one, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or `sandbox-vz/`, then
-   boot them with the VM tests in `core/`: set `DRAGGY_SANDBOX_FILES` to the folder, then run
+3. A changed pin's files reach the dev release first. On a push to `main` the `sandbox-publish` job adds them to
+   `build-latest-dev` once they pass their pins, without waiting for the Windows, macOS and Linux jobs, so an app that
+   carries the new pin finds them even when one of those jobs fails. The next stable build carries them too. To test a
+   pin before it is merged, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or
+   `sandbox-vz/`, then boot them with the VM tests in `core/`: set `DRAGGY_SANDBOX_FILES` to the folder, then run
    `cargo test -p draggy-tools --test vm_linux` with `DRAGGY_KRUN_LAUNCHER` and `DRAGGY_KRUN_LIB_DIR` set, or
    `--test vm_macos` with `DRAGGY_VZ_LAUNCHER` set on a Mac. The install there checks the files against the pin too.
    On Windows, import the built tarball with `wslc import`, set `DRAGGY_WSLC_IMAGE` and run
@@ -146,10 +148,10 @@ cancelled. The dev build is version `3.0.N-dev.R`, where N is the next build num
 after build N-1 and before build N. `draggy --version` prints `draggy build N-dev.R`.
 
 It runs the same jobs and checks as a stable build, then replaces the files of one prerelease, `build-latest-dev`:
-installers first, the `latest-<os>.json` feeds after them, then the previous dev build's files are deleted and the tag
-moves to the commit. The prerelease is never marked Latest, so the stable feeds, the Electron bridge feeds and the
-sandbox fallback keep reading `b-N` releases. It carries no sandbox files: a dev install has no own release and takes
-them from the newest build release.
+the sandbox files as soon as they are checked, the installers once every system is built, the `latest-<os>.json` feeds
+after them, then the previous dev build's files are deleted and the tag moves to the commit. The prerelease is never marked Latest, so the stable feeds, the Electron bridge feeds and the
+sandbox fallback keep reading `b-N` releases. A dev install takes its sandbox files from the prerelease first, since a
+pin can change before the next build release.
 
 Installs read the dev feed when Settings, Updates, "Updates from main" is on (the `mainUpdates` setting, off by
 default). Turning it off keeps the dev build until a stable build with a higher number comes out. To build the dev
