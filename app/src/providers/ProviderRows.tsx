@@ -11,7 +11,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import Logo from "../Logo";
 import { accountSubtitle, windowLabel } from "./accountSubtitle";
 import { formatBytes } from "../formatBytes";
-import { installedModelDisplayNames, type InstalledModel } from "../llama";
+import { forceCapability, installedModelDisplayNames, type InstalledModel } from "../llama";
 import { modelVendor } from "./modelVendor";
 import type { Providers, ScanState } from "./useProviders";
 import type {
@@ -1183,6 +1183,8 @@ function ModelList({
       ),
     );
     void providers.update(instance.id, { modelOverrides: saved.current.overrides });
+    // A "Yes" given in the composer would otherwise keep adding back what was just turned off here.
+    if (has && (flag === "tools" || flag === "thinking")) void forceCapability(model.ref, flag, false);
   };
 
   const on = models.filter((model) => model.pinned).length;
