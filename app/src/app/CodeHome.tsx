@@ -32,8 +32,8 @@ export default function CodeHome({ projects, onOpenFolder, onSelectProject, t }:
                 >
                   <Icon name="folder-simple" size={16} className="flex-shrink-0 text-text-secondary" />
                   <span className="min-w-0 flex-1 flex items-baseline gap-3">
-                    <span className="truncate text-[0.875rem] font-medium text-text-primary">{project.name}</span>
-                    <span className="truncate font-mono text-[0.75rem] text-text-tertiary">{project.rootPath}</span>
+                    <span className="max-w-[70%] flex-shrink-0 truncate text-[0.875rem] font-medium text-text-primary">{project.name}</span>
+                    <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">{project.rootPath}</span>
                   </span>
                   <Icon name="arrow-right" size={16} className="flex-shrink-0 text-text-tertiary opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 rtl:-scale-x-100" />
                 </button>
