@@ -900,6 +900,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             },
             { updatedAt: Date.now() },
           ),
+        onStartContext: (startContext) => patch({ startContext }),
         onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => {
           if (!live()) return;
           host.updateSession(chatId, (s) =>

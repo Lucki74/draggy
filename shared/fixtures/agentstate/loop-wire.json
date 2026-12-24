@@ -285,6 +285,29 @@
       }
     },
     {
+      "name": "inlines a Cyrillic text attachment as a file block",
+      "input": {
+        "message": {
+          "id": "u1",
+          "role": "user",
+          "content": "read",
+          "attachments": [
+            {
+              "name": "notes.txt",
+              "type": "text/plain",
+              "content": "Встреча перенесена на четверг, 14 марта. Бюджет прежний, решение за Анной."
+            }
+          ]
+        },
+        "allowImages": true,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "user",
+        "content": "read\n\n--- ATTACHED FILE: notes.txt ---\nВстреча перенесена на четверг, 14 марта. Бюджет прежний, решение за Анной.\n--- END ATTACHED FILE ---"
+      }
+    },
+    {
       "name": "names a binary attachment without its bytes",
       "input": {
         "message": {

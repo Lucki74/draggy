@@ -12,6 +12,7 @@ import {
   MIN_FOLD_MESSAGES,
   SUMMARY_CHAR_BUDGET,
   appendSummary,
+  buildCondenseMessages,
   buildSummaryMessages,
   compactionSurvives,
   conversationChars,
@@ -19,9 +20,11 @@ import {
   messageChars,
   planCompaction,
   planManualCompaction,
+  readSummaryReply,
   renderCompactionBlock,
   renderTranscript,
   runCompaction,
+  splitNotes,
   trimSummary,
 } from "../../agent/compaction";
 import type { CompactionPlan } from "../../agent/compaction";
@@ -245,15 +248,17 @@ function compactionCase(input: Json): unknown {
     case "foldedTokens":
       return foldedTokens(messages, input.plan as CompactionPlan, ratioOf(input));
     case "renderTranscript":
-      return renderTranscript(messages);
+      return renderTranscript(messages, input.roomChars as number | undefined);
     case "buildSummaryMessages":
-      return buildSummaryMessages((input.previous ?? null) as string | null, input.slice as Message[]);
+      return buildSummaryMessages((input.previous ?? null) as string | null, input.slice as Message[], input.roomChars as number | undefined);
+    case "buildCondenseMessages":
+      return buildCondenseMessages(input.older as string, input.roomChars as number | undefined);
+    case "splitNotes":
+      return splitNotes(input.summary as string);
     case "appendSummary":
       return appendSummary((input.previous ?? null) as string | null, input.addition as string);
     case "trimSummary":
-      return input.budget === undefined
-        ? trimSummary(input.summary as string)
-        : trimSummary(input.summary as string, input.budget as number);
+      return trimSummary(input.summary as string, (input.budget ?? SUMMARY_CHAR_BUDGET) as number);
     case "renderCompactionBlock":
       return renderCompactionBlock(input.state as CompactionPyState);
     case "compactionSurvives":
@@ -262,8 +267,8 @@ function compactionCase(input: Json): unknown {
         messages,
         input.editedIndex === undefined ? undefined : (input.editedIndex as number),
       );
-    case "foldResult":
-      return foldResult(input);
+    case "readSummaryReply":
+      return readSummaryReply(input.ok !== false, input.response as string);
     case "requestBody":
       return requestBody(input);
     default:
@@ -272,22 +277,6 @@ function compactionCase(input: Json): unknown {
 }
 
 type CompactionPyState = { throughIndex: number; summary: string; updatedAt: number };
-
-/** A fold against a stubbed provider: the reply body and status the summariser answers with. */
-async function foldResult(input: Json): Promise<unknown> {
-  const messages = input.messages as Message[];
-  const plan = input.plan as CompactionPlan;
-  const existing = (input.existing ?? null) as CompactionPyState | null;
-  const status = (input.status ?? 200) as number;
-  const body = input.response as string;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(body, { status })),
-  );
-  const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan, existing });
-  if (!folded) return null;
-  return { throughIndex: folded.throughIndex, summary: folded.summary };
-}
 
 /** The chat request a fold sends for a plan, captured from the stubbed provider. */
 async function requestBody(input: Json): Promise<unknown> {
@@ -557,6 +546,7 @@ function projectSession(session: ChatSession, detail: boolean) {
             stopped: Boolean(message.stopped),
             cut: Boolean(message.cut),
             ...(message.ending ? { ending: message.ending } : {}),
+            ...(message.startContext ? { startContext: message.startContext } : {}),
             interrupted: Boolean(message.interrupted),
             toolResults: message.toolResults ?? null,
             typedText: message.typedText ?? null,
@@ -697,6 +687,9 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             break;
           case "outOfContext":
             turn.onOutOfContext(op.value as boolean, (op.info ?? undefined) as never);
+            break;
+          case "startContext":
+            turn.onStartContext!(op.context as string);
             break;
           case "plan":
             turn.onPlan!(op.items as never);

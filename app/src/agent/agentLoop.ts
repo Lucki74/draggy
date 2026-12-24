@@ -413,6 +413,8 @@ export interface AgentHost {
   t: (key: string) => string;
   onPatch: (patch: AgentPatch) => void;
   onSteps: (steps: SearchStep[]) => void;
+  /** What the SessionStart hooks said, kept with the reply so later turns are told it too. */
+  onStartContext?: (context: string) => void;
   onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => void;
   onMetrics?: (metrics: GenerationMetrics | null) => void;
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
@@ -761,16 +763,20 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     skillCount: skills.filter((skill) => skill.modelInvocable !== false).length,
   };
 
-  const wire: WireMessage[] = [
-    { role: "system", content: systemPrompt },
-    ...(compaction
-      ? [{ role: "user" as const, content: renderCompactionBlock(compaction) }]
-      : []),
-    ...carried.map((message, index) => ({
+  const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
+  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction) });
+  // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
+  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext });
+  if (compaction) history.slice(0, compaction.throughIndex).forEach(pushStart);
+  const messageAt = new Map<number, Message>();
+  carried.forEach((message, index) => {
+    pushStart(message);
+    messageAt.set(wire.length, message);
+    wire.push({
       ...toWireMessage(message, nativeVision, nativeThinking, videos, !cannotUseTools),
       ...(refs[index] ? { draggy_ref: refs[index] } : {}),
-    })),
-  ];
+    });
+  });
 
   // A history entry that cannot be sent as it is would otherwise just be skipped. Ids and roles only.
   const knownCalls = new Set<string>();
@@ -784,6 +790,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   }
 
   if (request.isContinuation) {
+    if (history !== messages) pushStart(messages[messages.length - 1]);
     // Tool results only ever existed inside the turn that was cut off, so what
     // was actually done has to be rebuilt from the steps that survived.
     const resume = buildResumeMessage(request.seed?.steps ?? []);
@@ -817,11 +824,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   for (let i = 0; i < wire.length; i++) {
     const entry = wire[i];
     if (entry.role !== "user") continue;
-    const msg = carried.find((m, idx) => {
-      const wireIdx = (compaction ? 2 : 1) + idx;
-      return wireIdx === i;
-    });
-    const key = msg?.id || String(i);
+    const key = messageAt.get(i)?.id || String(i);
     const isLast = i === lastUserIndex;
 
     let tail = preservePastNotes ? userTailNotes.get(key) : undefined;
@@ -1765,7 +1768,10 @@ async function runTurn(
   const firstTurn = !request.isContinuation && request.messages.filter((message) => message.role === "user").length <= 1;
   if (firstTurn && host.runLifecycleHook) {
     const start = await host.runLifecycleHook("SessionStart", false);
-    if (start.action === "continue" && start.context) wire.push({ role: "user", content: start.context });
+    if (start.action === "continue" && start.context) {
+      wire.push({ role: "user", content: start.context });
+      host.onStartContext?.(start.context);
+    }
   }
 
   while (!isFinished && loopCount < currentLimit()) {

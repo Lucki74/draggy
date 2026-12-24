@@ -724,6 +724,8 @@ struct HostState {
     tool_hooks: Option<Value>,
     /// The case logs each SessionStart and Stop hook.
     lifecycle_hooks: bool,
+    /// What the SessionStart hook prints, which joins the model's context.
+    start_hook_says: Option<String>,
 }
 
 #[derive(Clone)]
@@ -820,7 +822,10 @@ impl TurnHost for FakeHost {
                 .events
                 .push(json!({"type": "hook", "event": event.name()}));
         }
-        HookDecision::Continue { context: None }
+        let context = (event == HookEvent::SessionStart)
+            .then(|| self.state.borrow().start_hook_says.clone())
+            .flatten();
+        HookDecision::Continue { context }
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
@@ -932,6 +937,9 @@ impl TurnObserver for FakeObserver {
                     log.events
                         .push(json!({"type": "outOfContext", "value": value}));
                 }
+                TurnEvent::StartContext(context) => log
+                    .events
+                    .push(json!({"type": "startContext", "context": context})),
                 TurnEvent::Metrics(metrics) => log.events.push(json!({
                     "type": "metrics",
                     "promptTokens": count(metrics.prompt_tokens),
@@ -1440,7 +1448,7 @@ fn turn_request(input: &Value) -> TurnRequest {
             text_content: seed["textContent"].as_str().unwrap_or_default().to_string(),
             steps: serde_json::from_value(seed["steps"].clone()).unwrap_or_default(),
         }),
-        compaction: None,
+        compaction: serde_json::from_value(input["compaction"].clone()).expect("a fold's notes"),
         permission: permission_of(&input["permission"]),
         context_base: None,
         subagent: subagent_config(input),
@@ -1562,6 +1570,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             pass_budget: budget("passBudget"),
             tool_hooks: input.get("toolHooks").cloned(),
             lifecycle_hooks: flag(input, "lifecycleHooks"),
+            start_hook_says: input["startHookSays"].as_str().map(str::to_string),
             places: input["commandPlaces"].as_array().map(|places| {
                 places
                     .iter()
