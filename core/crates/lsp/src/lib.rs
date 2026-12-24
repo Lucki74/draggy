@@ -148,6 +148,9 @@ pub fn report(
 
 /// The heading a tool result puts before the report.
 pub const EDIT_HEADING: &str = "Language server diagnostics for the files just changed:";
+/// What an edit's result says when the server gave no answer, since silence reads as "no errors".
+pub const EDIT_NOT_CHECKED: &str =
+    "Not checked for errors: the language server did not answer in time.";
 
 /// The files of one check that go to one server.
 type Files<'a> = Vec<&'a (PathBuf, String)>;
@@ -163,6 +166,13 @@ enum Slot {
 pub struct Manager {
     slots: tokio::sync::Mutex<HashMap<(PathBuf, &'static str), Slot>>,
     programs: Mutex<HashMap<&'static str, Option<PathBuf>>>,
+}
+
+/// What the servers said within the timeout. A file without an answer may still have problems.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub diagnostics: Vec<Diagnostic>,
+    pub unanswered: Vec<PathBuf>,
 }
 
 /// How a check runs: the sandbox keeps servers that run the project's own code from starting on this computer.
@@ -224,13 +234,9 @@ impl Manager {
     }
 
     /// Sends each file's text to its language server and collects what the servers report, within the timeout.
-    /// Files with no server, or whose server is missing or held back by the sandbox, are skipped.
-    pub async fn check(
-        &self,
-        root: &Path,
-        files: &[(PathBuf, String)],
-        check: Check,
-    ) -> Vec<Diagnostic> {
+    /// Files with no server or one held back by the sandbox are skipped; a missing or silent server leaves its
+    /// files unanswered.
+    pub async fn check(&self, root: &Path, files: &[(PathBuf, String)], check: Check) -> Checked {
         self.stop_idle(IDLE_STOP).await;
         let deadline = Instant::now() + check.timeout;
         let mut by_server: HashMap<&'static str, (&'static Server, Files<'_>)> = HashMap::new();
@@ -247,20 +253,27 @@ impl Manager {
                 .1
                 .push(file);
         }
-        let mut found = Vec::new();
+        let mut checked = Checked::default();
         for (server, files) in by_server.into_values() {
             let Some(client) = self.client(root, server).await else {
+                checked
+                    .unanswered
+                    .extend(files.iter().map(|(path, _)| path.clone()));
                 continue;
             };
             let mut paths = Vec::new();
             for (path, text) in files {
                 if client.sync(path, text).await.is_ok() {
                     paths.push(path.clone());
+                } else {
+                    checked.unanswered.push(path.clone());
                 }
             }
-            found.extend(client.diagnostics(&paths, deadline).await);
+            let answer = client.diagnostics(&paths, deadline).await;
+            checked.diagnostics.extend(answer.diagnostics);
+            checked.unanswered.extend(answer.unanswered);
         }
-        found
+        checked
     }
 
     /// Stops the servers nobody used for `idle`.

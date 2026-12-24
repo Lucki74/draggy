@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, oneshot};
 
-use crate::Diagnostic;
 use crate::servers::Server;
+use crate::{Checked, Diagnostic};
 
 /// How long `initialize` may take before the server counts as broken.
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -147,6 +147,16 @@ fn answer(method: &str, params: &Value) -> Value {
         }
         _ => Value::Null,
     }
+}
+
+/// What the server published for a file since its text was last sent.
+fn current<'a>(
+    open: &HashMap<String, Open>,
+    published: &'a HashMap<String, Published>,
+    key: &str,
+) -> Option<&'a Published> {
+    let synced = open.get(key)?.synced;
+    published.get(key).filter(|found| found.at >= synced)
 }
 
 impl Client {
@@ -347,8 +357,8 @@ impl Client {
     }
 
     /// Waits until the server published for every file since its last sync and then went quiet, or until the
-    /// deadline. Returns what it published for each file it did publish for.
-    pub async fn diagnostics(&self, paths: &[PathBuf], deadline: Instant) -> Vec<Diagnostic> {
+    /// deadline. What it published before the last sync is about older text, so that file counts as unanswered.
+    pub async fn diagnostics(&self, paths: &[PathBuf], deadline: Instant) -> Checked {
         let keys: Vec<(PathBuf, String)> = paths
             .iter()
             .map(|path| (path.clone(), uri_key(&path_uri(path))))
@@ -359,10 +369,7 @@ impl Client {
                 let open = lock(&self.open);
                 let published = lock(&self.shared.published);
                 keys.iter()
-                    .all(|(_, key)| match (open.get(key), published.get(key)) {
-                        (Some(open), Some(published)) => published.at >= open.synced,
-                        _ => false,
-                    })
+                    .all(|(_, key)| current(&open, &published, key).is_some())
             };
             let now = Instant::now();
             if fresh || now >= deadline {
@@ -385,16 +392,22 @@ impl Client {
                 break;
             }
         }
+        let open = lock(&self.open);
         let published = lock(&self.shared.published);
-        keys.iter()
-            .filter_map(|(path, key)| published.get(key).map(|found| (path, found)))
-            .flat_map(|(path, found)| {
+        let mut checked = Checked::default();
+        for (path, key) in keys {
+            let Some(found) = current(&open, &published, &key) else {
+                checked.unanswered.push(path);
+                continue;
+            };
+            checked.diagnostics.extend(
                 found
                     .diagnostics
                     .iter()
-                    .filter_map(|raw| Diagnostic::from_lsp(path, self.server.id, raw))
-            })
-            .collect()
+                    .filter_map(|raw| Diagnostic::from_lsp(&path, self.server.id, raw)),
+            );
+        }
+        checked
     }
 
     pub fn idle_for(&self) -> Duration {

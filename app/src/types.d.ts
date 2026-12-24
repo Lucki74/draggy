@@ -2367,7 +2367,7 @@ declare global {
           workspaceId: string,
           paths: string[],
           options: { sandboxed: boolean; tool: boolean },
-        ) => Promise<{ report: string | null; covered: boolean; path?: string; error?: string }>;
+        ) => Promise<{ report: string | null; covered: boolean; answered: boolean; path?: string; error?: string }>;
         servers: () => Promise<LspServer[]>;
         settings: () => Promise<{ warnings: boolean }>;
         setWarnings: (on: boolean) => Promise<{ warnings: boolean }>;

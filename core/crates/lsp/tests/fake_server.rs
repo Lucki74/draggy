@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use draggy_lsp::{Client, SERVERS, Severity, client::path_uri};
+use draggy_lsp::{Checked, Client, SERVERS, Severity, client::path_uri};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -117,6 +117,8 @@ async fn an_edit_hears_the_type_error_and_then_that_it_is_gone() {
             Instant::now() + Duration::from_secs(3),
         )
         .await;
+    assert!(found.unanswered.is_empty());
+    let found = found.diagnostics;
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].line, found[0].severity), (2, Severity::Error));
     assert_eq!(found[0].path, file);
@@ -131,7 +133,7 @@ async fn an_edit_hears_the_type_error_and_then_that_it_is_gone() {
             Instant::now() + Duration::from_secs(3),
         )
         .await;
-    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(found, Checked::default());
 
     client.stop().await;
     let seen = seen.await.expect("fake ran");
@@ -159,8 +161,42 @@ async fn a_server_that_never_publishes_gives_up_at_the_deadline() {
     client.sync(&file, "fn main() {}").await.expect("opened");
     let started = Instant::now();
     let found = client
-        .diagnostics(&[file], started + Duration::from_millis(300))
+        .diagnostics(
+            std::slice::from_ref(&file),
+            started + Duration::from_millis(300),
+        )
         .await;
-    assert!(found.is_empty());
+    assert_eq!(
+        found,
+        Checked {
+            diagnostics: Vec::new(),
+            unanswered: vec![file],
+        }
+    );
     assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn an_answer_about_older_text_is_not_given_for_the_new_one() {
+    let (client_out, _server_in) = tokio::io::duplex(1 << 16);
+    let (mut server_out, client_in) = tokio::io::duplex(1 << 16);
+    let client = Client::over(&SERVERS[0], Box::new(client_out), client_in);
+    let file = project().join("main.rs");
+    client.sync(&file, "fn main() { x }").await.expect("opened");
+    let error = json!({
+        "range": {"start": {"line": 0, "character": 12}, "end": {"line": 0, "character": 13}},
+        "severity": 1, "message": "cannot find value `x`",
+    });
+    write(&mut server_out, json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": path_uri(&file), "diagnostics": [error]}})).await;
+    let soon = || Instant::now() + Duration::from_millis(500);
+    let found = client
+        .diagnostics(std::slice::from_ref(&file), soon())
+        .await;
+    assert_eq!((found.diagnostics.len(), found.unanswered.len()), (1, 0));
+
+    client.sync(&file, "fn main() {}").await.expect("changed");
+    let found = client
+        .diagnostics(std::slice::from_ref(&file), soon())
+        .await;
+    assert_eq!((found.diagnostics.len(), found.unanswered.len()), (0, 1));
 }
