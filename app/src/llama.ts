@@ -24,6 +24,8 @@ export interface ModelInfo {
   promptProfile?: PromptProfile;
   /** A provider's model that runs on someone else's servers, and is billed or counted there. */
   cloud?: boolean;
+  /** Capabilities the user turned on for a model detected without them; also listed in `capabilities`. */
+  forced?: ForcedCapability[];
 }
 
 export interface GenerationMetrics {
@@ -185,6 +187,42 @@ async function capabilityRecord(): Promise<Record<string, string[]>> {
   return rememberedCapabilities;
 }
 
+/** What a user can turn on for a model that was detected without it. */
+export type ForcedCapability = "tools" | "thinking";
+
+/** Kept apart from the detected record, so turning one off brings back what was detected. */
+const FORCED_KEY = "forcedCapabilities";
+
+let forcedRecord: Promise<Record<string, ForcedCapability[]>> | null = null;
+
+function forcedCapabilities(): Promise<Record<string, ForcedCapability[]>> {
+  forcedRecord ??= (async () => {
+    const get = typeof window === "undefined" ? undefined : window.draggy?.db?.get;
+    if (typeof get !== "function") return {};
+    const stored = await get(FORCED_KEY).catch(swallowed("app", "the models keep what was detected"));
+    return (stored?.value ? safeJsonParse<Record<string, ForcedCapability[]>>(stored.value) : null) ?? {};
+  })();
+  return forcedRecord;
+}
+
+/** Turns a capability on or off for one model, whatever was detected, and tells every open screen. */
+export async function forceCapability(model: string, capability: ForcedCapability, on: boolean) {
+  const record = await forcedCapabilities();
+  const others = (record[model] ?? []).filter((entry) => entry !== capability);
+  const next = on ? [...others, capability] : others;
+  if (next.length > 0) record[model] = next;
+  else delete record[model];
+  for (const listener of modelInfoListeners) listener();
+
+  const set = typeof window === "undefined" ? undefined : window.draggy?.db?.set;
+  if (typeof set !== "function") return;
+  await set(FORCED_KEY, JSON.stringify(record)).catch(swallowed("app", "the choice lasts until the app closes"));
+}
+
+async function missingForced(model: string, detected: string[]): Promise<ForcedCapability[]> {
+  return ((await forcedCapabilities())[model] ?? []).filter((entry) => !detected.includes(entry));
+}
+
 async function rememberCapabilities(model: string, capabilities: string[]) {
   const record = await capabilityRecord();
 
@@ -201,10 +239,19 @@ async function rememberCapabilities(model: string, capabilities: string[]) {
 }
 
 export async function recalledCapabilities(model: string): Promise<string[]> {
-  return (await capabilityRecord())[model] ?? [];
+  const detected = (await capabilityRecord())[model] ?? [];
+  return [...detected, ...(await missingForced(model, detected))];
 }
 
-export function getModelInfo(model: string): Promise<ModelInfo | null> {
+/** What a model can do: what was detected, plus what the user turned on anyway. */
+export async function getModelInfo(model: string): Promise<ModelInfo | null> {
+  const info = await detectedModelInfo(model);
+  if (!info) return info;
+  const forced = await missingForced(model, info.capabilities);
+  return forced.length > 0 ? { ...info, capabilities: [...info.capabilities, ...forced], forced } : info;
+}
+
+function detectedModelInfo(model: string): Promise<ModelInfo | null> {
   const cached = modelInfoCache.get(model);
   if (cached) return cached;
   // A provider's model is described by its provider's listing, which main keeps for a day.
