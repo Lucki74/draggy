@@ -1,4 +1,4 @@
-//! The numbers and flags a llama-server launch is built from: cache type, window, batches, threads, speculation and streams.
+//! The numbers and flags a llama-server launch is built from: cache type, window, batches, threads and speculation.
 //! Pure, so each rule is a fixture.
 
 use std::sync::LazyLock;
@@ -314,42 +314,6 @@ impl Speculation {
     }
 }
 
-/// Settings for streaming routed experts from disk, for builds that list the flags (llama.cpp PR 25294).
-#[derive(Debug, Clone, PartialEq)]
-pub struct MoeStream {
-    pub cache_gb: f64,
-    pub io_threads: Option<i64>,
-    pub direct: bool,
-    pub vram_slots: f64,
-}
-
-/// Arguments that stream routed experts from disk. A build that does not list the flags gets none, so the server
-/// starts as it always did.
-pub fn moe_stream_args(supports: &dyn Fn(&str) -> bool, stream: Option<&MoeStream>) -> Vec<String> {
-    let Some(stream) = stream else {
-        return Vec::new();
-    };
-    let mut args = Vec::new();
-    if supports("--moe-stream-cache") && stream.cache_gb > 0.0 {
-        let gigabytes = 1.0f64.max(stream.cache_gb.floor()) as u64;
-        args.extend(["--moe-stream-cache".to_owned(), format!("{gigabytes}G")]);
-        if supports("--moe-stream-io-threads") {
-            let threads = stream.io_threads.filter(|count| *count != 0).unwrap_or(4);
-            args.extend(["--moe-stream-io-threads".to_owned(), threads.to_string()]);
-        }
-        if stream.direct && supports("--moe-stream-direct") {
-            args.push("--moe-stream-direct".to_owned());
-        }
-    }
-    if stream.vram_slots > 0.0 && supports("--moe-expert-cache") {
-        args.extend([
-            "--moe-expert-cache".to_owned(),
-            (stream.vram_slots.floor() as u64).to_string(),
-        ]);
-    }
-    args
-}
-
 /// A draft model that may be used, with its size and the number of tokens it drafts per step.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DraftCandidate<'a> {
@@ -357,6 +321,24 @@ pub struct DraftCandidate<'a> {
     pub bytes: Option<u64>,
     /// Zero or absent means the default of 8, as the reference's `max || 8` reads it.
     pub max: Option<u64>,
+    /// The `--spec-type` to ask for. None when llama-server reads the type from the draft file itself.
+    pub spec_type: Option<&'static str>,
+}
+
+/// The speculation type a draft file needs named. Newer builds load a plain draft without it but never draft from it,
+/// while they recognise DFlash and MTP drafts from the file.
+pub fn draft_spec_type(architecture: &str, mtp: bool) -> Option<&'static str> {
+    match architecture {
+        "dflash" => None,
+        _ if mtp => None,
+        "eagle3" => Some("draft-eagle3"),
+        _ => Some("draft-simple"),
+    }
+}
+
+/// The first of these names the build lists: the current one, then the ones older builds take.
+fn first_listed(supports: &dyn Fn(&str) -> bool, names: &[&'static str]) -> Option<&'static str> {
+    names.iter().copied().find(|name| supports(name))
 }
 
 /// Everything a launch's arguments depend on, with the file and host reads already made.
@@ -377,7 +359,6 @@ pub struct LaunchInput<'a> {
     pub total_ram_bytes: u64,
     pub speculative: bool,
     pub draft: Option<DraftCandidate<'a>>,
-    pub moe_stream: Option<&'a MoeStream>,
     pub projector: Option<&'a str>,
 }
 
@@ -396,8 +377,6 @@ pub struct Launch {
     pub draft_in_use: bool,
     /// The draft was offered but would push the model's layers off the card.
     pub draft_dropped_for_fit: bool,
-    /// Expert streaming was planned, but this build does not list its flags.
-    pub stream_unsupported: bool,
 }
 
 /// Builds the llama-server arguments for one launch, in the reference's order. `supports` says whether this build
@@ -474,30 +453,31 @@ pub fn plan_launch(input: &LaunchInput<'_>, supports: &dyn Fn(&str) -> bool) -> 
 
     let mut speculation = Speculation::Off;
     let mut draft_in_use = false;
-    let draft_flag_known = supports("--model-draft") || supports("-md");
-    if let Some(candidate) = draft.filter(|_| draft_flag_known) {
+    let draft_flag = first_listed(supports, &["--spec-draft-model", "--model-draft"]);
+    if let (Some(candidate), Some(flag)) = (draft, draft_flag) {
         speculation = Speculation::Draft;
         draft_in_use = true;
-        let flag = if supports("--model-draft") {
-            "--model-draft"
-        } else {
-            "-md"
-        };
         args.extend([flag.to_owned(), candidate.path.to_owned()]);
+        // Builds that do not list the type draft from any model they are given.
+        if let Some(kind) = candidate
+            .spec_type
+            .filter(|kind| supports(&format!("--spec-type={kind}")))
+        {
+            args.extend(["--spec-type".to_owned(), kind.to_owned()]);
+        }
         let max = candidate.max.filter(|value| *value > 0).unwrap_or(8);
-        if supports("--draft-max") {
-            args.extend(["--draft-max".to_owned(), max.to_string()]);
+        let tuning: [(&[&'static str], String); 4] = [
+            (&["--spec-draft-n-max", "--draft-max"], max.to_string()),
+            (&["--spec-draft-n-min", "--draft-min"], "1".to_owned()),
+            (&["--spec-draft-p-min", "--draft-p-min"], "0.75".to_owned()),
+            (&["--spec-draft-ngl", "--gpu-layers-draft"], "99".to_owned()),
+        ];
+        for (names, value) in tuning {
+            if let Some(name) = first_listed(supports, names) {
+                args.extend([name.to_owned(), value]);
+            }
         }
-        if supports("--draft-min") {
-            args.extend(["--draft-min".to_owned(), "1".to_owned()]);
-        }
-        if supports("--draft-p-min") {
-            args.extend(["--draft-p-min".to_owned(), "0.75".to_owned()]);
-        }
-        if supports("-ngld") {
-            args.extend(["-ngld".to_owned(), "99".to_owned()]);
-        }
-    } else if input.traits.mtp && supports("--spec-type") {
+    } else if input.traits.mtp && supports("--spec-type=draft-mtp") {
         speculation = Speculation::Mtp;
         args.extend(["--spec-type".to_owned(), "draft-mtp".to_owned()]);
         if supports("--spec-draft-n-max") {
@@ -512,9 +492,6 @@ pub fn plan_launch(input: &LaunchInput<'_>, supports: &dyn Fn(&str) -> bool) -> 
         let mib = prompt_cache_mib(input.model_bytes, input.total_ram_bytes);
         args.extend(["--cache-ram".to_owned(), mib.to_string()]);
     }
-    let stream_args = moe_stream_args(supports, input.moe_stream);
-    let stream_unsupported = input.moe_stream.is_some() && stream_args.is_empty();
-    args.extend(stream_args);
 
     let fit_target =
         if input.gpu_layers.is_none() && supports("--fit-target") && input.vram_gb > 0.0 {
@@ -559,7 +536,6 @@ pub fn plan_launch(input: &LaunchInput<'_>, supports: &dyn Fn(&str) -> bool) -> 
         speculation,
         draft_in_use,
         draft_dropped_for_fit,
-        stream_unsupported,
     }
 }
 
@@ -726,40 +702,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn expert_streaming_passes_only_what_the_build_lists() {
-        let stream = MoeStream {
-            cache_gb: 38.6,
-            io_threads: Some(6),
-            direct: true,
-            vram_slots: 12.9,
-        };
-        let all = |flag: &str| {
-            [
-                "--moe-stream-cache",
-                "--moe-stream-io-threads",
-                "--moe-stream-direct",
-                "--moe-expert-cache",
-            ]
-            .contains(&flag)
-        };
-        assert_eq!(
-            moe_stream_args(&all, Some(&stream)),
-            vec![
-                "--moe-stream-cache",
-                "38G",
-                "--moe-stream-io-threads",
-                "6",
-                "--moe-stream-direct",
-                "--moe-expert-cache",
-                "12",
-            ]
-        );
-        let none = |_: &str| false;
-        assert!(moe_stream_args(&none, Some(&stream)).is_empty());
-        assert!(moe_stream_args(&all, None).is_empty());
-    }
-
     fn launch_input<'a>(traits: &'a ModelTraits) -> LaunchInput<'a> {
         LaunchInput {
             model: "m.gguf",
@@ -781,7 +723,6 @@ mod tests {
             total_ram_bytes: 64 * GIB,
             speculative: true,
             draft: None,
-            moe_stream: None,
             projector: None,
         }
     }
@@ -834,6 +775,7 @@ mod tests {
             path: "m-draft.gguf",
             bytes: None,
             max: None,
+            spec_type: Some("draft-simple"),
         });
         let all = |_: &str| true;
         let drafted = plan_launch(&input, &all);
@@ -846,9 +788,11 @@ mod tests {
                 .position(|a| a == flag)
                 .map(|i| drafted.args[i + 1].clone())
         };
-        assert_eq!(at("--model-draft").as_deref(), Some("m-draft.gguf"));
-        assert_eq!(at("--draft-max").as_deref(), Some("8"));
-        assert_eq!(at("-ngld").as_deref(), Some("99"));
+        assert_eq!(at("--spec-draft-model").as_deref(), Some("m-draft.gguf"));
+        assert_eq!(at("--spec-type").as_deref(), Some("draft-simple"));
+        assert_eq!(at("--spec-draft-n-max").as_deref(), Some("8"));
+        assert_eq!(at("--spec-draft-ngl").as_deref(), Some("99"));
+        assert!(!drafted.args.contains(&"--draft-max".to_owned()));
 
         let mtp_traits = ModelTraits {
             mtp: true,
@@ -865,6 +809,25 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_the_engine_recognises_itself_gets_no_type() {
+        assert_eq!(draft_spec_type("qwen3", false), Some("draft-simple"));
+        assert_eq!(draft_spec_type("dflash", false), None);
+        assert_eq!(draft_spec_type("qwen35moe", true), None);
+        assert_eq!(draft_spec_type("eagle3", false), Some("draft-eagle3"));
+    }
+
+    #[test]
+    fn mtp_is_left_out_on_a_build_whose_speculation_types_lack_it() {
+        let traits = ModelTraits {
+            mtp: true,
+            ..ModelTraits::default()
+        };
+        let old = plan_launch(&launch_input(&traits), &|flag| flag == "--spec-type");
+        assert_eq!(old.speculation, Speculation::Off);
+        assert!(!old.args.contains(&"--spec-type".to_owned()));
+    }
+
+    #[test]
     fn a_draft_that_crowds_the_card_is_dropped_and_reported() {
         let traits = ModelTraits::default();
         let mut input = launch_input(&traits);
@@ -874,6 +837,7 @@ mod tests {
             path: "m-draft.gguf",
             bytes: Some(GIB),
             max: Some(12),
+            spec_type: Some("draft-simple"),
         });
         let plan = plan_launch(&input, &|flag| flag == "--model-draft");
         assert!(plan.draft_dropped_for_fit);

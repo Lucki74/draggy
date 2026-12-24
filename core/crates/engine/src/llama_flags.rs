@@ -15,10 +15,16 @@ use crate::command::{CommandRunner, ProcessSpec};
 /// The file the flags are kept in beside the other engine files.
 pub const FLAGS_FILE: &str = "engine-flags.json";
 const HELP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Raised when the help text is read differently, so an answer saved by an older version is asked for again.
+const FLAGS_FORMAT: u64 = 2;
+/// llama-server still lists an option it dropped, with this text, and exits when it is passed.
+const REMOVED: &str = "the argument has been removed";
 /// A build that lists this few flags did not answer the question, so nothing is trusted from it.
 const MIN_FLAGS: usize = 21;
 
 static FLAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"--[a-z0-9][a-z0-9-]*").ok());
+static SPEC_TYPES: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?m)^--spec-type[ \t]+(\S+)").ok());
 
 /// The flags each binary answered, by the key that identifies that build. A None answer is kept too.
 #[derive(Debug, Default)]
@@ -69,24 +75,11 @@ pub async fn engine_flags<R: CommandRunner>(
     found
 }
 
-/// Whether the build can stream experts from disk, which the tier planner needs to know.
-pub async fn supports_moe_stream<R: CommandRunner>(
-    runner: &R,
-    cache: &FlagCache,
-    binary: &Path,
-    env: &[(String, String)],
-    cache_dir: Option<&Path>,
-) -> bool {
-    engine_flags(runner, cache, binary, env, cache_dir)
-        .await
-        .is_some_and(|flags| flags.contains("--moe-stream-cache"))
-}
-
 /// The flags kept on disk for this exact build, or None when there is no usable copy.
 fn read_saved(cache_dir: Option<&Path>, key: &str) -> Option<BTreeSet<String>> {
     let text = fs::read_to_string(cache_dir?.join(FLAGS_FILE)).ok()?;
     let saved: Value = serde_json::from_str(&text).ok()?;
-    if saved.get("key")?.as_str()? != key {
+    if saved.get("format")?.as_u64()? != FLAGS_FORMAT || saved.get("key")?.as_str()? != key {
         return None;
     }
     let flags = saved.get("flags")?.as_array()?;
@@ -96,6 +89,47 @@ fn read_saved(cache_dir: Option<&Path>, key: &str) -> Option<BTreeSet<String>> {
             .filter_map(|flag| flag.as_str().map(str::to_owned))
             .collect(),
     )
+}
+
+/// The flags a help text offers, without the ones it lists as removed. `--spec-type` also gives an entry for each value
+/// it takes, as `--spec-type=draft-simple`, since an older build has the flag but not every value.
+fn parse_help(text: &str) -> BTreeSet<String> {
+    let (Some(flag), Some(spec_types)) = (FLAG.as_ref(), SPEC_TYPES.as_ref()) else {
+        return BTreeSet::new();
+    };
+    let names = |part: &str| -> Vec<String> {
+        flag.find_iter(part)
+            .map(|found| found.as_str().to_owned())
+            .collect()
+    };
+    let mut flags: BTreeSet<String> = names(text).into_iter().collect();
+
+    // An option starts at the margin and its description is indented, so its own names come before the removal text.
+    let mut option = String::new();
+    for line in text.lines() {
+        if line.starts_with('-') {
+            option.clear();
+        }
+        option.push_str(line);
+        option.push('\n');
+        if let Some(at) = option.find(REMOVED) {
+            for name in names(&option[..at]) {
+                flags.remove(&name);
+            }
+            option.clear();
+        }
+    }
+
+    if let Some(values) = spec_types.captures(text).and_then(|found| found.get(1)) {
+        flags.extend(
+            values
+                .as_str()
+                .split(['[', ']', '|', ','])
+                .filter(|value| !value.is_empty())
+                .map(|value| format!("--spec-type={value}")),
+        );
+    }
+    flags
 }
 
 /// Asks the build for its `--help`, and keeps the answer when it lists enough flags.
@@ -121,16 +155,16 @@ async fn ask<R: CommandRunner>(
         .await
         .map(|output| format!("{}\n{}", output.stdout, output.stderr))
         .unwrap_or_default();
-    let flags: BTreeSet<String> = FLAG
-        .as_ref()?
-        .find_iter(&text)
-        .map(|found| found.as_str().to_owned())
-        .collect();
+    let flags = parse_help(&text);
     if flags.len() < MIN_FLAGS {
         return None;
     }
     if let Some(dir) = cache_dir {
-        let saved = json!({ "key": key, "flags": flags.iter().collect::<Vec<_>>() });
+        let saved = json!({
+            "format": FLAGS_FORMAT,
+            "key": key,
+            "flags": flags.iter().collect::<Vec<_>>(),
+        });
         if let Err(error) = fs::write(dir.join(FLAGS_FILE), saved.to_string()) {
             tracing::debug!(target: "engine.llama", error = %error, "engine flags not saved");
         }
@@ -179,14 +213,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let binary = stand_in(dir.path());
         let runner = HelpRunner {
-            text: many_flags(&["--moe-stream-cache"]),
+            text: many_flags(&["--moe-cache-fit"]),
             asked: Mutex::new(0),
         };
         let cache = FlagCache::new();
         let flags = engine_flags(&runner, &cache, &binary, &[], Some(dir.path()))
             .await
             .expect("flags");
-        assert!(flags.contains("--moe-stream-cache"));
+        assert!(flags.contains("--moe-cache-fit"));
         assert!(dir.path().join(FLAGS_FILE).exists());
 
         // A fresh cache, as a later launch has, reads the saved answer instead of asking again.
@@ -226,19 +260,80 @@ mod tests {
         assert_eq!(*runner.asked.lock().expect("count"), 0);
     }
 
+    /// The speculative-decoding part of the real `--help` of llama.cpp builds 13648 and 8681.
+    const HELP_13648: &str = include_str!("../tests/help/llama-server-b13648.txt");
+    const HELP_8681: &str = include_str!("../tests/help/llama-server-b8681.txt");
+
+    #[test]
+    fn an_option_the_help_lists_as_removed_is_not_offered() {
+        let flags = parse_help(HELP_13648);
+        for removed in [
+            "--draft",
+            "--draft-n",
+            "--draft-max",
+            "--draft-min",
+            "--draft-n-min",
+            "--spec-ngram-size-n",
+            "--spec-ngram-min-hits",
+        ] {
+            assert!(!flags.contains(removed), "{removed}");
+        }
+        // The names the removal text points to, and the options after it, are still offered.
+        for offered in [
+            "--spec-draft-n-max",
+            "--spec-draft-n-min",
+            "--spec-draft-ngl",
+            "--spec-draft-model",
+            "--model-draft",
+            "--spec-ngram-mod-n-max",
+            "--spec-default",
+            "--moe-cache-fit",
+        ] {
+            assert!(flags.contains(offered), "{offered}");
+        }
+    }
+
+    #[test]
+    fn windows_line_ends_change_nothing() {
+        let windows = HELP_13648.replace('\n', "\r\n");
+        assert_eq!(parse_help(&windows), parse_help(HELP_13648));
+    }
+
+    #[test]
+    fn an_older_build_keeps_the_names_it_still_takes() {
+        let flags = parse_help(HELP_8681);
+        assert!(flags.contains("--draft-max") && flags.contains("--draft-min"));
+        assert!(flags.contains("--gpu-layers-draft"));
+        assert!(!flags.contains("--spec-draft-n-max"));
+    }
+
+    #[test]
+    fn the_speculation_types_are_the_ones_the_build_takes() {
+        let new = parse_help(HELP_13648);
+        assert!(new.contains("--spec-type=draft-simple") && new.contains("--spec-type=draft-mtp"));
+        let old = parse_help(HELP_8681);
+        assert!(old.contains("--spec-type=ngram-mod") && old.contains("--spec-type=none"));
+        assert!(!old.contains("--spec-type=draft-simple"));
+        assert!(!old.contains("--spec-type=draft-mtp"));
+    }
+
     #[tokio::test]
-    async fn streaming_is_supported_only_when_the_build_lists_it() {
+    async fn an_answer_an_older_version_saved_is_asked_for_again() {
         let dir = tempfile::tempdir().expect("temp dir");
         let binary = stand_in(dir.path());
-        let new = HelpRunner {
-            text: many_flags(&["--moe-stream-cache"]),
+        let saved = json!({
+            "key": cache_key(&binary).expect("key"),
+            "flags": ["--draft-max"],
+        });
+        fs::write(dir.path().join(FLAGS_FILE), saved.to_string()).expect("saved");
+        let runner = HelpRunner {
+            text: HELP_13648.to_owned(),
             asked: Mutex::new(0),
         };
-        assert!(supports_moe_stream(&new, &FlagCache::new(), &binary, &[], None).await);
-        let old = HelpRunner {
-            text: many_flags(&[]),
-            asked: Mutex::new(0),
-        };
-        assert!(!supports_moe_stream(&old, &FlagCache::new(), &binary, &[], None).await);
+        let flags = engine_flags(&runner, &FlagCache::new(), &binary, &[], Some(dir.path()))
+            .await
+            .expect("flags");
+        assert!(!flags.contains("--draft-max"));
+        assert_eq!(*runner.asked.lock().expect("count"), 1);
     }
 }
