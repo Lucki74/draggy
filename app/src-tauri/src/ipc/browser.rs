@@ -1885,10 +1885,16 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
                 }
                 point
             }
-            (None, None) => observer.shot_point(
-                options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-                options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-            )?,
+            (None, None) => {
+                let point = observer.shot_point(
+                    options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                    options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+                )?;
+                if let Some(why) = act::click_why(&*cdp, point).await? {
+                    confirm(&gate, &cdp, &why).await?;
+                }
+                point
+            }
         };
         let button = options
             .get("button")
@@ -1956,7 +1962,8 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
                 ));
             }
             if submit {
-                confirm(&gate, &cdp, "submits a form").await?;
+                let why = act::enter_why(&*cdp, &object).await?;
+                confirm(&gate, &cdp, &why).await?;
             }
             let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
             Ok(json!({ "value": value, "landed": landed }))
@@ -1968,8 +1975,13 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
+    let gate = app.clone();
     Ok(acting(&app, "pressing", None, move |cdp| async move {
-        act::press_key(&*cdp, &key, repeat.as_ref()).await?;
+        let ask = |why: String| {
+            let (gate, cdp) = (&gate, &cdp);
+            async move { confirm(gate, cdp, &why).await }
+        };
+        act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
         sleep(Duration::from_millis(300)).await;
         Ok(json!({}))
     })
@@ -1997,9 +2009,14 @@ pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
+    let gate = app.clone();
     Ok(acting(&app, "dragging", None, move |cdp| async move {
         let a = locate(&observer, &cdp, &from).await?;
         let b = locate(&observer, &cdp, &to).await?;
+        // A drag that ends where it began is a click, and one onto a button may do what the button does.
+        if let Some(why) = act::click_why(&*cdp, b).await? {
+            confirm(&gate, &cdp, &why).await?;
+        }
         act::drag(&*cdp, a, b).await?;
         Ok(json!({}))
     })
@@ -2151,11 +2168,16 @@ async fn site_gate(app: &AppHandle, url: &str) -> bool {
 /// A click or submit that pays, deletes or sends needs the user's word unless they trust the site.
 async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
     let origin = safety::origin_of(url);
+    // A search box is asked about too, so a yes to sending a form for the session does not cover paying or deleting.
+    let granted = |origin: &str| match safety::only_submits(why) {
+        true => format!("submit {origin}"),
+        false => origin.to_owned(),
+    };
     if let Some(origin) = origin.as_deref() {
         let trusted = with_grants(app, |g| g.standing(origin) == Standing::Trusted);
         let session = locked(&app.state::<Panes>().action_sessions)
             .iter()
-            .any(|o| o == origin);
+            .any(|o| o == origin || *o == granted(origin));
         if trusted || session {
             return true;
         }
@@ -2167,7 +2189,7 @@ async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
             "always" => with_grants(app, |g| g.trust(origin)),
             "session" => {
                 let panes = app.state::<Panes>();
-                locked(&panes.action_sessions).push(origin.to_owned());
+                locked(&panes.action_sessions).push(granted(origin));
             }
             _ => {}
         }
@@ -2354,7 +2376,7 @@ fn risky_index(info: &Value) -> Option<String> {
     safety::risky_action(role, name, input)
 }
 
-/// Asks before an action that pays, deletes, sends or posts. A refusal is `needs_confirmation`.
+/// Asks before an action that pays, deletes, sends, posts or submits. A refusal is `needs_confirmation`.
 async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> {
     let url = page_url(cdp).await;
     if action_gate(app, &url, why).await {
