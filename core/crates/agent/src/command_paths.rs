@@ -25,7 +25,7 @@ const STARTERS: &str = "sudo doas env nice nohup timeout command builtin exec st
 /// Programs that print their words.
 const TALKERS: &str = "echo printf write-output write-host";
 /// Programs that show or make names and never what a file holds, so a wildcard reads nothing.
-const LISTERS: &str = "ls dir get-childitem gci stat du tree test [ [[ basename dirname realpath readlink mkdir touch select-object format-list format-table";
+const LISTERS: &str = "ls dir get-childitem gci stat du tree test [ [[ basename dirname realpath readlink mkdir touch select-object format-list format-table fl ft";
 /// Programs whose plain words are names of tasks, packages, branches and the like.
 const TASKERS: &str = "npm pnpm yarn bun npx bunx cargo rustup go make kubectl oc docker podman docker-compose gh glab \
     just task gradle gradlew mvn mvnw dotnet deno xcodebuild xcrun tsc vite vitest jest turbo nx bazel flutter dart \
@@ -49,8 +49,18 @@ const TASK_GIT: &str = "branch switch checkout push pull fetch merge rebase tag 
 /// Programs whose first plain word is a pattern.
 const FINDERS: &str = "grep egrep fgrep zgrep rg ag ack jq yq findstr select-string";
 const FINDER_VALUES: &str = r"^(-[ABCmdDgtT]|--(i?glob|type|type-not|include|exclude|exclude-dir|max-count|context|after-context|before-context|arg|argjson))$";
-/// Flags of `select-string` that say which word is the pattern.
-const FINDER_NAMED: &str = "-path -literalpath -pattern";
+/// Programs that print names they are given, or some of them, and ones that count them.
+const PASSERS: &str = "head tail sort grep egrep fgrep rg cut tr uniq sed tac rev awk gawk mawk sort-object where-object select-object";
+const COUNTERS: &str = "wc measure-object";
+/// What makes awk do more with a name than print it.
+const AWK_OPENS: &str = r"getline|system|(^|[^|])\|([^|]|$)|print[^;}]*>";
+/// PowerShell commands that open or move the files a list gives them, ones that run a block for each, and what opens a
+/// file in such a block.
+const FED: &str = "get-content gc remove-item ri copy-item move-item select-string sls";
+const EACH: &str = "foreach-object foreach %";
+const OPENERS: &str = "cat type copy cp move mv rm del";
+/// Programs that take names from what they are given.
+const NAMED: &str = "xargs parallel read";
 /// Programs that take code, and shells.
 const CODERS: &str = "node nodejs deno python py pypy ipython ruby perl php awk gawk mawk osascript lua rscript tclsh";
 const SHELLS: &str = "sh bash zsh dash ksh fish eval cmd pwsh powershell iex invoke-expression";
@@ -302,7 +312,8 @@ fn in_folder(folder: &str, path: &str) -> String {
     let full = if is_absolute(path) {
         path.replace('\\', "/")
     } else {
-        format!("{}/{path}", folder.trim_end_matches(['/', '\\'])).replace('\\', "/")
+        let folder = folder.trim_end_matches(['/', '\\']);
+        format!("{folder}/{}", trim_js(path)).replace('\\', "/")
     };
     let share = folder.starts_with("//") || folder.starts_with("\\\\");
     let mut parts = full.split('/');
@@ -940,20 +951,23 @@ fn placed(name: &str, folders: &[String]) -> Vec<String> {
 
 /// A full path, and the one it has on this computer where it starts with `/mnt/project`, the sandbox's name for the
 /// project's folder.
-fn outside_sandbox(path: String, folder: Option<&str>) -> Vec<String> {
-    let mut parts = path.split('/');
-    let first = [parts.next(), parts.next(), parts.next()];
-    let is = |part: &str, name: &str| part != "**" && fits(part, name);
-    match (folder, first) {
-        (Some(folder), [Some(""), Some(mount), Some(project)])
-            if is(mount, "mnt") && is(project, "project") =>
-        {
-            let rest = parts.collect::<Vec<_>>().join("/");
-            let own = in_folder(folder, &rest);
-            vec![path, own]
-        }
-        _ => vec![path],
-    }
+pub(crate) fn outside_sandbox(path: String, folder: Option<&str>) -> Vec<String> {
+    let Some(folder) = folder else {
+        return vec![path];
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    let mounted = parts[0].is_empty()
+        && parts
+            .get(1)
+            .is_some_and(|mount| !matches!(*mount, "" | "**") && fits(mount, "mnt"));
+    let rest = match parts.get(2) {
+        _ if !mounted => return vec![path],
+        Some(&"**") => parts[2..].join("/"),
+        Some(project) if !project.is_empty() && !fits(project, "project") => return vec![path],
+        _ => parts.get(3..).unwrap_or_default().join("/"),
+    };
+    let own = in_folder(folder, &rest);
+    vec![path, own]
 }
 
 /// The paths a command names, and the ones it takes away with everything in them.
@@ -999,6 +1013,97 @@ impl Line<'_> {
 
     fn runs(&self, at: usize, name: &str) -> bool {
         self.kinds[at].iter().any(|kind| kind == name)
+    }
+
+    fn passes(&self, at: usize) -> bool {
+        static OPENS: Pattern = OnceLock::new();
+        let (start, name) = &self.programs[at];
+        let words = self.commands[at].words.get(start + 1..).unwrap_or_default();
+        let mut code = words.iter().enumerate().filter(|(at, word)| {
+            !word.text.starts_with("-F") && (*at == 0 || words[at - 1].text != "-F")
+        });
+        one_of(PASSERS, name)
+            && !self.kinds[at]
+                .iter()
+                .take(*start)
+                .any(|kind| kind == "xargs")
+            && !(name.ends_with("awk")
+                && code
+                    .any(|(_, word)| word.text == "-f" || matches(&OPENS, AWK_OPENS, &word.text)))
+    }
+
+    /// The commands after this one in its pipe, up to one that only counts, and whether there is such a one.
+    fn later(&self, at: usize) -> (Vec<usize>, bool) {
+        let mut rest = Vec::new();
+        let mut next = self.commands[at].next;
+        while let Some(at) = next {
+            if one_of(COUNTERS, &self.programs[at].1) && !self.has(at, &[NAMED]) {
+                return (rest, true);
+            }
+            rest.push(at);
+            next = self.commands[at].next;
+        }
+        (rest, false)
+    }
+
+    fn has(&self, at: usize, lists: &[&str]) -> bool {
+        self.kinds[at]
+            .iter()
+            .any(|kind| lists.iter().any(|list| one_of(list, kind)))
+    }
+
+    /// Whether the names a command prints are given to one that reads them, or become words of another command.
+    fn handed(&self, at: usize) -> bool {
+        let (rest, counted) = self.later(at);
+        let reads = |next: &usize| {
+            (self.has(*next, &[SHELLS, CODERS, FED, NAMED]) && !self.passes(*next))
+                || (self.has(*next, &[EACH]) && self.has(*next, &[OPENERS]))
+        };
+        rest.iter().any(reads) || (self.commands[at].inside && !counted)
+    }
+
+    /// The first command after this one that takes names from what it is given.
+    fn taker(&self, at: usize, lists: &[&str]) -> Option<usize> {
+        let (rest, _) = self.later(at);
+        rest.into_iter()
+            .find(|next| self.has(*next, lists) && !self.passes(*next))
+    }
+
+    /// Whether the names a loop goes over are only shown.
+    fn quiet(&self) -> bool {
+        let shown = [TALKERS, LISTERS, TASKERS, "done"];
+        self.programs
+            .iter()
+            .all(|(_, name)| name.is_empty() || shown.iter().any(|list| one_of(list, name)))
+    }
+
+    /// The same for a list that is passed on: no file and no tool is named by a variable that could hold one of them.
+    fn shown(&self) -> bool {
+        let filled = |words: &[Word]| {
+            words
+                .iter()
+                .any(|word| word.text.contains(['$', '`']) || word.bash.contains(UNKNOWN))
+        };
+        self.commands.iter().enumerate().all(|(at, one)| {
+            let (start, name) = &self.programs[at];
+            if filled(&one.files) {
+                return false;
+            }
+            let shows = [TALKERS, LISTERS, "done read"];
+            if name.is_empty() || shows.iter().any(|list| one_of(list, name)) {
+                return true;
+            }
+            if one_of(TASKERS, name) {
+                return !filled(&one.words);
+            }
+            if name == "git" {
+                let sub = one.words.get(start + 1);
+                return sub.is_some_and(|word| word.bash == "commit") && !self.has(at, &[NAMED]);
+            }
+            self.commands.iter().any(|other| other.next == Some(at))
+                && (name.ends_with("awk") || !filled(&one.words))
+                && ((one_of(COUNTERS, name) && !self.has(at, &[NAMED])) || self.passes(at))
+        })
     }
 }
 
@@ -1209,14 +1314,6 @@ impl Reader {
                 )
             })
             .collect();
-        // The names a loop goes over are only shown.
-        let quiet = programs.iter().all(|(_, name)| {
-            name.is_empty()
-                || name == "done"
-                || [TALKERS, LISTERS, TASKERS]
-                    .iter()
-                    .any(|list| one_of(list, name))
-        });
         // What a command prints reaches every program after it in the pipe, so the last is looked at first.
         let kinds: Vec<Vec<String>> = commands
             .iter()
@@ -1246,6 +1343,7 @@ impl Reader {
             programs,
             kinds,
         };
+        let quiet = (line.quiet(), line.shown());
         let mut sure = if depth == 1 { self.place } else { None };
         for (index, one) in commands.iter().enumerate() {
             let (start, name) = &line.programs[index];
@@ -1285,7 +1383,14 @@ impl Reader {
         self.place = None;
     }
 
-    fn look(&mut self, line: &Line, index: usize, reads: &[Reads], quiet: bool, depth: usize) {
+    fn look(
+        &mut self,
+        line: &Line,
+        index: usize,
+        reads: &[Reads],
+        quiet: (bool, bool),
+        depth: usize,
+    ) {
         let one = &line.commands[index];
         let (start, name) = &line.programs[index];
         for file in &one.files {
@@ -1317,7 +1422,7 @@ impl Reader {
         if one_of(TALKERS, name) {
             if readers.shell {
                 self.again(&said(), depth);
-            } else if readers.code {
+            } else if readers.code || (!quiet.1 && line.taker(index, &[NAMED]).is_some()) {
                 args.iter().for_each(|word| self.take(word, true, true));
                 if one.next.is_some_and(|next| line.emptied(next, true)) {
                     self.gone(args, false);
@@ -1330,11 +1435,11 @@ impl Reader {
         } else if matches!(name.as_str(), "eval" | "iex" | "invoke-expression") {
             self.again(&said(), depth);
         } else {
-            self.arguments(line, index, reads, quiet, depth);
+            self.arguments(line, index, quiet, depth);
         }
     }
 
-    fn arguments(&mut self, line: &Line, index: usize, reads: &[Reads], quiet: bool, depth: usize) {
+    fn arguments(&mut self, line: &Line, index: usize, quiet: (bool, bool), depth: usize) {
         static FINDER_VALUE: Pattern = OnceLock::new();
         static FINDER_FILE: Pattern = OnceLock::new();
         static FINDER_JOINED: Pattern = OnceLock::new();
@@ -1392,17 +1497,12 @@ impl Reader {
         }
 
         let compares = matches!(name.as_str(), "test" | "[" | "[[");
-        // What a list names is read where another program is given it.
-        let next = line.commands[index].next;
-        let given = next
-            .is_some_and(|next| reads[next].shell || reads[next].code || line.runs(next, "read"));
-        let counted = next.is_some_and(|next| line.programs[next].1 == "wc");
-        let passed = given || (line.commands[index].inside && !counted);
-        let expands = !((one_of(LISTERS, name) && (quiet || !passed)) || (name == "for" && quiet));
+        let expands = !((one_of(LISTERS, name) && (quiet.1 || !line.handed(index)))
+            || (name == "for" && quiet.0));
         let runs_shell = all.iter().any(|kind| one_of(SHELLS, kind));
         let runs_code = all.iter().any(|kind| one_of(CODERS, kind));
         let has_pattern = !flags.iter().any(|flag| {
-            one_of(FINDER_NAMED, &flag.to_ascii_lowercase())
+            flag.eq_ignore_ascii_case("-pattern")
                 || matches(
                     &FINDER_FILE,
                     r"^(-[a-zA-Z]*[ef]|--regexp|--file|--files)(=|$)|^-[ef]",
@@ -1433,7 +1533,11 @@ impl Reader {
             {
                 continue;
             }
-            if pattern && !flag.starts_with('-') {
+            let is_file = after.ends_with(',')
+                || ["-path", "-literalpath"]
+                    .iter()
+                    .any(|named| after.eq_ignore_ascii_case(named));
+            if pattern && !flag.starts_with('-') && !is_file {
                 pattern = false;
                 continue;
             }
@@ -1447,7 +1551,12 @@ impl Reader {
                 continue;
             }
             if !has_space(&word.text) {
-                if (runs_code || CODE_FLAGS.contains(&after))
+                let given = if after.starts_with('-') {
+                    after
+                } else {
+                    flag.split('=').next().unwrap_or(flag)
+                };
+                if (runs_code || (name != "sed" && CODE_FLAGS.contains(&given)))
                     && word.text.contains(['(', ')', '{', '}', ';', '$'])
                 {
                     self.code(&word.text);
@@ -1608,11 +1717,10 @@ impl Reader {
             .filter(|(_, flag)| matches!(**flag, "-exec" | "-execdir" | "-ok" | "-okdir"))
             .map(|(at, _)| program_name(args.get(at + 1).map_or("", |word| &word.windows)))
             .collect();
+        let next = line.taker(index, &[SHELLS, NAMED]);
         let removes = flags.contains(&"-delete")
             || run.iter().any(|name| one_of(REMOVERS, name))
-            || one
-                .next
-                .is_some_and(|next| line.runs(next, "xargs") && line.emptied(next, false));
+            || next.is_some_and(|next| line.runs(next, "xargs") && line.emptied(next, false));
         let opens = |name: &str| {
             !name.is_empty()
                 && name != "wc"
@@ -1621,7 +1729,7 @@ impl Reader {
                     .any(|list| one_of(list, name))
         };
         // Searching and counting what it finds is like a search of the folder, which never names a file.
-        let into = one.next.filter(|next| {
+        let into = next.filter(|next| {
             line.kinds[*next]
                 .iter()
                 .any(|kind| kind == "xargs" || kind == "read" || one_of(SHELLS, kind))

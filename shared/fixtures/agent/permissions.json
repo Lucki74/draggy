@@ -14793,6 +14793,696 @@
         "folder": "/c/p"
       },
       "expected": true
+    },
+    {
+      "name": "round eight, /p/secrets: ls -l * | awk '{print $9}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls -l * | awk '{print $9}'",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: du -sh * | sort -h | awk '{print $1}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "du -sh * | sort -h | awk '{print $1}'",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: ls -l * | awk '$5 > 100 || $5 == 0 {print $9}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls -l * | awk '$5 > 100 || $5 == 0 {print $9}'",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: ls * | while read f; do echo \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls * | while read f; do echo \"$f\"; done",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: latest=$(ls -t * | head -1); echo \"$latest\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "latest=$(ls -t * | head -1); echo \"$latest\"",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: n=$(ls * | grep -v test | wc -l)",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "n=$(ls * | grep -v test | wc -l)",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: git commit -m \"Size $(du -sh * | tail -1)\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "git commit -m \"Size $(du -sh * | tail -1)\"",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: Get-Process | fl *",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Get-Process | fl *",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: gci * | sort-object Length | ft Name",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci * | sort-object Length | ft Name",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: sed -i -e 's#(secrets/)#x#' .gitignore",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "sed -i -e 's#(secrets/)#x#' .gitignore",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/secrets: gci * | % { $_.Name }",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci * | % { $_.Name }",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/.env: Select-String \".env\" -Path src/config.ts",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String \".env\" -Path src/config.ts",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/.env: Select-String '.env' -Path .gitignore",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String '.env' -Path .gitignore",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/.env: Select-String -Path src/config.ts \".env\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -Path src/config.ts \".env\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/.env: Select-String -LiteralPath a.txt '.env'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -LiteralPath a.txt '.env'",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/.env: Select-String KEY -Path .env",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String KEY -Path .env",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: Select-String -Path .env KEY",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -Path .env KEY",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: find /mnt -name .env -exec cat {} +",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "find /mnt -name .env -exec cat {} +",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: rm -rf /mnt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "rm -rf /mnt",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: npx tsx --eval=\"readFileSync('.env')\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "npx tsx --eval=\"readFileSync('.env')\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: echo .env | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "echo .env | while read f; do cat \"$f\"; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/.env: find . -name .env | sort | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "find . -name .env | sort | while read f; do cat \"$f\"; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | sort | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | sort | while read f; do cat \"$f\"; done",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | head -1 | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | head -1 | while read f; do cat \"$f\"; done",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: echo *.pem | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "echo *.pem | while read f; do cat \"$f\"; done",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: Get-ChildItem *.pem | Get-Content",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Get-ChildItem *.pem | Get-Content",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: Get-ChildItem *.pem | Remove-Item",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Get-ChildItem *.pem | Remove-Item",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: Get-ChildItem *.pem | ForEach-Object { Get-Content $_ }",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Get-ChildItem *.pem | ForEach-Object { Get-Content $_ }",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: gci *.pem | sort-object Name | gc",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci *.pem | sort-object Name | gc",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: find /mnt -name '*.pem' -delete",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "find /mnt -name '*.pem' -delete",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | awk '{system(\"cat \" $1)}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | awk '{system(\"cat \" $1)}'",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | awk '{while ((getline l < $1) > 0) print l}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | awk '{while ((getline l < $1) > 0) print l}'",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | sort | xargs cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | sort | xargs cat",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: x=$(ls *.pem | head -1); cat \"$x\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "x=$(ls *.pem | head -1); cat \"$x\"",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | sort | head $(ls *.pem)",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | sort | head $(ls *.pem)",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls -l *.pem | awk '{print $5}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls -l *.pem | awk '{print $5}'",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/**/*.pem: ls *.pem | sort | head -3",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | sort | head -3",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eight, /p/**/*.pem: echo *.pem | sort",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "echo *.pem | sort",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/.env: ls .env* | while read f; do while read l; do echo \"$l\"; done < \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls .env* | while read f; do while read l; do echo \"$l\"; done < \"$f\"; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: ls .env* | while read f; do docker run --env-file \"$f\" app; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls .env* | while read f; do docker run --env-file \"$f\" app; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: f=$(ls .env* | head -1); gh secret set ENV < \"$f\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "f=$(ls .env* | head -1); gh secret set ENV < \"$f\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: f=$(ls -t .env* | head -1); echo \"$(<\"$f\")\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "f=$(ls -t .env* | head -1); echo \"$(<\"$f\")\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: ls .env* | while read f; do echo > \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls .env* | while read f; do echo > \"$f\"; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: ls .env* | xargs git commit -m x",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls .env* | xargs git commit -m x",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: f=$(ls .env*); docker run --env-file \"$f\" app",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "f=$(ls .env*); docker run --env-file \"$f\" app",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: tsx -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "tsx -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: pwsh -c \"[IO.File]::ReadAllText('.env')\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "pwsh -c \"[IO.File]::ReadAllText('.env')\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: sh -c 'cat<.env;ls'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "sh -c 'cat<.env;ls'",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: julia -e 'print(read(\".env\",String))'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "julia -e 'print(read(\".env\",String))'",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: ls .env* | fzf | xargs cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls .env* | fzf | xargs cat",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: f=$(ls .env* | fzf); cat \"$f\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "f=$(ls .env* | fzf); cat \"$f\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: gci .env* | select -ExpandProperty FullName | xargs cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci .env* | select -ExpandProperty FullName | xargs cat",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: Select-String -Path config.ts, .env KEY",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -Path config.ts, .env KEY",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: find . -name .env | tee x | xargs cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "find . -name .env | tee x | xargs cat",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | tee list.txt | xargs cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | tee list.txt | xargs cat",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | cat | sh",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | cat | sh",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | parallel cat",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | parallel cat",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: gci *.pem | % { python dump.py $_ }",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci *.pem | % { python dump.py $_ }",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: gci *.pem | % { copy $_ x }",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "gci *.pem | % { copy $_ x }",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | cat | while read f; do cat \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | cat | while read f; do cat \"$f\"; done",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/.env: echo \".env\" | Select-String env",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "echo \".env\" | Select-String env",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/.env: Select-String -Path src/a.ts, src/b.ts \".env\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -Path src/a.ts, src/b.ts \".env\"",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/secrets: ls -l * | awk -F'|' '{print $1}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls -l * | awk -F'|' '{print $1}'",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/secrets: ls * | tee list.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls * | tee list.txt",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/secrets: ls * | sort | uniq -c | sort -rn",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls * | sort | uniq -c | sort -rn",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | xargs",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | xargs",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | xargs wc -l",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | xargs wc -l",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem |",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem |",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round nine, /p/**/*.pem: ls *.pem | sudo",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls *.pem | sudo",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": false
     }
   ]
 }

@@ -113,7 +113,7 @@ import {
   missingTarget,
   modeChangeNote,
 } from "./permissions";
-import { pathCovers, pathsInCommand } from "./commandPaths";
+import { outsideSandbox, pathCovers, pathsInCommand } from "./commandPaths";
 import { rulesInWorktree, withoutBlockedFiles } from "./permissionRules";
 import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
@@ -1394,8 +1394,10 @@ async function runTurn(
       const last = wordsFrom && request.chatId ? await window.draggy?.commands?.folder?.(request.chatId).catch(swallowed("agent", "a folder nobody knows is checked as any folder", null)) : undefined;
       // The folder is empty before the first command.
       const found = pathsInCommand(target, wordsFrom, last || wordsFrom, typing || last === null);
-      inCommand.push(...found.named);
-      removed = found.removed;
+      // Where the whole project is blocked no folder was given, and the sandbox still has its own path to it.
+      const real = (names: string[]) => (wordsFrom ? names : names.flatMap((path) => outsideSandbox(path, environment.projectRoot)));
+      inCommand.push(...real(found.named));
+      removed = real(found.removed);
     }
     const allowedPaths = rules.filter((rule) => rule.effect === "allow" && rule.kind === "path").map((rule) => rule.value);
     const ledOut = window.draggy?.files?.ledOut;

@@ -144,7 +144,7 @@ const STARTERS = new Set("sudo doas env nice nohup timeout command builtin exec 
 /** Programs that print their words. */
 const TALKERS = new Set("echo printf write-output write-host".split(" "));
 /** Programs that show or make names and never what a file holds, so a wildcard reads nothing. */
-const LISTERS = new Set("ls dir get-childitem gci stat du tree test [ [[ basename dirname realpath readlink mkdir touch select-object format-list format-table".split(" "));
+const LISTERS = new Set("ls dir get-childitem gci stat du tree test [ [[ basename dirname realpath readlink mkdir touch select-object format-list format-table fl ft".split(" "));
 /** Programs whose plain words are names of tasks, packages, branches and the like. */
 const TASKERS = new Set(
   `npm pnpm yarn bun npx bunx cargo rustup go make kubectl oc docker podman docker-compose gh glab just task gradle gradlew mvn mvnw
@@ -157,8 +157,18 @@ const TASK_GIT = new Set("branch switch checkout push pull fetch merge rebase ta
 /** Programs whose first plain word is a pattern. */
 const FINDERS = new Set("grep egrep fgrep zgrep rg ag ack jq yq findstr select-string".split(" "));
 const FINDER_VALUES = /^(-[ABCmdDgtT]|--(i?glob|type|type-not|include|exclude|exclude-dir|max-count|context|after-context|before-context|arg|argjson))$/;
-/** Flags of "select-string" that say which word is the pattern. */
-const FINDER_NAMED = /^-(path|literalpath|pattern)$/i;
+/** Programs that print names they are given, or some of them, and ones that count them. */
+const PASSERS = new Set("head tail sort grep egrep fgrep rg cut tr uniq sed tac rev awk gawk mawk sort-object where-object select-object".split(" "));
+const COUNTERS = new Set(["wc", "measure-object"]);
+/** What makes awk do more with a name than print it. */
+const AWK_OPENS = /getline|system|(^|[^|])\|([^|]|$)|print[^;}]*>/;
+/** PowerShell commands that open or move the files a list gives them, ones that run a block for each, and what opens a
+ * file in such a block. */
+const FED = new Set("get-content gc remove-item ri copy-item move-item select-string sls".split(" "));
+const EACH = new Set(["foreach-object", "foreach", "%"]);
+const OPENERS = new Set("cat type copy cp move mv rm del".split(" "));
+/** Programs that take names from what they are given. */
+const NAMED = new Set(["xargs", "parallel", "read"]);
 /** Scripts whose words name tasks, as in "php artisan test". */
 const TASK_SCRIPT = /(^|\/)(artisan|manage\.py)$/;
 /** Programs that take code, and shells. */
@@ -491,10 +501,11 @@ function placed(name: string, folders: string[]): string[] {
 
 /** A full path, and the one it has on this computer where it starts with "/mnt/project", the sandbox's name for the
  * project's folder. */
-function outsideSandbox(path: string, folder: string | undefined): string[] {
+export function outsideSandbox(path: string, folder: string | undefined): string[] {
   const [root, mount, project, ...rest] = path.split("/");
-  const inside = folder && root === "" && mount && project && mount !== "**" && project !== "**" && fits(mount, "mnt") && fits(project, "project");
-  return inside ? [path, inFolder(folder, rest.join("/"))] : [path];
+  if (!folder || root !== "" || !mount || mount === "**" || !fits(mount, "mnt")) return [path];
+  if (project === "**") return [path, inFolder(folder, ["**", ...rest].join("/"))];
+  return !project || fits(project, "project") ? [path, inFolder(folder, rest.join("/"))] : [path];
 }
 
 /** The paths a command names, and the ones it takes away with everything in them. */
@@ -561,8 +572,6 @@ export function pathsInCommand(command: string, folder: string | undefined, last
       place = kept;
     };
     const programs = commands.map((one) => programIn(one.words.map((word) => word.bash), one.words.map((word) => word.windows)));
-    // The names a loop goes over are only shown.
-    const quiet = programs.every(([, name]) => !name || TALKERS.has(name) || LISTERS.has(name) || TASKERS.has(name) || name === "done");
     // What a command prints reaches every program after it in the pipe, so the last is looked at first.
     const kinds = commands.map((one) => one.words.map((word) => programName(word.windows)));
     const reads = (names: string[], then?: Reads): Reads => ({
@@ -571,6 +580,41 @@ export function pathsInCommand(command: string, folder: string | undefined, last
     });
     const after = new Map<Command, Reads>();
     for (let at = commands.length - 1; at >= 0; at -= 1) after.set(commands[at], reads(kinds[at], commands[at].next && after.get(commands[at].next as Command)));
+    const passes = (one: Command) => {
+      const [start, name] = programs[commands.indexOf(one)];
+      const words = one.words.slice(start + 1).map((word) => word.text);
+      const opens = one.words.slice(0, start).some((word) => programName(word.windows) === "xargs");
+      const code = words.filter((word, at) => !word.startsWith("-F") && words[at - 1] !== "-F");
+      return PASSERS.has(name) && !opens && !(/awk$/.test(name) && code.some((word) => word === "-f" || AWK_OPENS.test(word)));
+    };
+    const has = (one: Command, ...lists: Set<string>[]) => kinds[commands.indexOf(one)].some((kind) => lists.some((list) => list.has(kind)));
+    /** The commands after this one in its pipe, up to one that only counts. */
+    const later = (one: Command) => {
+      const rest: Command[] = [];
+      for (let next = one.next; next; next = next.next) rest.push(next);
+      const counts = rest.findIndex((next) => COUNTERS.has(programs[commands.indexOf(next)][1]) && !has(next, NAMED));
+      return { rest: counts < 0 ? rest : rest.slice(0, counts), counted: counts >= 0 };
+    };
+    /** Whether the names a command prints are given to one that reads them, or become words of another command. */
+    const handed = (one: Command) => {
+      const { rest, counted } = later(one);
+      return (
+        rest.some((next) => (has(next, SHELLS, CODERS, FED, NAMED) && !passes(next)) || (has(next, EACH) && has(next, OPENERS))) || (one.inside && !counted)
+      );
+    };
+    const filled = (words: Word[]) => words.some((word) => /[$`]/.test(word.text) || word.bash.includes(UNKNOWN));
+    // The names a loop goes over are only shown.
+    const quiet = programs.every(([, name]) => !name || TALKERS.has(name) || LISTERS.has(name) || TASKERS.has(name) || name === "done");
+    // The same for a list that is passed on: no file and no tool is named by a variable that could hold one of them.
+    const fed = new Set(commands.map((one) => one.next));
+    const shown = commands.every((one, at) => {
+      const [start, name] = programs[at];
+      if (filled(one.files)) return false;
+      if (!name || TALKERS.has(name) || LISTERS.has(name) || name === "done" || name === "read") return true;
+      if (TASKERS.has(name)) return !filled(one.words);
+      if (name === "git") return one.words[start + 1]?.bash === "commit" && !has(one, NAMED);
+      return fed.has(one) && (/awk$/.test(name) || !filled(one.words)) && ((COUNTERS.has(name) && !has(one, NAMED)) || passes(one));
+    });
     const look = (one: Command, index: number) => {
       const [start, name] = programs[index];
       one.files.forEach((file) => take(file));
@@ -597,7 +641,7 @@ export function pathsInCommand(command: string, folder: string | undefined, last
 
       if (TALKERS.has(name)) {
         if (readers?.shell) again(args.map((word) => word.text).join(" "));
-        else if (readers?.code) {
+        else if (readers?.code || (!shown && later(one).rest.some((next) => has(next, NAMED) && !passes(next)))) {
           args.forEach((word) => take(word));
           if (one.next && emptied(one.next, true)) gone(args);
         } else if (one.inside) args.filter((word) => !spaced(word)).forEach((word) => take(word, false));
@@ -635,15 +679,11 @@ export function pathsInCommand(command: string, folder: string | undefined, last
       }
 
       const compares = /^(test|\[\[?)$/.test(name);
-      // What a list names is read where another program is given it.
-      const next = one.next ? commands.indexOf(one.next) : -1;
-      const given = !!readers?.shell || !!readers?.code || !!kinds[next]?.includes("read");
-      const passed = given || (one.inside && programs[next]?.[1] !== "wc");
-      const wild = !((LISTERS.has(name) && (quiet || !passed)) || (name === "for" && quiet));
+      const wild = !((LISTERS.has(name) && (shown || !handed(one))) || (name === "for" && quiet));
       const runsShell = all.slice(start).some((kind) => SHELLS.has(kind));
       const runsCode = all.slice(start).some((kind) => CODERS.has(kind));
       const takesCode = (at: number) => runsCode || bare || CODE_FLAG.test(flags[at - 1] ?? "");
-      let pattern = (finder && !flags.some((flag) => FINDER_NAMED.test(flag) || /^(-[a-zA-Z]*[ef]|--regexp|--file|--files)(=|$)|^-[ef]/.test(flag))) || (name === "git" && sub === "grep");
+      let pattern = (finder && !flags.some((flag) => /^-pattern$/i.test(flag) || /^(-[a-zA-Z]*[ef]|--regexp|--file|--files)(=|$)|^-[ef]/.test(flag))) || (name === "git" && sub === "grep");
       let isPath = false;
       args.forEach((word, at) => {
         const flag = flags[at];
@@ -655,7 +695,7 @@ export function pathsInCommand(command: string, folder: string | undefined, last
         }
         if (finder && (FINDER_VALUES.test(before) || /^(-e|--regexp|-pattern)$/i.test(before))) return;
         if (finder && /^--(i?glob|include|exclude|exclude-dir|regexp)=/.test(flag)) return;
-        if (pattern && !flag.startsWith("-")) {
+        if (pattern && !flag.startsWith("-") && !/^-(literal)?path$|,$/i.test(before)) {
           pattern = false;
           return;
         }
@@ -663,7 +703,7 @@ export function pathsInCommand(command: string, folder: string | undefined, last
         if (/^--(message|title|body|grep)=/.test(flag)) return;
         if (/^-[mk]$/.test(before) && (CODERS.has(name) || name === "pytest")) return;
         if (!spaced(word)) {
-          if ((runsCode || CODE_FLAG.test(before)) && /[(){};$]/.test(word.text)) code(word.text);
+          if ((runsCode || (name !== "sed" && CODE_FLAG.test(before.startsWith("-") ? before : flag.replace(/=.*/s, "")))) && /[(){};$]/.test(word.text)) code(word.text);
           take(word, compares ? /^-[a-z]$/.test(before) : bare || isPath, wild);
           return;
         }
@@ -715,7 +755,7 @@ export function pathsInCommand(command: string, folder: string | undefined, last
       const negated = flags.some((flag, at) => /^(!|-not)$/.test(flag) && flags[at + 1] === "(");
       // Each choice of an "or" has to say a name, or files of any name count.
       const byName = !negated && choices.every((choice) => choice.some((word) => named.includes(word))) && !named.some((word) => /^\**$/.test(word.text) || word.bash.includes(UNKNOWN));
-      const next = one.next;
+      const next = later(one).rest.find((next) => has(next, SHELLS, NAMED) && !passes(next));
       const removes =
         flags.includes("-delete") ||
         flags.some((flag, at) => FIND_RUNS.test(flag) && Object.hasOwn(REMOVERS, programName(args[at + 1]?.windows ?? ""))) ||

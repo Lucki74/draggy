@@ -575,7 +575,8 @@ mod tests {
     #[test]
     fn a_folder_a_search_takes_away_is_looked_through() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let name = |tail: &str| dir.path().join(tail).to_string_lossy().into_owned();
+        let slashed = |path: &str| path.replace('\\', "/");
+        let name = |tail: &str| slashed(&dir.path().join(tail).to_string_lossy());
         for folder in ["app/certs-old", "app/dist", "packages/one"] {
             std::fs::create_dir_all(dir.path().join(folder)).expect("folder");
             std::fs::write(dir.path().join(folder).join("a.txt"), "x").expect("file");
@@ -588,7 +589,12 @@ mod tests {
                 removed: list(removed).collect(),
                 unanswered: false,
             };
-            in_command_with(&paths, &[rule.to_owned()], Some(&name("")), None, left)
+            let mut found =
+                in_command_with(&paths, &[rule.to_owned()], Some(&name("")), None, left);
+            for path in found.named.iter_mut().chain(&mut found.removed) {
+                *path = slashed(path);
+            }
+            found
         };
         let none = Vec::<String>::new();
         let pem = name("**/*.pem");

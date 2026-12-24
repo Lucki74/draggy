@@ -12,7 +12,7 @@ use tracing::{debug, warn};
 use crate::announcement::announces_action;
 use crate::auto_continue::OutOfContextInfo;
 use crate::blocked_paths::{blocked_aliases, led_out, on_disk_in_command};
-use crate::command_paths::{CommandPaths, paths_in_command};
+use crate::command_paths::{CommandPaths, outside_sandbox, paths_in_command};
 use crate::commands::{REQUEST_OUTSIDE_SANDBOX, RUN_AS_ADMIN, RUN_COMMAND, TASK_INPUT, input_for};
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
@@ -3591,6 +3591,19 @@ impl<'a> Turn<'a> {
                 .map(|folder| folder.to_string_lossy().into_owned())
                 .filter(|_| root.is_some());
             in_command = paths_in_command(command, root.as_deref(), last.as_deref(), typing);
+            if root.is_none() {
+                // Where the whole project is blocked, the sandbox still has its own path to it.
+                let project = self
+                    .project_root
+                    .as_ref()
+                    .map(|root| root.to_string_lossy());
+                for names in [&mut in_command.named, &mut in_command.removed] {
+                    *names = std::mem::take(names)
+                        .into_iter()
+                        .flat_map(|path| outside_sandbox(path, project.as_deref()))
+                        .collect();
+                }
+            }
             in_command = on_disk_in_command(&in_command, &blocked, root.as_deref());
         }
         // Control characters can rewrite the line before it runs, so no saved rule covers a text that holds one.
