@@ -301,6 +301,11 @@ export async function driveTurn(input: Json): Promise<Json> {
   for (const spec of allTools()) if (!before.has(spec.name)) unregisterTool(spec.name);
 
   for (const tool of (input.tools ?? []) as FixtureTool[]) {
+    // A case that sets `subagent` runs its children through the app's own tool.
+    if (input.subagent && tool.name === "run_subagent") {
+      (await import("../../tools/subagent")).registerSubagentTools();
+      continue;
+    }
     const outputs = [...(tool.outputs ?? [])];
     const spec: ToolSpec = {
       name: tool.name,
@@ -388,7 +393,18 @@ export async function driveTurn(input: Json): Promise<Json> {
       ? {
           runHooks: async (event, tool) => {
             events.push({ type: "hook", event, tool });
-            return ((input.toolHooks as Json)[event] as HookDecision | undefined) ?? { action: "continue" };
+            const hook = (input.toolHooks as Json)[event] as (HookDecision & { tools?: string[] }) | undefined;
+            if (!hook || (hook.tools && !hook.tools.includes(tool))) return { action: "continue" };
+            const { tools: _tools, ...decision } = hook;
+            return decision as HookDecision;
+          },
+        }
+      : {}),
+    ...(input.lifecycleHooks
+      ? {
+          runLifecycleHook: async (event) => {
+            events.push({ type: "hook", event });
+            return { action: "continue" };
           },
         }
       : {}),
@@ -502,6 +518,11 @@ describe("agentturn golden fixtures", () => {
         it(testCase.name, async () => {
           const { error, ...actual } = await driveTurn(testCase.input);
           const { errorContains, ...expected } = testCase.expected;
+          // The Rust host logs what a child was given and its status; this loop starts its children itself.
+          if (testCase.input.subagent) {
+            expected.events = (expected.events as Json[]).filter((event) => event.type !== "childRun" && event.type !== "subagent");
+            for (const step of (expected.result as { steps: Json[] }).steps) delete step.subagent;
+          }
           if (errorContains !== undefined) expect(String(error)).toContain(errorContains);
           expect(actual).toEqual(expected);
         });

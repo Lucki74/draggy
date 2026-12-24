@@ -45,6 +45,7 @@ import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
+import { trustForTask } from "../agent/projectHooks";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
@@ -739,12 +740,14 @@ export default function AppShell({
         setViewToast(made.error || t("worktreeFailed"));
         return;
       }
-      writeLocalStorage(LAST_PROJECT_KEY, made.workspace.id);
+      const taskId = made.workspace.id;
+      onUpdateSettings((current) => ({ ...current, hookTrust: trustForTask(current.hookTrust, parentId, taskId) }));
+      writeLocalStorage(LAST_PROJECT_KEY, taskId);
       enterMode("code");
       setSelectedChatId(null);
       setViewMode("chat");
     },
-    [workspaces, enterMode, t],
+    [workspaces, enterMode, onUpdateSettings, t],
   );
 
   /** Set when the open project is a task worktree. */

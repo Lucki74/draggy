@@ -247,6 +247,23 @@ describe("hook runner", () => {
     expect(await pending).toEqual({ action: "continue" });
   });
 
+  it("runs a subagent's hooks in the chat's folder, tells them the child's worktree, and stops them with the child", async () => {
+    let finish: (value: RunResult) => void = () => {};
+    const run = vi.fn((..._args: unknown[]) => new Promise<RunResult>((resolve) => (finish = resolve)));
+    const cancel = vi.fn(async () => ({ cancelled: true }));
+    (window as unknown as { draggy: unknown }).draggy = { hooks: { run, cancel } };
+    const child = new AbortController();
+    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "check.sh")], signal: new AbortController().signal });
+    const pending = runner.runHooks("PreToolUse", "write_file", {}, undefined, { cwd: "/p/.draggy/worktrees/t1", signal: child.signal });
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    expect(run.mock.calls[0][0]).toBe("/p");
+    expect(JSON.parse((run.mock.calls[0][3] as { payload: string }).payload)).toMatchObject({ session_id: "c1", cwd: "/p/.draggy/worktrees/t1" });
+    child.abort();
+    expect(cancel).toHaveBeenCalledWith(run.mock.calls[0][1]);
+    finish({ success: false, exitCode: null });
+    expect(await pending).toEqual({ action: "continue" });
+  });
+
   it("sends the stop again until the host has the run, since a large run's arguments reach it after the stop", async () => {
     vi.useFakeTimers();
     let finish: (value: RunResult) => void = () => {};
