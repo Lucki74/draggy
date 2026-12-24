@@ -33,22 +33,26 @@ describe("the reply of a running turn", () => {
     expect(resend).not.toHaveBeenCalled();
   });
 
-  it("asks once for a whole snapshot after a missed delta, and drops what it cannot place", () => {
-    const resend = vi.fn();
+  it("drops what it cannot place, and asks again only once a request settled", async () => {
+    let settleRequest = () => {};
+    const resend = vi.fn(() => new Promise<void>((settle) => { settleRequest = settle; }));
     const reader = createReplyReader(resend);
     reader.read(patch("One"));
     expect(reader.read(more(2, 3, " three"))).toBeNull();
     expect(reader.read(more(3, 9, " four"))).toBeNull();
     expect(resend.mock.calls).toEqual([["run"]]);
 
-    reader.read(patch("One two three four"));
-    expect(reader.read(more(1, 18, " five"))).toMatchObject({ content: "One two three four five" });
-    expect(reader.read(more(3, 0, ""))).toBeNull();
+    settleRequest();
+    await new Promise((settled) => setTimeout(settled));
+    expect(reader.read(more(4, 14, " five"))).toBeNull();
     expect(resend).toHaveBeenCalledTimes(2);
+
+    reader.read(patch("One two"));
+    expect(reader.read(more(1, 7, " three"))).toMatchObject({ content: "One two three" });
   });
 
   it("asks for a whole snapshot of a run it never heard, as after a reload", () => {
-    const resend = vi.fn();
+    const resend = vi.fn(async () => {});
     expect(createReplyReader(resend).read(more(7, 3, " two"))).toBeNull();
     expect(resend).toHaveBeenCalledWith("run");
   });

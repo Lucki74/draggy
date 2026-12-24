@@ -1625,6 +1625,47 @@ fn a_parked_agent_message_is_refused_when_its_turn_comes() {
 }
 
 #[test]
+fn a_window_that_missed_a_part_hears_the_whole_reply_while_the_turn_waits() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let run_id = harness.turns.lock().live.keys().next().cloned();
+    let run_id = run_id.expect("a run");
+    let reply = |content: &str| EventBody::Patch {
+        content: content.to_owned(),
+        text_content: content.to_owned(),
+        steps: Vec::new(),
+    };
+    for content in ["Half", "Half a reply"] {
+        harness.turns.run_event(&AgentEvent {
+            run_id: run_id.clone(),
+            chat_id: CHAT.to_owned(),
+            body: reply(content),
+            revision: None,
+            message_id: None,
+        });
+    }
+    let heard = || harness.kept.agent.lock().unwrap().clone();
+    let before = heard();
+    harness.run(TaskCommand::Resend { run_id });
+    let after = heard();
+    assert_eq!(after.len(), before.len() + 1);
+    let (last, resent) = (before.last().unwrap(), after.last().unwrap());
+    assert_eq!(resent.body, reply("Half a reply"));
+    assert!(
+        resent.revision > last.revision,
+        "an old revision is dropped"
+    );
+    assert_eq!(resent.message_id, last.message_id);
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+}
+
+#[test]
 fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
     let go = Arc::new(AtomicBool::new(false));
     let harness = Harness::new(vec![Answer::After(

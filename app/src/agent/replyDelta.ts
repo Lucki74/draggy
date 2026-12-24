@@ -40,8 +40,8 @@ function changedStep(held: SearchStep | undefined, { set, grow, gone }: StepDelt
 }
 
 /** Puts the deltas of each run back together, so what comes after reads whole snapshots. A delta that does not
- * follow the one before is dropped, and `resend` asks Rust once for a whole one. */
-export function createReplyReader(resend: (runId: string) => void) {
+ * follow the one before is dropped, and `resend` asks Rust for the whole reply, one request at a time. */
+export function createReplyReader(resend: (runId: string) => Promise<unknown>) {
   const runs = new Map<string, Held>();
   const asked = new Set<string>();
 
@@ -49,13 +49,11 @@ export function createReplyReader(resend: (runId: string) => void) {
     const { runId } = event;
     if (event.type === "done" || event.type === "failed") {
       runs.delete(runId);
-      asked.delete(runId);
       return event;
     }
     if (event.type === "patch" || event.type === "steps") {
       const { content, textContent } = event.type === "patch" ? event : { content: "", textContent: "" };
       runs.set(runId, { seq: 0, content, textContent, steps: event.steps });
-      asked.delete(runId);
       return event;
     }
     if (event.type !== "delta") return event;
@@ -63,8 +61,10 @@ export function createReplyReader(resend: (runId: string) => void) {
     const held = runs.get(runId);
     if (!held || event.seq !== held.seq + 1) {
       runs.delete(runId);
-      if (!asked.has(runId)) resend(runId);
-      asked.add(runId);
+      if (!asked.has(runId)) {
+        asked.add(runId);
+        void resend(runId).finally(() => asked.delete(runId));
+      }
       return null;
     }
     const { chatId, revision, messageId, seq, text, stepCount } = event;

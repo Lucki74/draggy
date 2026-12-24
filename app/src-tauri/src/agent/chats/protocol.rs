@@ -190,7 +190,7 @@ pub enum CompactOutcome {
 pub enum TaskCommand {
     /// The window mounted: what runs and waits, and requests an earlier window never answered fail.
     Attach,
-    /// The window missed part of a run's reply, so the next snapshot goes whole.
+    /// The window missed part of a run's reply, so it is sent whole again.
     Resend {
         run_id: String,
     },

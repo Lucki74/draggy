@@ -280,9 +280,7 @@ impl ChatTurns {
                 })
             }
             TaskCommand::Resend { run_id } => {
-                if let Some(live) = state.live.get_mut(&run_id) {
-                    live.heard.forget();
-                }
+                self.resend(&mut state, &run_id);
                 Value::Null
             }
             TaskCommand::Configure { view } => {
@@ -1266,6 +1264,27 @@ impl ChatTurns {
             self.changed.notify_all();
         }
         self.outbox.agent(&sent);
+    }
+
+    /// Sends the window a run's whole reply at once: a turn that waits on the user may send nothing more.
+    fn resend(&self, state: &mut State, run_id: &str) {
+        let Some(live) = state.live.get_mut(run_id) else {
+            return;
+        };
+        if !state.manager.is_latest(&live.turn) {
+            return;
+        }
+        let Some(body) = live.heard.whole() else {
+            return;
+        };
+        let turn = live.turn.clone();
+        self.outbox.agent(&AgentEvent {
+            run_id: run_id.to_owned(),
+            revision: Some(state.bump(&turn.chat_id)),
+            chat_id: turn.chat_id,
+            body,
+            message_id: turn.message_id,
+        });
     }
 
     /// Writes a running turn's notice into its chat, which sees it whole. A line shown once per chat is marked only

@@ -233,7 +233,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     }
   }
 
-  const replies = createReplyReader((runId) => send({ type: "resend", runId }));
+  const replies = createReplyReader((runId) =>
+    call({ type: "resend", runId }).catch(swallowed("chat", "the next delta that does not fit asks again")),
+  );
 
   function onEvent(sentEvent: CoreAgentEvent) {
     const event = replies.read(sentEvent);

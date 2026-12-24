@@ -778,7 +778,7 @@
       ]
     },
     {
-      "name": "a snapshot asked for again goes whole",
+      "name": "a reply asked for again goes whole, and the next part builds on it",
       "events": [
         {
           "snapshot": {
@@ -840,8 +840,8 @@
         {
           "resend": true,
           "snapshot": {
-            "content": "One two three",
-            "textContent": "One two three",
+            "content": "One two",
+            "textContent": "One two",
             "steps": [
               {
                 "id": "s2",
@@ -853,8 +853,8 @@
           },
           "sent": {
             "type": "patch",
-            "content": "One two three",
-            "textContent": "One two three",
+            "content": "One two",
+            "textContent": "One two",
             "steps": [
               {
                 "id": "s2",
@@ -867,8 +867,8 @@
         },
         {
           "snapshot": {
-            "content": "One two three four",
-            "textContent": "One two three four",
+            "content": "One two three",
+            "textContent": "One two three",
             "steps": [
               {
                 "id": "s2",
@@ -883,16 +883,64 @@
             "seq": 1,
             "text": {
               "content": {
-                "keep": 13,
-                "add": " four"
+                "keep": 7,
+                "add": " three"
               },
               "textContent": {
-                "keep": 13,
-                "add": " four"
+                "keep": 7,
+                "add": " three"
               }
             },
             "stepCount": 1,
             "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "steps asked for again bring no empty text",
+      "events": [
+        {
+          "snapshot": {
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "steps",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test"
+              }
+            ]
+          }
+        },
+        {
+          "resend": true,
+          "snapshot": {
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "steps",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test"
+              }
+            ]
           }
         }
       ]

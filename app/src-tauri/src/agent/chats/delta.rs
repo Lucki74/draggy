@@ -51,9 +51,19 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    /// Sends the next snapshot whole, for a window that missed one.
-    pub(super) fn forget(&mut self) {
-        *self = Self::default();
+    /// The whole reply so far, for a window that missed a part. None before the first snapshot.
+    pub(super) fn whole(&mut self) -> Option<EventBody> {
+        self.seq = Some(self.seq.map(|_| 0)?);
+        let steps = self.steps.clone();
+        // A run heard only through its steps has no text here, and an empty one would wipe what the window shows.
+        if self.content.is_empty() && self.text_content.is_empty() {
+            return Some(EventBody::Steps { steps });
+        }
+        Some(EventBody::Patch {
+            content: self.content.clone(),
+            text_content: self.text_content.clone(),
+            steps,
+        })
     }
 
     /// What the window is sent for `body`: the first snapshot whole, then only what changed. Other events pass.
@@ -280,11 +290,12 @@ pub(super) mod tests {
             let mut heard = Heard::default();
             let mut window = Window::default();
             for event in case["events"].as_array().expect("events") {
-                if event["resend"] == true {
-                    heard.forget();
-                }
                 let body = body_of(&event["snapshot"]);
-                let sent = heard.next(&body);
+                let sent = if event["resend"] == true {
+                    heard.whole().expect("a reply")
+                } else {
+                    heard.next(&body)
+                };
                 assert_eq!(json(&sent), event["sent"], "{}", case["name"]);
                 assert_eq!(window.read(&sent), body, "{}", case["name"]);
             }
