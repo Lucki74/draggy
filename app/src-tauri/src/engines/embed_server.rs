@@ -106,6 +106,30 @@ pub fn model_present(models_dir: &Path, model: &str) -> bool {
     resolve_model_file(&gguf_names(models_dir), model).is_some()
 }
 
+/// The models Automatic picks from, best first. They match the ladder in `embedModel.ts`.
+const SIZED: [&str; 3] = [
+    "embeddinggemma-2",
+    "bekko-embedding-v1-a25m",
+    "bekko-embedding-v1-a8m",
+];
+
+/// The best of them on this computer, for work that does not depend on the library's own index.
+pub fn best_present(models_dir: &Path) -> Option<&'static str> {
+    let names = gguf_names(models_dir);
+    SIZED
+        .into_iter()
+        .find(|model| resolve_model_file(&names, model).is_some())
+}
+
+/// The words a model expects before a question and before a passage. Most expect none.
+pub fn prefixes(model: &str) -> (&'static str, &'static str) {
+    if model.trim().to_lowercase().starts_with("embeddinggemma-2") {
+        ("task: search result | query: ", "title: none | text: ")
+    } else {
+        ("", "")
+    }
+}
+
 /// Arguments for the server: embedding only, and the chat model's thread split. The prompt cache is switched
 /// off with `--cache-ram 0` only when the binary has that flag.
 pub fn server_args(file: &str, port: u16, cores: CpuTopology, cache_ram: bool) -> Vec<String> {
@@ -399,6 +423,36 @@ mod tests {
         drop(request);
         tokio::time::sleep(IDLE * 2).await;
         assert!(locked(&server.served).is_none(), "never stopped once idle");
+    }
+
+    #[test]
+    fn a_question_and_a_passage_start_as_the_model_expects() {
+        for name in ["embeddinggemma-2", "EmbeddingGemma-2-Q8_0.gguf"] {
+            assert_eq!(prefixes(name).0, "task: search result | query: ");
+            assert_eq!(prefixes(name).1, "title: none | text: ");
+        }
+        for name in [
+            SIZED[1],
+            SIZED[2],
+            "embeddinggemma-300m",
+            "nomic-embed-text",
+        ] {
+            assert_eq!(prefixes(name), ("", ""));
+        }
+    }
+
+    #[test]
+    fn work_outside_the_library_takes_the_best_model_on_disk() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(best_present(dir.path()), None);
+        for (file, best) in [
+            ("bekko-embedding-v1-a8m-Q8_0.gguf", SIZED[2]),
+            ("embeddinggemma-2-Q8_0.gguf", SIZED[0]),
+            ("bekko-embedding-v1-a25m-Q8_0.gguf", SIZED[0]),
+        ] {
+            std::fs::write(dir.path().join(file), "").expect("model file");
+            assert_eq!(best_present(dir.path()), Some(best));
+        }
     }
 
     #[test]

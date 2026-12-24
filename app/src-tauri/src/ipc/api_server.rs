@@ -530,7 +530,9 @@ impl Backend for Bridge {
         {
             model.to_owned()
         } else {
-            DEFAULT_EMBED_MODEL.to_owned()
+            embed_server::best_present(&engines.models_dir)
+                .unwrap_or(DEFAULT_EMBED_MODEL)
+                .to_owned()
         };
         let binary = find_llama_binary(&host_platform(), &engines.user_data);
         let work = async {
