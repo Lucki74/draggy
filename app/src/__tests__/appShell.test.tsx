@@ -410,6 +410,25 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
     expect(turn.mock.calls[0][0].environment.browserAbsence).toBe("notSetUp");
   });
 
+  it.each([
+    ["default", true],
+    ["some-project", false],
+  ])("offers the documents of the workspace on screen: %s", async (workspaceId, offered) => {
+    const { library } = (window as unknown as { draggy: { library: Record<string, unknown> } }).draggy;
+    library.list = async () => ({ success: true, sources: [{ id: 1, path: "/docs", workspaceId, addedAt: 1, files: 1, chunks: 3 }] });
+    const turn = vi.mocked(runAgentTurn);
+    turn.mockClear();
+    turn.mockImplementationOnce(() => new Promise(() => {}));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "When is the contract due?" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(turn).toHaveBeenCalled());
+    expect(turn.mock.calls[0][0].environment.libraryReady).toBe(offered);
+  });
+
   it("takes the browser tools away once a launch finds no sandbox, without a restart", async () => {
     const driver = (window as unknown as { draggy: { browserDriver: Record<string, unknown> } }).draggy.browserDriver;
     Object.assign(driver, { status: async () => ({ state: "ready", engine: "chrome-for-testing", version: "1" }) });

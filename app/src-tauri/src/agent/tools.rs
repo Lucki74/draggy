@@ -1,7 +1,7 @@
 //! The tools a turn in the app may call: the shared groups of `draggy-agent-tools`, over the app's own services where
 //! the window uses them too, and the groups only the app has, which reach the user or the app's panes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
@@ -209,10 +209,8 @@ fn registry_for(
         registry = registry.with_group(files);
     }
     if let Some(root) = &setup.project_root {
-        registry = registry.with_group(GitGroup::new(WorkspaceContext::new(
-            root.clone(),
-            runtime.clone(),
-        )));
+        let project = project_context(root, state.storage.data_dir(), runtime.clone());
+        registry = registry.with_group(GitGroup::new(project));
         registry = registry.with_group(draggy_agent_tools::github::GithubGroup::for_project(
             root.clone(),
             runtime.clone(),
@@ -268,7 +266,8 @@ fn registry_for(
             true,
         );
         if let Some(root) = &setup.project_root {
-            video = video.with_project(root.clone(), Guard::new([]));
+            let project = project_context(root, state.storage.data_dir(), runtime.clone());
+            video = video.with_project(project.root, project.guard);
         }
         registry = registry.with_group(video);
     }
@@ -406,6 +405,16 @@ impl ToolGroup for SubagentSpecGroup {
 pub fn skill_source(app: &AppHandle, project: Option<PathBuf>) -> FsSkillSource {
     let (roots, switches) = crate::ipc::skills::agent_roots(app, project);
     FsSkillSource::new(roots, switches)
+}
+
+/// A project's folder for the tools that read it here, with Draggy's own data folder kept out as the app's file and
+/// git channels keep it out. A project can contain it, as a home folder does.
+pub(crate) fn project_context(
+    root: &Path,
+    data: &Path,
+    runtime: tokio::runtime::Handle,
+) -> WorkspaceContext {
+    WorkspaceContext::new(root.to_path_buf(), runtime).with_guard(Guard::new([data.to_path_buf()]))
 }
 
 /// A turn's file tools, acting through the app's file channels where `workspaceOf` in files.ts puts them: a chat's own
@@ -758,5 +767,18 @@ mod tests {
             }]
         );
         assert!(read_more(Some(&json!("not json"))).is_empty());
+    }
+
+    #[test]
+    fn a_project_that_contains_the_data_folder_leaves_it_out() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let data = home.path().join("Draggy");
+        std::fs::create_dir(&data).expect("data folder");
+        std::fs::write(data.join("clip.mp4"), "x").expect("a file");
+        std::fs::write(home.path().join("clip.mp4"), "x").expect("a file");
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let project = project_context(home.path(), &data, runtime);
+        assert!(project.resolve("clip.mp4", true, "video").is_ok());
+        assert!(project.resolve("Draggy/clip.mp4", true, "video").is_err());
     }
 }
