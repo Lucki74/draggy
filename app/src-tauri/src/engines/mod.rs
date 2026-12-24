@@ -21,7 +21,7 @@ pub mod tier_stats;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 
 use draggy_engine::binary_manager::{engine_environment, has_nvidia_driver};
 use draggy_engine::command::ProcessRunner;
@@ -38,6 +38,8 @@ use draggy_models::model_storage::CapabilityCache;
 use draggy_web::policy::UrlPolicy;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
+
+use crate::models::location;
 
 pub type Llama = LlamaSupervisor<HttpProbe, SystemClock, ProcessRunner>;
 type VolumeFn = fn(&str) -> Option<Space>;
@@ -89,7 +91,8 @@ struct Specs {
 /// Everything long-lived the engine channels share. Built once with the data folder.
 pub struct Engines {
     pub user_data: PathBuf,
-    pub models_dir: PathBuf,
+    /// Changes when the user picks another drive at setup.
+    models_dir: RwLock<PathBuf>,
     llama: OnceCell<Arc<Llama>>,
     specs: OnceCell<Specs>,
     topology: OnceCell<CpuTopology>,
@@ -144,7 +147,7 @@ impl Engines {
         );
         Self {
             user_data: user_data.to_path_buf(),
-            models_dir: user_data.join("models"),
+            models_dir: RwLock::new(location::resolve(user_data)),
             llama: OnceCell::new(),
             specs: OnceCell::new(),
             topology: OnceCell::new(),
@@ -162,6 +165,20 @@ impl Engines {
             aux: aux_server::AuxServer::new(),
             repair_tried: AtomicBool::new(false),
         }
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.models_dir
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_models_dir(&self, dir: PathBuf) {
+        *self
+            .models_dir
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = dir;
     }
 
     pub async fn topology(&self) -> CpuTopology {

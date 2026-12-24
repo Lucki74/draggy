@@ -2,7 +2,7 @@
 
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(windows)]
 use std::ptr::null_mut;
 use std::sync::{Arc, OnceLock};
@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use super::{IpcError, Registry};
-use crate::{AppState, ipc, paths};
+use crate::{AppState, ipc};
 
 /// Toast limits: the title and body are cut before they reach the OS.
 const TITLE_LIMIT: usize = 120;
@@ -103,8 +103,13 @@ async fn notify_show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 }
 
 /// Free bytes for the caller on the data folder's drive. Zero when unknown, which never refuses a download.
-async fn check_disk_space(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let free = data_folder().map(|dir| free_bytes(&dir)).unwrap_or(0);
+/// Free space where models are kept.
+async fn check_disk_space(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let engines = &app.state::<crate::AppState>().engines;
+    let dir = engines.models_dir();
+    // A fresh install has no models folder yet; its parent is on the same drive.
+    let existing = dir.ancestors().find(|path| path.is_dir());
+    let free = existing.map(free_bytes).unwrap_or(0);
     Ok(json!(free))
 }
 
@@ -120,10 +125,6 @@ async fn check_internet(_app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
         None => false,
     };
     Ok(Value::Bool(online))
-}
-
-fn data_folder() -> Option<PathBuf> {
-    paths::data_dir(std::env::var_os("APPDATA")).ok()
 }
 
 /// The renderer's `String(value || "")`: falsy becomes empty, anything else is its text.
