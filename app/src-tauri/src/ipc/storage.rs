@@ -329,16 +329,21 @@ async fn db_load_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 }
 
 /// One chat with its messages, or null when it is not stored.
+/// With `true` second, large attachments come empty and `attachmentsLeftOut` says so.
 async fn db_load_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
+    let preview = args.get(1).and_then(Value::as_bool).unwrap_or_default();
     let owner = chat_owner(&app);
     with_storage(&app, "db", closed(), move |storage| {
         let unsaved = owner.and_then(|owner| owner.unsaved_chat(&id));
-        let chat = match unsaved {
-            Some(chat) => Some(chat),
-            None => storage.load_chat(&id)?,
+        let (chat, left_out) = match unsaved {
+            Some(chat) => (Some(chat), false),
+            None if preview => storage
+                .load_chat_preview(&id)?
+                .map_or((None, false), |(chat, left_out)| (Some(chat), left_out)),
+            None => (storage.load_chat(&id)?, false),
         };
-        Ok(json!({ "success": true, "chat": chat }))
+        Ok(json!({ "success": true, "chat": chat, "attachmentsLeftOut": left_out }))
     })
     .await
 }

@@ -105,4 +105,16 @@ describe("InView", () => {
     render(<InView forceRender>content</InView>);
     expect(screen.getByText("content")).toBeTruthy();
   });
+
+  it("draws a row known to open in view before the observer has reported", () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    render(
+      <>
+        <InView startsInView>the answer</InView>
+        <InView>an older turn</InView>
+      </>,
+    );
+    expect(screen.queryByText("the answer")).not.toBeNull();
+    expect(screen.queryByText("an older turn")).toBeNull();
+  });
 });

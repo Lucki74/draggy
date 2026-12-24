@@ -2576,8 +2576,8 @@ declare global {
 
       db: {
         loadChats: () => Promise<{ success: boolean; chats?: ListedChat[]; error?: string }>;
-        /** One chat with its messages. Null when it is not stored. */
-        loadChat: (id: string) => Promise<{ success: boolean; chat?: ChatSession | null; error?: string }>;
+        /** One chat with its messages. Null when it is not stored. With `preview`, large attachments come empty and `attachmentsLeftOut` is true. */
+        loadChat: (id: string, preview?: boolean) => Promise<{ success: boolean; chat?: ChatSession | null; attachmentsLeftOut?: boolean; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */

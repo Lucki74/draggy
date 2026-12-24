@@ -71,13 +71,36 @@ const readsOneChat = readdirSync(scriptsDir).some((file) => file.endsWith(".js")
 /** Kept out of the page, where they would count as the app's own memory. */
 let storedChats = [];
 
-function answerStored(id) {
-  if (id) return storedChats.find((chat) => chat.id === id) ?? null;
-  return readsOneChat ? storedChats.map((chat) => ({ ...chat, messages: null, messageCount: chat.messages.length })) : storedChats;
+/** What `load_chat_preview` leaves out in core/crates/storage/src/chats.rs. */
+const PREVIEW_ATTACHMENT_BYTES = 256 * 1024;
+
+/** The app keeps attachments apart from the messages, so a preview never reads the large ones. Written ahead here for the same reason. */
+let storedPreviews = new Map();
+
+function previewOf(whole) {
+  let attachmentsLeftOut = false;
+  const withoutLarge = (key, value) => {
+    if (key !== "content" || typeof value !== "string" || !value.startsWith("data:") || value.length <= PREVIEW_ATTACHMENT_BYTES) return value;
+    attachmentsLeftOut = true;
+    return "";
+  };
+  const chat = JSON.stringify(whole, withoutLarge);
+  return `{"chat":${chat},"attachmentsLeftOut":${attachmentsLeftOut}}`;
+}
+
+function answerChat(id, preview) {
+  if (preview && storedPreviews.has(id)) return storedPreviews.get(id);
+  return JSON.stringify({ chat: storedChats.find((chat) => chat.id === id) ?? null, attachmentsLeftOut: false });
+}
+
+function answerStored(id, preview) {
+  if (id) return answerChat(id, preview);
+  return JSON.stringify(readsOneChat ? storedChats.map((chat) => ({ ...chat, messages: null, messageCount: chat.messages.length })) : storedChats);
 }
 
 const server = createServer((request, response) => {
-  const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+  const { pathname: encodedPath, searchParams } = new URL(request.url, "http://localhost");
+  const pathname = decodeURIComponent(encodedPath);
   if (pathname === "/__gateway/chat") {
     request.resume();
     request.on("end", () => streamReply(response));
@@ -85,7 +108,7 @@ const server = createServer((request, response) => {
   }
   if (pathname.startsWith("/__bench/chats")) {
     response.writeHead(200, { "Content-Type": "application/json" });
-    response.end(JSON.stringify(answerStored(pathname.split("/")[3])));
+    response.end(answerStored(pathname.split("/")[3], searchParams.has("preview")));
     return;
   }
   const file = path.join(buildDir, pathname === "/" ? "index.html" : pathname);
@@ -107,6 +130,7 @@ async function openApp(chats) {
   page.on("pageerror", (error) => console.error("page error:", error.stack));
   page.on("console", (entry) => args.includes("--verbose") && console.error(entry.text()));
   storedChats = chats;
+  storedPreviews = new Map(chats.map((chat) => [chat.id, previewOf(chat)]));
   await page.addInitScript(installFakeShell);
   await page.goto(origin);
   await page.waitForSelector("[data-region=composer] form textarea", { timeout: 10_000 });

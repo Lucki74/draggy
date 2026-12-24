@@ -6,6 +6,8 @@ interface InViewProps {
   estimatedHeight?: number;
   className?: string;
   forceRender?: boolean;
+  /** Drawn at once, for a row known to open in view, instead of a frame later when the observer has seen it. */
+  startsInView?: boolean;
   /** Marks the box so a jump can find it while its contents are not mounted. */
   anchor?: string;
 }
@@ -16,12 +18,13 @@ export default function InView({
   estimatedHeight = 70,
   className = "",
   forceRender = false,
+  startsInView = false,
   anchor,
 }: InViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const shared = useContext(ViewWatcherContext);
   // Default to true when IntersectionObserver is not available (Node / jsdom / unit tests).
-  const [isInView, setIsInView] = useState(() => typeof IntersectionObserver === "undefined");
+  const [isInView, setIsInView] = useState(() => startsInView || typeof IntersectionObserver === "undefined");
   const [height, setHeight] = useState<number | undefined>(undefined);
 
   useEffect(() => {

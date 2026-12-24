@@ -34,6 +34,8 @@ export interface TranscriptProps {
 const MOUNT_AHEAD = 800;
 /** Turns out of view that stay built, enough to scroll back a few screens at no cost. */
 const KEEP_MOUNTED = 30;
+/** A chat opens at its end, so its last question and answer are in view. */
+const ROWS_AT_THE_END = 2;
 
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home", " "]);
 /** How long after one of those keys the browser may still be scrolling smoothly. */
@@ -252,6 +254,7 @@ export function Transcript({
           key={msg.id}
           estimatedHeight={100}
           forceRender={idx === messages.length - 1 && isGenerating}
+          startsInView={idx >= messages.length - ROWS_AT_THE_END}
           anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
           className="scroll-mt-4"
         >

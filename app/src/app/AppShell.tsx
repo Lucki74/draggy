@@ -583,10 +583,13 @@ export default function AppShell({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [toggleSidebar, handleNewChat, openSettings]);
 
+  const { showChat } = store;
   const selectChat = useCallback((id: string) => {
+    // Asked for before the screen is drawn, so the read runs meanwhile.
+    void showChat(id);
     setSelectedChatId(id);
     setViewMode("chat");
-  }, []);
+  }, [showChat]);
 
   const clearSide = useCallback(
     (side: AppMode) => {
@@ -690,10 +693,9 @@ export default function AppShell({
       }
       if (workspace) enterMode(modeOf(workspace));
 
-      setSelectedChatId(id);
-      setViewMode("chat");
+      selectChat(id);
     },
-    [store.sessions, workspaces, enterMode],
+    [store.sessions, workspaces, enterMode, selectChat],
   );
 
   const removeProject = useCallback(
@@ -1669,6 +1671,7 @@ export default function AppShell({
           canvasPath={canvasPath}
           currentChatId={currentChatId}
           currentSession={currentSession}
+          preview={currentChatId ? store.previews.get(currentChatId) : undefined}
           openedAt={openedAt}
           turnModel={turnModel}
           skills={skills}

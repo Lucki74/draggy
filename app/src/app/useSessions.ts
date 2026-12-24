@@ -71,7 +71,9 @@ export interface SessionStore {
   /** A chat Rust could not read, so it did nothing in it; said every time. */
   noteNotRead: (reason: string) => void;
   loadChat: ChatLoading["loadChat"];
+  showChat: ChatLoading["showChat"];
   holdChat: ChatLoading["holdChat"];
+  previews: ChatLoading["previews"];
 }
 
 /** The fields the window sets on a chat Rust owns, saved one by one; Rust writes the transcript. */
@@ -188,7 +190,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const noteSaveFailed = useCallback((reason: string) => warnOnce({ key: "chatNotSaved", values: { reason } }), [warnOnce]);
   const noteNotRead = useCallback((reason: string) => setChatStorageProblem({ key: "chatNotRead", values: { reason } }), []);
 
-  const { loadChat, holdChat, touchChat } = useChatLoading(core, sessionsRef, replaceSession, noteNotRead);
+  const { loadChat, showChat, holdChat, touchChat, previews } = useChatLoading(core, sessionsRef, replaceSession, noteNotRead);
 
   /** Under "core": a new chat goes to Rust whole, and a change to one goes field by field. */
   const persistCore = useCallback(
@@ -423,9 +425,11 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     noteSaveFailed,
     noteNotRead,
     loadChat,
+    showChat,
     holdChat,
+    previews,
   }), [
     sessions, hydrated, storageWarning, chatStorageProblem, dismissChatStorageProblem, getSession, addSession, updateSession, patchActiveMessage,
-    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, holdChat,
+    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
   ]);
 }

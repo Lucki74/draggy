@@ -22,11 +22,14 @@ const disk = vi.hoisted(() => {
   (window as unknown as { draggy: unknown }).draggy = {
     db: {
       loadChats: async () => ({ success: true, chats: [...state.chats.values()].map((chat) => ({ ...chat, messages: null, messageCount: chat.messages.length })) }),
-      loadChat: async (id: string) => {
-        state.reads.push(id);
-        if (state.hold) await state.hold;
-        if (state.failure) return { success: false, error: state.failure };
-        return { success: true, chat: structuredClone(state.chats.get(id) ?? null) };
+      loadChat: async (id: string, preview: boolean) => {
+        const chat = structuredClone(state.chats.get(id) ?? null);
+        const large = (preview ? (chat?.messages ?? []) : []).flatMap((one) => one.attachments ?? []).filter((file) => file.content.length > 20);
+        for (const file of large) file.content = "";
+        state.reads.push(large.length > 0 ? `${id} preview` : id);
+        if (state.hold && large.length === 0) await state.hold;
+        if (state.failure && large.length === 0) return { success: false, error: state.failure };
+        return { success: true, chat, attachmentsLeftOut: large.length > 0 };
       },
       saveChat: async (chat: ChatSession) => {
         state.chats.set(chat.id, structuredClone(chat));
@@ -103,6 +106,79 @@ function holdReads() {
   disk.hold = new Promise((resolve) => (release = resolve));
   return () => release();
 }
+
+describe("a chat on screen with large attachments", () => {
+  const picture = { name: "p.png", type: "image/png", content: `data:image/png;base64,${"A".repeat(40)}` };
+  const attached = (messages: Message[] | undefined) => messages?.[0]?.attachments?.[0]?.content;
+
+  beforeEach(() => {
+    const { messages, ...rest } = chat("a");
+    disk.chats.set("a", { ...rest, messages: [{ ...messages[0], attachments: [picture] }, messages[1]] });
+  });
+
+  async function openPreview(runtime: "web" | "core" = "web") {
+    const release = holdReads();
+    const opened = await openStore(runtime);
+    let reading: Promise<ChatSession | undefined> = Promise.resolve(undefined);
+    act(() => void (reading = opened.store().showChat("a")));
+    await waitFor(() => expect(disk.reads).toEqual(["a preview", "a"]));
+    return { ...opened, release, reading: () => reading };
+  }
+
+  it.each(["web", "core"] as const)("shows its messages before the attachments are read (%s)", async (runtime) => {
+    const { store, find, release, reading } = await openPreview(runtime);
+    const preview = store().previews.get("a");
+    expect(preview?.map((one) => one.content)).toEqual(["question", "answer"]);
+    expect(attached(preview)).toBe("");
+    expect(find("a")).toMatchObject({ unloaded: true, messages: [] });
+
+    release();
+    await act(async () => expect(attached((await reading())?.messages)).toBe(picture.content));
+    expect(attached(find("a")?.messages)).toBe(picture.content);
+    expect(store().previews.size).toBe(0);
+  });
+
+  it("keeps the attachments on disk when the chat changes meanwhile", async () => {
+    const { store, release, reading } = await openPreview();
+    act(() => store().updateSession("a", (session) => ({ ...session, title: "renamed", messages: [...session.messages, message("a-3", "user", "more")] })));
+    release();
+    await act(async () => void (await reading()));
+    await flushSessionSaves();
+    expect(contents(disk.chats.get("a"))).toEqual(["question", "answer", "more"]);
+    expect(attached(disk.chats.get("a")?.messages)).toBe(picture.content);
+  });
+
+  it("drops the preview when the attachments cannot be read", async () => {
+    const { store, find, release, reading } = await openPreview();
+    disk.failure = "disk gone";
+    release();
+    await act(async () => expect(await reading()).toBeUndefined());
+    expect(store().previews.size).toBe(0);
+    expect(find("a")?.unloaded).toBe(true);
+  });
+
+  it("drops the preview of a chat deleted meanwhile", async () => {
+    const { store, find, release, reading } = await openPreview();
+    act(() => store().deleteSession("a"));
+    release();
+    await act(async () => void (await reading()));
+    expect(store().previews.size).toBe(0);
+    expect(find("a")).toBeUndefined();
+  });
+
+  it("is read once when nothing was left out", async () => {
+    const { store, find } = await openStore();
+    await act(async () => void (await store().showChat("b")));
+    expect(disk.reads).toEqual(["b"]);
+    expect(contents(find("b"))).toEqual(["question", "answer"]);
+  });
+
+  it("is read whole at once when it is not on screen", async () => {
+    const { store } = await openStore();
+    await act(async () => void (await store().loadChat("a")));
+    expect(disk.reads).toEqual(["a"]);
+  });
+});
 
 describe("chats listed without their messages", () => {
   it("lists every chat and reads none", async () => {

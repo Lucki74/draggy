@@ -26,7 +26,7 @@ export function installFakeShell() {
   const answers = {
     "db:load-chats": async () => ({ success: true, chats: await stored("chats") }),
     "db:load-chat-summaries": async () => ({ success: true, chats: (await stored("chats")).map((chat) => ({ ...chat, messages: [] })) }),
-    "db:load-chat": async ([id]) => ({ success: true, chat: await stored(`chats/${id}`) }),
+    "db:load-chat": async ([id, preview]) => ({ success: true, ...(await stored(`chats/${id}${preview ? "?preview" : ""}`)) }),
     "db:open-notice": () => null,
     "db:get": ([key]) => ({ success: true, value: store.get(key) ?? null }),
     "db:set": ([key, value]) => {

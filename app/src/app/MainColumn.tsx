@@ -18,6 +18,7 @@ import type {
     ApprovalAnswer,
     Attachment,
     ChatSession,
+    Message,
     GitStatus,
     InstalledSkill,
     PermissionMode,
@@ -41,6 +42,8 @@ export interface MainColumnProps {
     canvasPath: string | null;
     currentChatId: string | null;
     currentSession?: ChatSession;
+    /** Messages to show until those of the chat are read. */
+    preview?: Message[];
     openedAt: number;
     turnModel: string;
     skills: InstalledSkill[];
@@ -109,6 +112,7 @@ export function MainColumn({
     canvasPath,
     currentChatId,
     currentSession,
+    preview,
     openedAt,
     turnModel,
     skills,
@@ -215,6 +219,7 @@ export function MainColumn({
                                     isGenerating: false,
                                 }
                             }
+                            preview={preview}
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
                             notice={chatNotice}

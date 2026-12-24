@@ -26,6 +26,7 @@ export interface StorageBackend {
   loadSessions(): Promise<ChatSession[]>;
   /** One chat with its messages. Null when it is not stored. */
   loadSession(id: string): Promise<ChatSession | null>;
+  previewSession(id: string): Promise<ChatPreview | null>;
   /** `previous` is the version on disk, which lets a backend write only what changed since. */
   saveSession(session: ChatSession, previous?: ChatSession): Promise<SaveOutcome>;
   deleteSession(id: string): Promise<void>;
@@ -33,6 +34,12 @@ export interface StorageBackend {
   searchSessions(query: string): Promise<ChatSearchHit[]>;
   loadSettings(): Promise<Partial<AppSettings> | null>;
   saveSettings(settings: AppSettings): Promise<void>;
+}
+
+/** A chat read to be shown. Unless it is `whole`, large attachments are empty and it must never be saved. */
+export interface ChatPreview {
+  session: ChatSession;
+  whole: boolean;
 }
 
 const isOpenPrompt = (step: SearchStep) => Boolean((step.approval && !step.answer) || (step.question && !step.reply));
@@ -172,6 +179,12 @@ function liveMessageId(session: ChatSession): string | null {
   return session.isGenerating && last?.role === "assistant" ? last.id : null;
 }
 
+async function readChat(id: string, preview: boolean): Promise<ChatPreview | null> {
+  const result = await window.draggy!.db.loadChat(id, preview);
+  if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
+  return result.chat ? { session: settleSession(result.chat), whole: !result.attachmentsLeftOut } : null;
+}
+
 const sqliteBackend: StorageBackend = {
   kind: "sqlite",
 
@@ -184,10 +197,10 @@ const sqliteBackend: StorageBackend = {
   },
 
   async loadSession(id) {
-    const result = await window.draggy!.db.loadChat(id);
-    if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
-    return result.chat ? settleSession(result.chat) : null;
+    return (await readChat(id, false))?.session ?? null;
   },
+
+  previewSession: (id) => readChat(id, true),
 
   async saveSession(session, previous) {
     const db = window.draggy!.db;
@@ -268,6 +281,11 @@ const localStorageBackend: StorageBackend = {
 
   async loadSession(id) {
     return readLocalSessions().find((session) => session.id === id) ?? null;
+  },
+
+  async previewSession(id) {
+    const session = await localStorageBackend.loadSession(id);
+    return session && { session, whole: true };
   },
 
   async saveSession(session) {
@@ -458,6 +476,11 @@ export function markSessionsSaved(sessions: ChatSession[]): void {
 /** Reads a conversation once the writes already sent for it have landed. */
 export function loadStoredSession(id: string): Promise<ChatSession | null> {
   return afterLast(id, () => storageBackend().loadSession(id));
+}
+
+/** The chat to show while large attachments are still on disk. */
+export function loadStoredPreview(id: string): Promise<ChatPreview | null> {
+  return afterLast(id, () => storageBackend().previewSession(id));
 }
 
 /** Tells the saves that `loaded` is `listed` with its messages, so they are neither lost nor written back. */

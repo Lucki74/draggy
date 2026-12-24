@@ -19,6 +19,7 @@ import type {
   ApprovalAnswer,
   Attachment,
   ChatSession,
+  Message,
   InstalledSkill,
   PermissionMode,
 } from "./types";
@@ -31,6 +32,8 @@ interface ChatScreenProps {
   /** Why the last typed agent command was not sent; shown with the composer's own errors. */
   agentErrors?: string[];
   chat: ChatSession;
+  /** Messages to show until those of the chat are read. */
+  preview?: Message[];
   onSendMessage: (content: string, attachments?: Attachment[]) => void;
   onRegenerate: (index: number) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
@@ -78,6 +81,7 @@ export default function ChatScreen({
   model,
   agentErrors = [],
   chat,
+  preview,
   onSendMessage,
   onRegenerate,
   onSwitchVersion,
@@ -245,6 +249,7 @@ export default function ChatScreen({
     [settings.language, chat.id],
   );
 
+  const shownChat = useMemo(() => (chat.unloaded && preview ? { ...chat, messages: preview } : chat), [chat, preview]);
   const isHome = chat.messages.length === 0 && !chat.unloaded;
 
   const composer = (
@@ -342,8 +347,8 @@ export default function ChatScreen({
         <>
             <Transcript
               // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
-              key={chat.unloaded ? "unloaded" : "loaded"}
-              chat={chat}
+              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+              chat={shownChat}
               copiedIndex={copiedIndex}
               settings={settings}
               onRegenerate={onRegenerate}

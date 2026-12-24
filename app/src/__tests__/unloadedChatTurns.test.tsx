@@ -86,7 +86,7 @@ function useHarness() {
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
   });
-  useBackgroundChats({ store, runs, workspaces, environment, settings, updateSettings: () => {}, ready: store.hydrated, t });
+  useBackgroundChats({ store, runs, workspaces, environment, indexedWorkspaces: [], settings, updateSettings: () => {}, ready: store.hydrated, t });
   return { store, runs };
 }
 
