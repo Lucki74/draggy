@@ -34,7 +34,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Smart approvals | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
 | No limits | GitHub (uv and llama.cpp), PyPI and Hugging Face, when you build a model on your computer |
 | Commands in Docker | Docker Hub, the Debian image, after you agree |
-| Remote access | The relay address you enter. There is none by default |
+| Remote access | relay.draggy.org, or the relay you set, once you start pairing or have a paired device. It passes encrypted messages it cannot read |
 
 The table lists the requests Draggy makes. Ad-block lists stay on until you switch ad blocking off in the browser pane. Draggy also makes one connection check at first setup, when no model is installed. To send fewer requests, set web search to **Off**, leave extensions off, add no cloud provider, cloud voice or cloud image model. Update checks have no switch. Model downloads and first-use speech models still need the network.
 

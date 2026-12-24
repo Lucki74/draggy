@@ -34,7 +34,7 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | Approbations intelligentes | Hugging Face pour le modèle de risque, et GitHub pour ONNX Runtime, après votre accord |
 | Sans limites | GitHub (uv et llama.cpp), PyPI et Hugging Face, quand vous créez un modèle sur votre ordinateur |
 | Commandes dans Docker | Docker Hub, l'image Debian, après votre accord |
-| Accès à distance | L'adresse du relais que vous saisissez. Il n'y en a pas par défaut |
+| Accès à distance | relay.draggy.org, ou le relais que vous indiquez, dès que vous lancez une association ou qu'un appareil est associé. Il transmet des messages chiffrés qu'il ne peut pas lire |
 
 Le tableau liste les requêtes faites par Draggy. Le blocage des publicités reste actif tant que vous ne le désactivez pas dans le volet du navigateur. Draggy fait aussi une vérification de connexion à la première configuration, quand aucun modèle n'est installé. Pour envoyer moins de requêtes, mettez la recherche web sur **Désactivé**, laissez les extensions éteintes, n'ajoutez aucun fournisseur cloud, voix cloud ni modèle d'image cloud. La vérification des mises à jour n'a aucun interrupteur. Les téléchargements de modèles et les modèles vocaux utilisés pour la première fois ont toujours besoin du réseau.
 
