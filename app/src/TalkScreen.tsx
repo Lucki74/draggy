@@ -162,9 +162,21 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
       const conversation = await openConversation(
         { ...config, signal: cancel.signal, history: seedRef.current },
         {
-          onView: setView,
+          // One that was left still closes behind the screen, and no longer says what it shows.
+          onView: (next) => {
+            if (attemptRef.current === attempt) setView(next);
+          },
           onStep: setStep,
           onTurn: (turn) => onTurnRef.current(turn),
+          onMicLost: () => {
+            if (attemptRef.current !== attempt) return;
+            attemptRef.current++;
+            cancel.abort();
+            talkRef.current?.stop();
+            talkRef.current = null;
+            setFailure({ kind: "error", message: t("micLost") });
+            setView({ ...emptyConversationView(), stage: "failed" });
+          },
           strings: {
             preparing: t("preparingVoice"),
             noModel: t("noModelSelected"),
@@ -229,6 +241,9 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
     chime("ended");
     onLeave();
   }, [onLeave, chime]);
+
+  // On a Mac the app runs on behind a closed window, and nobody should be heard there.
+  useEffect(() => window.draggy?.onWindowClosed?.(end), [end]);
 
   const toggleMute = useCallback(() => {
     chime(viewRef.current.muted ? "unmute" : "mute");
@@ -482,6 +497,12 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
           </p>
         )}
 
+        {live && view.hearsItself && !pushToTalk && (
+          <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
+            {t("voiceHearsItself")}
+          </p>
+        )}
+
         {/* Diagnostics: which model answers, which voice, and whether the neural detector and GPU
             synthesis loaded. */}
         {live && (
@@ -497,7 +518,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
             )}
             {view.voice === "cloud" && (
               <>
-                <span aria-hidden>┬À</span>
+                <span aria-hidden>·</span>
                 <span title={`${view.cloudChars} ${t("cloudChars")}`}>{t("cloudMarker")}</span>
               </>
             )}

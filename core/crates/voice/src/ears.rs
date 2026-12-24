@@ -10,7 +10,7 @@ use std::time::Instant;
 use crate::engine::{RUNAWAY, Transcriber, TurnDetector, VoiceDetector};
 use crate::event::{EventSink, HearingState, Stage, VoiceEvent};
 use crate::guard::{accepted, clip_seconds, is_runaway};
-use crate::hearing::{Action, FRAME, Hearing, Phase, Rules, Situation};
+use crate::hearing::{Action, FRAME, Hearing, Phase, Rules, Situation, Spoken};
 
 /// `epoch` counts resets: work from before one is thrown away.
 enum Job {
@@ -33,6 +33,8 @@ struct Clip {
     /// The talk key is still down, so this text waits for the rest.
     is_part: bool,
     turn_ms: u64,
+    spoken: Spoken,
+    closed_at: Instant,
 }
 
 /// What the parts of a long hold came to so far. Only the worker has it.
@@ -216,6 +218,7 @@ impl Shared {
     /// Queues what the hearing asked for.
     fn take_on(&self, state: &mut State, action: Option<Action>) {
         let epoch = state.epoch;
+        let (spoken, closed_at) = (state.hearing.last_spoken(), Instant::now());
         let job = match action {
             None => return,
             Some(Action::AskTurn { key, audio }) => Job::AskTurn { epoch, key, audio },
@@ -230,6 +233,8 @@ impl Shared {
                         ended,
                         is_part: false,
                         turn_ms,
+                        spoken,
+                        closed_at,
                     },
                 }
             }
@@ -243,6 +248,8 @@ impl Shared {
                         ended: false,
                         is_part: true,
                         turn_ms: 0,
+                        spoken,
+                        closed_at,
                     },
                 }
             }
@@ -354,11 +361,14 @@ impl Shared {
             if whole.has_parts && whole.is_broken {
                 self.fail("incomplete".to_owned());
             } else if !whole.text.is_empty() {
+                let since_ms = elapsed_ms(clip.closed_at);
                 (self.events)(VoiceEvent::Utterance {
                     text: whole.text,
                     duration_s: whole.duration_s,
                     transcribe_ms: elapsed_ms(begun),
                     turn_ms: clip.turn_ms,
+                    began_ms_ago: clip.spoken.began_ms_ago + since_ms,
+                    ended_ms_ago: clip.spoken.ended_ms_ago + since_ms,
                     ended: clip.ended,
                 });
             }

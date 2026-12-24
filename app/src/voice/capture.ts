@@ -13,6 +13,8 @@ const RNNOISE_ASSET = "rnnoise/rnnoise.wasm";
 export interface CaptureEvents {
   onFrame: (frame: Float32Array) => void;
   onLevel: (level: number) => void;
+  /** The microphone is gone: unplugged, or taken away by the system. */
+  onLost?: () => void;
 }
 
 export interface Capture {
@@ -118,6 +120,19 @@ export async function startCapture(events: CaptureEvents): Promise<Capture> {
 
   source.connect(node);
   let stopped = false;
+  for (const track of stream.getAudioTracks()) {
+    track.onended = () => {
+      if (stopped) return;
+      logRendererEvent("renderer.voice", "WARN", "microphone lost");
+      events.onLost?.();
+    };
+  }
+  // The system stops audio for a sleep or a call, and does not start it again by itself.
+  context.onstatechange = () => {
+    if (stopped || context.state === "running" || context.state === "closed") return;
+    logRendererEvent("renderer.voice", "WARN", "audio stopped by the system", { state: context.state });
+    void context.resume().catch(swallowed("renderer.voice", "the next change of state tries again"));
+  };
   logRendererEvent("renderer.voice", "INFO", "capture started", { sampleRate: context.sampleRate, denoiser: Boolean(denoiser) });
 
   return {

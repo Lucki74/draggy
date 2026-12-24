@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { translations } from "../translations";
 import { hearthHeat, isMicBlocked } from "../voice/talkHeat";
-import type { ConversationConfig, ConversationHooks } from "../voice/conversation";
+import { emptyConversationView, type ConversationConfig, type ConversationHooks } from "../voice/conversation";
 import type { AppSettings } from "../types";
 
 /** Talk opens on arrival, carries the chat into the conversation, files turns back into it, and
@@ -78,6 +78,52 @@ describe("TalkScreen", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onLeave).toHaveBeenCalledOnce();
     expect(opened[0].config.signal?.aborted).toBe(true);
+  });
+});
+
+describe("a Talk that can no longer hear", () => {
+  async function talking(onLeave = () => {}) {
+    const stop = vi.fn();
+    openResult = async () => ({ stop });
+    render(<TalkScreen settings={settings} seed={[]} onTurn={() => {}} onLeave={onLeave} />);
+    await act(async () => {});
+    return stop;
+  }
+
+  it("says the microphone went away and offers to try again", async () => {
+    const stop = await talking();
+    act(() => opened[0].hooks.onMicLost?.());
+    expect(stop).toHaveBeenCalledOnce();
+    // What the closing conversation still reports is not shown over it.
+    act(() => opened[0].hooks.onView({ ...emptyConversationView(), stage: "idle" }));
+    expect(screen.getByText(t("micLost"))).toBeTruthy();
+    fireEvent.click(screen.getByText(t("retry")));
+    await act(async () => {});
+    expect(opened).toHaveLength(2);
+  });
+
+  it("says when it hears itself, but not while a key is held to talk", async () => {
+    await talking();
+    const show = (inputMode: "hands-free" | "push-to-talk") =>
+      act(() => opened[0].hooks.onView({ ...emptyConversationView(), stage: "live", hearsItself: true, inputMode }));
+    show("hands-free");
+    expect(screen.getByText(t("voiceHearsItself"))).toBeTruthy();
+    show("push-to-talk");
+    expect(screen.queryByText(t("voiceHearsItself"))).toBeNull();
+  });
+
+  it("ends when the window is closed", async () => {
+    let close = () => {};
+    window.draggy = { onWindowClosed: (callback: () => void) => ((close = callback), () => {}) } as unknown as typeof window.draggy;
+    try {
+      const onLeave = vi.fn();
+      const stop = await talking(onLeave);
+      act(() => close());
+      expect(stop).toHaveBeenCalledOnce();
+      expect(onLeave).toHaveBeenCalledOnce();
+    } finally {
+      delete (window as { draggy?: unknown }).draggy;
+    }
   });
 });
 
