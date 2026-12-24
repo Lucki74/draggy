@@ -3,10 +3,10 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { IconButton } from "../ui/IconButton";
 import { StatusDot, type StatusKind } from "../ui/StatusDot";
 
-/** The card a list of extensions sits in, one row per server or skill. */
+/** The flat list extensions sit in, one row per server or skill. */
 export function ExtensionList({ children }: { children: ReactNode }) {
   return (
-    <div className="divide-y divide-rule rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]">
+    <div className="divide-y divide-rule border-t border-rule">
       {children}
     </div>
   );
@@ -45,7 +45,7 @@ export function ExtensionRow({
 }) {
   return (
     <div>
-      <div className="flex items-start gap-3 px-3 py-3">
+      <div className="flex items-start gap-3 py-3">
         <span className="mt-0.5 flex w-7 flex-shrink-0 justify-center">{leading}</span>
 
         <div className="min-w-0 flex-1">

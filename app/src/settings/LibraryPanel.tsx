@@ -108,9 +108,9 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
       {sources.length === 0 ? (
         <p className="text-[0.8125rem] text-text-secondary">{t("noFoldersIndexed")}</p>
       ) : (
-        <div className="divide-y divide-rule rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]">
+        <div className="divide-y divide-rule">
           {sources.map((source) => (
-            <div key={source.id} className="flex items-center gap-3 px-3 py-2.5">
+            <div key={source.id} className="flex items-center gap-3 py-2.5">
               <Icon name="folder-open" size={16} className="flex-shrink-0 text-text-tertiary" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[0.8125rem] leading-5 text-text-primary" title={source.path}>

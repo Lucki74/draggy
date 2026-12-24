@@ -303,7 +303,7 @@ function InstalledRow({
   const detailsId = `model-details-${entry.name.replace(/[^\w-]/g, "-")}`;
 
   return (
-    <div className="px-4 py-3">
+    <div className="px-[var(--row-inset,1rem)] py-3">
       <div className="flex items-center gap-3">
         <button
           type="button"

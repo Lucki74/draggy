@@ -44,7 +44,8 @@ const PERIODS: { id: StatsPeriod; label: string }[] = [
 
 const EMPTY: MetricSummary = { unit: "day", firstAt: null, recordedSince: null, chats: 0, groups: [] };
 
-const CARD = "rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]";
+/** Every block sits flat on the page under one hairline. */
+const BLOCK = "border-t border-rule";
 
 function Section({ title, side, children }: { title: string; side?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -69,7 +70,7 @@ interface Tile {
 function TileView({ tile, look }: { tile: Tile; look: Look }) {
   const { label, value, note, estimate } = tile;
   return (
-    <div className="min-w-0 px-4 pb-4 pt-3.5 [&+&]:border-s [&+&]:border-rule">
+    <div className="min-w-0 pb-4 pt-3.5 [&+&]:border-s [&+&]:border-rule [&+&]:ps-6">
       <div className="text-[0.8125rem] leading-5 text-text-secondary">{label}</div>
       <div className="text-[1.625rem] font-semibold leading-9 tracking-[-0.01em] tabular-nums" title={estimate ? look.t("statsEstimate") : undefined}>
         {value}
@@ -172,14 +173,14 @@ function ModelsTable({ stats, money, selected, onSelect, instances, look }: {
   instances: ProviderInstance[];
   look: Look;
 }) {
-  const head = "whitespace-nowrap px-2 pb-2 pt-2.5 text-end text-[0.75rem] font-medium text-text-tertiary last:pe-4";
-  const cell = "whitespace-nowrap border-t border-rule px-2 py-[9px] text-end last:pe-4";
+  const head = "whitespace-nowrap px-2 pb-2 pt-2.5 text-end text-[0.75rem] font-medium text-text-tertiary last:pe-0";
+  const cell = "whitespace-nowrap border-t border-rule px-2 py-[9px] text-end last:pe-0";
   return (
-    <div className={`${CARD} overflow-x-auto`}>
+    <div className={`${BLOCK} overflow-x-auto`}>
       <table className="w-full border-collapse text-[0.8125rem] tabular-nums">
         <thead>
           <tr>
-            <th className={`${head} w-full max-w-0 ps-4 text-start`}>{look.t("statsModel")}</th>
+            <th className={`${head} w-full max-w-0 ps-0 text-start`}>{look.t("statsModel")}</th>
             <th className={`${head} text-start`}>{look.t("costProvider")}</th>
             <th className={head}>{look.t("statsTurns")}</th>
             <th className={head}>{look.t("costInput")}</th>
@@ -198,7 +199,7 @@ function ModelsTable({ stats, money, selected, onSelect, instances, look }: {
                 className={`cursor-pointer hover:bg-surface-raised ${state}`}
                 onClick={() => onSelect(line.key)}
               >
-                <td className={`${cell} w-full max-w-0 ps-4 text-start`}>
+                <td className={`${cell} w-full max-w-0 ps-0 text-start`}>
                   {/* The row's click picks the model; the button gives that to the keyboard and screen readers. */}
                   <button type="button" aria-pressed={selected === line.key} className="flex w-full min-w-0 rounded-xs text-start focus-visible:outline-2 focus-visible:outline-offset-2">
                     <ModelName line={line} />
@@ -235,8 +236,8 @@ function Speed({ stats, selected, look, readout }: { stats: Statistics; selected
   const hovering = readout.hot?.startsWith("speed:") ?? false;
   return (
     <Section title={look.t("statsSpeed")}>
-      <div className={CARD}>
-        <div className="grid grid-cols-[minmax(96px,auto)_minmax(96px,1fr)_auto_auto] items-center gap-x-3 px-4 pb-3 pt-1 text-[0.8125rem] tabular-nums" onMouseLeave={readout.hide}>
+      <div className={BLOCK}>
+        <div className="grid grid-cols-[minmax(96px,auto)_minmax(96px,1fr)_auto_auto] items-center gap-x-3 pb-3 pt-1 text-[0.8125rem] tabular-nums" onMouseLeave={readout.hide}>
           <div />
           <div />
           <div className="whitespace-nowrap pb-1 pt-1.5 text-end text-[0.75rem] font-medium text-text-tertiary">{look.t("statsWriting")}</div>
@@ -408,7 +409,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
       ) : (
         <>
           {empty ? (
-            <div className={`${CARD} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
+            <div className={`${BLOCK} flex flex-col items-center gap-1.5 px-4 py-12 text-center`}>
               <span className="pb-1.5 text-text-tertiary">
                 <Icon name="chart-bar" size={32} />
               </span>
@@ -420,7 +421,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
               )}
             </div>
           ) : (
-            <div className={`${CARD} grid grid-cols-3`}>
+            <div className={`${BLOCK} grid grid-cols-3`}>
               {tiles(loaded, line, period, look).map((tile) => (
                 <TileView key={tile.label} tile={tile} look={look} />
               ))}
@@ -442,7 +443,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
                 title={chartTitle(chartMetric, stats.unit, t)}
                 side={money && <SegmentedControl size="dense" ariaLabel={t("statsChartMetric")} value={metric} onChange={setMetric} options={[{ value: "cost", label: t("statsCost") }, { value: "tokens", label: t("statsTokens") }]} />}
               >
-                <div className={`${CARD} px-4 py-3`}>
+                <div className={`${BLOCK} py-3`}>
                   <UsageChart stats={stats} metric={chartMetric} selected={chosen} look={look} readout={readout} />
                 </div>
               </Section>
@@ -456,7 +457,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
           )}
 
           {stats?.recordedSince !== null && stats?.recordedSince !== undefined && (
-            <div className={`${CARD} flex min-h-14 items-center gap-6 px-4 py-3`}>
+            <div className={`${BLOCK} flex min-h-14 items-center gap-6 py-3`}>
               <div className="min-w-0 flex-1 text-[0.875rem] leading-5">{recordedSince(stats.recordedSince, loaded.now, look)}</div>
               <Button variant="danger" size="dense" icon={<Icon name="trash" size={14} />} onClick={() => setConfirming(true)}>
                 {t("statsClear")}

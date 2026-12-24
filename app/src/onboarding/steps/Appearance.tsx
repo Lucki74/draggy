@@ -36,7 +36,7 @@ export default function Appearance({
 
       <ThemeCards value={theme} onChange={onTheme} t={t} />
 
-      <Group>
+      <Group boxed>
         <Row label={t("accentColor")}>
           <AccentPicker value={accent} onChange={onAccent} t={t} />
         </Row>

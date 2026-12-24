@@ -173,7 +173,7 @@ export function UpdatesView({
             {actions}
           </Row>
           {kind === "available" && !folded && state?.notes && (
-            <div className="ps-12 pe-4 pb-4">
+            <div className="ps-8 pb-4">
               <ReleaseNotes notes={state.notes} t={t} />
             </div>
           )}

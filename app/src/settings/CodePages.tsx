@@ -373,7 +373,7 @@ function AddRule({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+    <div className="flex flex-wrap items-center gap-2 px-[var(--row-inset,0.75rem)] py-3">
       <Select
         className="w-32 flex-shrink-0"
         label={t("ruleKind")}
@@ -427,7 +427,7 @@ function RuleRow({
   t: Translate;
 }) {
   return (
-    <div className="group flex items-center gap-3 py-2 pe-2 ps-4">
+    <div className="group flex items-center gap-3 py-2 pe-2 ps-[var(--row-inset,1rem)]">
       <Icon name={icon} size={16} className="flex-shrink-0 text-text-tertiary" />
       <p className="flex min-w-0 flex-1 items-baseline gap-2 truncate" title={value}>
         <code className="truncate font-mono text-[0.75rem] text-text-primary">{value}</code>
@@ -448,7 +448,7 @@ function RuleRow({
 }
 
 function EmptyRow({ text }: { text: string }) {
-  return <p className="px-4 py-3 text-[0.8125rem] text-text-tertiary">{text}</p>;
+  return <p className="px-[var(--row-inset,1rem)] py-3 text-[0.8125rem] text-text-tertiary">{text}</p>;
 }
 
 /** The rules that hold in every mode: what runs without asking and what never runs. A saved

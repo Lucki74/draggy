@@ -23,23 +23,26 @@ export function Page({
     <div className="space-y-8 pb-12">
       <header>
         <h2 className="text-[1.375rem] font-semibold leading-8 text-text-primary">{title}</h2>
-        {description && <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{description}</p>}
+        {description && <p className="mt-1 max-w-[80ch] text-[0.875rem] leading-5 text-text-secondary">{description}</p>}
       </header>
       {children}
     </div>
   );
 }
 
-/** A card of related rows under an optional heading. */
+/** Related rows under an optional heading, flat on the page with hairlines between them.
+ * `boxed` draws the card the setup screens use. Rows read their side padding from `--row-inset`. */
 export function Group({
   title,
   description,
   danger,
+  boxed,
   children,
 }: {
   title?: string;
   description?: string;
   danger?: boolean;
+  boxed?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -49,12 +52,14 @@ export function Group({
           {title && (
             <h3 className={`text-[0.8125rem] font-medium leading-5 ${danger ? "text-danger" : "text-text-secondary"}`}>{title}</h3>
           )}
-          {description && <p className="mt-0.5 text-[0.75rem] leading-4 text-text-tertiary">{description}</p>}
+          {description && <p className="mt-0.5 max-w-[80ch] text-[0.75rem] leading-4 text-text-tertiary">{description}</p>}
         </div>
       )}
       <div
-        className={`divide-y divide-rule rounded-md bg-surface-base ${
-          danger ? "shadow-[0_0_0_1px_color-mix(in_srgb,var(--danger)_40%,transparent)]" : "shadow-[0_0_0_1px_var(--rule-strong)]"
+        className={`divide-y divide-rule ${
+          boxed
+            ? "rounded-md bg-surface-base shadow-[0_0_0_1px_var(--rule-strong)]"
+            : `border-t [--row-inset:0px] ${danger ? "border-danger/40" : "border-rule"}`
         }`}
       >
         {children}
@@ -89,13 +94,13 @@ export function Row({
   const labelId = useId();
   return (
     <RowLabelId.Provider value={labelId}>
-      <div data-setting={label} className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
+      <div data-setting={label} className="flex flex-col gap-3 px-[var(--row-inset,1rem)] py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
         {icon && <div className={`-me-3 hidden sm:block ${description ? "self-start" : ""}`}>{icon}</div>}
         <div className="min-w-0 flex-1">
           <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">
             {label}
           </label>
-          {description && <div className="mt-0.5 text-[0.8125rem] leading-5 text-text-secondary">{description}</div>}
+          {description && <div className="mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{description}</div>}
         </div>
         {children !== undefined && <div className="flex-shrink-0 sm:max-w-[60%]">{children}</div>}
       </div>
@@ -105,7 +110,7 @@ export function Row({
 
 /** Content that needs the card's whole width, like a list or an editor. */
 export function Block({ children }: { children: React.ReactNode }) {
-  return <div className="px-4 py-4">{children}</div>;
+  return <div className="px-[var(--row-inset,1rem)] py-4">{children}</div>;
 }
 
 export function Toggle({
@@ -129,7 +134,7 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      className={`relative h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`relative h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
         checked ? "bg-accent-ink" : "bg-rule-control"
       }`}
     >
@@ -151,7 +156,7 @@ export function Check({ checked, onChange, label }: { checked: boolean; onChange
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
         aria-label={label}
-        className="peer absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-[6px] shadow-[inset_0_0_0_1.5px_var(--rule-control)] outline-none transition-colors duration-150 checked:bg-action-bg checked:shadow-none hover:shadow-[inset_0_0_0_1.5px_var(--text-secondary)] checked:hover:shadow-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base motion-reduce:transition-none"
+        className="peer absolute inset-0 m-0 h-full w-full cursor-pointer appearance-none rounded-[6px] shadow-[inset_0_0_0_1.5px_var(--rule-control)] outline-none transition-colors duration-150 checked:bg-action-bg checked:shadow-none hover:shadow-[inset_0_0_0_1.5px_var(--text-secondary)] checked:hover:shadow-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas motion-reduce:transition-none"
       />
       <svg
         aria-hidden
@@ -346,7 +351,7 @@ export function Badge({
 
 export function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md bg-surface-raised px-3 py-2.5">
+    <div className="min-w-0">
       <p className="text-[0.75rem] leading-4 text-text-secondary">{label}</p>
       <p className="mt-0.5 text-[1.125rem] font-semibold leading-6 tabular-nums text-text-primary">{value}</p>
     </div>

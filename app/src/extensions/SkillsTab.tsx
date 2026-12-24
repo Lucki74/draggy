@@ -172,10 +172,10 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                 return (
                   <div key={skill.id}>
                     {letter !== (index > 0 ? letterOf(sorted[index - 1].name) : "") && (
-                      <p className="px-3 pb-1 pt-2.5 text-[0.6875rem] font-medium text-text-tertiary">{letter}</p>
+                      <p className="pb-1 pt-2.5 text-[0.6875rem] font-medium text-text-tertiary">{letter}</p>
                     )}
                     <div
-                      className={`flex h-9 items-center gap-2.5 px-3 transition-colors hover:bg-surface-raised/60 ${open ? "bg-surface-raised/60" : ""}`}
+                      className={`-mx-3 flex h-9 items-center gap-2.5 px-3 transition-colors hover:bg-surface-raised/60 ${open ? "bg-surface-raised/60" : ""}`}
                     >
                       <Icon name="book-open" size={15} className="flex-shrink-0 text-text-tertiary" />
                       <button
@@ -201,7 +201,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                     </div>
 
                     {open && (
-                      <div className="space-y-2 px-3 pb-3 ps-[37px]">
+                      <div className="space-y-2 pb-3 ps-[25px]">
                         <p className="text-[0.75rem] leading-[1.125rem] text-text-secondary">{description}</p>
                         {loaded?.id === skill.id ? (
                           <>

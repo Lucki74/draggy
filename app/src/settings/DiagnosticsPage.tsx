@@ -201,7 +201,7 @@ function LogViewer({ t }: { t: Translate }) {
           </button>
         </div>
       </Block>
-      <div ref={listRef} onScroll={onScroll} className={`min-h-24 overflow-auto px-2 py-2 ${full ? "min-h-0 flex-1" : "max-h-[360px]"}`} role="log" aria-live="off" aria-busy={lines === null}>
+      <div ref={listRef} onScroll={onScroll} className={`min-h-24 overflow-auto py-2 ${full ? "min-h-0 flex-1 px-2" : "-mx-2 max-h-[360px]"}`} role="log" aria-live="off" aria-busy={lines === null}>
         {failed && (
           <div className="flex items-center justify-between gap-3 px-2 py-3 text-[0.8125rem] text-danger">
             <span>{t("diagLoadFailed")}</span>
@@ -317,13 +317,13 @@ function ExportGroup({ t }: { t: Translate }) {
               setStatus("idle");
               setOpen(true);
             }}
-            className="flex w-full items-center justify-center gap-2 px-4 py-3.5 text-[0.875rem] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+            className="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-2 px-3 py-3.5 text-[0.875rem] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Icon name="download-simple" size={16} />
             {t("diagExport")}
           </button>
-          {status === "saved" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-text-secondary">{saved}</p>}
-          {status === "error" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-danger">{t("diagExportFailed")}</p>}
+          {status === "saved" && <p className="px-[var(--row-inset,1rem)] pb-3 text-[0.8125rem] leading-5 text-text-secondary">{saved}</p>}
+          {status === "error" && <p className="px-[var(--row-inset,1rem)] pb-3 text-[0.8125rem] leading-5 text-danger">{t("diagExportFailed")}</p>}
         </>
       )}
       {open && (

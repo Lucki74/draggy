@@ -297,7 +297,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
           <h3 className="text-[0.8125rem] font-medium leading-5 text-text-secondary">
             {t("storedOnDisk")}
           </h3>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-rule pt-3 md:grid-cols-4">
             <Stat label={t("conversations")} value={String(stats.chats)} />
             <Stat label={t("messages")} value={String(stats.messages)} />
             <Stat label={t("attachments")} value={String(stats.attachments)} />
