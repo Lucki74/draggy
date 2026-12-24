@@ -66,7 +66,7 @@ describe("LibraryPanel adding a folder before any embedding model is installed",
         pickFolder: async () => ({ success: true, path: "/docs" }),
         index,
       },
-      gguf: { listModels: async () => [{ filename: "Qwen3-Embedding-0.6B-Q8_0.gguf" }] },
+      gguf: { listModels: async () => [{ filename: "embeddinggemma-2-Q8_0.gguf" }] },
     };
     const manager = { ...managerPulling(null), vram: 7 };
 
@@ -74,7 +74,7 @@ describe("LibraryPanel adding a folder before any embedding model is installed",
     fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
 
     await waitFor(() => expect(index).toHaveBeenCalled());
-    expect(manager.startPull).toHaveBeenCalledWith("Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0", { immediate: true });
-    expect(index).toHaveBeenCalledWith("/docs", "Qwen3-Embedding-0.6B-Q8_0.gguf", "chat");
+    expect(manager.startPull).toHaveBeenCalledWith("ggml-org/embeddinggemma-2-GGUF:Q8_0", { immediate: true });
+    expect(index).toHaveBeenCalledWith("/docs", "embeddinggemma-2-Q8_0.gguf", "chat");
   });
 });
