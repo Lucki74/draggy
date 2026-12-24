@@ -55,4 +55,4 @@ Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado.
 
 ## La API local
 
-En `127.0.0.1:11500`, solo bucle local, se requiere clave Bearer, y las solicitudes con cabecera `Origin` se rechazan directamente para que una página web no pueda llegar a ella. Sirve `/v1/models` y `/v1/chat/completions`.
+Escucha solo en el bucle local, en `127.0.0.1:11500` salvo que cambies el puerto. Las solicitudes necesitan la clave, como token Bearer o en `x-api-key`. Una solicitud con cabecera `Origin`, que es lo que envía una página web, se rechaza salvo que añadas ese origen en **Acceso**. En la misma sección puedes permitir las rutas de Ollama sin la clave. Sirve `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses`, `/v1/messages`, `/v1/models` y las rutas de Ollama bajo `/api`.

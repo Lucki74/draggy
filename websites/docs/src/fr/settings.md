@@ -55,4 +55,4 @@ Les messages sont chiffrés de bout en bout et le relais ne voit que des donnée
 
 ## L'API locale
 
-Sur `127.0.0.1:11500`, en boucle locale uniquement, avec une clé Bearer obligatoire, et les requêtes portant un en-tête `Origin` sont refusées d'emblée pour qu'une page web ne puisse pas l'atteindre. Elle sert `/v1/models` et `/v1/chat/completions`.
+Elle écoute en boucle locale uniquement, sur `127.0.0.1:11500` sauf si vous changez le port. Les requêtes doivent porter la clé, comme jeton Bearer ou dans `x-api-key`. Une requête avec un en-tête `Origin`, comme en envoie une page web, est refusée, sauf si vous ajoutez cette origine sous **Accès**. La même section permet d'utiliser les routes Ollama sans la clé. Elle sert `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses`, `/v1/messages`, `/v1/models` et les routes Ollama sous `/api`.

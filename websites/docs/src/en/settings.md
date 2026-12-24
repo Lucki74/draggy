@@ -55,4 +55,4 @@ Messages are end-to-end encrypted and the relay only sees ciphertext. Draggy use
 
 ## The local API
 
-On `127.0.0.1:11500`, loopback only, Bearer key required, and requests carrying an `Origin` header are refused outright so a web page cannot reach it. It serves `/v1/models` and `/v1/chat/completions`.
+It listens on loopback only, at `127.0.0.1:11500` unless you change the port. Requests need the key, sent as a Bearer token or in `x-api-key`. A request with an `Origin` header, which is what a web page sends, is refused unless you list that origin under **Access**. The same section can let the Ollama routes work without the key. It serves `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses`, `/v1/messages`, `/v1/models` and the Ollama routes under `/api`.
