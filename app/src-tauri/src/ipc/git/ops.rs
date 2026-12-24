@@ -127,7 +127,8 @@ impl<R: GitRunner> Git<R> {
         (result.code == 0).then(|| result.stdout.trim().to_owned())
     }
 
-    /// Filter overrides for every driver the repository defines. None when a name cannot be overridden safely.
+    /// Filter overrides for every driver the repository defines. None when a name cannot be overridden safely or git did
+    /// not list them.
     async fn disarm(&self, diag: &Diagnostics, root: &Path) -> Option<Vec<String>> {
         let listed = self
             .git(
@@ -141,11 +142,7 @@ impl<R: GitRunner> Git<R> {
                 ]),
             )
             .await;
-        // Exit 1 is git's way of saying there are none.
-        if listed.code != 0 {
-            return Some(Vec::new());
-        }
-        let flags = git::filter_overrides(&listed.stdout);
+        let flags = git::filter_overrides(git::listed_names(&listed)?);
         if flags.is_none() {
             let names = listed
                 .stdout
@@ -166,6 +163,22 @@ impl<R: GitRunner> Git<R> {
             );
         }
         flags
+    }
+
+    /// Runs a call that would set off hooks, with the ones the repository's config defines switched off first.
+    async fn git_without_hooks(
+        &self,
+        diag: &Diagnostics,
+        root: &Path,
+        rest: Vec<String>,
+    ) -> GitRun {
+        let listed = self.git(diag, root, words(&git::LIST_CONFIG_HOOKS)).await;
+        let mut argv = match git::hooks_off(listed) {
+            Ok(argv) => argv,
+            Err(failed) => return failed,
+        };
+        argv.extend(rest);
+        self.git(diag, root, argv).await
     }
 
     pub async fn status(&self, diag: &Diagnostics, root: &Path) -> Value {
@@ -624,7 +637,7 @@ impl<R: GitRunner> Git<R> {
         }
         let mut argv = words(&["add", "--"]);
         argv.extend(named.iter().cloned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code == 0 {
             diag.info(SCOPE, "staged", Some(json!({ "files": named.len() })));
             json!({ "success": true, "files": named.len() })
@@ -659,7 +672,7 @@ impl<R: GitRunner> Git<R> {
             words(&["rm", "--cached", "-r", "-q", "--"])
         };
         argv.extend(named.iter().cloned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code == 0 {
             diag.info(
                 SCOPE,
@@ -692,7 +705,7 @@ impl<R: GitRunner> Git<R> {
 
         let mut argv = words(&["commit", "--no-verify", "--no-gpg-sign", "-m"]);
         argv.push(text.to_owned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code != 0 {
             diag.error(
                 SCOPE,
@@ -734,7 +747,7 @@ impl<R: GitRunner> Git<R> {
             return fail(NOT_A_BRANCH);
         }
         let result = self
-            .git(diag, root, words(&["switch", "--no-guess", name]))
+            .git_without_hooks(diag, root, words(&["switch", "--no-guess", name]))
             .await;
         if result.code == 0 {
             diag.info(SCOPE, "branch switched", Some(json!({ "hasName": true })));
@@ -937,6 +950,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nothing_runs_when_the_repository_programs_could_not_be_listed() {
+        let (dir, root) = repo().await;
+        let d = diag(dir.path());
+        write(&root, "readme.md", "changed\n");
+        run(&root, &["branch", "side"]).await;
+        let git = Git::new(SlowConfig);
+        assert_eq!(git.status(&d, &root).await["success"], false);
+        for refused in [
+            git.stage(&d, &root, &["readme.md".into()]).await,
+            git.commit(&d, &root, "update").await,
+            git.checkout(&d, &root, "side").await,
+        ] {
+            assert_eq!(refused["success"], false, "{refused}");
+        }
+        let after = Git::new(SpawnRunner).status(&d, &root).await;
+        assert_eq!(after["branch"], "main");
+    }
+
+    #[tokio::test]
     async fn status_reports_clean_tree() {
         let (dir, root) = repo().await;
         let out = Git::new(SpawnRunner).status(&diag(dir.path()), &root).await;
@@ -1089,7 +1121,17 @@ mod tests {
             }
         }
         run(root, &["config", "core.hooksPath", ".husky"]).await;
-        names.iter().map(|name| out.join(name)).collect()
+        // Git 2.54 and later also read hooks from the config.
+        for name in names {
+            let marker = out.join(format!("config-{name}")).display().to_string();
+            let command = format!("echo ran > \"{}\"", marker.replace('\\', "/"));
+            let key = |part: &str| format!("hook.{name}.local.{part}");
+            run(root, &["config", &key("command"), &command]).await;
+            run(root, &["config", &key("event"), name]).await;
+        }
+        let made = names.iter().map(|name| (*name).to_owned());
+        let configured = names.iter().map(|name| format!("config-{name}"));
+        made.chain(configured).map(|name| out.join(name)).collect()
     }
 
     #[tokio::test]

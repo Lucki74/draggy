@@ -272,11 +272,7 @@ impl<R: GitRunner> Git<R> {
                 ]),
             )
             .await;
-        // Exit 1 is git's way of saying there are none.
-        if listed.code != 0 {
-            return Some(Vec::new());
-        }
-        filter_overrides(&listed.stdout)
+        filter_overrides(listed_names(&listed)?)
     }
 
     /// Reads the branch and every changed file, scoped to the project folder.
@@ -469,6 +465,69 @@ pub fn filter_overrides(listing: &str) -> Option<Vec<String>> {
         for kind in ["clean", "smudge", "process"] {
             flags.push("-c".to_owned());
             flags.push(format!("filter.{name}.{kind}="));
+        }
+    }
+    Some(flags)
+}
+
+/// The names a `config --get-regexp` listing found. Exit 1 is git's way of saying there are none; a listing that failed
+/// or did not finish says nothing, so it is None and the caller must not go on as if there were none.
+pub fn listed_names(run: &GitRun) -> Option<&str> {
+    match run.code {
+        _ if run.unfinished || run.missing => None,
+        0 => Some(&run.stdout),
+        1 => Some(""),
+        _ => None,
+    }
+}
+
+/// The overrides that switch off the hooks a `LIST_CONFIG_HOOKS` run found, or the failure to return in place of the
+/// call they were for.
+pub fn hooks_off(listed: GitRun) -> Result<Vec<String>, GitRun> {
+    let Some(names) = listed_names(&listed) else {
+        let stderr = match js::trim(&listed.stderr) {
+            "" => "Git did not answer.".to_owned(),
+            said => said.to_owned(),
+        };
+        return Err(GitRun {
+            code: if listed.code == 0 { 1 } else { listed.code },
+            stdout: String::new(),
+            stderr,
+            ..listed
+        });
+    };
+    hook_overrides(names).ok_or_else(|| GitRun {
+        code: 1,
+        stderr: GitError::Refused.to_string(),
+        ..GitRun::default()
+    })
+}
+
+/// The `config` arguments that list the hooks a repository defines in its config, which newer git runs whatever
+/// `core.hooksPath` says.
+pub const LIST_CONFIG_HOOKS: [&str; 4] = [
+    "config",
+    "--name-only",
+    "--get-regexp",
+    r"^hook\..*\.(command|event)$",
+];
+
+/// The `-c` overrides that switch off every config hook listed. None when a name holds "=", as with a filter's.
+pub fn hook_overrides(listing: &str) -> Option<Vec<String>> {
+    let mut flags = Vec::new();
+    for line in listing.lines() {
+        let named = js::trim(line).strip_prefix("hook.").and_then(|rest| {
+            rest.strip_suffix(".command")
+                .or_else(|| rest.strip_suffix(".event"))
+        });
+        let Some(name) = named else { continue };
+        if name.contains('=') {
+            tracing::warn!(target: "files.git", "hook name refused");
+            return None;
+        }
+        let off = format!("hook.{name}.enabled=false");
+        if !flags.contains(&off) {
+            flags.extend(["-c".to_owned(), off]);
         }
     }
     Some(flags)
