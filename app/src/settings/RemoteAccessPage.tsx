@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useShowWhenSought } from "./reveal";
+import { onSecond } from "../clock";
 import { Block, Button, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
 import { workspaceLabel } from "../workspaces";
 import { swallowed } from "../logger";
@@ -53,11 +54,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
   }, [api]);
 
   const pairing = status?.pairing ?? null;
-  useEffect(() => {
-    if (!pairing) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [pairing]);
+  useEffect(() => (pairing ? onSecond(setNow) : undefined), [pairing]);
 
   if (!api) {
     return (

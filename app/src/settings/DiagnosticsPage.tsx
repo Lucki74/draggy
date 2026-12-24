@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { everyVisible } from "../clock";
 import { uiLocale } from "../i18n";
 import { Badge, Block, Button, FIELD, Group, Page, Row, Segmented, Toggle } from "./Controls";
 import { Icon } from "../ui/icons/Icon";
@@ -121,8 +122,7 @@ function LogViewer({ t }: { t: Translate }) {
 
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, FOLLOW_MS);
-    return () => window.clearInterval(timer);
+    return everyVisible(load, FOLLOW_MS);
   }, [load]);
 
   const session = lines?.at(-1)?.session;

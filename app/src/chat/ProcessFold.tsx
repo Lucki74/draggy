@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useNow } from "../clock";
 import { Icon } from "../ui";
 import { editTotals, isWorkStep, stepTotals, summarizeWork } from "./workSummary";
 import Rail, { type RailEntry } from "./Rail";
@@ -40,13 +41,7 @@ function useRunningFor(running: boolean, turnId: string) {
     if (running) startedAt.set(turnId, now);
     return now;
   });
-  const [now, setNow] = useState(from);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
-  return now - from;
+  return useNow(running, from) - from;
 }
 
 /** A turn's reasoning and tool calls on one rail under a single header line.

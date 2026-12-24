@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useNow } from "../clock";
 import { Icon, Spark } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
 import SiteBadge from "./SiteBadge";
@@ -208,12 +209,7 @@ function CodeRunOutput({ step, t }: { step: SearchStep; t: (key: string) => stri
 
 /** Whole seconds since `from`, ticking once a second while `running`. */
 function useSeconds(from: number | undefined, running: boolean) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
+  const now = useNow(running);
   return from === undefined ? 0 : Math.max(0, Math.floor((now - from) / 1000));
 }
 
