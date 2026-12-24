@@ -35,6 +35,10 @@ const MOUNT_AHEAD = 800;
 /** Turns out of view that stay built, enough to scroll back a few screens at no cost. */
 const KEEP_MOUNTED = 30;
 
+const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home", " "]);
+/** How long after one of those keys the browser may still be scrolling smoothly. */
+const SCROLL_KEY_MS = 400;
+
 /** A turn that follows its own reply, so the text of a stream renders this row alone. */
 function LiveMessageItem(props: MessageItemProps) {
   return <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />;
@@ -63,6 +67,7 @@ export function Transcript({
   const lastScrollTop = useRef(0);
   const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
+  const scrollKeyAt = useRef(-Infinity);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
   const prevGenerating = useRef(chat.isGenerating);
@@ -161,6 +166,23 @@ export function Transcript({
     return () => observer.disconnect();
   }, [chat.id]);
 
+  // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
+  // that starts there can end anywhere.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (SCROLL_UP_KEYS.has(event.key) && !(event.target as Element).closest?.("input, textarea, [contenteditable]")) scrollKeyAt.current = performance.now();
+    };
+    const onDragEnd = () => {
+      draggingScroll.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerup", onDragEnd);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerup", onDragEnd);
+    };
+  }, []);
+
   const handleScroll = () => {
     if (!scrollContainerRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } =
@@ -168,9 +190,11 @@ export function Transcript({
     const distance = scrollHeight - scrollTop - clientHeight;
     // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
     const resized = scrollHeight !== lastScrollHeight.current;
+    const byUser = draggingScroll.current || performance.now() - scrollKeyAt.current < SCROLL_KEY_MS;
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
-    if (scrollTop < lastScrollTop.current && distance > 1 && !resized) setAtBottom(false);
-    else if (distance < 100) setAtBottom(true);
+    if (scrollTop < lastScrollTop.current && distance > 1) {
+      if (!resized || byUser) setAtBottom(false);
+    } else if (distance < 100) setAtBottom(true);
     lastScrollTop.current = scrollTop;
     lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
@@ -183,13 +207,13 @@ export function Transcript({
     onPointerDown: () => {
       draggingScroll.current = true;
     },
-    onPointerUp: () => {
-      draggingScroll.current = false;
-    },
     onTouchStart: () => {
       draggingScroll.current = true;
     },
     onTouchEnd: () => {
+      draggingScroll.current = false;
+    },
+    onTouchCancel: () => {
       draggingScroll.current = false;
     },
   };

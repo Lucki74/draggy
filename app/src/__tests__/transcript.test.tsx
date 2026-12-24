@@ -333,6 +333,46 @@ describe("opening a saved chat", () => {
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
   });
 
+  const input: Record<string, (scroller: Element) => void> = {
+    wheel: (scroller) => fireEvent.wheel(scroller, { deltaY: -40 }),
+    "arrow key": () => fireEvent.keyDown(document.body, { key: "ArrowUp" }),
+    scrollbar: (scroller) => fireEvent.pointerDown(scroller),
+    touch: (scroller) => fireEvent.touchStart(scroller),
+  };
+
+  it.each(Object.keys(input))("stays put after a small scroll up by %s while the reply grows", (how) => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    grow(2600);
+    fireEvent.scroll(scroller);
+
+    // A new line lands between two frames, so the scroll event comes before the observer.
+    input[how](scroller);
+    height = 2624;
+    top = 2160;
+    fireEvent.scroll(scroller);
+    grow(2624);
+
+    expect(top).toBe(2160);
+  });
+
+  it("keeps following content that shrinks after a drag that ended outside the transcript", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    fireEvent.pointerDown(scroller);
+    fireEvent.pointerUp(document.body);
+
+    height = 1100;
+    top = 400;
+    fireEvent.scroll(scroller);
+    grow(1100);
+
+    expect(gap()).toBeLessThanOrEqual(1);
+  });
+
   it("lets go of the old chat's observer on a switch and on unmount", () => {
     withLayout();
     const { rerender, unmount } = render(transcript(savedChat("c1")));
