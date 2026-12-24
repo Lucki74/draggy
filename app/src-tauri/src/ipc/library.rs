@@ -312,6 +312,11 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
         return Ok(failure(error));
     }
+    if let Some(store) = &stack.external
+        && let Err(error) = make_room(&dir, store, &stack.key()).await
+    {
+        return Ok(failure(error));
+    }
     let outcome = match index_folder(&app, &dir, &stack, &source, &workspace).await {
         Ok(value) => value,
         Err(error) => return Ok(failure(error)),
@@ -332,6 +337,15 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         }
     }
     Ok(outcome)
+}
+
+/// An external collection takes vectors of one size, so it starts over before a new model's first file goes in.
+async fn make_room(dir: &Path, store: &VectorStore, key: &str) -> Result<(), String> {
+    let model = key.to_owned();
+    if db(dir, move |s| s.first_of_model(&model)).await? {
+        store.reset().await?;
+    }
+    Ok(())
 }
 
 enum Failure {
@@ -540,10 +554,12 @@ async fn index_file<E: Embedder>(
     })
     .await
     .map_err(|_| Failure::Other)?;
-    if let (Some(store), Some(vectors)) = (external, pushed) {
-        stack::push_file(store, old_id, file_id, source_id, &ids, &vectors)
-            .await
-            .map_err(Failure::Embed)?;
+    if let (Some(store), Some(vectors)) = (external, pushed)
+        && let Err(error) =
+            stack::push_file(store, old_id, file_id, source_id, &ids, &vectors).await
+    {
+        let _ = db(dir, move |s| s.forget_model(file_id)).await;
+        return Err(Failure::Embed(error));
     }
     Ok((false, count))
 }
@@ -930,6 +946,107 @@ mod tests {
             rows.values().next().and_then(|row| row.model.as_deref()),
             Some("mxbai")
         );
+    }
+
+    /// A Qdrant that keeps the vector size it was made with, and how many points went in.
+    fn one_size_qdrant() -> (VectorStore, Arc<Mutex<(Option<usize>, usize)>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let kept = Arc::new(Mutex::new((None, 0)));
+        let shared = Arc::clone(&kept);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).expect("line");
+                    if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = size.trim().parse().expect("length");
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let mut kept = shared.lock().expect("kept");
+                let ok = if head.starts_with("DELETE") {
+                    *kept = (None, 0);
+                    true
+                } else if head.starts_with("GET") {
+                    kept.0.is_some()
+                } else if let Some(points) = body["points"].as_array() {
+                    let fits = |point: &Value| point["vector"].as_array().map(Vec::len) == kept.0;
+                    let fit = points.iter().all(fits);
+                    kept.1 += if fit { points.len() } else { 0 };
+                    fit
+                } else {
+                    if let Some(size) = body["vectors"]["size"].as_u64() {
+                        kept.0 = Some(size as usize);
+                    }
+                    true
+                };
+                let status = if ok { "200 OK" } else { "400 Bad Request" };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                );
+                stream.write_all(reply.as_bytes()).expect("reply");
+            }
+        });
+        let choice = draggy_knowledge::StoreChoice::Qdrant {
+            url,
+            collection: "draggy".into(),
+        };
+        let store = VectorStore::from_choice(&choice, None).expect("store");
+        (store.expect("external"), kept)
+    }
+
+    #[tokio::test]
+    async fn an_external_store_starts_over_for_a_model_with_longer_vectors() {
+        let _writes = WRITES.lock().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let files = notes(dir.path(), &["a.md", "b.md"]);
+        let (store, kept) = one_size_qdrant();
+        let run = |model: &'static str| {
+            let (dir, fake, store, files) = (dir.path(), &fake, &store, &files);
+            async move {
+                index_files(
+                    dir,
+                    fake,
+                    Some(store),
+                    source_id,
+                    files,
+                    model,
+                    i64::MAX,
+                    |_, _| {},
+                )
+                .await
+                .expect("runs")
+            }
+        };
+        run("short").await;
+        // Two numbers a vector is what the fake makes, so the old collection is told it holds three.
+        kept.lock().expect("kept").0 = Some(3);
+        assert_eq!(run("long").await["failed"], json!(2), "without room");
+        assert_eq!(run("long").await["skipped"], json!(0), "and tried again");
+        make_room(dir.path(), &store, "long").await.expect("resets");
+        assert_eq!(run("long").await["indexed"], json!(2));
+        let points = kept.lock().expect("kept").1;
+        assert!(points >= 2);
+        make_room(dir.path(), &store, "long").await.expect("keeps");
+        assert_eq!(kept.lock().expect("kept").1, points, "only once");
     }
 
     #[tokio::test]

@@ -334,6 +334,26 @@ impl Store {
         )
     }
 
+    /// Whether this model indexed no file yet, while another did.
+    pub fn first_of_model(&self, model: &str) -> Result<bool> {
+        let used = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM library_files WHERE chunks > 0 AND embed_model = ?1)",
+            params![model],
+            |row| row.get::<_, bool>(0),
+        )?;
+        Ok(!used && self.has_other_model(model)?)
+    }
+
+    /// Marks a file whose vectors reached no store, so the next run indexes it again.
+    pub fn forget_model(&mut self, file_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE library_files SET embed_model = '' WHERE id = ?1",
+            params![file_id],
+        )?;
+        self.matrix = None;
+        Ok(())
+    }
+
     pub fn remove_source(&mut self, id: i64) -> Result<()> {
         self.conn.execute(
             "DELETE FROM library_search WHERE source_id = ?1",
