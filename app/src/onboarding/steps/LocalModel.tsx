@@ -10,6 +10,7 @@ import { fill } from "../text";
 import { formatBytes } from "../../formatBytes";
 import { Choice, OfflineNotice } from "./Choice";
 import StepHeader from "./StepHeader";
+import StoreModels, { type StoreModelsProps } from "./StoreModels";
 
 export interface ModelChoice {
   reference: string;
@@ -33,6 +34,7 @@ export default function LocalModel({
   onRetryOnline,
   choice,
   onChoose,
+  store,
   language,
   t,
 }: {
@@ -42,6 +44,8 @@ export default function LocalModel({
   onRetryOnline: () => void;
   choice: ModelChoice | null;
   onChoose: (choice: ModelChoice) => void;
+  /** Absent when this build cannot say where models go. */
+  store: Omit<StoreModelsProps, "language" | "t"> | null;
   language: string;
   t: (key: string) => string;
 }) {
@@ -164,6 +168,8 @@ export default function LocalModel({
           />
         )}
       </div>
+
+      {store && <StoreModels {...store} language={language} t={t} />}
     </div>
   );
 }

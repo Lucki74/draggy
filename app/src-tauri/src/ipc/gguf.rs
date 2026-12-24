@@ -193,7 +193,7 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
         "ready": ready,
         "runnerType": env.runner_type,
         "engineBuild": build,
-        "modelsDir": engines.models_dir.to_string_lossy(),
+        "modelsDir": engines.models_dir().to_string_lossy(),
     }))
 }
 
@@ -397,7 +397,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         if given.is_absolute() {
             given
         } else {
-            engines.models_dir.join(given)
+            engines.models_dir().join(given)
         }
     };
     let llama = engines.llama().await;
@@ -467,7 +467,7 @@ async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let list = tauri::async_runtime::spawn_blocking(move || {
         let projectors = locked(&engines.projectors);
         let mut cache = locked(&engines.capabilities);
-        list_gguf_models(&engines.models_dir, &projectors, &mut cache)
+        list_gguf_models(&engines.models_dir(), &projectors, &mut cache)
     })
     .await
     .map_err(|error| IpcError::Failed(error.to_string()))?
@@ -478,10 +478,8 @@ async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
-    state
-        .diag
-        .info("gguf", &format!("gguf:delete requested: {filename}"), None);
-    let dir = state.engines.models_dir.clone();
+    state.diag.info("gguf", "gguf:delete requested", None);
+    let dir = state.engines.models_dir().clone();
     let removed =
         delete_gguf_model(&dir, &filename).map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(json!({ "success": removed }))
@@ -496,7 +494,8 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     let sink = app.clone();
     let label = filename.clone();
-    let mut request = DownloadRequest::new(url, &engines.models_dir, &filename);
+    crate::models::location::mark_downloaded(&engines.user_data);
+    let mut request = DownloadRequest::new(url, engines.models_dir(), &filename);
     request.cid = cid;
     let result = downloader
         .download(request, move |progress| {
@@ -529,12 +528,12 @@ async fn fetch_family_draft(app: &AppHandle, model_path: &std::path::Path) {
     let Some(plan) = plan_draft(model_path) else {
         return;
     };
-    if engines.models_dir.join(&plan.filename).exists() {
+    if engines.models_dir().join(&plan.filename).exists() {
         return;
     }
     let sink = app.clone();
     let label = plan.filename.clone();
-    let request = DownloadRequest::new(plan.url, &engines.models_dir, &plan.filename);
+    let request = DownloadRequest::new(plan.url, engines.models_dir(), &plan.filename);
     let outcome = downloader
         .download(request, move |progress| {
             let value = progress_value(&progress, &label);
@@ -558,7 +557,7 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         None,
     );
     if let Some(downloader) = state.engines.models_dl.as_ref() {
-        downloader.cancel(&state.engines.models_dir, &filename, false);
+        downloader.cancel(&state.engines.models_dir(), &filename, false);
     }
     Ok(json!({ "success": true }))
 }

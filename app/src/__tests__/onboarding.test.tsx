@@ -574,3 +574,68 @@ describe("the command sandbox", () => {
     await waitFor(() => expect(start.disabled).toBe(false));
   });
 });
+
+describe("choosing where models are stored", () => {
+  function twoDrives({ locked = false, chosen = false } = {}) {
+    const machine = freshMachine();
+    const state = {
+      current: "C:\\Draggy\\models",
+      chosen,
+      locked,
+      candidates: [
+        { path: "C:\\Draggy\\models", speed: "ssd", system: true, external: false, freeBytes: 100e9, recommended: false },
+        { path: "D:\\Draggy\\models", speed: "nvme", system: false, external: false, freeBytes: 900e9, recommended: true },
+      ],
+    };
+    const set = vi.fn(async (folder: string) => {
+      state.current = folder;
+      state.chosen = true;
+      return { success: true };
+    });
+    Object.assign(machine.api, {
+      modelLocation: {
+        state: vi.fn(async () => ({ ...state })),
+        set,
+        pick: vi.fn(async () => ({ success: true, path: "E:\\Draggy\\models" })),
+      },
+    });
+    return { ...machine, set };
+  }
+  const drive = (letter: string) => screen.findByRole("radio", { name: new RegExp(`^${letter}:`) });
+
+  it("takes the recommended drive when nothing was chosen, and lets another or a folder replace it", async () => {
+    const { set } = twoDrives();
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect((await drive("D")).getAttribute("aria-checked")).toBe("true");
+    expect(set).toHaveBeenCalledWith("D:\\Draggy\\models");
+
+    fireEvent.click(await drive("C"));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("C:\\Draggy\\models"));
+
+    fireEvent.click(screen.getByRole("button", { name: en("onbStoreBrowse") }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("E:\\Draggy\\models"));
+    expect((await drive("E")).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a folder the user already chose", async () => {
+    const { set } = twoDrives({ chosen: true });
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect((await drive("C")).getAttribute("aria-checked")).toBe("true");
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("only shows the folder once models are in it", async () => {
+    const { set } = twoDrives({ locked: true });
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect(await screen.findByText(en("onbStoreLocked"))).toBeTruthy();
+    expect(screen.getByText("C:\\Draggy\\models")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en("onbStoreBrowse") })).toBeNull();
+    expect(set).not.toHaveBeenCalled();
+  });
+});

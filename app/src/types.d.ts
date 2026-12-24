@@ -1242,6 +1242,8 @@ export interface QueuedMessage {
   typedText?: string;
   /** The agent policy resolved when the send was made, reapplied when it runs. */
   agent?: AgentTurn;
+  /** The paired device that queued this message, if any. */
+  deviceId?: string;
 }
 
 export interface Message {
@@ -2245,6 +2247,22 @@ export interface AppSettings {
   agentRuntime?: "web" | "core";
 }
 
+export interface ModelLocationCandidate {
+  path: string;
+  speed: "nvme" | "ssd" | "hdd" | "unknown";
+  system: boolean;
+  external: boolean;
+  freeBytes: number;
+  recommended: boolean;
+}
+
+export interface ModelLocationState {
+  current: string;
+  chosen: boolean;
+  locked: boolean;
+  candidates: ModelLocationCandidate[];
+}
+
 declare global {
   interface Window {
     draggy?: {
@@ -3192,6 +3210,12 @@ declare global {
         remove: () => Promise<{ success: boolean; error?: string; command?: string }>;
       };
 
+      /** Where models are kept. Only setup changes it, while no model is there yet. */
+      modelLocation: {
+        state: () => Promise<ModelLocationState>;
+        set: (path: string) => Promise<{ success: boolean; error?: string }>;
+        pick: () => Promise<{ success: boolean; path?: string }>;
+      };
       onboarding: {
         /** The plan main settled on at boot, and the record as stored now. */
         state: () => Promise<{ plan: "show" | "done"; record: OnboardingRecord | null }>;

@@ -566,6 +566,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       install: () => ipc.invoke("cli:install"),
       remove: () => ipc.invoke("cli:remove"),
     },
+    modelLocation: {
+      state: () => ipc.invoke("models:location"),
+      set: (path) => ipc.invoke("models:set-location", path),
+      pick: () => ipc.invoke("models:pick-location"),
+    },
     onboarding: {
       state: () => ipc.invoke("onboarding:state"),
       start: () => ipc.invoke("onboarding:start"),

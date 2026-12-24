@@ -447,6 +447,11 @@ export function installFakeDraggyApi(): FakeApi {
       },
     },
     voice: fake.localVoice.api,
+    modelLocation: {
+      state: async () => ({ current: "/models", chosen: false, locked: false, candidates: [] }),
+      set: async () => ({ success: true }),
+      pick: async () => ({ success: false }),
+    },
     onboarding: {
       state: async () => ({ plan: "done", record: fake.onboardingRecord }),
       start: async () => {

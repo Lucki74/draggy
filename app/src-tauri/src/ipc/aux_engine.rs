@@ -35,7 +35,7 @@ async fn placement(
     engines: &Engines,
     model: &str,
 ) -> Option<(Placement, Option<Footprint>, Footprint)> {
-    let aux_bytes = file_bytes(&engines.models_dir, model)?;
+    let aux_bytes = file_bytes(&engines.models_dir(), model)?;
     let status = engines.llama().await.status();
     let main = status
         .model
@@ -61,7 +61,14 @@ pub async fn lease(engines: &Engines, model: &str) -> Result<Lease, String> {
     let setup = EngineSetup::new(engines).await;
     engines
         .aux
-        .lease(binary, &engines.models_dir, cores, model, placement, &setup)
+        .lease(
+            binary,
+            &engines.models_dir(),
+            cores,
+            model,
+            placement,
+            &setup,
+        )
         .await
 }
 

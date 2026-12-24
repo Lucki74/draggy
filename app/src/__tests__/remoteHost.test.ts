@@ -141,7 +141,7 @@ describe("requests from a paired device", () => {
     const context = runs.setChatContext.mock.calls[0][1];
     expect(context.permission).toBeUndefined();
     expect(context.getPermission().mode).toBe("ask");
-    expect(runs.send).toHaveBeenCalledWith("c1", "Run it", []);
+    expect(runs.send).toHaveBeenCalledWith("c1", "Run it", [], undefined, undefined, "phone");
   });
 
   it("caps a chat outside a project below full access", async () => {
@@ -189,7 +189,10 @@ describe("requests from a paired device", () => {
     await call("chats.send", { chatId: "c1", text: "Run it", attachments: [] });
     const context = runs.setChatContext.mock.calls[0][1];
     expect(context.getPermission()).toMatchObject({ mode: "ask", rules: [] });
-    (deps.workspaces[1] as unknown as { permissionMode: string }).permissionMode = "plan";
+    // Replace the workspace object rather than mutating it, so a frozen reference fails.
+    deps.workspaces = deps.workspaces.map((one) =>
+      one.id === "p1" ? ({ ...one, permissionMode: "plan" } as Workspace) : one,
+    );
     deps.settings = {
       ...deps.settings,
       permissionRules: [{ effect: "deny", kind: "command", value: "git push" }],

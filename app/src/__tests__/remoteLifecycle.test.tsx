@@ -180,3 +180,82 @@ it("keeps tracking a queued phone reply after an unqueue tapped twice", async ()
   await wait();
   expect(world.runs().running).toEqual([]);
 });
+
+it("drops a revoked device's parked and queued messages without touching other turns or devices", async () => {
+  const world = mountApp();
+  await act(async () => world.runs().send("desk", "desk busy"));
+  await wait();
+  await world.call("chats.create", { workspaceId: "p1", text: "A", attachments: [] }, "one");
+  const parkedId = [...world.sessions.keys()].at(-1)!;
+  await world.call("chats.send", { chatId: parkedId, text: "B from revoked phone", attachments: [] }, "one");
+  await world.call("chats.send", { chatId: parkedId, text: "C from other phone", attachments: [] }, "two");
+  await world.status([{ id: "two", online: true }]);
+  await wait();
+  expect((world.runs().queues[parkedId] ?? []).map((item) => item.content)).toEqual(["C from other phone"]);
+  await act(async () => pending[0].resolve(done));
+  await wait();
+  expect(pending.map((item) => item.request.messages.at(-1)!.content)).toEqual(["desk busy", "C from other phone"]);
+});
+
+it("clears phone context when unqueuing behind another chat and keeps queued phone work across context cuts", async () => {
+  const world = mountApp("p2");
+  await world.call("chats.create", { workspaceId: "p1", text: "A", attachments: [] });
+  const chatId = [...world.sessions.keys()].at(-1)!;
+  await world.call("chats.send", { chatId, text: "B", attachments: [] });
+  await act(async () => pending[0].host.onOutOfContext!(true, { loaded: 4096, modelMax: 131072, canGrow: true } as never));
+  await act(async () => pending[0].resolve({ ...done, outOfContext: true } as never));
+  await wait();
+  await act(async () => pending[1].resolve(done));
+  await wait();
+  expect(pending).toHaveLength(3);
+  expect(pending[2].request.messages.at(-1)!.content).toBe("B");
+  expect(pending[2].request.workspaceId).toBe("p1");
+});
+
+it("stops a queued phone message after it starts behind a computer reply", async () => {
+  const world = mountApp();
+  await act(async () => world.runs().send("c", "desk"));
+  await wait();
+  await world.call("chats.send", { chatId: "c", text: "from phone", attachments: [] });
+  await act(async () => pending[0].resolve(done));
+  await wait();
+  expect(pending[1].request.messages.at(-1)!.content).toBe("from phone");
+  await world.status([]);
+  await wait();
+  expect(world.runs().running).toEqual([]);
+});
+
+it("removes a delayed queued item when the runtime has no revokeDevice hook", async () => {
+  const { createRemoteHost } = await import("../remote/host");
+  const removeQueued = vi.fn();
+  let queues: Record<string, { id: string; content: string }[]> = {};
+  window.draggy = { remote: { reply: async () => {}, push: async () => {} } } as unknown as typeof window.draggy;
+  const project = { id: "p1", name: "p1", kind: "project", rootPath: "/w", permissionMode: "ask", settings: {}, grants: [] };
+  const deps = {
+    store: { sessions: [], getSession: () => ({ id: "c", workspaceId: "p1", messages: [] }) },
+    workspaces: [{ ...project, id: "default", kind: "default" }, project],
+    environment: {},
+    indexedWorkspaces: [],
+    settings: { ...defaultSettings, codeModel: "m", modelName: "m" },
+    model: "m",
+    commandsOutside: false,
+    runs: {
+      running: ["c"],
+      queues,
+      getQueues: () => queues,
+      setChatContext: vi.fn(),
+      stop: vi.fn(),
+      removeQueued,
+      enqueue: () => {
+        setTimeout(() => {
+          queues = { c: [{ id: "q1", content: "x" }] };
+        }, 5);
+      },
+    },
+  };
+  const host = createRemoteHost((() => deps) as never);
+  await host.handle({ deviceId: "phone", id: 1, name: "chats.send", args: { chatId: "c", text: "x", attachments: [] } } as RemoteCall);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  host.keep([], []);
+  expect(removeQueued).toHaveBeenCalledWith("c", "q1");
+});
