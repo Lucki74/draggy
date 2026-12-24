@@ -61,7 +61,7 @@ fn text(args: &[Value], index: usize) -> String {
 }
 
 fn image_dir(engines: &Engines) -> PathBuf {
-    engines.models_dir.join("image")
+    engines.models_dir().join("image")
 }
 
 /// Emits one `sd:progress` event. The percent has one decimal place, as the renderer expects.

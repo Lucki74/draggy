@@ -66,7 +66,7 @@ async fn build(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     let result = heretic::build(
         &engines.user_data,
-        &engines.models_dir,
+        &engines.models_dir(),
         net,
         &extractor,
         &request,
