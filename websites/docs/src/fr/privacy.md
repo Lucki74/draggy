@@ -30,7 +30,7 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | Les icônes des modèles dans Statistiques | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
 | La liste des fournisseurs | draggy.org, au plus une fois par jour, une fois un fournisseur cloud activé |
 | L'agent browser sur macOS et Linux | Google (storage.googleapis.com), le téléchargement de Chrome for Testing, après votre accord |
-| La connexion avec GitHub | github.com pour le code de connexion, puis api.github.com pour les pull requests, issues et CI |
+| Les outils GitHub | api.github.com pour les pull requests, issues et CI |
 | Approbations intelligentes | Hugging Face pour le modèle de risque, et GitHub pour ONNX Runtime, après votre accord |
 | Sans limites | GitHub (uv et llama.cpp), PyPI et Hugging Face, quand vous créez un modèle sur votre ordinateur |
 | Commandes dans Docker | Docker Hub, l'image Debian, après votre accord |

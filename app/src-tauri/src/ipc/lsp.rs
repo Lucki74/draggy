@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Once};
 use std::time::Duration;
 
-use draggy_agent_tools::{Diagnostics, LspDiagnostics, WorkspaceContext};
+use draggy_agent_tools::{Diagnostics, LspDiagnostics};
 use draggy_lsp::{Check, EDIT_TIMEOUT, Manager, TOOL_TIMEOUT};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _};
@@ -80,7 +80,9 @@ async fn check(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             json!({ "report": null, "covered": false, "error": "This conversation has no project folder." }),
         );
     };
-    let context = WorkspaceContext::new(root.clone(), tokio::runtime::Handle::current());
+    let data = app.state::<AppState>().storage.data_dir().to_path_buf();
+    let context =
+        crate::agent::tools::project_context(&root, &data, tokio::runtime::Handle::current());
     let mut resolved = Vec::new();
     for path in &paths {
         match context.resolve(path, true, "read") {

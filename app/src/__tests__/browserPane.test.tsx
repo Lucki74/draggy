@@ -467,14 +467,10 @@ describe("the Agent setup tab", () => {
     expect(calls.at(-1)).toBe(false);
     expect(screen.getByText(t("browserSetupAddress"))).toBeTruthy();
     expect(setupTab()?.querySelector("path")?.getAttribute("d")).toBe(GLYPHS["download-simple"].regular[0]);
-    const facts = screen.getAllByRole("listitem").map((item) => item.textContent);
-    expect(facts).toEqual([
-      "SHA-256 verified · Official Google build 131.0.6778.85, pinned in Draggy. A 160 MB download that unpacks to about 400 MB",
-      "Stored on this computer · /data/browser/chrome-for-testing. The agent's browser profile and cache go next to it and grow as it browses",
-      "On demand (0 RAM once it quits) · Starts at the agent's first browser step. Quits when the agent closes it, when you close the Browser pane, about 5 minutes after its last browser step, when you remove it in Settings, or when Draggy quits",
-      "Isolated profile · Separate from your personal Chrome, its cookies and its history",
-      "Vision captioner off by default · The agent reads the page structure and accessibility tree first",
-    ]);
+    expect(screen.getByText(/It's a 160 MB download and takes about 400 MB on disk/)).toBeTruthy();
+    const details = screen.getByText(t("browserSetupMore")).closest("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain(t("browserSetupStorageDetail"));
     expect(driver.install).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("tab", { name: /SQLite/ }));
@@ -557,7 +553,7 @@ describe("the Agent setup tab", () => {
     driverStatus = { ...MISSING, state: "installing" };
     await renderPane();
     await openSetup();
-    expect(screen.getAllByRole("listitem")[0].textContent).toContain("A 160 MB download that unpacks to about 400 MB");
+    expect(screen.getByText(/It's a 160 MB download and takes about 400 MB on disk/)).toBeTruthy();
     expect(screen.getByRole("button", { name: t("cancel") })).toBeTruthy();
   });
 

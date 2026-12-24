@@ -14,7 +14,7 @@ use super::store::DEFAULT_EMBED_MODEL;
 use super::{Embedder, EngineEmbedder, Pending, RunClaim, data_dir, db, failure, index_folder};
 use crate::AppState;
 use crate::engines::embed_server::prefixes;
-use crate::ipc::storage::{blocking, js_string};
+use crate::ipc::storage::blocking;
 use crate::ipc::web::keys::{KNOWLEDGE_EMBEDDER, KNOWLEDGE_STORE};
 use crate::ipc::{IpcError, Registry};
 
@@ -182,7 +182,7 @@ async fn set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             slot.set(&app, value);
         }
     }
-    let local = local_model(js_string(args.get(2)));
+    let local = local_model(super::given(args.get(2)));
     let dir = data_dir(&app);
     let Some(_claim) = RunClaim::take() else {
         return Ok(failure("An index run is already in progress."));

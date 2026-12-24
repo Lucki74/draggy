@@ -243,8 +243,16 @@ impl Drop for RunClaim {
     }
 }
 
+/// An argument as text, empty when the window left it out: over IPC a missing one arrives as null.
+fn given(value: Option<&Value>) -> String {
+    value
+        .filter(|value| !value.is_null())
+        .map(|value| js_string(Some(value)))
+        .unwrap_or_default()
+}
+
 async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let workspace = js_string(args.first());
+    let workspace = given(args.first());
     let dir = data_dir(&app);
     let result = db(&dir, move |s| {
         let scope = (!workspace.is_empty()).then_some(workspace);
@@ -283,13 +291,13 @@ async fn pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
 
 async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let source = js_string(args.first());
-    let model = js_string(args.get(1));
+    let model = given(args.get(1));
     let model = if model.is_empty() {
         DEFAULT_EMBED_MODEL.to_owned()
     } else {
         model
     };
-    let workspace = js_string(args.get(2));
+    let workspace = given(args.get(2));
     let workspace = if workspace.is_empty() {
         DEFAULT_WORKSPACE.to_owned()
     } else {
@@ -567,25 +575,21 @@ async fn index_file<E: Embedder>(
 enum Prepared {
     Empty,
     UnknownSource(Vec<Value>),
-    Ready {
-        source_id: Option<i64>,
-        model: String,
-        allowed: Vec<i64>,
-    },
+    Ready { model: String, allowed: Vec<i64> },
 }
 
 pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let query = js_string(args.first()).trim().to_owned();
+    let query = given(args.first()).trim().to_owned();
     let limit = args.get(1).and_then(Value::as_f64).unwrap_or(0.0) as i64;
-    let model_arg = js_string(args.get(2));
+    let model_arg = given(args.get(2));
     let options = args.get(3);
     let source = options
         .and_then(|o| o.get("source"))
-        .map(|v| js_string(Some(v)))
+        .map(|v| given(Some(v)))
         .filter(|s| !s.is_empty());
     let workspace = options
         .and_then(|o| o.get("workspaceId"))
-        .map(|v| js_string(Some(v)))
+        .map(|v| given(Some(v)))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned());
     if query.is_empty() {
@@ -598,32 +602,24 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         if s.total_chunks()? == 0 {
             return Ok(Prepared::Empty);
         }
-        let source_id = match source.as_deref() {
-            Some(name) => match s.resolve_source(name)? {
-                Some(id) => Some(id),
-                None => return Ok(Prepared::UnknownSource(s.list_sources(None)?)),
-            },
-            None => None,
-        };
+        let mut allowed = s.scope_ids(&scope)?;
+        if let Some(name) = source.as_deref() {
+            match s.resolve_source(name, &allowed)? {
+                Some(id) => allowed = vec![id],
+                None => return Ok(Prepared::UnknownSource(s.list_sources(Some(&scope))?)),
+            }
+        }
         let model = if model_arg.is_empty() {
             s.meta("embed_model")?
                 .unwrap_or_else(|| DEFAULT_EMBED_MODEL.to_owned())
         } else {
             model_arg
         };
-        let mut allowed = s.scope_ids(&scope)?;
-        if let Some(id) = source_id {
-            allowed.retain(|allowed| *allowed == id);
-        }
-        Ok(Prepared::Ready {
-            source_id,
-            model,
-            allowed,
-        })
+        Ok(Prepared::Ready { model, allowed })
     })
     .await;
 
-    let (source_id, model, allowed) = match prepared {
+    let (model, allowed) = match prepared {
         Ok(Prepared::Empty) => return Ok(json!({ "success": true, "results": [], "empty": true })),
         Ok(Prepared::UnknownSource(rows)) => {
             let paths: Vec<Value> = rows.iter().map(|row| row["path"].clone()).collect();
@@ -631,11 +627,7 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
                 json!({ "success": true, "results": [], "unknownSource": true, "sources": paths }),
             );
         }
-        Ok(Prepared::Ready {
-            source_id,
-            model,
-            allowed,
-        }) => (source_id, model, allowed),
+        Ok(Prepared::Ready { model, allowed }) => (model, allowed),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
 
@@ -669,9 +661,9 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let hits = db(&dir, move |s| {
         let vector_hits = match external_hits {
             Some(hits) => hits,
-            None => rank_chunks(&vector, s.matrix(&key)?, CANDIDATE_DEPTH, source_id),
+            None => rank_chunks(&vector, s.matrix(&key)?, CANDIDATE_DEPTH, &allowed),
         };
-        let keyword = s.keyword_candidates(&query, source_id, CANDIDATE_DEPTH);
+        let keyword = s.keyword_candidates(&query, &allowed, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
         Ok(hits
@@ -744,6 +736,13 @@ async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn an_argument_the_window_left_out_is_empty() {
+        assert_eq!(given(None), "");
+        assert_eq!(given(Some(&Value::Null)), "");
+        assert_eq!(given(Some(&json!("qwen"))), "qwen");
+    }
 
     /// The tests share one store, so a test that writes passages holds this while another counts them.
     static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1140,13 +1139,9 @@ mod tests {
         .expect("index");
         assert_eq!(outcome["indexed"], json!(2));
         let mut hits = db(dir.path(), move |s| {
-            let keyword = s.keyword_candidates("courier depot", None, CANDIDATE_DEPTH);
             let allowed = s.scope_ids("project-a")?;
-            let hits = s.hydrate(&fuse(&[], &keyword, 5))?;
-            Ok(hits
-                .into_iter()
-                .filter(|hit| allowed.contains(&hit.source_id))
-                .collect::<Vec<_>>())
+            let keyword = s.keyword_candidates("courier depot", &allowed, CANDIDATE_DEPTH);
+            s.hydrate(&fuse(&[], &keyword, 5))
         })
         .await
         .expect("search");

@@ -390,8 +390,8 @@ impl Store {
         ids.collect()
     }
 
-    /// Finds a source by folder name or path. An ambiguous name matches nothing.
-    pub fn resolve_source(&self, name: &str) -> Result<Option<i64>> {
+    /// Finds one of the given sources by folder name or path. An ambiguous name matches nothing.
+    pub fn resolve_source(&self, name: &str, sources: &[i64]) -> Result<Option<i64>> {
         let wanted = name.trim().to_lowercase();
         if wanted.is_empty() {
             return Ok(None);
@@ -402,9 +402,12 @@ impl Store {
             .collect::<Result<_>>()?;
         let matches: Vec<i64> = rows
             .into_iter()
-            .filter(|(_, path)| {
+            .filter(|(id, path)| {
                 let full = path.to_lowercase();
-                full == wanted || basename(&full).contains(&wanted) || full.contains(&wanted)
+                sources.contains(id)
+                    && (full == wanted
+                        || basename(&full).contains(&wanted)
+                        || full.contains(&wanted))
             })
             .map(|(id, _)| id)
             .collect();
@@ -459,23 +462,24 @@ impl Store {
         Ok(matrix)
     }
 
-    /// Keyword hits best first. A query the keyword arm cannot run returns nothing rather than failing.
-    pub fn keyword_candidates(&self, term: &str, source: Option<i64>, depth: usize) -> Vec<i64> {
+    /// Keyword hits in the given sources, best first. A query the keyword arm cannot run returns nothing rather than failing.
+    pub fn keyword_candidates(&self, term: &str, sources: &[i64], depth: usize) -> Vec<i64> {
         let Some(query) = to_search_query(term) else {
             return Vec::new();
         };
         let depth = depth as i64;
-        let found = self.run_keyword(&query, source, depth);
+        let found = self.run_keyword(&query, sources, depth);
         found.unwrap_or_default()
     }
 
-    fn run_keyword(&self, query: &str, source: Option<i64>, depth: i64) -> Result<Vec<i64>> {
+    fn run_keyword(&self, query: &str, sources: &[i64], depth: i64) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(
             "SELECT chunk_id FROM library_search
-             WHERE library_search MATCH ?1 AND (?2 IS NULL OR source_id = ?2)
+             WHERE library_search MATCH ?1 AND source_id IN (SELECT value FROM json_each(?2))
              ORDER BY rank LIMIT ?3",
         )?;
-        let rows = stmt.query_map(params![query, source, depth], |row| row.get(0))?;
+        let sources = json!(sources).to_string();
+        let rows = stmt.query_map(params![query, sources, depth], |row| row.get(0))?;
         rows.collect()
     }
 
@@ -553,14 +557,46 @@ mod tests {
             .expect("write");
         assert_eq!(store.total_chunks().expect("count"), 1);
         assert!(!store.has_other_model("nomic").expect("other"));
-        assert_eq!(
-            store.keyword_candidates("payment", Some(source), 5).len(),
-            1
-        );
+        assert_eq!(store.keyword_candidates("payment", &[source], 5).len(), 1);
         assert_eq!(store.matrix("nomic").expect("matrix").dim, 2);
         store.remove_source(source).expect("remove");
         assert_eq!(store.total_chunks().expect("count"), 0);
         assert!(store.list_sources(None).expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_large_library_does_not_push_out_a_small_one() {
+        let mut store = Store::open_memory().expect("open");
+        let chat = store
+            .ensure_source("/notes/docs", DEFAULT_WORKSPACE)
+            .expect("source");
+        let project = store.ensure_source("/app/docs", "p").expect("source");
+        let mut write = |source: i64, path: &str, vector: Vec<f32>| {
+            let chunk = Chunk {
+                heading: String::new(),
+                text: "release steps".to_owned(),
+            };
+            store
+                .write_file(source, path, 1, 1, &[chunk], &[vector], "m", None)
+                .expect("write");
+        };
+        for note in 0..20 {
+            write(chat, &format!("/notes/docs/{note}.md"), vec![1.0, 0.0]);
+        }
+        write(project, "/app/docs/deploy.md", vec![0.6, 0.8]);
+
+        let allowed = store.scope_ids("p").expect("scope");
+        assert_eq!(allowed, [project]);
+        let matrix = store.matrix("m").expect("matrix");
+        let near = super::super::chunk::rank_chunks(&[1.0, 0.0], matrix, 5, &allowed);
+        assert_eq!(near.len(), 1);
+        let keyword = store.keyword_candidates("release", &allowed, 5);
+        assert_eq!(keyword, [near[0].0]);
+        // Both have a folder called "docs", and each finds its own.
+        let named = |sources: &[i64]| store.resolve_source("docs", sources).expect("name");
+        assert_eq!(named(&allowed), Some(project));
+        assert_eq!(named(&[chat]), Some(chat));
+        assert_eq!(named(&[chat, project]), None);
     }
 
     #[test]
