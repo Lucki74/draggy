@@ -188,8 +188,12 @@ mod tests {
             }
         );
 
-        let custom = second.path().join("custom");
+        let custom = second.path().join("ComfyUI").join("models");
         assert_eq!(volume_for(&custom), custom);
+        assert_eq!(
+            default_dir(&volume_for(&custom), "acme/big"),
+            custom.join("acme--big")
+        );
     }
 
     #[test]

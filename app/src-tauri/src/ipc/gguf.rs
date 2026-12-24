@@ -488,11 +488,17 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     let sink = app.clone();
     let label = filename.clone();
-    crate::models::location::mark_downloaded(&engines.user_data);
+    let user_data = engines.user_data.clone();
+    let mut started = false;
     let mut request = DownloadRequest::new(url, engines.models_dir(), &filename);
     request.cid = cid;
     let result = downloader
         .download(request, move |progress| {
+            // The folder locks once bytes arrive, so a refused or failed request leaves it changeable.
+            if !started && progress.completed > 0 {
+                crate::models::location::mark_downloaded(&user_data);
+                started = true;
+            }
             let value = progress_value(&progress, &label);
             emit(&sink, "gguf:progress", value.clone());
             emit(&sink, "download-progress", value);

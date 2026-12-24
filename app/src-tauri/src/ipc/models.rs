@@ -1,7 +1,7 @@
 //! Handlers for the model download and lookup channels.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use draggy_models::download::Cancel;
 use serde_json::{Value, json};
@@ -187,7 +187,9 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         _ => large_store::default_dir(&volume, &repo),
     };
     let diag = Some(app.state::<AppState>().diag.clone());
-    location::mark_downloaded(&app.state::<AppState>().engines.user_data);
+    // The folder locks once bytes are on disk, so a download that never got going leaves it changeable.
+    let user_data = app.state::<AppState>().engines.user_data.clone();
+    let started = Once::new();
     let emitter = app.clone();
     let request = large_store::Request {
         repo,
@@ -196,7 +198,13 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         bandwidth_bps: number(options.get("bandwidthBps")).max(0.0) as u64,
         cancel,
         diag,
-        progress: Arc::new(move |progress| {
+        progress: Arc::new(move |progress: Value| {
+            if progress["doneBytes"]
+                .as_i64()
+                .is_some_and(|bytes| bytes > 0)
+            {
+                started.call_once(|| location::mark_downloaded(&user_data));
+            }
             crate::ipc::emit(&emitter, "largemodel-progress", progress);
         }),
     };
