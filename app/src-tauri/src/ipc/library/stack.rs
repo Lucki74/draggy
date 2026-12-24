@@ -13,6 +13,7 @@ use super::scan;
 use super::store::DEFAULT_EMBED_MODEL;
 use super::{Embedder, EngineEmbedder, Pending, RunClaim, data_dir, db, failure, index_folder};
 use crate::AppState;
+use crate::engines::embed_server::prefixes;
 use crate::ipc::storage::blocking;
 use crate::ipc::web::keys::{KNOWLEDGE_EMBEDDER, KNOWLEDGE_STORE};
 use crate::ipc::{IpcError, Registry};
@@ -72,6 +73,13 @@ impl Embedder for Stack {
                 None => self.engine.embed(&self.local, inputs).await,
             }
         })
+    }
+
+    fn prefixes(&self) -> (&'static str, &'static str) {
+        match &self.cloud {
+            Some(_) => ("", ""),
+            None => prefixes(&self.local),
+        }
     }
 }
 
@@ -205,7 +213,12 @@ async fn set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 /// Indexes every source again with the stack's embedder and store.
-async fn rebuild(app: &AppHandle, dir: &Path, stack: &Stack, reset: bool) -> Result<Value, String> {
+pub(super) async fn rebuild(
+    app: &AppHandle,
+    dir: &Path,
+    stack: &Stack,
+    reset: bool,
+) -> Result<Value, String> {
     if !stack.available("").await {
         return Ok(json!({ "success": false, "error": super::NOT_AVAILABLE }));
     }

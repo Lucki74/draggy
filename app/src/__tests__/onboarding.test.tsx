@@ -208,16 +208,16 @@ describe("nothing downloads before the user chooses", () => {
     await toLocalStep();
     await waitFor(() => expect(continueButton().disabled).toBe(false));
     fireEvent.click(continueButton());
-    await waitFor(() => expect(order).toContain("download gpt-oss-20b-GGUF.gguf"));
+    await waitFor(() => expect(order).toContain("download NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf"));
 
     fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
     await screen.findByRole("heading", { name: en("onbModelTitle") });
     fireEvent.click(await screen.findByRole("radio", { name: new RegExp(en("onbLighter")) }));
     fireEvent.click(continueButton());
-    const isSecond = (entry: string) => entry.startsWith("download") && !entry.includes("gpt-oss-20b");
+    const isSecond = (entry: string) => entry.startsWith("download") && !entry.includes("NemoChonk-Nano-95B");
     await waitFor(() => expect(order.some(isSecond)).toBe(true));
 
-    const cancelled = order.indexOf("cancel gpt-oss-20b-GGUF.gguf");
+    const cancelled = order.indexOf("cancel NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     expect(cancelled).toBeGreaterThan(-1);
     expect(cancelled).toBeLessThan(order.findIndex(isSecond));
   });
@@ -238,13 +238,13 @@ describe("finishing", () => {
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     await waitFor(() => expect(api.gguf.downloadModel).toHaveBeenCalled());
     expect(start.disabled).toBe(true);
-    finish("gpt-oss-20b-GGUF.gguf");
+    finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     await waitFor(() => expect(start.disabled).toBe(false));
     expect(screen.getByText(en("onbInstallDone"))).toBeTruthy();
 
     fireEvent.click(start);
     await waitFor(() =>
-      expect(onFinish).toHaveBeenCalledWith("gpt-oss-20b-GGUF.gguf", expect.objectContaining({ path: "local" })),
+      expect(onFinish).toHaveBeenCalledWith("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf", expect.objectContaining({ path: "local" })),
     );
     // Written by the app once the model is on disk, or a quit now would skip the setup next time.
     expect(api.onboarding.complete).not.toHaveBeenCalled();
@@ -304,7 +304,7 @@ describe("from the setup into the app", () => {
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
-    machine.finish("gpt-oss-20b-GGUF.gguf");
+    machine.finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);
@@ -393,9 +393,9 @@ describe("the preferences step", () => {
     await waitFor(() => expect(api.gguf.downloadModel).toHaveBeenCalled());
     expect(fetched).toHaveLength(0);
 
-    finish("gpt-oss-20b-GGUF.gguf");
+    finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
-    expect(order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
+    expect(order.filter((entry) => entry.startsWith("download"))).toEqual(["download NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf"]);
   });
 
   it("downloads the recognizer the row names after the language changes", async () => {
@@ -417,7 +417,7 @@ describe("the preferences step", () => {
       await screen.findByRole("heading", { name: fr(heading) });
     }
 
-    finish("gpt-oss-20b-GGUF.gguf");
+    finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(FRENCH_VOICE_FILES).sort()));
   });
 
@@ -440,10 +440,10 @@ describe("the preferences step", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: en("onbExtraImage") }));
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
-    await waitFor(() => expect(order).toContain("download gpt-oss-20b-GGUF.gguf"));
+    await waitFor(() => expect(order).toContain("download NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf"));
     expect(order.some((entry) => entry.startsWith("image"))).toBe(false);
 
-    finish("gpt-oss-20b-GGUF.gguf");
+    finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     // A 12 GB card with 64 GB of RAM holds ERNIE-Image Turbo at Q8.
     await waitFor(() => expect(order).toContain("image unsloth/ERNIE-Image-Turbo-GGUF:Q8_0"));
   });
@@ -480,7 +480,7 @@ describe("an extra on the install step", () => {
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
-    machine.finish("gpt-oss-20b-GGUF.gguf");
+    machine.finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     await waitFor(() => expect(fetched).toHaveLength(1));
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
@@ -491,7 +491,7 @@ describe("an extra on the install step", () => {
     fireEvent.click(start);
     expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
     // The model manager is never asked for a chat model beside the one chosen.
-    expect(machine.order.filter((entry) => entry.startsWith("download"))).toEqual(["download gpt-oss-20b-GGUF.gguf"]);
+    expect(machine.order.filter((entry) => entry.startsWith("download"))).toEqual(["download NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf"]);
   });
 
   it("carries on with the extras when the model download fails and its part is skipped", async () => {
@@ -504,14 +504,14 @@ describe("an extra on the install step", () => {
     await waitFor(() => expect(machine.api.gguf.downloadModel).toHaveBeenCalled());
 
     // The model transfer fails; the extras queued behind it must not stall forever.
-    await machine.api.gguf.cancelDownload("gpt-oss-20b-GGUF.gguf");
+    await machine.api.gguf.cancelDownload("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     expect(await screen.findByRole("button", { name: en("retry") })).toBeTruthy();
     await waitFor(() => expect([...fetched].sort()).toEqual(Object.keys(VOICE_FILES).sort()));
 
     // The failed model is the last part left: skipping it opens the app with no model.
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
-    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);
     expect(await screen.findByRole("button", { name: "Settings" })).toBeTruthy();
@@ -534,7 +534,7 @@ describe("the command sandbox", () => {
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
     await waitFor(() => expect(sandbox.install).toHaveBeenCalled());
-    machine.finish("gpt-oss-20b-GGUF.gguf");
+    machine.finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
     await waitFor(() => expect(screen.getAllByRole("img", { name: en("onbPartReady") }).length).toBeGreaterThan(0));
     expect(start.disabled).toBe(true);
@@ -564,13 +564,78 @@ describe("the command sandbox", () => {
     await toPreferencesInApp();
     fireEvent.click(continueButton());
     await screen.findByRole("heading", { name: en("onbReadyTitle") });
-    machine.finish("gpt-oss-20b-GGUF.gguf");
+    machine.finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     const start = screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
-    expect(await screen.findByText(en("onbSandboxFailed"))).toBeTruthy();
+    expect(await screen.findByText("Disk full")).toBeTruthy();
     expect(screen.getByRole("button", { name: en("retry") })).toBeTruthy();
     expect(start.disabled).toBe(true);
 
-    fireEvent.click(screen.getAllByRole("button", { name: en("onbSkip") })[0]);
+    fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));
     await waitFor(() => expect(start.disabled).toBe(false));
+  });
+});
+
+describe("choosing where models are stored", () => {
+  function twoDrives({ locked = false, chosen = false } = {}) {
+    const machine = freshMachine();
+    const state = {
+      current: "C:\\Draggy\\models",
+      chosen,
+      locked,
+      candidates: [
+        { path: "C:\\Draggy\\models", speed: "ssd", system: true, external: false, freeBytes: 100e9, recommended: false },
+        { path: "D:\\Draggy\\models", speed: "nvme", system: false, external: false, freeBytes: 900e9, recommended: true },
+      ],
+    };
+    const set = vi.fn(async (folder: string) => {
+      state.current = folder;
+      state.chosen = true;
+      return { success: true };
+    });
+    Object.assign(machine.api, {
+      modelLocation: {
+        state: vi.fn(async () => ({ ...state })),
+        set,
+        pick: vi.fn(async () => ({ success: true, path: "E:\\Draggy\\models" })),
+      },
+    });
+    return { ...machine, set };
+  }
+  const drive = (letter: string) => screen.findByRole("radio", { name: new RegExp(`^${letter}:`) });
+
+  it("takes the recommended drive when nothing was chosen, and lets another or a folder replace it", async () => {
+    const { set } = twoDrives();
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect((await drive("D")).getAttribute("aria-checked")).toBe("true");
+    expect(set).toHaveBeenCalledWith("D:\\Draggy\\models");
+
+    fireEvent.click(await drive("C"));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("C:\\Draggy\\models"));
+
+    fireEvent.click(screen.getByRole("button", { name: en("onbStoreBrowse") }));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("E:\\Draggy\\models"));
+    expect((await drive("E")).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps a folder the user already chose", async () => {
+    const { set } = twoDrives({ chosen: true });
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect((await drive("C")).getAttribute("aria-checked")).toBe("true");
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("only shows the folder once models are in it", async () => {
+    const { set } = twoDrives({ locked: true });
+    render(<Harness onFinish={() => {}} />);
+    await toLocalStep();
+
+    expect(await screen.findByText(en("onbStoreLocked"))).toBeTruthy();
+    expect(screen.getByText("C:\\Draggy\\models")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en("onbStoreBrowse") })).toBeNull();
+    expect(set).not.toHaveBeenCalled();
   });
 });

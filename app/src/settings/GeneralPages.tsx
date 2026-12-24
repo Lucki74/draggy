@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
-import { Button, ConfirmDialog, FIELD, Block, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
-import { AccentPicker } from "./AccentPicker";
-import ThemeCards from "./ThemeCards";
+import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
 import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
 import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats } from "../types";
 import { swallowed } from "../logger";
-import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 
 type Translate = (key: string) => string;
 
@@ -18,7 +15,7 @@ interface SettingsProps {
   t: Translate;
 }
 
-/** The pages about the app as a whole: how it looks, where searches go, what it keeps. */
+/** The pages about the app as a whole: its language, where searches go, what it keeps. */
 
 export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
   const [confirmSetup, setConfirmSetup] = useState(false);
@@ -33,24 +30,6 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
 
   return (
     <Page title={t("settingsGeneral")}>
-      <Group title={t("appearance")}>
-        <Block>
-          <ThemeCards value={settings.theme} onChange={(theme) => onUpdate({ theme })} t={t} />
-        </Block>
-        <Row label={t("accentColor")}>
-          <AccentPicker value={settings.accent} onChange={(accent) => onUpdate({ accent })} t={t} />
-        </Row>
-        <Row label={t("textSize")}>
-          <Select
-            className="w-24"
-            label={t("textSize")}
-            value={String(textSizePx(settings.textSize))}
-            options={TEXT_SIZE_OPTIONS}
-            onChange={(size) => onUpdate({ textSize: Number(size) })}
-          />
-        </Row>
-      </Group>
-
       <Group>
         <Row label={t("language")}>
           <Select
@@ -293,11 +272,11 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
   return (
     <Page title={t("data")}>
       {stats && (
-        <section className="space-y-2">
+        <section data-setting={t("storedOnDisk")} className="space-y-2">
           <h3 className="text-[0.8125rem] font-medium leading-5 text-text-secondary">
             {t("storedOnDisk")}
           </h3>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-rule pt-3 md:grid-cols-4">
             <Stat label={t("conversations")} value={String(stats.chats)} />
             <Stat label={t("messages")} value={String(stats.messages)} />
             <Stat label={t("attachments")} value={String(stats.attachments)} />

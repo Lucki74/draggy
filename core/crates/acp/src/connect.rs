@@ -319,6 +319,9 @@ fn direct(
                 instance_id: Some(label.clone()),
                 base_url,
                 api_key,
+                routing: instance
+                    .as_ref()
+                    .and_then(|instance| instance.routing.clone()),
                 headers: instance
                     .and_then(|instance| instance.headers)
                     .unwrap_or_default(),
@@ -476,6 +479,7 @@ fn app(
                 api_key: presented,
                 headers: BTreeMap::new(),
                 entry: None,
+                routing: None,
             },
         },
         model,

@@ -40,6 +40,14 @@ describe("Toast", () => {
     expect(screen.getByRole("alert")).toBeTruthy();
   });
 
+  it("shows an error at the top, away from the send button, and other notices at the bottom", () => {
+    render(<Toast open tone="danger" title="Failed" />);
+    render(<Toast open title="Saved" />);
+    expect(screen.getByRole("alert").className).toMatch(/\btop-14\b/);
+    expect(screen.getByRole("alert").className).not.toMatch(/\bbottom-/);
+    expect(screen.getByRole("status").className).toMatch(/\bbottom-4\b/);
+  });
+
   describe("an error the user sees", () => {
     const sent: { level: string; message: string; correlationId?: string | null; data?: Record<string, unknown> }[] = [];
     const written: string[] = [];

@@ -73,10 +73,11 @@ export function UserTurn({
                 key={fIdx}
                 type="button"
                 onClick={() => setPreviewFile(file)}
+                disabled={!file.content}
                 title={file.name}
                 className="rounded-sm overflow-hidden border border-rule hover:border-rule-strong focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
               >
-                <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" />
+                {file.content ? <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" /> : <span className="block w-40 h-40 bg-surface-raised" />}
               </button>
             ) : (
               <span

@@ -27,6 +27,8 @@ const TOKENIZE_URL: &str = "draggy-ai://tokenize";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Served {
     pub running: bool,
+    /// The model is still being loaded, by another chat's start.
+    pub loading: bool,
     /// The path of the model file, as the engine reports it.
     pub model: Option<String>,
     pub context_size: i64,
@@ -51,6 +53,7 @@ impl LocalEngine for AppLocalEngine {
         let status = tauri::async_runtime::block_on(async move { engines.llama().await.status() });
         Some(Served {
             running: status.running,
+            loading: status.loading,
             model: status.model.map(|path| path.to_string_lossy().into_owned()),
             context_size: i64::try_from(status.context_size).unwrap_or(i64::MAX),
         })
@@ -260,7 +263,7 @@ impl Engine for AppEngine {
             .peek(model, prompt_tokens, max_context, fixed)
     }
 
-    fn is_loaded_at(&mut self, model: &str, num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, model: &str, num_ctx: i64, exact: bool) -> Option<bool> {
         // The auxiliary engine starts itself on the first request the gateway sends it.
         if is_remote(model) || is_aux(model) {
             return Some(true);
@@ -271,7 +274,9 @@ impl Engine for AppEngine {
         };
         let target = engine_model_name(model);
         let same = path == target || path == model || file_name(&path) == target;
-        Some(same && served.context_size >= num_ctx)
+        // A smaller window the user fixed reloads the model; the engine never runs below the smallest bucket.
+        let shrinks = exact && served.context_size > num_ctx.max(CONTEXT_BUCKETS[0]);
+        Some(same && !served.loading && !shrinks && served.context_size >= num_ctx)
     }
 
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String> {
@@ -356,6 +361,8 @@ impl Engine for AppEngine {
 
 #[cfg(test)]
 mod tests {
+    use draggy_agent::token_count::{TokenCache, count_tokens};
+
     use super::*;
 
     const LOCAL: &str = "gguf:qwen.gguf";
@@ -408,6 +415,7 @@ mod tests {
         fn served(&self) -> Option<Served> {
             Some(Served {
                 running: true,
+                loading: self.0["loading"] == true,
                 model: Some("/models/qwen.gguf".to_owned()),
                 context_size: 8192,
             })
@@ -429,11 +437,43 @@ mod tests {
     }
 
     #[test]
+    fn a_model_still_loading_or_at_a_wider_window_than_the_fixed_one_is_not_loaded() {
+        let mut loading = engine(json!({"loading": true}));
+        assert_eq!(loading.is_loaded_at(LOCAL, 8192, false), Some(false));
+        let mut loaded = engine(json!({}));
+        assert_eq!(loaded.is_loaded_at(LOCAL, 4096, true), Some(false));
+        assert_eq!(loaded.is_loaded_at(LOCAL, 8192, true), Some(true));
+        assert_eq!(loaded.is_loaded_at(LOCAL, 4096, false), Some(true));
+    }
+
+    #[test]
+    fn a_model_at_its_fixed_window_still_counts_tokens() {
+        let mut fixed = engine(json!({}));
+        fixed.serve = Arc::new(|_, _, sink, _| {
+            sink.head(200, &std::collections::BTreeMap::new());
+            sink.chunk(br#"{"tokens":[1,2,3]}"#);
+            Ok(())
+        });
+        fixed.context_size_for_tokens(LOCAL, 10, None, Some(FixedContext::Tokens(8192)));
+        let counted = count_tokens(
+            &mut TokenCache::default(),
+            &mut fixed,
+            LOCAL,
+            &["a prompt".to_owned()],
+            &CancelSignal::new(),
+        );
+        assert_eq!(counted, Some(vec![3]));
+    }
+
+    #[test]
     fn a_start_reports_its_window_and_a_failure_says_why() {
         let mut started = engine(json!({"success": true, "contextSize": 16_384}));
-        assert_eq!(started.is_loaded_at(LOCAL, 8192), Some(true));
-        assert_eq!(started.is_loaded_at(LOCAL, 16_384), Some(false));
-        assert_eq!(started.is_loaded_at("gguf:other.gguf", 10), Some(false));
+        assert_eq!(started.is_loaded_at(LOCAL, 8192, false), Some(true));
+        assert_eq!(started.is_loaded_at(LOCAL, 16_384, false), Some(false));
+        assert_eq!(
+            started.is_loaded_at("gguf:other.gguf", 10, false),
+            Some(false)
+        );
         started.note_grammar_refused(LOCAL);
         assert_eq!(
             started.start_with_info(LOCAL, 8192, false),

@@ -790,12 +790,12 @@ impl TaskManager {
         }
     }
 
-    /// Stops a chat: refuses the calls waiting on the user, drops its notes, cancels a message waiting in the engine
+    /// Stops a chat: refuses the calls waiting on the user, queues its unread notes, cancels a message waiting in the engine
     /// line and stops its turn and fold. What the turn wrote stays, marked stopped, so it can be carried on.
     pub fn stop(&mut self, chat_id: &str, now: f64, ids: &mut dyn FnMut() -> String) {
         let refused = self.refuse_waiting(chat_id);
         self.effects.refused.extend(refused);
-        self.steers.remove(chat_id);
+        self.queue_unread_steers(chat_id, ids);
         let was_parked = self.cancel_parked(chat_id);
 
         let run = self
@@ -964,6 +964,7 @@ pub fn mark_fold(messages: &mut [Message], message_id: &str, fold: Option<FoldMa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permissions::PermissionMode;
 
     #[test]
     fn a_parent_stop_reaches_every_child_and_a_child_stop_stays_put() {
@@ -1010,6 +1011,78 @@ mod tests {
         };
         manager.send(chat, send, 1.0, ids);
         manager.take_effects().turns.pop()
+    }
+
+    #[test]
+    fn a_turn_hears_the_mode_of_its_own_project_and_a_routine_keeps_its_own() {
+        let mut manager = manager_on(Some("m"));
+        let mut ids = counter();
+        let show = |manager: &mut TaskManager, project: &str, mode| {
+            let view = HostView {
+                workspace_id: project.to_string(),
+                permission_mode: mode,
+                ..manager.view().clone()
+            };
+            manager.configure(view, 0.0, &mut counter());
+        };
+        show(&mut manager, "default", PermissionMode::Auto);
+        say(&mut manager, "a", "one", &mut ids);
+        show(&mut manager, "other", PermissionMode::Plan);
+        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Auto));
+        show(&mut manager, "default", PermissionMode::Ask);
+        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Ask));
+
+        let own = ChatContext {
+            permission_mode: Some(PermissionMode::Auto),
+            ..ChatContext::default()
+        };
+        manager.set_chat_context("a", Some(own));
+        assert_eq!(manager.project_mode("a"), None);
+    }
+
+    #[test]
+    fn configure_updates_off_screen_project_modes_and_respects_fixed_context() {
+        let mut manager = manager_on(Some("m"));
+        let mut ids = counter();
+        let view = HostView {
+            workspace_id: "p1".to_string(),
+            permission_mode: PermissionMode::Auto,
+            project_modes: [("p1".to_string(), PermissionMode::Auto)].into(),
+            ..manager.view().clone()
+        };
+        manager.configure(view, 0.0, &mut counter());
+        say(&mut manager, "desk", "one", &mut ids);
+        manager.set_chat_context(
+            "phone",
+            Some(ChatContext {
+                workspace_id: Some("p1".to_string()),
+                permission_mode: Some(PermissionMode::Auto),
+                follows_project_mode: true,
+                ..ChatContext::default()
+            }),
+        );
+        say(&mut manager, "phone", "two", &mut ids);
+        manager.set_chat_context(
+            "routine",
+            Some(ChatContext {
+                workspace_id: Some("p1".to_string()),
+                permission_mode: Some(PermissionMode::Auto),
+                ..ChatContext::default()
+            }),
+        );
+        say(&mut manager, "routine", "three", &mut ids);
+
+        let tightened = HostView {
+            workspace_id: "p2".to_string(),
+            permission_mode: PermissionMode::Plan,
+            project_modes: [("p1".to_string(), PermissionMode::Ask)].into(),
+            ..manager.view().clone()
+        };
+        manager.configure(tightened, 0.0, &mut counter());
+
+        assert_eq!(manager.project_mode("desk"), Some(PermissionMode::Ask));
+        assert_eq!(manager.project_mode("phone"), Some(PermissionMode::Ask));
+        assert_eq!(manager.project_mode("routine"), None);
     }
 
     #[test]

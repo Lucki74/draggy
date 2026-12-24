@@ -43,9 +43,8 @@ pub struct Request {
     pub default_shell: Option<String>,
     pub timeout: Option<f64>,
     pub chat_id: String,
+    /// Gets the command's output without the shell's state report at its end.
     pub on_output: Arc<dyn Fn(&str) + Send + Sync>,
-    /// `on_output` gets the command's output without the shell's state report at its end.
-    pub hide_state: bool,
 }
 
 #[derive(Clone, Default)]
@@ -69,7 +68,7 @@ struct Shared {
     started: Instant,
     tasks: &'static TaskManager,
     on_output: Arc<dyn Fn(&str) + Send + Sync>,
-    /// Set for a caller that wants the output without the state report.
+    /// None when the shell reports no state, so its output needs no filter.
     shown: Option<Shown>,
     live: Mutex<Live>,
 }
@@ -138,6 +137,11 @@ fn saved_state(chat_id: &str) -> Saved {
         .get(chat_id)
         .cloned()
         .unwrap_or_default()
+}
+
+/// Where a chat's last command on this computer ended, or None when it has run none.
+pub fn last_folder(chat_id: &str) -> Option<PathBuf> {
+    saved_state(chat_id).cwd
 }
 
 /// The folder the next command starts in: where the last one ended, if that is still inside the project.
@@ -260,7 +264,6 @@ pub async fn run(tasks: &'static TaskManager, request: Request) -> Value {
     let (reply, answer) = oneshot::channel();
     let shown = marker
         .as_ref()
-        .filter(|_| request.hide_state)
         .map(|marker| Shown::new(marker, Arc::clone(&request.on_output)));
     let shared = Arc::new(Shared {
         run_id: key.clone(),
@@ -479,16 +482,12 @@ impl Shared {
         if live.settled || live.sink.is_some() {
             return refused("This command cannot be moved to the background.");
         }
-        let shown = match &self.marker {
-            Some(marker) => {
-                let mut filter = StateFilter::new(marker);
-                let mut text = filter.push(&live.output);
-                text.push_str(&filter.end());
-                text
-            }
+        // The task reads on with the filter that read the output so far, so a report cut by the move stays hidden.
+        live.filter = self.marker.as_ref().map(|marker| StateFilter::new(marker));
+        let shown = match live.filter.as_mut() {
+            Some(filter) => filter.push(&live.output),
             None => live.output.clone(),
         };
-        live.filter = self.marker.as_ref().map(|marker| StateFilter::new(marker));
         let weak = Arc::downgrade(self);
         let kill = move || {
             if let Some(shared) = weak.upgrade() {
@@ -518,7 +517,7 @@ impl Shared {
         json!({ "success": true, "taskId": id })
     }
 
-    /// Output stops reaching the caller that wanted it without the state report, at its end or because it `moved`.
+    /// Output stops reaching the caller, at its end or because it `moved` to a task.
     fn release_shown(&self, moved: bool) {
         if let Some(shown) = &self.shown {
             shown.release(moved);
@@ -633,6 +632,7 @@ fn marker_token() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminals::tasks::OutputOptions;
 
     #[test]
     fn git_bash_paths_keep_their_windows_values() {
@@ -742,6 +742,56 @@ mod tests {
         }
     }
 
+    /// What a task holds of `stream` when the command moves to it after `at` bytes and then ends.
+    fn task_output_of(stream: &str, at: usize) -> String {
+        let tasks: &'static TaskManager = Box::leak(Box::new(TaskManager::new(None, |_| {})));
+        let shared = Arc::new(Shared {
+            run_id: None,
+            root: PathBuf::new(),
+            chat_id: "moved".to_owned(),
+            command: "build".to_owned(),
+            shell: "bash".to_owned(),
+            notice: None,
+            marker: Some(MARKER.to_owned()),
+            pristine: BTreeMap::new(),
+            saved: Saved::default(),
+            started: Instant::now(),
+            tasks,
+            on_output: Arc::new(|_| {}),
+            shown: None,
+            live: Mutex::default(),
+        });
+        shared.collect(&stream[..at]);
+        let id = shared.detach()["taskId"].as_str().expect("task").to_owned();
+        shared.collect(&stream[at..]);
+        shared.exited(PipeExit {
+            code: Some(0),
+            error: None,
+        });
+        let all = OutputOptions {
+            since: Some(0.0),
+            ..OutputOptions::default()
+        };
+        let read = tasks.output("moved", &id, &all).expect("output");
+        read["output"].as_str().expect("text").to_owned()
+    }
+
+    #[test]
+    fn a_task_gets_all_a_moved_command_printed_and_none_of_the_state_report() {
+        let printed = "hello\nworld";
+        let stream = format!(
+            "{printed}\n{MARKER}:cwd:/work/sub\n{MARKER}:env:PATH=/usr/bin\n{MARKER}:env:HOME=/home/me\n{MARKER}:end\n"
+        );
+        for at in 0..=stream.len() {
+            assert_eq!(task_output_of(&stream, at), printed, "moved at {at}");
+        }
+        // A command that ends without a report keeps the text that looked like the start of one.
+        let unfinished = format!("ok {}", &MARKER[..5]);
+        for at in 0..=unfinished.len() {
+            assert_eq!(task_output_of(&unfinished, at), unfinished, "moved at {at}");
+        }
+    }
+
     #[test]
     fn shell_paths_become_windows_paths() {
         assert_eq!(from_shell_path("/d/work"), "D:\\work");
@@ -771,7 +821,6 @@ mod run_tests {
             timeout: None,
             chat_id: "test-chat".to_owned(),
             on_output: Arc::new(|_| {}),
-            hide_state: false,
         }
     }
 
@@ -790,16 +839,15 @@ mod run_tests {
         );
     }
 
-    /// Bytes of output before the report, so one 8192-byte read ends eight bytes into the report's first line.
+    /// Bytes of output before the report, so one full read ends eight bytes into the report's first line.
     #[cfg(target_os = "linux")]
-    const BEFORE_REPORT: usize = 8192 - 8;
+    const BEFORE_REPORT: usize = pipe::READ_BYTES - 8;
 
     /// Runs a command whose shell has exited, report and all, before its output after "A" is read: the next read then
     /// ends inside the report's first line. `cut` runs on the reader with that read, as the pane is handed it.
     #[cfg(target_os = "linux")]
     async fn with_cut_report(
         run_id: &str,
-        hide_state: bool,
         cut: impl Fn() + Send + Sync + 'static,
     ) -> (Value, Vec<String>) {
         let root = tempfile::tempdir().unwrap();
@@ -841,7 +889,6 @@ mod run_tests {
         req.shell = Some("sh".to_owned());
         req.run_id = Some(run_id.to_owned());
         req.chat_id = run_id.to_owned();
-        req.hide_state = hide_state;
         req.on_output = on_output;
         let result = tokio::time::timeout(Duration::from_secs(60), run(manager(), req))
             .await
@@ -857,21 +904,8 @@ mod run_tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn the_report_line_is_cut_between_two_reads_here() {
-        let (_, raw) = with_cut_report("cut-raw", false, || {}).await;
-        assert_eq!(raw[0], "A");
-        let second = &raw[1][BEFORE_REPORT..];
-        assert!(
-            second.starts_with("\nDG") && second.len() == 8,
-            "{second:?}"
-        );
-        assert!(!raw[1].contains(":cwd:") && raw[2].contains(":cwd:"));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
     async fn a_report_cut_between_two_reads_at_the_end_never_reaches_the_pane() {
-        let (result, shown) = with_cut_report("cut-end", true, || {}).await;
+        let (result, shown) = with_cut_report("cut-end", || {}).await;
         assert_eq!(result["success"], json!(true));
         assert_eq!(shown.concat(), printed());
     }
@@ -879,7 +913,7 @@ mod run_tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_report_cut_between_two_reads_at_a_stop_never_reaches_the_pane() {
-        let (result, shown) = with_cut_report("cut-stop", true, || {
+        let (result, shown) = with_cut_report("cut-stop", || {
             cancel("cut-stop");
         })
         .await;
@@ -890,7 +924,7 @@ mod run_tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_report_cut_between_two_reads_at_a_move_never_reaches_the_pane() {
-        let (result, shown) = with_cut_report("cut-move", true, || {
+        let (result, shown) = with_cut_report("cut-move", || {
             detach("cut-move");
         })
         .await;

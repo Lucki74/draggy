@@ -1,6 +1,6 @@
 {
   "area": "storage",
-  "description": "Damaged databases: a file that is not a database is set aside and replaced; a broken search index makes the database rebuild and rescue its chats and attachments. Rebuilt databases do not reindex search, which the expected results pin.",
+  "description": "Damaged databases: a file that is not a database is set aside and replaced; a broken search index makes the database rebuild and rescue its chats and attachments. A rebuilt database refills the search index from the messages it rescues.",
   "cases": [
     {
       "name": "a file that is not a database is set aside and replaced",
@@ -193,7 +193,14 @@
             ]
           }
         ],
-        []
+        [
+          {
+            "chatId": "keep",
+            "messageId": "m1",
+            "title": "Chat keep",
+            "excerpt": "[important] message\n[important] message"
+          }
+        ]
       ]
     },
     {

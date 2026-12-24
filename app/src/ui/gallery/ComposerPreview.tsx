@@ -50,6 +50,8 @@ export function ComposerPreview({
     thinkingUnavailable = false,
     modelInfo = null,
     surface = "code",
+    imageReady,
+    slashMatches = [],
 }: {
     generating?: boolean;
     variant?: "home" | "dock";
@@ -76,6 +78,8 @@ export function ComposerPreview({
     thinkingUnavailable?: boolean;
     modelInfo?: ComposerProps["modelInfo"];
     surface?: "chat" | "code";
+    imageReady?: boolean;
+    slashMatches?: ComposerProps["slashMatches"];
 }) {
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
     const [input, setInput] = useState("");
@@ -94,7 +98,8 @@ export function ComposerPreview({
         notice: null,
         micState: "idle",
         micDetail: "",
-        slashMatches: [],
+        slashMatches,
+        imageReady,
         activeSlashIndex: 0,
         modelInfo,
         modelProvider: null,

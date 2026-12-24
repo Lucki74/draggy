@@ -1,6 +1,6 @@
 //! Chats and their messages: saving and loading, summaries, deletes, import and full-text search.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::types::Value as SqlValue;
@@ -10,16 +10,20 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::blobs::{collect_garbage, read_blob, write_blob};
+use crate::chat_writes::message_count;
+use crate::columns::{number_in, text_in};
 use crate::js::{
     de_flag, de_number, de_text, is_truthy, js_text, now_millis, parse_any, parse_json, ser_number,
     sqlite_real_text, text_or_empty, utf16_prefix,
 };
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
-use crate::{Storage, StorageError};
+use crate::{Storage, StorageError, search_index};
 
 /// How much of a message's text is indexed. Counted in UTF-16 units, as JavaScript counts string length.
 const SEARCH_BODY_UNITS: usize = 20_000;
 const SEARCH_LIMIT: i64 = 50;
+/// Attachments stored in more bytes than this are left out of a chat's preview.
+const PREVIEW_ATTACHMENT_BYTES: f64 = 256.0 * 1024.0;
 
 const UPSERT_CHAT: &str =
     "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan,
@@ -39,8 +43,6 @@ const UPSERT_CHAT: &str =
 const INSERT_MESSAGE: &str =
     "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?2, ?3, ?4, ?5)";
 const INSERT_ATTACHMENT: &str = "INSERT INTO attachments (message_row_id, position, name, type, blob_hash) VALUES (?1, ?2, ?3, ?4, ?5)";
-const INSERT_SEARCH: &str =
-    "INSERT INTO message_search (chat_id, message_id, body) VALUES (?1, ?2, ?3)";
 
 /// One attachment. Its bytes are stored as a blob; `content` is filled in when a chat is loaded.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
@@ -146,6 +148,15 @@ pub struct Stats {
     pub attachment_bytes: i64,
 }
 
+/// A chat without its messages, which are null, and how many it has.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedChat {
+    #[serde(flatten)]
+    pub chat: Chat,
+    pub message_count: i64,
+}
+
 /// A chat row as stored, before its messages are read.
 struct ChatRow {
     id: Option<String>,
@@ -173,9 +184,35 @@ impl Storage {
 
     pub fn load_chats(&self) -> Result<Vec<Chat>, StorageError> {
         let conn = self.lock()?;
+        let mut chats = Vec::new();
+        for row in chat_rows(&conn, None)? {
+            let id = row.id.clone();
+            match hydrate(&conn, row, |file| read_blob(&self.blob_dir, &file.hash)) {
+                Ok(chat) => chats.push(chat),
+                // One chat that cannot be read must not hide the others.
+                Err(error) => {
+                    tracing::error!(target: "storage.chats", chat = ?id, error = %error, "a chat cannot be read and is left out");
+                }
+            }
+        }
+        Ok(chats)
+    }
+
+    /// Every chat without its messages, so opening the app costs the same however long the chats are.
+    pub fn list_chats(&self) -> Result<Vec<ListedChat>, StorageError> {
+        let conn = self.lock()?;
         chat_rows(&conn, None)?
             .into_iter()
-            .map(|row| hydrate(&conn, &self.blob_dir, row))
+            .map(|row| {
+                let message_count = match row.id.as_deref() {
+                    Some(id) => message_count(&conn, id)?,
+                    None => 0,
+                };
+                Ok(ListedChat {
+                    chat: chat_of(row, None),
+                    message_count,
+                })
+            })
             .collect()
     }
 
@@ -185,8 +222,26 @@ impl Storage {
         chat_rows(&conn, Some(id))?
             .into_iter()
             .next()
-            .map(|row| hydrate(&conn, &self.blob_dir, row))
+            .map(|row| hydrate(&conn, row, |file| read_blob(&self.blob_dir, &file.hash)))
             .transpose()
+    }
+
+    /// A chat to show at once: the content of large attachments is left empty.
+    /// The flag says whether any was. Such a copy must never be saved.
+    pub fn load_chat_preview(&self, id: &str) -> Result<Option<(Chat, bool)>, StorageError> {
+        let conn = self.lock()?;
+        let Some(row) = chat_rows(&conn, Some(id))?.into_iter().next() else {
+            return Ok(None);
+        };
+        let mut left_out = false;
+        let chat = hydrate(&conn, row, |file| {
+            if file.bytes > PREVIEW_ATTACHMENT_BYTES {
+                left_out = true;
+                return String::new();
+            }
+            read_blob(&self.blob_dir, &file.hash)
+        })?;
+        Ok(Some((chat, left_out)))
     }
 
     pub fn load_chat_summaries(&self) -> Result<Vec<ChatSummary>, StorageError> {
@@ -199,11 +254,11 @@ impl Storage {
         let rows = statement
             .query_map([], |row| {
                 Ok(ChatSummary {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    updated_at: row.get(2)?,
-                    is_out_of_context: row.get::<_, i64>(3)? != 0,
-                    workspace_id: or_default_workspace(row.get(4)?),
+                    id: text_in(row, 0)?,
+                    title: text_in(row, 1)?.unwrap_or_default(),
+                    updated_at: number_in(row, 2)?,
+                    is_out_of_context: number_in(row, 3)? != 0.0,
+                    workspace_id: or_default_workspace(text_in(row, 4)?),
                     message_count: row.get(5)?,
                 })
             })?
@@ -258,8 +313,8 @@ impl Storage {
                         Ok(SearchHit {
                             chat_id: row.get(0)?,
                             message_id: row.get(1)?,
-                            title: row.get(2)?,
-                            excerpt: row.get(3)?,
+                            title: text_in(row, 2)?.unwrap_or_default(),
+                            excerpt: text_in(row, 3)?.unwrap_or_default(),
                         })
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -325,6 +380,12 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
     let Some(messages) = chat.messages.as_deref() else {
         return Err(StorageError::MessagesMissing);
     };
+    write_chat_row(conn, chat)?;
+    replace_messages(conn, blob_dir, chat.id.as_deref(), messages)
+}
+
+/// Writes a chat's own fields, leaving its messages alone.
+pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), StorageError> {
     let workspace_id = if chat.workspace_id.is_empty() {
         DEFAULT_WORKSPACE_ID
     } else {
@@ -352,7 +413,7 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
         generation,
         view
     ])?;
-    replace_messages(conn, blob_dir, chat.id.as_deref(), messages)
+    Ok(())
 }
 
 /// The time a save is stamped with: the one sent, or now when none was.
@@ -380,22 +441,98 @@ pub(crate) fn plan_text(plan: Option<&Value>) -> Result<Option<String>, StorageE
         .transpose()?)
 }
 
-/// Replaces a chat's messages, their attachments and their search rows.
+/// A message row as stored, read to tell which messages a save changes.
+struct StoredRow {
+    row_id: i64,
+    position: i64,
+    payload: String,
+}
+
+/// Makes a chat's stored messages match the list. Only the rows that differ are written.
 pub(crate) fn replace_messages(
     conn: &Connection,
     blob_dir: &Path,
     chat_id: Option<&str>,
     messages: &[Message],
 ) -> Result<(), StorageError> {
-    conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;
-    conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
+    let mut stored = stored_rows(conn, chat_id)?;
     let mut seen = HashSet::new();
+    let mut outdated = Vec::new();
+    let mut changed = Vec::new();
     for (index, message) in messages.iter().enumerate() {
         let id = unique_message_id(&message.id, index, &mut seen);
         let position = i64::try_from(index).unwrap_or(i64::MAX);
-        insert_message(conn, blob_dir, chat_id, position, &id, message)?;
+        let Some(row) = stored.remove(&id) else {
+            changed.push((position, id, message, None));
+            continue;
+        };
+        if row.payload == payload_json(message, &id)?
+            && has_attachments(conn, blob_dir, row.row_id, &message.attachments)?
+        {
+            if row.position != position {
+                conn.prepare_cached("UPDATE messages SET position = ?1 WHERE row_id = ?2")?
+                    .execute([position, row.row_id])?;
+            }
+            continue;
+        }
+        outdated.push(id.clone());
+        changed.push((position, id, message, Some(row.row_id)));
     }
-    Ok(())
+    for (id, row) in stored {
+        conn.prepare_cached("DELETE FROM messages WHERE row_id = ?1")?
+            .execute([row.row_id])?;
+        outdated.push(id);
+    }
+    search_index::drop_rows(conn, chat_id, &outdated)?;
+    for (position, id, message, row_id) in changed {
+        write_message(conn, blob_dir, chat_id, position, &id, message, row_id)?;
+        search_index::add_row(conn, chat_id, &id, message)?;
+    }
+    chat_id.map_or(Ok(()), |chat_id| search_index::finish(conn, chat_id))
+}
+
+fn stored_rows(
+    conn: &Connection,
+    chat_id: Option<&str>,
+) -> Result<HashMap<String, StoredRow>, StorageError> {
+    let mut statement = conn
+        .prepare_cached("SELECT id, row_id, position, payload FROM messages WHERE chat_id = ?1")?;
+    let rows = statement
+        .query_map([chat_id], |row| {
+            Ok((
+                text_in(row, 0)?.unwrap_or_default(),
+                StoredRow {
+                    row_id: row.get(1)?,
+                    // A damaged position matches none, so the message is put back in its place.
+                    position: row.get_ref(2)?.as_i64().unwrap_or(-1),
+                    payload: text_in(row, 3)?.unwrap_or_default(),
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Whether a stored message has exactly these attachments, compared by content hash.
+fn has_attachments(
+    conn: &Connection,
+    blob_dir: &Path,
+    row_id: i64,
+    attachments: &[Attachment],
+) -> Result<bool, StorageError> {
+    let stored = attachment_rows(conn, row_id)?;
+    if stored.len() != attachments.len() {
+        return Ok(false);
+    }
+    for (file, attachment) in stored.iter().zip(attachments) {
+        if file.name != attachment.name
+            || file.kind != attachment.kind
+            || file.hash != write_blob(conn, blob_dir, &attachment.content)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Writes one message row with its attachments and its search row.
@@ -407,11 +544,35 @@ pub(crate) fn insert_message(
     id: &str,
     message: &Message,
 ) -> Result<(), StorageError> {
+    write_message(conn, blob_dir, chat_id, position, id, message, None)?;
+    search_index::add_row(conn, chat_id, id, message)
+}
+
+/// Writes a message and its attachments over the row it is stored in, or as a new row. The index is the caller's.
+pub(crate) fn write_message(
+    conn: &Connection,
+    blob_dir: &Path,
+    chat_id: Option<&str>,
+    position: i64,
+    id: &str,
+    message: &Message,
+    row_id: Option<i64>,
+) -> Result<(), StorageError> {
     let role = role_value(&message.role)?;
     let payload = payload_json(message, id)?;
-    conn.prepare_cached(INSERT_MESSAGE)?
-        .execute(params![id, chat_id, position, role, payload])?;
-    let row_id = conn.last_insert_rowid();
+    let row_id = if let Some(row_id) = row_id {
+        conn.prepare_cached(
+            "UPDATE messages SET position = ?1, role = ?2, payload = ?3 WHERE row_id = ?4",
+        )?
+        .execute(params![position, role, payload, row_id])?;
+        conn.prepare_cached("DELETE FROM attachments WHERE message_row_id = ?1")?
+            .execute([row_id])?;
+        row_id
+    } else {
+        conn.prepare_cached(INSERT_MESSAGE)?
+            .execute(params![id, chat_id, position, role, payload])?;
+        conn.last_insert_rowid()
+    };
 
     for (slot, attachment) in message.attachments.iter().enumerate() {
         let hash = write_blob(conn, blob_dir, &attachment.content)?;
@@ -424,9 +585,40 @@ pub(crate) fn insert_message(
             hash
         ])?;
     }
+    Ok(())
+}
 
-    conn.prepare_cached(INSERT_SEARCH)?
-        .execute(params![chat_id, id, search_body(message)])?;
+/// Fills the search index from the stored messages as their saves wrote it, for a rebuilt file that has none.
+/// Reads one message at a time, since a file can hold more text than fits in memory.
+pub(crate) fn reindex(conn: &Connection) -> Result<(), StorageError> {
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stored = tx.prepare("SELECT row_id, chat_id, id, payload FROM messages")?;
+        let mut names = tx.prepare(
+            "SELECT name FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
+        )?;
+        let mut rows = stored.query([])?;
+        while let Some(row) = rows.next()? {
+            // A message that cannot be read stays out of the index, and the rest still go in.
+            let (Ok(id), Ok(payload)) = (row.get::<_, String>(2), row.get::<_, String>(3)) else {
+                continue;
+            };
+            let Ok(mut message) = parse_any::<Message>(&payload) else {
+                continue;
+            };
+            message.attachments = names
+                .query_map([row.get::<_, i64>(0)?], |row| {
+                    Ok(Attachment {
+                        name: row.get(0).unwrap_or_default(),
+                        ..Attachment::default()
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let chat_id = row.get::<_, Option<String>>(1)?;
+            search_index::add_row(&tx, chat_id.as_deref(), &id, &message)?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -461,7 +653,7 @@ fn payload_json(message: &Message, id: &str) -> Result<String, StorageError> {
 }
 
 /// The indexed text: content, text content, then attachment names, joined by newlines and cut at the cap.
-fn search_body(message: &Message) -> String {
+pub(crate) fn search_body(message: &Message) -> String {
     let mut parts = vec![
         indexed_text(message.fields.get("content")),
         indexed_text(message.fields.get("textContent")),
@@ -484,6 +676,82 @@ fn indexed_text(value: Option<&Value>) -> String {
     }
 }
 
+/// A stored message, with what is left of one that was damaged on disk. A save writes back what is shown here, so the
+/// stored text itself is shown when nothing better can be made of it.
+pub(crate) fn read_message(row: &Row<'_>) -> rusqlite::Result<(i64, Message)> {
+    let row_id = row.get(0)?;
+    let payload = text_in(row, 3)?.unwrap_or_default();
+    let message = match parse_damaged(row_id, &payload) {
+        Some(message) => message,
+        None => Message {
+            id: text_in(row, 1)?.unwrap_or_default(),
+            role: Value::String(text_in(row, 2)?.unwrap_or_default()),
+            fields: Map::from_iter([("content".to_owned(), Value::String(payload))]),
+            attachments: Vec::new(),
+        },
+    };
+    Ok((row_id, message))
+}
+
+/// A message's stored text as an object, the same way `read_message` reads it.
+pub(crate) fn read_payload(row: &Row<'_>) -> rusqlite::Result<(i64, Map<String, Value>)> {
+    let row_id = row.get(0)?;
+    let payload = text_in(row, 3)?.unwrap_or_default();
+    let message = match parse_damaged(row_id, &payload) {
+        Some(message) => message,
+        None => Map::from_iter([
+            ("id".to_owned(), text_in(row, 1)?.into()),
+            ("role".to_owned(), text_in(row, 2)?.into()),
+            ("content".to_owned(), payload.into()),
+        ]),
+    };
+    Ok((row_id, message))
+}
+
+/// Reads stored JSON, once more without its control characters when that fails.
+fn parse_damaged<T: serde::de::DeserializeOwned>(row_id: i64, payload: &str) -> Option<T> {
+    let error = match parse_any(payload) {
+        Ok(message) => return Some(message),
+        Err(error) => error,
+    };
+    tracing::warn!(target: "storage.chats", row_id, error = %error, "a stored message is damaged");
+    parse_any(&payload.replace(|c: char| c.is_ascii_control(), "\u{FFFD}")).ok()
+}
+
+/// The messages of a chat in order. When the file is damaged they are read one by one, and one that cannot be is left
+/// out.
+pub(crate) fn chat_messages<T>(
+    conn: &Connection,
+    chat_id: Option<&str>,
+    read: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, StorageError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT row_id, id, role, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
+    )?;
+    let all = statement
+        .query_map([chat_id], read)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(StorageError::from);
+    match all {
+        Err(error) if error.is_damage() => {
+            tracing::error!(target: "storage.chats", chat = ?chat_id, error = %error, "reading a damaged chat message by message");
+        }
+        all => return all,
+    }
+    let mut ids = conn
+        .prepare_cached("SELECT row_id FROM messages WHERE chat_id = ?1 ORDER BY position ASC")?;
+    let mut one =
+        conn.prepare_cached("SELECT row_id, id, role, payload FROM messages WHERE row_id = ?1")?;
+    let ids: Vec<i64> = ids
+        .query_map([chat_id], |row| row.get(0))?
+        .map_while(Result::ok)
+        .collect();
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| one.query_row([id], read).ok())
+        .collect())
+}
+
 /// Every chat row, or only the one with `id`.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRow>> {
     let mut statement = conn.prepare_cached(
@@ -493,39 +761,47 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
     statement
         .query_map([id], |row: &Row<'_>| {
             Ok(ChatRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                updated_at: row.get(2)?,
-                is_out_of_context: row.get::<_, i64>(3)? != 0,
-                compaction: row.get(4)?,
-                workspace_id: row.get(5)?,
-                plan: row.get(6)?,
-                pinned: row.get::<_, i64>(7)? != 0,
-                generation: row.get(8)?,
-                view: row.get(9)?,
+                id: text_in(row, 0)?,
+                title: text_in(row, 1)?.unwrap_or_default(),
+                updated_at: number_in(row, 2)?,
+                is_out_of_context: number_in(row, 3)? != 0.0,
+                compaction: text_in(row, 4)?,
+                workspace_id: text_in(row, 5)?,
+                plan: text_in(row, 6)?,
+                pinned: number_in(row, 7)? != 0.0,
+                generation: text_in(row, 8)?,
+                view: text_in(row, 9)?,
             })
         })?
         .collect()
 }
 
-fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, StorageError> {
-    let stored: Vec<(i64, String)> = {
-        let mut statement = conn.prepare_cached(
-            "SELECT row_id, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
-        )?;
-        statement
-            .query_map([&row.id], |message| Ok((message.get(0)?, message.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-    };
-
+/// The chat of a row with its messages. `content` reads what an attachment holds.
+fn hydrate(
+    conn: &Connection,
+    row: ChatRow,
+    mut content: impl FnMut(&StoredAttachment) -> String,
+) -> Result<Chat, StorageError> {
+    let stored = chat_messages(conn, row.id.as_deref(), read_message)?;
     let mut messages = Vec::with_capacity(stored.len());
-    for (row_id, payload) in stored {
-        let mut message: Message = parse_any(&payload)?;
-        message.attachments = load_attachments(conn, blob_dir, row_id)?;
+    for (row_id, mut message) in stored {
+        message.attachments = attachment_rows(conn, row_id)?
+            .into_iter()
+            .map(|file| Attachment {
+                content: content(&file),
+                name: file.name,
+                kind: file.kind,
+                ..Attachment::default()
+            })
+            .collect();
         messages.push(message);
     }
 
-    Ok(Chat {
+    Ok(chat_of(row, Some(messages)))
+}
+
+fn chat_of(row: ChatRow, messages: Option<Vec<Message>>) -> Chat {
+    Chat {
         id: row.id,
         title: row.title,
         updated_at: row.updated_at,
@@ -537,29 +813,47 @@ fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, Sto
         pinned: row.pinned,
         generation: parse_json(row.generation.as_deref()).filter(Value::is_object),
         view: row.view.map(Value::String),
-        messages: Some(messages),
-    })
+        messages,
+    }
 }
 
-fn load_attachments(
+/// An attachment as stored: its content is in the blob with this hash.
+struct StoredAttachment {
+    name: String,
+    kind: String,
+    hash: String,
+    bytes: f64,
+}
+
+fn attachment_rows(conn: &Connection, row_id: i64) -> rusqlite::Result<Vec<StoredAttachment>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT a.name, a.type, a.blob_hash, b.bytes
+         FROM attachments a LEFT JOIN blobs b ON b.hash = a.blob_hash
+         WHERE a.message_row_id = ?1 ORDER BY a.position ASC",
+    )?;
+    statement
+        .query_map([row_id], |attachment| {
+            let text = |at| Ok::<_, rusqlite::Error>(text_in(attachment, at)?.unwrap_or_default());
+            Ok(StoredAttachment {
+                name: text(0)?,
+                kind: text(1)?,
+                hash: text(2)?,
+                bytes: number_in(attachment, 3)?,
+            })
+        })?
+        .collect()
+}
+
+/// A message's attachments without their content, which is all the search index reads.
+pub(crate) fn attachment_names(
     conn: &Connection,
-    blob_dir: &Path,
     row_id: i64,
 ) -> Result<Vec<Attachment>, StorageError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT name, type, blob_hash FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
-    )?;
-    let rows = statement
-        .query_map([row_id], |attachment| {
-            Ok((attachment.get(0)?, attachment.get(1)?, attachment.get(2)?))
-        })?
-        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
-    Ok(rows
+    Ok(attachment_rows(conn, row_id)?
         .into_iter()
-        .map(|(name, kind, hash)| Attachment {
-            name,
-            kind,
-            content: read_blob(blob_dir, &hash),
+        .map(|file| Attachment {
+            name: file.name,
+            kind: file.kind,
             ..Attachment::default()
         })
         .collect())
@@ -764,6 +1058,50 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_leaves_out_only_the_content_of_large_attachments() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        let large = "x".repeat(300 * 1024);
+        let chat = |id: &str, files: Value| -> Chat {
+            serde_json::from_value(json!({
+                "id": id,
+                "messages": [{"role": "user", "id": "m1", "content": "look", "attachments": files}],
+            }))
+            .unwrap()
+        };
+        let small = json!({"name": "n.txt", "type": "text/plain", "content": "body"});
+        let picture = json!({"name": "p.png", "type": "image/png", "content": large});
+        storage
+            .save_chat(&chat("mixed", json!([picture, small])))
+            .unwrap();
+        storage.save_chat(&chat("small", json!([small]))).unwrap();
+        let files = |chat: Chat| -> Vec<(String, String)> {
+            let message = chat.messages.unwrap().remove(0);
+            assert_eq!(message.fields["content"], "look");
+            message
+                .attachments
+                .into_iter()
+                .map(|file| (file.name, file.content))
+                .collect()
+        };
+        let named = |name: &str, content: &str| (name.to_string(), content.to_string());
+
+        let (preview, left_out) = storage.load_chat_preview("mixed").unwrap().unwrap();
+        assert!(left_out);
+        assert_eq!(files(preview), [named("p.png", ""), named("n.txt", "body")]);
+        let whole = storage.load_chat("mixed").unwrap().unwrap();
+        assert_eq!(
+            files(whole),
+            [named("p.png", &large), named("n.txt", "body")]
+        );
+
+        let (preview, left_out) = storage.load_chat_preview("small").unwrap().unwrap();
+        assert!(!left_out);
+        assert_eq!(files(preview), [named("n.txt", "body")]);
+        assert!(storage.load_chat_preview("gone").unwrap().is_none());
+    }
+
+    #[test]
     fn a_saved_chat_is_found_by_search_and_gone_after_delete() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path()).unwrap();
@@ -801,5 +1139,47 @@ mod tests {
         assert_eq!(found.generation, Some(json!({"model": "model-b"})));
         assert_eq!(found.messages.map(|messages| messages.len()), Some(1));
         assert_eq!(storage.load_chat("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn listed_chats_are_the_loaded_ones_without_their_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        for (id, count) in [("a", 0), ("b", 3)] {
+            let messages: Vec<Value> = (0..count)
+                .map(|index| json!({"role": "user", "id": format!("{id}{index}"), "content": id}))
+                .collect();
+            let chat: Chat = serde_json::from_value(json!({
+                "id": id,
+                "title": format!("Chat {id}"),
+                "updatedAt": count,
+                "pinned": true,
+                "generation": {"model": id},
+                "compaction": {"summary": "Notes", "upToMessageId": "b0"},
+                "messages": messages,
+            }))
+            .unwrap();
+            storage.save_chat(&chat).unwrap();
+        }
+        let expected: Vec<ListedChat> = storage
+            .load_chats()
+            .unwrap()
+            .into_iter()
+            .map(|chat| ListedChat {
+                message_count: chat.messages.as_ref().unwrap().len() as i64,
+                chat: Chat {
+                    messages: None,
+                    ..chat
+                },
+            })
+            .collect();
+        let listed = storage.list_chats().unwrap();
+        assert_eq!(listed, expected);
+        let longest = listed
+            .iter()
+            .find(|one| one.chat.id.as_deref() == Some("b"));
+        let shown = serde_json::to_value(longest.unwrap()).unwrap();
+        assert_eq!(shown["messageCount"], json!(3));
+        assert_eq!(shown["messages"], Value::Null);
     }
 }

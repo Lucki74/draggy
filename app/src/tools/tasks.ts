@@ -38,11 +38,12 @@ export function inputFor(args: Record<string, unknown>): string | null {
 }
 
 /** An answer to a prompt that cannot do anything on its own: yes, no, or a key. The user is not asked
- * about these; any other text typed into a task is a command in all but name. */
+ * about these; any other text typed into a task is a command in all but name, and so is an old one Up brings back. */
 export function isHarmlessInput(args: Record<string, unknown>): boolean {
   const text = typeof args.text === "string" ? args.text.trim().toLowerCase() : "";
   if (text) return /^(y|n|yes|no)$/.test(text) && args.enter !== false;
-  return typeof args.key === "string" && args.key.trim().toLowerCase() in KEYS;
+  const key = typeof args.key === "string" ? args.key.trim().toLowerCase() : "";
+  return Object.hasOwn(KEYS, key) && key !== "up" && key !== "down";
 }
 
 function seconds(ms: number): string {
@@ -240,6 +241,8 @@ const taskInput: ToolSpec = {
   usage: '{"task_id": "t2", "text": "y"} → answers the prompt the task is waiting on',
   annotations: {
     executes: true,
+    // A task in the sandbox takes no input, so the text goes to one on this computer.
+    outsideSandbox: true,
     readOnly: false,
     readOnlyHint: false,
     destructive: true,

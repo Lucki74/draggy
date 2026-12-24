@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetChatTasks } from "../tasks/taskStore";
 import type { ChatSession, MessageVersion } from "../types";
 import {
@@ -16,12 +16,24 @@ import { logRendererError, logRendererEvent, swallowed } from "../logger";
 import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
 import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { ChatStateEvent } from "../types";
+import { useChatLoading, type ChatLoading } from "./chatLoading";
+import { onlyGrew, setLiveSession, settleLiveSessions } from "./liveSessions";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
   values: Record<string, string>;
 }
+
+export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+}
+
+/** The setup shows the database's notice before its first step, so the app does not say it again after. */
+let openNoticeSeen = false;
+export const markOpenNoticeSeen = () => {
+  openNoticeSeen = true;
+};
 
 /** The conversations and their persistence. Everything here is about state on disk; what a running
  * turn does to a conversation lives in the task manager. */
@@ -58,12 +70,19 @@ export interface SessionStore {
   noteSaveFailed: (reason: string) => void;
   /** A chat Rust could not read, so it did nothing in it; said every time. */
   noteNotRead: (reason: string) => void;
+  loadChat: ChatLoading["loadChat"];
+  showChat: ChatLoading["showChat"];
+  holdChat: ChatLoading["holdChat"];
+  previews: ChatLoading["previews"];
 }
 
 /** The fields the window sets on a chat Rust owns, saved one by one; Rust writes the transcript. */
 const META_FIELDS = ["title", "pinned", "workspaceId", "view", "generation", "plan"] as const;
 /** What only Rust writes under the "core" runtime. */
 const TRANSCRIPT_FIELDS = ["messages", "compaction", "isOutOfContext"] as const;
+
+/** The longest a reader outside the transcript may lag behind a running reply. */
+const PUBLISH_MAX_MS = 1000;
 
 /** Fields the window keeps for itself and never stores, kept when Rust's copy of a chat arrives. */
 function withWindowFields(stored: ChatSession, shown: ChatSession | undefined): ChatSession {
@@ -112,6 +131,17 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
   const dismissChatStorageProblem = useCallback(() => setChatStorageProblem(null), []);
 
   const sessionsRef = useRef(sessions);
+  const publishedAt = useRef(0);
+  /** Puts a changed chat in the list. Text a stream adds goes to its own row, and to the whole window once a second. */
+  const replaceSession = useCallback((before: ChatSession, after: ChatSession, grew = onlyGrew(before, after)) => {
+    sessionsRef.current = sessionsRef.current.map((session) => (session.id === after.id ? after : session));
+    setLiveSession(after);
+    const now = performance.now();
+    if (now - publishedAt.current < PUBLISH_MAX_MS && grew) return;
+    publishedAt.current = now;
+    setSessions(sessionsRef.current);
+  }, []);
+  useEffect(() => settleLiveSessions(sessions), [sessions]);
   /** The revision of each chat Rust last sent, so an older write that arrives late is dropped. */
   const revisions = useRef(new Map<string, number>());
   /** Chats taken off the list here, which a late write of Rust's must not bring back. */
@@ -125,7 +155,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       if (merge.error) logRendererEvent("storage", "ERROR", "chats in localStorage not merged", { reason: merge.error });
       // The database's own account of a refused open or a damaged file comes before the generic one.
       const notice = await Promise.resolve()
-        .then(() => window.draggy?.db.openNotice())
+        .then(() => (openNoticeSeen ? null : window.draggy?.db.openNotice()))
         .catch(swallowed("storage", "the open notice only sharpens the message", null));
       if (notice) warnOnce(notice);
       let restored: ChatSession[] = [];
@@ -154,11 +184,13 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     };
   }, [core, warnOnce]);
 
-  const persistSession = useCallback((session: ChatSession) => {
-    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }));
+  const persistSession = useCallback((session: ChatSession, streaming = false) => {
+    queueSessionSave(session, (_saved, reason) => warnOnce({ key: "chatNotSaved", values: { reason } }), streaming);
   }, [warnOnce]);
   const noteSaveFailed = useCallback((reason: string) => warnOnce({ key: "chatNotSaved", values: { reason } }), [warnOnce]);
   const noteNotRead = useCallback((reason: string) => setChatStorageProblem({ key: "chatNotRead", values: { reason } }), []);
+
+  const { loadChat, showChat, holdChat, touchChat, previews } = useChatLoading(core, sessionsRef, replaceSession, noteNotRead);
 
   /** Under "core": a new chat goes to Rust whole, and a change to one goes field by field. */
   const persistCore = useCallback(
@@ -215,26 +247,34 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     deletedIds.current.delete(session.id);
     if (!sessionsRef.current.some((s) => s.id === session.id)) {
       sessionsRef.current = [session, ...sessionsRef.current];
-      if (core) persistCore(undefined, session);
+      // A chat put back with its messages on disk is stored already, and creating it again would empty it.
+      if (core && session.unloaded) logRendererEvent("storage", "INFO", "a stored chat is listed again", { sessionId: session.id });
+      else if (core) persistCore(undefined, session);
       else persistSession(session);
+      if (!session.unloaded) touchChat(session.id);
       setSessions(sessionsRef.current);
     }
-  }, [core, persistCore, persistSession]);
+  }, [core, persistCore, persistSession, touchChat]);
 
   const updateSession = useCallback(
-    (chatId: string, updater: (session: ChatSession) => ChatSession) => {
+    function update(chatId: string, updater: (session: ChatSession) => ChatSession) {
       // Visible to getSession at once: a queued turn starts in the tick the reply lands, before any render.
       // Saved now, not at render, so a chat removed later in the same click is never saved again.
       const before = sessionsRef.current.find((s) => s.id === chatId);
       if (!before) return;
       const after = updater(before);
       if (after === before) return;
-      sessionsRef.current = sessionsRef.current.map((s) => (s.id === chatId ? after : s));
+      if (after.messages !== before.messages) {
+        // Written over an empty list, the change would erase the messages still on disk.
+        if (before.unloaded) return void loadChat(chatId).then((loaded) => loaded && update(chatId, updater));
+        touchChat(chatId);
+      }
+      const grew = onlyGrew(before, after);
       if (core) persistCore(before, after);
-      else persistSession(after);
-      setSessions(sessionsRef.current);
+      else persistSession(after, grew);
+      replaceSession(before, after, grew);
     },
-    [core, persistCore, persistSession],
+    [core, loadChat, persistCore, persistSession, replaceSession, touchChat],
   );
 
   /** Keeps a write of Rust's unless the window already holds a newer one. */
@@ -252,10 +292,12 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       const shown = sessionsRef.current.find((chat) => chat.id === event.chatId);
       if (!shown && deletedIds.current.has(event.chatId)) return;
       const next = withWindowFields(event.session, shown);
-      sessionsRef.current = shown ? sessionsRef.current.map((chat) => (chat.id === event.chatId ? next : chat)) : [next, ...sessionsRef.current];
+      touchChat(event.chatId);
+      if (shown) return replaceSession(shown, next);
+      sessionsRef.current = [next, ...sessionsRef.current];
       setSessions(sessionsRef.current);
     },
-    [fresh],
+    [fresh, replaceSession, touchChat],
   );
 
   const applyTurnPatch = useCallback(
@@ -265,19 +307,22 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       if (!shown) return;
       const next = patched(shown, event);
       if (next === shown) return;
-      sessionsRef.current = sessionsRef.current.map((chat) => (chat.id === event.chatId ? next : chat));
-      setSessions(sessionsRef.current);
+      replaceSession(shown, next);
     },
-    [fresh],
+    [fresh, replaceSession],
   );
 
   const patchActiveMessage = useCallback(
-    (
+    function patchMessage(
       chatId: string,
       patch: Partial<MessageVersion>,
       sessionPatch?: Partial<ChatSession>,
       messageId?: string,
-    ) => {
+    ) {
+      if (getSession(chatId)?.unloaded) {
+        void loadChat(chatId).then((loaded) => loaded && patchMessage(chatId, patch, sessionPatch, messageId));
+        return;
+      }
       updateSession(chatId, (s) => {
         // A turn writes the newest version of its own reply, whatever is on screen or after it.
         if (messageId !== undefined) {
@@ -308,7 +353,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
         return { ...s, messages: msgs, ...sessionPatch };
       });
     },
-    [updateSession],
+    [getSession, loadChat, updateSession],
   );
 
   const deleteSession = useCallback((chatId: string) => {
@@ -359,7 +404,8 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     return doomed;
   }, []);
 
-  return {
+  // The same object until something in it changes, so a callback that uses it does not re-render what it is given to.
+  return useMemo(() => ({
     sessions,
     hydrated,
     storageWarning,
@@ -378,5 +424,12 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     applyTurnPatch,
     noteSaveFailed,
     noteNotRead,
-  };
+    loadChat,
+    showChat,
+    holdChat,
+    previews,
+  }), [
+    sessions, hydrated, storageWarning, chatStorageProblem, dismissChatStorageProblem, getSession, addSession, updateSession, patchActiveMessage,
+    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
+  ]);
 }

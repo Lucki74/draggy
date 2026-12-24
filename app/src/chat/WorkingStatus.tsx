@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { everyVisible } from "../clock";
 import { Spark } from "../ui";
 import { workingVerbsFor } from "../workingVerbs";
 
@@ -18,10 +19,7 @@ function shuffled(pool: string[]) {
 export function WorkingStatus({ language }: { language: string }) {
   const [order] = useState(() => shuffled(workingVerbsFor(language)));
   const [index, setIndex] = useState(0);
-  useEffect(() => {
-    const timer = setInterval(() => setIndex((value) => value + 1), SWAP_MS);
-    return () => clearInterval(timer);
-  }, []);
+  useEffect(() => everyVisible(() => setIndex((value) => value + 1), SWAP_MS), []);
 
   return (
     <div className="flex items-center gap-2 h-6 text-[0.8125rem] text-text-secondary">

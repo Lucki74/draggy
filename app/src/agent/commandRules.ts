@@ -177,6 +177,13 @@ function unquoted(text: string, dialect: Grammar): string {
   return text.replace(QUOTED[dialect], '""');
 }
 
+/** Bash drops a backslash at the end of a line, so the word it is in goes on in the next line. */
+export function joinLines(command: string): string {
+  return command.replace(/"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]/g, (part) =>
+    part.startsWith("'") ? part : part.replace(/\\([\s\S])/g, (pair, next) => (next === "\n" ? "" : pair)),
+  );
+}
+
 /** Whether the line holds something no reader of the text can follow in this grammar. */
 function opaque(text: string, dialect: Grammar): boolean {
   // Substitutions and process substitutions run a command the text never shows.
@@ -215,7 +222,8 @@ export function commandSegments(
 }
 
 function segmentsIn(command: string | null | undefined, dialect: Grammar): string[] | null {
-  const text = String(command ?? "").replace(HARMLESS_REDIRECTS[dialect], " ").trim();
+  const written = String(command ?? "");
+  const text = (dialect === "bash" ? joinLines(written) : written).replace(HARMLESS_REDIRECTS[dialect], " ").trim();
   if (!text) return null;
   if (opaque(text, dialect)) return null;
 
@@ -333,7 +341,7 @@ export function canonical(segment: string): string {
 }
 
 /** A program's bare name: no folder, no Windows extension and no version number, so "python3.12" is "python". */
-function programName(word: string): string {
+export function programName(word: string): string {
   const name = word.toLowerCase();
   const base = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
   return base.replace(/\.(exe|cmd|bat|ps1|com)$/, "").replace(/[\d.]+$/, "");

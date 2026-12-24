@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Transcript } from "../chat/Transcript";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
 import type { ChatSession, SearchStep } from "../types";
@@ -292,6 +292,16 @@ describe("opening a saved chat", () => {
     expect(gap()).toBeLessThanOrEqual(1);
   });
 
+  it("turns the browser's own scroll anchoring off only while it follows the end", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector<HTMLElement>(".overflow-y-auto")!;
+    expect(scroller.getAttribute("style")).toContain("overflow-anchor: none");
+
+    fireEvent.wheel(scroller, { deltaY: -100 });
+    expect(scroller.getAttribute("style") ?? "").not.toContain("overflow-anchor");
+  });
+
   it("stays put after a scrollbar or keyboard scroll up too", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
@@ -302,6 +312,65 @@ describe("opening a saved chat", () => {
 
     grow(3000);
     expect(top).toBe(300);
+  });
+
+  it("keeps following when a row goes and a card comes before the browser reports the move", () => {
+    withLayout();
+    const chat = savedChat("c1");
+    const { container, rerender } = render(transcript(chat));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+
+    // The shorter transcript moves the box up by itself; the card lands before that scroll event is handled.
+    height = 800;
+    top = 400;
+    rerender(transcript({ ...chat, messages: [...chat.messages] }));
+    height = 1100;
+    fireEvent.scroll(scroller);
+    grow(1100);
+
+    expect(gap()).toBeLessThanOrEqual(1);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  });
+
+  const input: Record<string, (scroller: Element) => void> = {
+    wheel: (scroller) => fireEvent.wheel(scroller, { deltaY: -40 }),
+    "arrow key": () => fireEvent.keyDown(document.body, { key: "ArrowUp" }),
+    scrollbar: (scroller) => fireEvent.pointerDown(scroller),
+    touch: (scroller) => fireEvent.touchStart(scroller),
+  };
+
+  it.each(Object.keys(input))("stays put after a small scroll up by %s while the reply grows", (how) => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    grow(2600);
+    fireEvent.scroll(scroller);
+
+    // A new line lands between two frames, so the scroll event comes before the observer.
+    input[how](scroller);
+    height = 2624;
+    top = 2160;
+    fireEvent.scroll(scroller);
+    grow(2624);
+
+    expect(top).toBe(2160);
+  });
+
+  it("keeps following content that shrinks after a drag that ended outside the transcript", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    fireEvent.pointerDown(scroller);
+    fireEvent.pointerUp(document.body);
+
+    height = 1100;
+    top = 400;
+    fireEvent.scroll(scroller);
+    grow(1100);
+
+    expect(gap()).toBeLessThanOrEqual(1);
   });
 
   it("lets go of the old chat's observer on a switch and on unmount", () => {

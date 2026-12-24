@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { forgetRemoteModelInfo } from "../llama";
 import { providerOf } from "../ai/providers";
-import type { DiscoveredServer, ProviderCatalogEntry, ProviderFailure, ProviderInstance, ScanProgress } from "../types";
+import type { DiscoveredServer, ProviderCatalogEntry, ProviderFailure, ProviderInstance, RoutingMode, ScanProgress } from "../types";
+import { rulesFor, withMode, withRouting } from "./routing";
 import { logRendererEvent, swallowed } from "../logger";
 
 const listeners = new Set<() => void>();
@@ -28,6 +29,20 @@ function providersChanged() {
 
 type Api = NonNullable<NonNullable<Window["draggy"]>["providers"]>;
 const api = (): Api | undefined => (typeof window === "undefined" ? undefined : window.draggy?.providers);
+
+/** Sets the mode a model runs in, in its own rules when it has some and in the defaults otherwise. */
+export async function setRoutingMode(instanceId: string, model: string, mode: RoutingMode): Promise<void> {
+  const providers = api();
+  // Read again: the whole set is sent, and the settings page may have changed the rest of it.
+  const list = await providers?.list().catch(swallowed("providers", "the main process already logged this call", null));
+  const rules = list?.find((instance) => instance.id === instanceId)?.routing;
+  if (!providers || !list) return;
+  const scope = rules?.models?.[model] ? model : null;
+  await providers
+    .update(instanceId, { routing: withRouting(rules, scope, withMode(rulesFor(rules, scope), mode)) })
+    .catch(swallowed("providers", "the main process already logged this call"));
+  providersChanged();
+}
 
 /** Where the last scan stands: running with its latest progress, done with its counts, or failed. */
 export type ScanState =

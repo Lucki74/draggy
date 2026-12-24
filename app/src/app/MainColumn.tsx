@@ -5,7 +5,7 @@ import Explorer from "../files/Explorer";
 import { OpenFileContext, ProjectRootContext } from "../chat/openFileContext";
 import { OpenDiffContext } from "../chat/openDiffContext";
 import { relativePaths } from "../chat/mentions";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
@@ -18,6 +18,7 @@ import type {
     ApprovalAnswer,
     Attachment,
     ChatSession,
+    Message,
     GitStatus,
     InstalledSkill,
     PermissionMode,
@@ -41,6 +42,8 @@ export interface MainColumnProps {
     canvasPath: string | null;
     currentChatId: string | null;
     currentSession?: ChatSession;
+    /** Messages to show until those of the chat are read. */
+    preview?: Message[];
     openedAt: number;
     turnModel: string;
     skills: InstalledSkill[];
@@ -88,6 +91,7 @@ export interface MainColumnProps {
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
     noLimits?: boolean;
+    imageReady?: boolean;
     onNoLimits?: (on: boolean) => void;
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
@@ -108,6 +112,7 @@ export function MainColumn({
     canvasPath,
     currentChatId,
     currentSession,
+    preview,
     openedAt,
     turnModel,
     skills,
@@ -147,6 +152,7 @@ export function MainColumn({
     onSeedUsed,
     patchFromComposer,
     noLimits,
+    imageReady,
     onNoLimits,
     onPermissionMode,
     onOpenDiff,
@@ -188,7 +194,7 @@ export function MainColumn({
                 />
             ) : viewMode === "talk" && mode === "chat" ? (
                 <TalkScreen
-                    key={currentChatId ?? "talk"}
+                    key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
                     settings={settings}
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
@@ -213,6 +219,7 @@ export function MainColumn({
                                     isGenerating: false,
                                 }
                             }
+                            preview={preview}
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
                             notice={chatNotice}
@@ -242,6 +249,7 @@ export function MainColumn({
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
                             noLimits={noLimits}
+                            imageReady={imageReady}
                             onNoLimits={onNoLimits}
                             permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
@@ -255,6 +263,7 @@ export function MainColumn({
                                                   ? t("gitDetached")
                                                   : gitStatus.branch
                                               : null,
+                                          missingFolder: gitStatus?.folderMissing ? active.rootPath : undefined,
                                           onShow: () => onSetTreeOpen(true),
                                           projects: projects.map((project) => ({
                                               id: project.id,
@@ -263,6 +272,7 @@ export function MainColumn({
                                           activeProjectId: active.id,
                                           onSelectProject: onSelectWorkspace,
                                           onNewProject,
+                                          onSandboxSettings: () => onOpenSettings("sandbox"),
                                           searchFiles,
                                       }
                                     : undefined

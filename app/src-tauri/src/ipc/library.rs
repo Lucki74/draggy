@@ -42,6 +42,10 @@ pub trait Embedder: Send + Sync {
         model: &'a str,
         inputs: Vec<String>,
     ) -> Pending<'a, Result<Vec<Vec<f32>>, String>>;
+    /// The words the model expects before a question and before a passage.
+    fn prefixes(&self) -> (&'static str, &'static str) {
+        ("", "")
+    }
 }
 
 /// Vectors from the embedding server in the engines, started on first use.
@@ -61,7 +65,7 @@ impl EngineEmbedder {
 }
 
 /// The library's embedding model for `code_search`, which ranks its candidates by meaning when the model is on this
-/// computer and lexically when it is not.
+/// computer and lexically when it is not. The first text is the question.
 struct CodeEmbedder {
     inner: EngineEmbedder,
     runtime: tokio::runtime::Handle,
@@ -70,17 +74,20 @@ struct CodeEmbedder {
 impl draggy_repomap::Embedder for CodeEmbedder {
     fn embed(&self, texts: &[String]) -> Option<Vec<Vec<f32>>> {
         let work = async {
-            if !self.inner.available(DEFAULT_EMBED_MODEL).await {
+            let model = embed_server::best_present(&self.inner.engines.models_dir())
+                .unwrap_or(DEFAULT_EMBED_MODEL);
+            if !self.inner.available(model).await {
                 return None;
             }
+            let (question, passage) = embed_server::prefixes(model);
+            let texts: Vec<String> = texts
+                .iter()
+                .enumerate()
+                .map(|(at, text)| format!("{}{text}", if at == 0 { question } else { passage }))
+                .collect();
             let mut vectors = Vec::with_capacity(texts.len());
             for batch in texts.chunks(EMBED_BATCH) {
-                vectors.extend(
-                    self.inner
-                        .embed(DEFAULT_EMBED_MODEL, batch.to_vec())
-                        .await
-                        .ok()?,
-                );
+                vectors.extend(self.inner.embed(model, batch.to_vec()).await.ok()?);
             }
             Some(vectors)
         };
@@ -109,7 +116,7 @@ impl Embedder for EngineEmbedder {
     fn available<'a>(&'a self, model: &'a str) -> Pending<'a, bool> {
         Box::pin(async move {
             find_llama_binary(&host_platform(), &self.engines.user_data).is_some()
-                && embed_server::model_present(&self.engines.models_dir, model)
+                && embed_server::model_present(&self.engines.models_dir(), model)
         })
     }
 
@@ -127,7 +134,7 @@ impl Embedder for EngineEmbedder {
                 .embed
                 .embed(
                     binary,
-                    &self.engines.models_dir,
+                    &self.engines.models_dir(),
                     cores,
                     model,
                     &inputs,
@@ -149,20 +156,25 @@ impl Embedder for EngineEmbedder {
     }
 }
 
-/// The text a passage is embedded as: its heading above its body.
-fn embed_input(chunk: &Chunk) -> String {
+/// The text a passage is embedded as: its heading above its body, after the words the model expects first.
+fn embed_input(chunk: &Chunk, prefix: &str) -> String {
     if chunk.heading.is_empty() {
-        chunk.text.clone()
+        format!("{prefix}{}", chunk.text)
     } else {
-        format!("{}\n\n{}", chunk.heading, chunk.text)
+        format!("{prefix}{}\n\n{}", chunk.heading, chunk.text)
     }
 }
 
 /// The passages' embed inputs, in order, grouped into batches of `EMBED_BATCH`.
-fn embed_batches(passages: &[Chunk]) -> Vec<Vec<String>> {
+fn embed_batches(passages: &[Chunk], prefix: &str) -> Vec<Vec<String>> {
     passages
         .chunks(EMBED_BATCH)
-        .map(|batch| batch.iter().map(embed_input).collect())
+        .map(|batch| {
+            batch
+                .iter()
+                .map(|chunk| embed_input(chunk, prefix))
+                .collect()
+        })
         .collect()
 }
 
@@ -308,12 +320,40 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
         return Ok(failure(error));
     }
-    Ok(
-        match index_folder(&app, &dir, &stack, &source, &workspace).await {
-            Ok(value) => value,
-            Err(error) => failure(error),
-        },
-    )
+    if let Some(store) = &stack.external
+        && let Err(error) = make_room(&dir, store, &stack.key()).await
+    {
+        return Ok(failure(error));
+    }
+    let outcome = match index_folder(&app, &dir, &stack, &source, &workspace).await {
+        Ok(value) => value,
+        Err(error) => return Ok(failure(error)),
+    };
+    // Folders another model indexed would drop out of the search by meaning, so they follow this one.
+    let key = stack.key();
+    if outcome["success"] == json!(true)
+        && db(&dir, move |s| s.has_other_model(&key)).await == Ok(true)
+    {
+        let again = stack::rebuild(&app, &dir, &stack, false).await;
+        let reason = again.map_or_else(Value::from, |last| last["error"].clone());
+        if !reason.is_null() {
+            app.state::<AppState>().diag.warn(
+                "library",
+                "a folder was not indexed again",
+                Some(json!({ "reason": reason })),
+            );
+        }
+    }
+    Ok(outcome)
+}
+
+/// An external collection takes vectors of one size, so it starts over before a new model's first file goes in.
+async fn make_room(dir: &Path, store: &VectorStore, key: &str) -> Result<(), String> {
+    let model = key.to_owned();
+    if db(dir, move |s| s.first_of_model(&model)).await? {
+        store.reset().await?;
+    }
+    Ok(())
 }
 
 enum Failure {
@@ -502,7 +542,7 @@ async fn index_file<E: Embedder>(
     }
 
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(passages.len());
-    for inputs in embed_batches(&passages) {
+    for inputs in embed_batches(&passages, embedder.prefixes().1) {
         let embedded = embedder
             .embed(model, inputs)
             .await
@@ -522,10 +562,12 @@ async fn index_file<E: Embedder>(
     })
     .await
     .map_err(|_| Failure::Other)?;
-    if let (Some(store), Some(vectors)) = (external, pushed) {
-        stack::push_file(store, old_id, file_id, source_id, &ids, &vectors)
-            .await
-            .map_err(Failure::Embed)?;
+    if let (Some(store), Some(vectors)) = (external, pushed)
+        && let Err(error) =
+            stack::push_file(store, old_id, file_id, source_id, &ids, &vectors).await
+    {
+        let _ = db(dir, move |s| s.forget_model(file_id)).await;
+        return Err(Failure::Embed(error));
     }
     Ok((false, count))
 }
@@ -594,7 +636,10 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
     let key = stack.key();
-    let vector = match stack.embed(&key, vec![query.clone()]).await {
+    let vector = match stack
+        .embed(&key, vec![format!("{}{query}", stack.prefixes().0)])
+        .await
+    {
         Ok(mut vectors) => vectors.pop().unwrap_or_default(),
         Err(error) => return Ok(json!({ "success": false, "error": error, "results": [] })),
     };
@@ -740,14 +785,17 @@ mod tests {
 
     #[test]
     fn heading_is_embedded_above_body() {
-        assert_eq!(embed_input(&passage("Terms", "Net 30")), "Terms\n\nNet 30");
-        assert_eq!(embed_input(&passage("", "Net 30")), "Net 30");
+        assert_eq!(
+            embed_input(&passage("Terms", "Net 30"), "text: "),
+            "text: Terms\n\nNet 30"
+        );
+        assert_eq!(embed_input(&passage("", "Net 30"), ""), "Net 30");
     }
 
     #[test]
     fn passages_batch_in_order_by_sixteen() {
         let passages: Vec<Chunk> = (0..35).map(|i| passage("", &i.to_string())).collect();
-        let batches = embed_batches(&passages);
+        let batches = embed_batches(&passages, "");
         let sizes: Vec<usize> = batches.iter().map(Vec::len).collect();
         assert_eq!(sizes, vec![16, 16, 3]);
         let flat: Vec<String> = batches.into_iter().flatten().collect();
@@ -897,6 +945,110 @@ mod tests {
             rows.values().next().and_then(|row| row.model.as_deref()),
             Some("mxbai")
         );
+    }
+
+    /// The vector size a store was made with, and how many points went in.
+    type Kept = Arc<Mutex<(Option<usize>, usize)>>;
+
+    /// A Qdrant that takes only vectors of the size it was made with.
+    fn one_size_qdrant() -> (VectorStore, Kept) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let kept = Arc::new(Mutex::new((None, 0)));
+        let shared = Arc::clone(&kept);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let (mut head, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).expect("line");
+                    if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = size.trim().parse().expect("length");
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let mut kept = shared.lock().expect("kept");
+                let ok = if head.starts_with("DELETE") {
+                    *kept = (None, 0);
+                    true
+                } else if head.starts_with("GET") {
+                    kept.0.is_some()
+                } else if let Some(points) = body["points"].as_array() {
+                    let fits = |point: &Value| point["vector"].as_array().map(Vec::len) == kept.0;
+                    let fit = points.iter().all(fits);
+                    kept.1 += if fit { points.len() } else { 0 };
+                    fit
+                } else {
+                    if let Some(size) = body["vectors"]["size"].as_u64() {
+                        kept.0 = Some(size as usize);
+                    }
+                    true
+                };
+                let status = if ok { "200 OK" } else { "400 Bad Request" };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                );
+                stream.write_all(reply.as_bytes()).expect("reply");
+            }
+        });
+        let choice = draggy_knowledge::StoreChoice::Qdrant {
+            url,
+            collection: "draggy".into(),
+        };
+        let store = VectorStore::from_choice(&choice, None).expect("store");
+        (store.expect("external"), kept)
+    }
+
+    #[tokio::test]
+    async fn an_external_store_starts_over_for_a_model_with_longer_vectors() {
+        let _writes = WRITES.lock().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let key = dir.path().to_string_lossy().into_owned();
+        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+            .await
+            .expect("source");
+        let fake = Fake {
+            calls: AtomicUsize::new(0),
+            fail: false,
+        };
+        let files = notes(dir.path(), &["a.md", "b.md"]);
+        let (store, kept) = one_size_qdrant();
+        let run = |model: &'static str| {
+            let (dir, fake, store, files) = (dir.path(), &fake, &store, &files);
+            async move {
+                index_files(
+                    dir,
+                    fake,
+                    Some(store),
+                    source_id,
+                    files,
+                    model,
+                    i64::MAX,
+                    |_, _| {},
+                )
+                .await
+                .expect("runs")
+            }
+        };
+        run("short").await;
+        // Two numbers a vector is what the fake makes, so the old collection is told it holds three.
+        kept.lock().expect("kept").0 = Some(3);
+        assert_eq!(run("long").await["failed"], json!(2), "without room");
+        assert_eq!(run("long").await["skipped"], json!(0), "and tried again");
+        make_room(dir.path(), &store, "long").await.expect("resets");
+        assert_eq!(run("long").await["indexed"], json!(2));
+        let points = kept.lock().expect("kept").1;
+        assert!(points >= 2);
+        make_room(dir.path(), &store, "long").await.expect("keeps");
+        assert_eq!(kept.lock().expect("kept").1, points, "only once");
     }
 
     #[tokio::test]

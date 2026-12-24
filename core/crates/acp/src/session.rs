@@ -707,15 +707,21 @@ fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
         .filter_map(|rule| serde_json::from_value::<PermissionRule>(rule).ok())
         .filter(|rule| rule.effect == "deny" && !rule.value.trim().is_empty())
         .filter(|rule| rule.workspace_id.as_deref().is_none_or(str::is_empty))
-        .map(|mut rule| {
-            let value = rule.value.trim();
-            let absolute =
-                value.starts_with(['/', '\\', '~']) || value.as_bytes().get(1) == Some(&b':');
-            if rule.kind == "path" && !absolute {
-                let relative = value.trim_start_matches("./").trim_start_matches(".\\");
-                rule.value = cwd.join(relative).display().to_string();
-            }
-            rule
+        .flat_map(|rule| {
+            let root = cwd.to_string_lossy();
+            draggy_agent::permissions::saved_values(&rule)
+                .into_iter()
+                .flat_map(|value| match rule.kind.as_str() {
+                    "path" => {
+                        draggy_agent::permissions::rule_paths(Some(&root), &rule.effect, &value)
+                    }
+                    _ => vec![value],
+                })
+                .map(|value| PermissionRule {
+                    value,
+                    ..rule.clone()
+                })
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -951,7 +957,8 @@ mod tests {
             {"id":"b","effect":"allow","kind":"command","value":"npm"},
             {"id":"c","effect":"deny","kind":"command","value":"wget","workspaceId":"w1"},
             {"id":"d","effect":"deny","kind":"path","value":"secret"},
-            {"id":"e","effect":"deny","kind":"path","value":"/etc"}
+            {"id":"e","effect":"deny","kind":"path","value":"/etc"},
+            {"id":"f","effect":"deny","kind":"path","value":"*.key, .env"}
         ]}"#;
         let rules = rules_from_settings(settings, Path::new("/p"));
         let kept: Vec<(&str, String)> = rules
@@ -962,8 +969,12 @@ mod tests {
             kept,
             vec![
                 ("a", "curl".to_owned()),
-                ("d", Path::new("/p").join("secret").display().to_string()),
+                ("d", "/p/secret".to_owned()),
                 ("e", "/etc".to_owned()),
+                ("e", "/p/etc".to_owned()),
+                ("f", "/p/**/*.key, .env".to_owned()),
+                ("f", "/p/**/*.key".to_owned()),
+                ("f", "/p/.env".to_owned()),
             ]
         );
         assert!(rules_from_settings("not json", Path::new("/p")).is_empty());

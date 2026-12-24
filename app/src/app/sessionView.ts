@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import type { ChatSession } from "../types";
-import { allSteps } from "../agent/allSteps";
+import { awaitsApproval } from "../agent/allSteps";
 import { logSwallow } from "../logger";
 
 export type GroupBy = "folder" | "date" | "status" | "custom" | "none";
@@ -121,7 +121,7 @@ interface ArrangeInput {
 }
 
 const needsApproval = (session: ChatSession) =>
-  session.messages?.some((m) => allSteps(m.steps).some((step) => step.type === "approval" && !step.isComplete));
+  session.messages?.some((m) => awaitsApproval(m.steps));
 
 /** The sections the sidebar shows when sessions are not grouped by folder. Pinned ones lead, except
  * with no grouping at all. */
@@ -151,7 +151,7 @@ export function arrangeSessions({ sessions, groupBy, sortBy, groups, assignments
     }
   } else if (groupBy === "status") {
     const by = [
-      ["running", t("filterRunning"), (s: ChatSession) => runningIds.includes(s.id)],
+      ["running", t("filterRunning"), (session: ChatSession) => runningIds.includes(session.id) && !needsApproval(session)],
       ["approval", t("filterApproval"), (s: ChatSession) => Boolean(needsApproval(s))],
       ["unread", t("unread"), (s: ChatSession) => Boolean(s.unread)],
     ] as const;

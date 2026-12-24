@@ -278,11 +278,12 @@ export function installFakeDraggyApi(): FakeApi {
     // returns, and the catch-all below answers with a promise.
     onBootModel: () => () => {},
     onBootOpen: bootOpen.subscribe,
-    gguf: new Proxy({ onProgress: ggufProgress.subscribe } as Record<string, unknown>, {
+    gguf: new Proxy({ onProgress: ggufProgress.subscribe, onStage: () => () => {} } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
     onDownloadProgress: () => () => {},
     onBeforeQuit: () => () => {},
+    onWindowClosed: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),
     apiServer: {
       status: async () => ({
@@ -390,6 +391,12 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       onProgress: () => () => {},
     },
+    remote: new Proxy({ onCall: () => () => {}, onStatus: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
+    shell: new Proxy({ onData: () => () => {}, onExit: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
     browserBar: {
       action: async () => ({ success: true }),
       setMenuOpen: async () => ({ success: true }),
@@ -440,6 +447,11 @@ export function installFakeDraggyApi(): FakeApi {
       },
     },
     voice: fake.localVoice.api,
+    modelLocation: {
+      state: async () => ({ current: "/models", chosen: false, locked: false, candidates: [] }),
+      set: async () => ({ success: true }),
+      pick: async () => ({ success: false }),
+    },
     onboarding: {
       state: async () => ({ plan: "done", record: fake.onboardingRecord }),
       start: async () => {

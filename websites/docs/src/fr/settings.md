@@ -10,7 +10,8 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 
 | Page | Contient |
 | --- | --- |
-| Général | Thème, taille du texte, langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp) |
+| Général | Langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp) |
+| Apparence | Thème, couleur d'accent et taille du texte : voir [Apparence](doc:appearance) |
 | Mises à jour | La version de Draggy et de ses composants, **Rechercher des mises à jour**, **Mise à jour automatique au démarrage**, et le **Canal** : **Versions publiées**, ou **Main (versions de développement)** pour la dernière build de développement dès sa sortie |
 | Modèles | Chaque modèle installé, le navigateur Hugging Face pour en ajouter, [la fenêtre de contexte](doc:glossary#context-window), [la limite de compactage](doc:glossary#compaction) et un bouton Décharger, ainsi que le modèle d'image (local ou cloud), la taille des images et le **Modèle annexe** |
 | Fournisseurs | Serveurs sur cet ordinateur, clés d'API et connexions avec un abonnement |
@@ -23,13 +24,13 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 | Accès à distance | L'association d'un téléphone ou d'un autre ordinateur, les appareils déjà associés et le relais |
 | API locale | Une API compatible OpenAI sur cet ordinateur, désactivée par défaut |
 
-![Les paramètres généraux de Draggy : thème clair ou sombre, taille du texte, langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
+![Les paramètres généraux de Draggy : langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
 
 ## Chat et Code
 
 Chacun a ses **Préférences** : son modèle, son mode de réflexion, son accès au web et ses instructions personnalisées. Chat ajoute **Parler** et **Bibliothèque**. Code ajoute **Autorisations** et **Projets**, où chaque projet garde son mode de permission, son `AGENTS.md` ou `DRAGGY.md` et tout ce que vous avez toujours autorisé.
 
-La page Bibliothèque indexe un dossier de documents par le sens, pour que les recherches dans Chat retrouvent les passages pertinents. L'indexation demande un modèle d'embedding. Draggy utilise celui que vous avez choisi, ou en choisit un adapté à votre carte graphique, et le télécharge la première fois que vous ajoutez un dossier.
+La page Bibliothèque indexe un dossier de documents par le sens, pour que les recherches dans Chat retrouvent les passages pertinents. L'indexation demande un modèle d'embedding. Draggy utilise celui que vous avez choisi, ou en choisit un adapté à votre carte graphique, et le télécharge la première fois que vous ajoutez un dossier. Quand un autre modèle prend le relais, les dossiers déjà ajoutés sont indexés à nouveau avec lui.
 
 Les instructions personnalisées sont ajoutées à chaque conversation de ce côté.
 
@@ -46,7 +47,7 @@ Sur un téléphone, il y a quatre onglets : **Chat**, **Code**, **Modèles** et 
 - Utiliser un terminal dans le dossier du projet.
 - Activer ou désactiver vos serveurs MCP et vos compétences.
 
-Quand l'agent demande une autorisation, l'appareil qui a envoyé le message peut répondre **Autoriser une fois**, **Cette session** ou **Refuser**. Les paramètres, les clés API et **Toujours autoriser ici** restent sur l'ordinateur.
+Quand l'agent demande une autorisation, n'importe quel appareil associé peut répondre **Autoriser une fois**, **Cette session** ou **Refuser**. Les paramètres, les clés API et **Toujours autoriser ici** restent sur l'ordinateur.
 
 **Révoquer** retire un appareil et **Tout révoquer** les retire tous. Désactiver **Autoriser l'accès à distance** ferme la connexion.
 

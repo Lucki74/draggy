@@ -3,15 +3,15 @@ import {
   chipClassOf,
   getRecommendedDownload,
   getRecommendedModel,
-  firstRunCapGB,
+  estimateTokensPerSecond,
   ggufLadder,
-  CPU_ONLY_DENSE_CAP_GB,
   ladderFor,
+  memoryNeededGB,
   mlxLadder,
   modelRecommendations,
   rungFits,
   supportsMlx,
-  USABLE_UNIFIED_RAM_FRACTION,
+  weightsOnCardGB,
 } from "../modelRecommendations";
 
 const MAC = { platform: "darwin", arch: "arm64", llamaVersion: "0.33.3" };
@@ -32,7 +32,7 @@ describe.each(ladders)("sizing the first-launch model ($name)", ({ ladder, targe
   });
 
   it("does the same below the bottom rung", () => {
-    expect(getRecommendedModel(smallest.vram / 2, target)).toBe(smallest.model);
+    expect(getRecommendedModel(memoryNeededGB(smallest, 0) / 2, target)).toBe(smallest.model);
   });
 
   it("copes with a card it could not measure", () => {
@@ -96,58 +96,53 @@ describe("choosing between the two ladders", () => {
 });
 
 describe("RAM alongside VRAM, on a PC", () => {
+  const rung = (label: string) => ggufLadder.find((entry) => entry.label === label)!;
+
   it("reads the card alone when no RAM is reported", () => {
-    expect(labelOf(getRecommendedModel(7.5, {}))).toBe("Qwen 3.5 9B");
+    expect(labelOf(getRecommendedModel(8, {}))).toBe("Qwen 3.5 4B Q6");
+    expect(labelOf(getRecommendedModel(24, { platform: "linux" }))).toBe("Muse Glimmer 1.5 30B");
   });
 
-  it("gives an 8 GB card with 32 GB of RAM a 35B MoE rather than a dense 9B", () => {
-    // The experts sit in RAM and only the active part and context need the card.
-    expect(labelOf(getRecommendedModel(8, { ram: 32 }))).toMatch(/^Qwen 3\.6 35B/);
+  it("gives an 8 GB card with 32 GB of RAM the 35B MoE at four bits", () => {
+    expect(labelOf(getRecommendedModel(8, { ram: 32 }))).toBe("Qwen 4 35B");
   });
 
-  it("matches the setups the ladder was written for", () => {
-    const setups: [number, number, string][] = [
-      [4, 16, "GPT-OSS 20B"],
-      [8, 16, "Gemma 4 26B"],
-      [12, 32, "Qwen 3.6 35B Q6"],
-      [16, 32, "Qwen 3.8 27B Q3"],
-      [12, 64, "Qwen 3.5 122B Q3"],
-      [24, 64, "Qwen 3.8 27B Q5"],
-      [24, 96, "Qwen 3.8 Flash-Next Q3"],
-      [24, 192, "DeepSeek V4 Flash"],
-      [32, 256, "GLM-5.3-Flash"],
-    ];
-    for (const [vram, ram, label] of setups) {
-      expect(labelOf(getRecommendedModel(vram, { ram })), `${vram} GB card, ${ram} GB RAM`).toBe(label);
+  it("climbs with RAM on the same card", () => {
+    const labels = [8, 16, 32, 64].map((ram) => labelOf(getRecommendedModel(8, { ram })));
+    expect(labels).toEqual(["MiniCPM 5 15B", "MiniCPM 5 15B", "Qwen 4 35B", "NemoChonk Nano 95B"]);
+  });
+
+  it("passes over a better dense model that would crawl from RAM", () => {
+    // 16 GB of weights fit in 40 GB of memory, but most of them would be read from RAM for every token.
+    const glimmer = rung("Muse Glimmer 1.5 30B");
+    expect(memoryNeededGB(glimmer, 8, { ram: 32 })).toBeLessThan(20);
+    expect(estimateTokensPerSecond(glimmer, 8, { ram: 32 })).toBeLessThan(4);
+    expect(rungFits(glimmer, 8, { ram: 32 })).toBe(false);
+    expect(rungFits(glimmer, 24, { ram: 32 })).toBe(true);
+  });
+
+  it("keeps dense models small on the CPU, however much RAM there is", () => {
+    expect(rungFits(rung("Qwen 3.5 4B"), 0, { ram: 256 })).toBe(true);
+    expect(rungFits(rung("Nemotron 3.5 Bolt E4B"), 0, { ram: 256 })).toBe(false);
+  });
+
+  it("plans integrated graphics for RAM alone", () => {
+    for (const ram of [8, 16, 32, 64]) {
+      expect(getRecommendedModel(1.5, { ram })).toBe(getRecommendedModel(0, { ram }));
     }
   });
 
-  it("keeps a big MoE off a card too small for its active part", () => {
-    // 256 GB of RAM holds a 122B, but a 4 GB card cannot carry its 10B active weights and context.
-    expect(labelOf(getRecommendedModel(4, { ram: 256 }))).toBe("Qwen 3.6 35B Q8");
+  it("leaves room on the card for the context and the projector", () => {
+    const qwen = rung("Qwen 4 35B");
+    // Windows keeps 2 GB of an 8 GB card, Linux 1 GB. The context takes 1.7 GB of the rest and the projector 0.9.
+    expect(weightsOnCardGB(qwen, 8, { platform: "win32", ram: 32 })).toBeCloseTo(3.72, 1);
+    expect(weightsOnCardGB(qwen, 8, { platform: "linux", ram: 32 })).toBeCloseTo(4.79, 1);
   });
 
-  it("caps a big card at what little RAM can actually hold", () => {
-    const uncapped = getRecommendedModel(24, {});
-    const capped = getRecommendedModel(24, { ram: 8 });
-    expect(indexOf(capped)).toBeLessThan(indexOf(uncapped));
-  });
-
-  it("does not strand integrated graphics on the smallest model when RAM is generous", () => {
-    expect(labelOf(getRecommendedModel(0, { ram: 32 }))).toBe("Qwen 3.6 35B");
-  });
-
-  it("keeps dense models small on the CPU", () => {
-    for (let ram = 1; ram <= 64; ram += 1) {
-      const chosen = ggufLadder[indexOf(getRecommendedModel(0, { ram }))];
-      if (chosen.kind === "dense") expect(chosen.vram, `${ram} GB`).toBeLessThanOrEqual(CPU_ONLY_DENSE_CAP_GB);
-    }
-  });
-
-  it("never lets a RAM floor exceed a RAM ceiling", () => {
-    for (let ram = 1; ram <= 256; ram += 1) {
-      expect(() => getRecommendedModel(0, { ram })).not.toThrow();
-    }
+  it("counts a file part that stays on disk in the download only", () => {
+    const qwen = rung("Qwen 4 35B");
+    expect(qwen.sizeGB).toBeGreaterThan(36);
+    expect(memoryNeededGB(qwen, 8, { ram: 32 })).toBeLessThan(25);
   });
 });
 
@@ -165,32 +160,22 @@ describe("chip class on Apple Silicon", () => {
     expect(chipClassOf(null)).toBe("base");
   });
 
-  it("reads unified memory itself rather than the pre-reduced VRAM copy", () => {
-    const base = { platform: "darwin", arch: "arm64", llamaVersion: "0.33.3" };
-    const pool = 16 * USABLE_UNIFIED_RAM_FRACTION;
-    const best = mlxLadder.findLast((entry) => !entry.pending && entry.memory <= pool)!;
-
-    // The old, already-reduced number would have missed this rung entirely.
-    expect(getRecommendedModel(5, { ...base, ram: 16, cpuModel: "Apple M1" })).toBe(best.model);
+  it("counts unified memory once, whatever the vram copy says", () => {
+    const target = { ...MAC, ram: 16, cpuModel: "Apple M4" };
+    const picks = [0, 5, 12, 16].map((vram) => labelOf(getRecommendedModel(vram, target)));
+    expect(picks).toEqual(Array(4).fill("MiniCPM 5 15B"));
+    // The same numbers on a PC are two pools, which hold far more.
+    expect(labelOf(getRecommendedModel(12, { platform: "win32", arch: "x64", ram: 16 }))).toBe("Qwen 4 35B IQ4");
   });
 
-  it("keeps a Max or Ultra chip on the rung that fits the GPU share of memory", () => {
-    const base = { platform: "darwin", arch: "arm64", llamaVersion: "0.33.3", ram: 32 };
-    const plain = getRecommendedModel(0, { ...base, cpuModel: "Apple M2" });
-    expect(getRecommendedModel(0, { ...base, cpuModel: "Apple M2 Max" })).toBe(plain);
-    expect(getRecommendedModel(0, { ...base, cpuModel: "Apple M2 Ultra" })).toBe(plain);
+  it("gives a wide chip a dense model that a base chip would answer slowly from", () => {
+    const pick = (cpuModel: string) => labelOf(getRecommendedModel(0, { ...MAC, ram: 48, cpuModel }));
+    expect(pick("Apple M4")).toBe("Qwen 4 35B");
+    expect(pick("Apple M4 Max")).toBe("Muse Glimmer 1.5 30B");
   });
 
-  it("never bumps past the top of the ladder", () => {
-    const top = mlxLadder.findLast((entry) => !entry.pending)!;
-    const chosen = getRecommendedModel(0, {
-      platform: "darwin",
-      arch: "arm64",
-      llamaVersion: "0.33.3",
-      ram: 999,
-      cpuModel: "Apple M4 Ultra",
-    });
-    expect(chosen).toBe(top.model);
+  it("reaches the top of the ladder on the largest Mac", () => {
+    expect(getRecommendedModel(0, { ...MAC, ram: 512, cpuModel: "Apple M3 Ultra" })).toBe(mlxLadder.at(-1)!.model);
   });
 });
 
@@ -207,6 +192,14 @@ describe("what is in the ladders", () => {
     // card it has, so a default that assumes one would strand older ones.
     for (const entry of [...ggufLadder, ...mlxLadder]) {
       expect(entry.model, entry.model).not.toMatch(/nvfp4|mxfp8/);
+    }
+  });
+
+  it("offers nothing below 4 bits", () => {
+    // Fewer bits lose the thread in long conversations. A tag this cannot read fails too, rather than slip through.
+    for (const entry of ggufLadder) {
+      const bits = /:(?:UD-)?I?Q(\d)_/.exec(entry.model)?.[1];
+      expect(Number(bits), entry.model).toBeGreaterThanOrEqual(4);
     }
   });
 
@@ -246,10 +239,11 @@ describe("recommended download for automatic setup", () => {
     }
   });
 
-  it("never offers weights bigger than the memory the rung is for", () => {
+  it("never holds more in memory than it downloads", () => {
     for (const entry of ggufLadder) {
-      expect(entry.sizeGB, entry.label).toBeLessThanOrEqual(entry.memory);
-      if (entry.kind === "dense") expect(entry.sizeGB, entry.label).toBeLessThanOrEqual(entry.vram);
+      expect(entry.weightsGB + entry.projectorGB, entry.label).toBeLessThanOrEqual(entry.sizeGB);
+      // A dense model reads nearly all of itself for each token, an MoE a small part.
+      expect(entry.activeShare > 0.5, entry.label).toBe(entry.kind === "dense");
     }
   });
 
@@ -265,16 +259,9 @@ describe("recommended download for automatic setup", () => {
 });
 
 describe("the first-run download", () => {
-  it("stays well under the RAM and near what the card holds", () => {
-    const machines: [number, number][] = [[8, 64], [12, 64], [24, 96], [24, 192], [32, 256], [0, 16], [4, 128]];
-    for (const [vram, ram] of machines) {
-      const download = getRecommendedDownload(vram, { ram });
-      expect(download.size / 1e9, `${vram} GB card, ${ram} GB RAM`).toBeLessThanOrEqual(firstRunCapGB(vram, { ram }));
-      expect(download.size / 1e9).toBeLessThanOrEqual(ram * 0.4);
+  it("is the model the machine is suggested, not a smaller one", () => {
+    for (const [vram, ram] of [[0, 16], [8, 32], [12, 64], [24, 128]]) {
+      expect(getRecommendedDownload(vram, { ram }).model).toBe(getRecommendedModel(vram, { ram }));
     }
-  });
-
-  it("no longer hands a 12 GB card with 64 GB of RAM a 57 GB model", () => {
-    expect(getRecommendedDownload(12, { ram: 64 }).size).toBeLessThan(25e9);
   });
 });

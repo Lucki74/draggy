@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -146,6 +147,10 @@ pub trait ToolGroup {
         text: &dyn TextLookup,
     ) -> ToolOutcome {
         ToolOutcome::read(self.run(name, args, ctx, text))
+    }
+    /// Where this group's last command on this computer ended, when it runs commands.
+    fn command_folder(&self) -> Option<PathBuf> {
+        None
     }
     /// The tools of this group that may run beside other calls, when there are any.
     fn concurrent(&self) -> Option<&dyn ConcurrentGroup> {
@@ -513,6 +518,10 @@ impl ToolRuntime for ToolRegistry {
         }
         self.sync_steps(ctx.steps);
         self.settle(name, outcome)
+    }
+
+    fn command_folder(&self) -> Option<PathBuf> {
+        self.groups.iter().find_map(|group| group.command_folder())
     }
 
     fn group(&self, name: &str) -> Option<&str> {

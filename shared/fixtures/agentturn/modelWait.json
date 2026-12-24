@@ -1,0 +1,751 @@
+{
+  "area": "agentturn",
+  "description": "What the row under a reply says while a model loads and the engine reads the prompt, and that it goes with the first word or an error",
+  "cases": [
+    {
+      "name": "a model that has to load is waited for, then the engine, then the prompt",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "engine": {
+          "loaded": 2048
+        },
+        "passes": [
+          {
+            "promptProgress": [
+              {
+                "total": 1200,
+                "cache": 0,
+                "processed": 0,
+                "time_ms": 0
+              },
+              {
+                "total": 1200,
+                "cache": 0,
+                "processed": 512,
+                "time_ms": 1560
+              },
+              {
+                "total": 1200,
+                "cache": 0,
+                "processed": 1200,
+                "time_ms": 3700
+              }
+            ],
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": false,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": {
+                "total": 1200,
+                "cache": 0,
+                "processed": 0,
+                "time_ms": 0
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": {
+                "total": 1200,
+                "cache": 0,
+                "processed": 512,
+                "time_ms": 1560
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": {
+                "total": 1200,
+                "cache": 0,
+                "processed": 1200,
+                "time_ms": 3700
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model at a wider window than the fixed one loads again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "engine": {
+          "loaded": 8192
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": false,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a loaded model shows only the prompt being read, with what was cached",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "passes": [
+          {
+            "promptProgress": [
+              {
+                "total": 5944,
+                "cache": 4440,
+                "processed": 4440,
+                "time_ms": 0
+              },
+              {
+                "total": 5944,
+                "cache": 4440,
+                "processed": 4952,
+                "time_ms": 3735
+              }
+            ],
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 5944,
+                "cache": 4440,
+                "processed": 4440,
+                "time_ms": 0
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 5944,
+                "cache": 4440,
+                "processed": 4952,
+                "time_ms": 3735
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "an engine that reports no progress shows no reading",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "passes": [
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "an error while the prompt is read leaves no wait behind",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "passes": [
+          {
+            "promptProgress": [
+              {
+                "total": 1200,
+                "cache": 0,
+                "processed": 512,
+                "time_ms": 1560
+              }
+            ],
+            "error": "The model stopped responding."
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "error",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 1200,
+                "cache": 0,
+                "processed": 512,
+                "time_ms": 1560
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          }
+        ],
+        "errorContains": "The model stopped responding."
+      }
+    },
+    {
+      "name": "each pass of a turn reads its own prompt",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the weather in Paris?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "tools": [
+          {
+            "name": "get_weather",
+            "description": "Get the weather for a city.",
+            "usage": "{\"tool\":\"get_weather\",\"args\":{\"city\":\"Paris\"}}",
+            "parameters": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ],
+            "annotations": {
+              "readOnly": true
+            },
+            "outputs": [
+              "Sunny, 21 C."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "promptProgress": [
+              {
+                "total": 900,
+                "cache": 0,
+                "processed": 0,
+                "time_ms": 0
+              }
+            ],
+            "toolCalls": [
+              {
+                "id": "c1",
+                "name": "get_weather",
+                "arguments": {
+                  "city": "Paris"
+                }
+              }
+            ]
+          },
+          {
+            "promptProgress": [
+              {
+                "total": 1000,
+                "cache": 900,
+                "processed": 900,
+                "time_ms": 0
+              },
+              {
+                "total": 1000,
+                "cache": 900,
+                "processed": 1000,
+                "time_ms": 400
+              }
+            ],
+            "content": [
+              "Sunny."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "get_weather"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the weather in Paris?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "get_weather"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the weather in Paris?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "c1",
+                    "name": "get_weather",
+                    "arguments": {
+                      "city": "Paris"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "Sunny, 21 C.",
+                "toolCallId": "c1",
+                "toolName": "get_weather"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nSunny.",
+          "textContent": "Sunny.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "get_weather": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "get_weather",
+              "args": {
+                "city": "Paris"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 900,
+                "cache": 0,
+                "processed": 0,
+                "time_ms": 0
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "get_weather",
+            "args": {
+              "city": "Paris"
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 1000,
+                "cache": 900,
+                "processed": 900,
+                "time_ms": 0
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "readingPrompt",
+              "loaded": false,
+              "prompt": {
+                "total": 1000,
+                "cache": 900,
+                "processed": 1000,
+                "time_ms": 400
+              },
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Sunny.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    }
+  ]
+}

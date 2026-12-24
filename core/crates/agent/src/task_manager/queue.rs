@@ -44,6 +44,23 @@ impl TaskManager {
         }
     }
 
+    /// Notes the turn ended before reading wait at the front of the queue.
+    pub(super) fn queue_unread_steers(&mut self, chat_id: &str, ids: &mut dyn FnMut() -> String) {
+        let Some(unread) = self.steers.remove(chat_id) else {
+            return;
+        };
+        let mut queue: Vec<QueuedMessage> = unread
+            .into_iter()
+            .map(|content| QueuedMessage {
+                id: ids(),
+                content,
+                ..QueuedMessage::default()
+            })
+            .collect();
+        queue.extend(self.queue(chat_id).iter().cloned());
+        self.set_queue(chat_id, queue);
+    }
+
     /// A message for after the running turn, sent at once when none runs. Blank text with no files is dropped.
     pub fn enqueue(
         &mut self,

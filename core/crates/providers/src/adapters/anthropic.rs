@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use super::common::{
     Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
-    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, text_of, text_or_empty,
-    think_of,
+    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, stream_piece, text_of,
+    text_or_empty, think_of,
 };
 use crate::catalog::capabilities_for;
 use crate::errors::from_response_value;
@@ -567,7 +567,7 @@ impl Decoder for AnthropicDecoder {
         let Some(data) = raw.trim().strip_prefix("data:") else {
             return Ok(Flow::Continue);
         };
-        let Ok(json) = serde_json::from_str::<Value>(data.trim()) else {
+        let Some(json) = stream_piece(data.trim()) else {
             return Ok(Flow::Continue);
         };
         Ok(if self.handle(&json, out)? {

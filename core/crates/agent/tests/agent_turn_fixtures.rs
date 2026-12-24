@@ -25,8 +25,8 @@ use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
 use draggy_agent::subagent::{
-    ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentHost, SubagentInbox,
-    SubagentUpdate, run_child_loop,
+    ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentConfig, SubagentHost,
+    SubagentInbox, SubagentUpdate, run_child_loop,
 };
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
@@ -150,6 +150,12 @@ fn streaming_call(call: &ToolCall) -> StreamingCall {
 /// The chunks of one pass, matching the events the TypeScript driver sends one for one.
 fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
     let mut chunks = Vec::new();
+    for progress in pass["promptProgress"].as_array().into_iter().flatten() {
+        chunks.push(Ok(ModelChunk {
+            prompt_progress: serde_json::from_value(progress.clone()).ok(),
+            ..ModelChunk::default()
+        }));
+    }
     for piece in strings(&pass["thinking"]) {
         chunks.push(Ok(ModelChunk {
             thinking: piece,
@@ -508,8 +514,9 @@ impl Engine for FakeEngine {
         next
     }
 
-    fn is_loaded_at(&mut self, _model: &str, num_ctx: i64) -> Option<bool> {
-        Some(self.loaded >= num_ctx)
+    fn is_loaded_at(&mut self, _model: &str, num_ctx: i64, exact: bool) -> Option<bool> {
+        let too_wide = exact && self.loaded > num_ctx.max(CONTEXT_BUCKETS[0]);
+        Some(self.loaded >= num_ctx && !too_wide)
     }
 
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String> {
@@ -838,15 +845,40 @@ struct FakeObserver {
     record_steps: bool,
     /// The kinds of the steps last shown, by a patch or a sync.
     shown_kinds: Value,
+    /// Records what the row of a load or a prompt being read says, for a case that sets `recordWaits`.
+    record_waits: bool,
+    shown_wait: Value,
+}
+
+impl FakeObserver {
+    fn note_wait(&mut self, log: &mut EventLog, steps: &[SearchStep]) {
+        let wait = steps
+            .iter()
+            .find(|step| step.kind == "loading")
+            .map_or(Value::Null, |step| {
+                json!({
+                    "content": step.content,
+                    "loaded": step.extra.get("loaded").is_some_and(|loaded| loaded == true),
+                    "prompt": step.extra.get("prompt"),
+                    "retry": step.extra.contains_key("retry"),
+                })
+            });
+        if self.record_waits && wait != self.shown_wait {
+            self.shown_wait = wait.clone();
+            log.events.push(json!({"type": "modelWait", "shows": wait}));
+        }
+    }
 }
 
 impl TurnObserver for FakeObserver {
     fn on_events(&mut self, events: &[TurnEvent]) {
-        let mut log = self.log.borrow_mut();
+        let shared = self.log.clone();
+        let mut log = shared.borrow_mut();
         for event in events {
             match event {
                 TurnEvent::Patch(patch) => {
                     log.shown = patch.clone();
+                    self.note_wait(&mut log, &patch.steps);
                     // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
                     let streaming = patch.steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
@@ -883,6 +915,7 @@ impl TurnObserver for FakeObserver {
                 })),
                 TurnEvent::Steps(steps) => {
                     log.shown.steps = steps.clone();
+                    self.note_wait(&mut log, steps);
                     let streaming = steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
                             && step.is_complete != Some(true)
@@ -984,7 +1017,16 @@ struct FixtureSubagents<'a> {
 }
 
 impl SubagentHost for FixtureSubagents<'_> {
-    fn run(
+    fn run(&mut self, specs: Vec<ChildRunSpec>, on_update: &mut dyn FnMut(usize, SubagentUpdate)) {
+        for (child, spec) in specs.into_iter().enumerate() {
+            let ended = self.run_one(spec, &mut |update| on_update(child, update));
+            on_update(child, SubagentUpdate::Ended(Box::new(ended)));
+        }
+    }
+}
+
+impl FixtureSubagents<'_> {
+    fn run_one(
         &mut self,
         spec: ChildRunSpec,
         on_update: &mut dyn FnMut(SubagentUpdate),
@@ -1362,8 +1404,19 @@ fn turn_request(input: &Value) -> TurnRequest {
         compaction: None,
         permission: permission_of(&input["permission"]),
         context_base: None,
-        subagent: serde_json::from_value(input["subagent"].clone()).unwrap_or_default(),
+        subagent: subagent_config(input),
     }
+}
+
+/// As the app does, a case that names no open groups opens those of its tools.
+fn subagent_config(input: &Value) -> SubagentConfig {
+    let mut config: SubagentConfig =
+        serde_json::from_value(input["subagent"].clone()).unwrap_or_default();
+    if input["subagent"]["openGroups"].is_null() {
+        let tools = input["tools"].as_array().into_iter().flatten();
+        config.open_groups = tools.map(|tool| text(tool, "group")).collect();
+    }
+    config
 }
 
 fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {
@@ -1494,6 +1547,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         log: log.clone(),
         record_steps: flag(input, "recordSteps"),
         shown_kinds: Value::Null,
+        record_waits: flag(input, "recordWaits"),
+        shown_wait: Value::Null,
     };
     if flag(input, "abortBeforeStart") {
         cancel.abort();
@@ -1672,7 +1727,15 @@ fn a_command_never_runs_on_this_computer_on_a_guess_when_the_window_does_not_ans
 }
 
 #[test]
-fn typing_into_a_task_keeps_the_earlier_behaviour() {
+fn typing_into_a_task_asks_in_every_mode_but_yolo() {
+    let specs: Value = serde_json::from_str(include_str!("../../../../shared/tools/tasks.json"))
+        .expect("the shared task tools");
+    let spec = specs
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|spec| spec["function"]["name"] == "task_input")
+        .expect("task_input");
     let typed = |sandbox: &str, mode: &str| {
         let mut input =
             command_case("a project whose sandbox failed asks before every command even in Turbo");
@@ -1683,7 +1746,7 @@ fn typing_into_a_task_keeps_the_earlier_behaviour() {
             "description": "Type into a background task.",
             "parameters": {"task_id": {"type": "string"}, "text": {"type": "string"}},
             "required": ["task_id"],
-            "annotations": {"executes": true, "destructive": true, "openWorld": true},
+            "annotations": spec["annotations"],
             "outputs": ["TOOL RESULT (task_input): Sent.", "TOOL RESULT (task_input): Sent."]
         }]);
         input["passes"][0]["toolCalls"] = json!([
@@ -1703,13 +1766,13 @@ fn typing_into_a_task_keeps_the_earlier_behaviour() {
         targets
     };
     let both = vec![json!("y"), json!("rm -rf build")];
-    // Without a sandbox each text is asked about, even in Turbo, and shown on the card.
-    assert_eq!(typed("failed", "turbo"), both);
-    assert_eq!(typed("mac", "acceptEdits"), both);
-    // Outside Turbo a y is asked about like any other text.
-    assert_eq!(typed("vm", "ask"), both);
-    assert_eq!(typed("vm", "turbo"), Vec::<Value>::new());
-    assert_eq!(typed("notSetUp", "auto"), Vec::<Value>::new());
+    // Each text is asked about and shown on the card, a y included, with a sandbox or without one.
+    for sandbox in ["vm", "failed", "notSetUp", "unavailable", "mac"] {
+        for mode in ["ask", "acceptEdits", "turbo"] {
+            assert_eq!(typed(sandbox, mode), both, "{sandbox} {mode}");
+        }
+        assert_eq!(typed(sandbox, "auto"), Vec::<Value>::new(), "{sandbox}");
+    }
 }
 
 #[test]

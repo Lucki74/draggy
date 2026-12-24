@@ -1,5 +1,5 @@
-/** The model that turns a file into vectors. Every rung is picked to index the largest chunkable
- * file in ten seconds; a passage is one forward pass. */
+/** The model that turns a file into vectors. Every rung reads English, French, Spanish
+ * and Russian. `embed_server.rs` lists the same models, and the words EmbeddingGemma 2 expects before a text. */
 
 export interface EmbedTier {
   /** Least VRAM, in gigabytes, that this rung is meant for. */
@@ -15,16 +15,11 @@ export interface EmbedTier {
 }
 
 export const EMBED_TIERS: readonly EmbedTier[] = [
-  // The floor is for machines with no usable graphics memory, where every
-  // extra parameter is paid for in wall-clock time on the processor.
-  { vram: 0, model: "all-minilm", reference: "second-state/All-MiniLM-L6-v2-Embedding-GGUF:Q8_0", label: "All-MiniLM", params: "22M", downloadGB: 0.025 },
-  { vram: 1, model: "embeddinggemma-300m", reference: "ggml-org/embeddinggemma-300M-GGUF:Q8_0", label: "EmbeddingGemma", params: "300M", downloadGB: 0.33 },
-  { vram: 2, model: "nomic-embed-text", reference: "nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", label: "Nomic Embed Text", params: "137M", downloadGB: 0.15 },
-  { vram: 3, model: "mxbai-embed-large", reference: "ChristianAzinn/mxbai-embed-large-v1-gguf:Q8_0", label: "MxBai Embed Large", params: "335M", downloadGB: 0.36 },
-  { vram: 4, model: "bge-m3", reference: "ggml-org/bge-m3-Q8_0-GGUF:Q8_0", label: "BGE-M3", params: "568M", downloadGB: 0.63 },
-  { vram: 6, model: "qwen3-embedding-0.6b", reference: "Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0", label: "Qwen 3 Embedding 0.6B", params: "0.6B", downloadGB: 0.64 },
-  { vram: 10, model: "qwen3-embedding-4b", reference: "Qwen/Qwen3-Embedding-4B-GGUF:Q4_K_M", label: "Qwen 3 Embedding 4B", params: "4B", downloadGB: 2.5 },
-  { vram: 16, model: "qwen3-embedding-8b", reference: "Qwen/Qwen3-Embedding-8B-GGUF:Q4_K_M", label: "Qwen 3 Embedding 8B", params: "8B", downloadGB: 4.68 },
+  // Machines with no usable graphics memory embed on the processor, where the smallest one is the quickest.
+  { vram: 0, model: "bekko-embedding-v1-a8m", reference: "hotchpotch/bekko-embedding-v1-a8m-GGUF:Q8_0", label: "Bekko Embedding A8M", params: "106M", downloadGB: 0.119 },
+  // Better at code, and still quick on a small card.
+  { vram: 2, model: "bekko-embedding-v1-a25m", reference: "hotchpotch/bekko-embedding-v1-a25m-GGUF:Q8_0", label: "Bekko Embedding A25M", params: "123M", downloadGB: 0.137 },
+  { vram: 6, model: "embeddinggemma-2", reference: "ggml-org/embeddinggemma-2-GGUF:Q8_0", label: "EmbeddingGemma 2", params: "271M", downloadGB: 0.31 },
 ];
 
 export function tierForEmbed(vram: number): EmbedTier {

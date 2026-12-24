@@ -224,6 +224,40 @@ fn unquoted(text: &str, dialect: Dialect) -> Option<String> {
     Some(regex.replace_all(text, "\"\"").to_string())
 }
 
+/// Bash drops a backslash at the end of a line, so the word it is in goes on in the next line.
+pub(crate) fn join_lines(command: &str) -> String {
+    static PARTS: OnceLock<Option<JsRegex>> = OnceLock::new();
+    let source = r#""(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]"#;
+    let flags = Flags {
+        case: CaseFold::Off,
+        dot_all: false,
+    };
+    let parts = cached(&PARTS, source, flags)
+        .map(|regex| regex.find_all(command))
+        .unwrap_or_default();
+    let mut out = String::with_capacity(command.len());
+    let mut last = 0;
+    for (start, end) in parts {
+        out.push_str(&command[last..start]);
+        last = end;
+        let part = &command[start..end];
+        if part.starts_with('\'') {
+            out.push_str(part);
+            continue;
+        }
+        let mut chars = part.chars();
+        while let Some(c) = chars.next() {
+            let next = (c == '\\').then(|| chars.next()).flatten();
+            if next != Some('\n') {
+                out.push(c);
+                out.extend(next);
+            }
+        }
+    }
+    out.push_str(&command[last..]);
+    out
+}
+
 /// Whether the line holds something no reader of the text can follow in this grammar.
 fn opaque(text: &str, dialect: Dialect) -> bool {
     // Substitutions and process substitutions run a command the text never shows.
@@ -286,7 +320,12 @@ fn segments_in(command: Option<&str>, dialect: Dialect) -> Option<Vec<String>> {
             dot_all: false,
         },
     )?;
-    let stripped = redirects.replace_all(command.unwrap_or(""), " ");
+    let written = command.unwrap_or("");
+    let stripped = if dialect == Dialect::Bash {
+        redirects.replace_all(&join_lines(written), " ")
+    } else {
+        redirects.replace_all(written, " ")
+    };
     let text = trim_js(&stripped);
     if text.is_empty() || opaque(text, dialect) {
         return None;
@@ -443,7 +482,7 @@ pub fn canonical(segment: &str) -> String {
 }
 
 /// A program's bare name: no folder, no Windows extension and no version number, so "python3.12" is "python".
-fn program_name(word: &str) -> String {
+pub(crate) fn program_name(word: &str) -> String {
     let name = word.to_lowercase();
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let base = [".exe", ".cmd", ".bat", ".ps1", ".com"]

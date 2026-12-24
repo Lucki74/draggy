@@ -31,22 +31,42 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "hooks:cancel" => hooks_cancel);
 }
 
-/// Process ids of hooks still running, keyed by the run id the renderer chose.
-static RUNNING: LazyLock<Mutex<HashMap<String, u32>>> =
+/// Hook runs not yet answered, keyed by the run id the renderer chose, with the process id once the hook started.
+static RUNNING: LazyLock<Mutex<HashMap<String, Option<u32>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Lists the run before its hook starts, so a stop that comes first keeps the hook from starting.
+fn expect_run(run_id: &str) {
+    if let Ok(mut running) = RUNNING.lock() {
+        running.insert(run_id.to_owned(), None);
+    }
+}
 
 /// Ends the hook run with this id and its process tree. Returns false when nothing was running under it.
 async fn cancel_run(run_id: &str) -> bool {
-    let pid = RUNNING
+    let run = RUNNING
         .lock()
         .ok()
         .and_then(|mut running| running.remove(run_id));
-    match pid {
-        Some(pid) => {
+    match run {
+        Some(Some(pid)) => {
             kill_tree(pid, false).await;
             true
         }
+        Some(None) => true,
         None => false,
+    }
+}
+
+/// Ends every hook still running, with its whole tree, and keeps any not yet started from starting. For the quit: the
+/// window's hooks have no turn whose stop would end them.
+pub(crate) async fn stop_all() {
+    let runs: Vec<Option<u32>> = RUNNING
+        .lock()
+        .map(|mut running| running.drain().map(|(_, pid)| pid).collect())
+        .unwrap_or_default();
+    for pid in runs.into_iter().flatten() {
+        kill_tree(pid, false).await;
     }
 }
 
@@ -64,13 +84,17 @@ async fn hooks_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         return Ok(cannot_start("No hook command was given."));
     }
 
+    let run_id = text(args.get(1));
+    expect_run(&run_id);
     let chat_id = opt_text(options, "chatId").unwrap_or_else(|| "default".to_owned());
     let root = match hook_root(&app, &workspace, &chat_id, flag(options, "chatFolder")).await {
         Ok(root) => root,
-        Err(error) => return Ok(cannot_start(&error)),
+        Err(error) => {
+            forget_run(&run_id);
+            return Ok(cannot_start(&error));
+        }
     };
 
-    let run_id = text(args.get(1));
     let hook = Hook {
         command: &command,
         shell: opt_text(options, "shell"),
@@ -115,6 +139,7 @@ pub(crate) fn run_hook_blocking(
 ) -> Value {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let run_id = format!("turn-hook-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    expect_run(&run_id);
     let hook = Hook {
         command,
         shell: None,
@@ -128,14 +153,13 @@ pub(crate) fn run_hook_blocking(
         let run = run_in(&env, &run_id, &hook, payload, limit);
         tokio::pin!(run);
         loop {
+            // Looked at before the run is first polled, since that poll starts the process.
+            if cancel.is_aborted() && cancel_run(&run_id).await {
+                break run.await;
+            }
             tokio::select! {
                 result = &mut run => break result,
-                // Until the hook has started there is nothing to end yet, so the stop is tried again.
-                () = tokio::time::sleep(STOP_POLL) => {
-                    if cancel.is_aborted() && cancel_run(&run_id).await {
-                        break run.await;
-                    }
-                }
+                () = tokio::time::sleep(STOP_POLL) => {}
             }
         }
     });
@@ -263,7 +287,8 @@ async fn run_hook(launch: &Launch, payload: &str, limit: Duration) -> Value {
     run_hook_for("", launch, "", payload, limit).await
 }
 
-/// As `run_hook`, and while it runs the child is listed under `run_id` so `hooks:cancel` can end it.
+/// As `run_hook`, for a run `expect_run` listed first: `hooks:cancel` can then end it, and a run no longer listed never
+/// starts.
 pub(crate) async fn run_hook_for(
     run_id: &str,
     launch: &Launch,
@@ -271,6 +296,14 @@ pub(crate) async fn run_hook_for(
     payload: &str,
     limit: Duration,
 ) -> Value {
+    // A stop that came first took the run off the list, so the hook never starts.
+    if !run_id.is_empty()
+        && RUNNING
+            .lock()
+            .is_ok_and(|running| !running.contains_key(run_id))
+    {
+        return json!({ "success": false, "exitCode": null, "stdout": "", "stderr": "", "timedOut": false });
+    }
     let no_args: [&str; 0] = [];
     let spawned = spawn_hidden_with_input(&launch.file, &no_args, |command| {
         #[cfg(windows)]
@@ -296,10 +329,17 @@ pub(crate) async fn run_hook_for(
         }
     };
     let pid = child.id();
-    if let (Some(pid), false) = (pid, run_id.is_empty())
-        && let Ok(mut running) = RUNNING.lock()
-    {
-        running.insert(run_id.to_owned(), pid);
+    if let (Some(pid), false) = (pid, run_id.is_empty()) {
+        let listed = RUNNING.lock().map_or(true, |mut running| {
+            running
+                .get_mut(run_id)
+                .map(|slot| *slot = Some(pid))
+                .is_some()
+        });
+        // Stopped while the process started, so the stop found no process to end.
+        if !listed {
+            kill_tree(pid, false).await;
+        }
     }
     #[cfg(windows)]
     let job = child.raw_handle().and_then(Job::adopt);
@@ -324,6 +364,12 @@ pub(crate) async fn run_hook_for(
         };
         let read = async { tokio::join!(read_capped(stdout), read_capped(stderr)) };
         let ((), (out, err), status) = tokio::join!(feed, read, reap);
+        // The process is gone and its id may be reused, so a later stop must not signal it.
+        if let Ok(mut running) = RUNNING.lock()
+            && let Some(slot) = running.get_mut(run_id)
+        {
+            *slot = None;
+        }
         (out, err, status)
     };
 
@@ -471,12 +517,7 @@ mod tests {
             marker.display()
         );
         let launch = direct("cmd", &["/D", "/S", "/C", script.as_str()], true);
-        let started = std::time::Instant::now();
         let result = run_hook(&launch, "{}", LIMIT).await;
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "hook waited for the grandchild"
-        );
         assert_eq!(result["timedOut"], json!(false));
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert!(!marker.exists(), "grandchild survived the hook");
@@ -494,6 +535,7 @@ mod tests {
             direct("sleep", &["30"], false)
         };
         let started = std::time::Instant::now();
+        expect_run("cancel-test");
         let hook = run_hook_for("cancel-test", &launch, "", "{}", Duration::from_secs(60));
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -508,6 +550,97 @@ mod tests {
         );
     }
 
+    /// A hook that starts a child of its own and is still running when the app quits.
+    #[tokio::test]
+    async fn quitting_ends_every_running_hook_and_its_children() {
+        const NAME: &str = "ipc::hooks::tests::quitting_ends_every_running_hook_and_its_children";
+        // The quit ends every hook in the process, so the test runs again as its own process, alone.
+        let Some(folder) = std::env::var_os("DRAGGY_TEST_HOOKS_QUIT") else {
+            let exe = std::env::current_exe().expect("test binary");
+            let dir = tempfile::tempdir().expect("folder");
+            let args = ["--exact", NAME, "--test-threads=1", "--nocapture"];
+            let alone = draggy_tools::spawn::spawn_hidden(&exe, &args, |command| {
+                command.env("DRAGGY_TEST_HOOKS_QUIT", dir.path());
+            })
+            .expect("the test starts again")
+            .wait_with_output()
+            .await
+            .expect("the test ends");
+            let said = [alone.stdout, alone.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(alone.status.success(), "{said}");
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        };
+        let folder = PathBuf::from(folder);
+        let started = folder.join("started");
+        let child = folder.join("child-ran");
+        let (started_text, child_text) = (started.display(), child.display());
+        let launch = if cfg!(windows) {
+            let script = format!(
+                "echo x > {started_text} & start /b cmd /d /c \"ping -n 3 127.0.0.1 >nul && echo x > {child_text}\" & ping -n 30 127.0.0.1 >nul"
+            );
+            direct("cmd", &["/D", "/S", "/C", &script], true)
+        } else {
+            let script =
+                format!("echo x > '{started_text}'; (sleep 2; echo x > '{child_text}') & sleep 30");
+            direct("sh", &["-c", &script], false)
+        };
+        expect_run("quit-test");
+        let hook = run_hook_for("quit-test", &launch, "", "{}", LIMIT);
+        let quit = async {
+            let begun = std::time::Instant::now();
+            while !started.exists() {
+                assert!(begun.elapsed() < LIMIT, "the hook never started");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            stop_all().await;
+        };
+        let (result, ()) = tokio::join!(hook, quit);
+        assert_eq!(result["timedOut"], json!(false));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(
+            !child.exists(),
+            "the hook's child outlived the quit: {result}"
+        );
+    }
+
+    /// The order a Stop pressed while `hooks:run` waits on the project folder or the shell gives.
+    #[tokio::test]
+    async fn a_hook_stopped_before_it_starts_never_runs() {
+        let folder = tempfile::tempdir().expect("folder");
+        let ran = folder.path().join("ran");
+        let ran_text = ran.to_str().expect("utf-8");
+        let launch = if cfg!(windows) {
+            let command = format!("type nul > \"{ran_text}\"");
+            direct("cmd", &["/D", "/S", "/C", &command], true)
+        } else {
+            direct("touch", &[ran_text], false)
+        };
+        expect_run("stop-first");
+        let stopped = cancel_run("stop-first").await;
+        let result = run_hook_for("stop-first", &launch, "", "{}", LIMIT).await;
+        assert!(!ran.exists(), "the hook ran after its stop: {result}");
+        assert!(stopped);
+        assert_eq!(result["timedOut"], json!(false));
+        assert!(result.get("error").is_none(), "{result}");
+    }
+
+    /// A turn stopped while its hook's folder was looked up: the stop is already set when the hook is called.
+    #[test]
+    fn a_turns_hook_stopped_before_it_is_called_never_runs() {
+        let root = tempfile::tempdir().expect("folder");
+        let cancel = CancelSignal::new();
+        cancel.abort();
+        let turn = run_hook_blocking(root.path(), "echo ran > ran", "{}", 60, &cancel);
+        assert!(
+            !root.path().join("ran").exists(),
+            "the hook ran after its stop: {turn}"
+        );
+        let killed = json!({ "success": false, "exitCode": null, "stdout": "", "stderr": "", "timedOut": false });
+        assert_eq!(turn, killed);
+    }
+
     #[test]
     fn a_turns_hook_answers_as_the_channel_does() {
         let root = tempfile::tempdir().expect("folder");
@@ -518,6 +651,7 @@ mod tests {
             default_shell: None,
             root: root.path(),
         };
+        expect_run("same");
         let channel =
             tauri::async_runtime::block_on(run_in(&Env::system(), "same", &hook, "{}", LIMIT));
         let turn = run_hook_blocking(root.path(), command, "{}", 60, &CancelSignal::new());

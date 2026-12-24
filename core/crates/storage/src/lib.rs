@@ -5,6 +5,7 @@ mod blobs;
 mod chat_writes;
 mod chats;
 mod checkpoints;
+mod columns;
 mod export;
 mod import;
 mod js;
@@ -17,6 +18,7 @@ mod queues;
 mod recovery;
 mod research;
 mod schema;
+mod search_index;
 pub mod secrets;
 mod videos;
 mod workspaces;
@@ -27,8 +29,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
 
-pub use chat_writes::{ChatMetaPatch, TurnStateSave};
-pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
+pub use chat_writes::{ChatMetaPatch, MessagesSave, PlacedMessage, TurnStateSave};
+pub use chats::{Attachment, Chat, ChatSummary, ListedChat, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
 pub use import::SessionImportError;
@@ -112,12 +114,13 @@ impl Storage {
         let blob_dir = user_data.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
-        let (conn, schema_before, set_aside) = match open_existing(&db_path) {
+        let finished = recovery::finish(&db_path)?;
+        let (mut conn, schema_before, set_aside) = match open_existing(&db_path) {
             Ok(Opened {
                 conn,
                 schema_before,
                 usable: true,
-            }) => (conn, schema_before, None),
+            }) => (conn, schema_before, finished),
             Ok(Opened { conn, .. }) => {
                 drop(conn);
                 let (conn, kept) = recovery::rebuild(&db_path)?;
@@ -136,9 +139,12 @@ impl Storage {
 
         let migrated = set_aside.is_none()
             && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
-        // After either path: a rebuilt database has the tables but no rows, and a rescued chat has no workspace.
+        // After either path: a new file has no rows, and a rebuilt one lacks the default workspace if its table was lost.
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
+        }
+        if let Err(error) = search_index::finish_all(&mut conn) {
+            tracing::error!(target: "storage.open", error = %error, "could not index the messages a crash left out");
         }
         let version = migrate::schema_version(&conn).unwrap_or_else(|error| {
             tracing::warn!(target: "storage.open", error = %error, "could not read the schema version");

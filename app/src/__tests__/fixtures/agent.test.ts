@@ -2,6 +2,8 @@
 // rules and permissions. Each case calls the TypeScript reference. core/crates/agent/tests/fixtures.rs runs the same
 // JSON through the Rust port, so both must agree.
 // RUNNERS START
+import { holdsPath, namesPath, pathCovers, pathsInCommand, ruleIn } from "../../agent/commandPaths";
+import { rulePaths, rulesInWorktree, typedRules } from "../../agent/permissionRules";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -46,7 +48,7 @@ import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
-import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
+import { callLane, MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
 import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
@@ -208,6 +210,7 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         shell: (input.shell as string | undefined) ?? "bash",
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
+        unanswered: input.unanswered === true,
         hostFallback: input.hostFallback === true,
         smartApprovals: input.rater !== undefined,
       });
@@ -242,6 +245,21 @@ async function runPermissions(input: Fixture): Promise<unknown> {
       return deniedByUser(tool);
     case "commandReadOnly":
       return commandReadOnly((input.command ?? null) as string | null, (input.shell as string | undefined) ?? "bash");
+    case "ruleCovers":
+      return pathCovers(ruleIn(input.root as string | null, String(input.rule)), String(input.path), input.exact === true);
+    case "typedRules":
+      return typedRules(input.kind as "path" | "command" | "site" | "tool", String(input.text));
+    case "rulesInWorktree": {
+      const effect = input.effect as "allow" | "deny";
+      const held = rulePaths(input.root as string, { effect, value: String(input.rule) }).map((value) => ({ effect, kind: "path" as const, value }));
+      return rulesInWorktree(held, String(input.worktree), input.root as string).map((rule) => rule.value);
+    }
+    case "commandNamesBlocked": {
+      const text = (key: string) => input[key] as string | undefined;
+      const { named, removed } = pathsInCommand(text("command") ?? "", text("folder"), text("last"), input.elsewhere === true);
+      const rule = text("rule") ?? "";
+      return named.some((path) => namesPath(rule, path)) || removed.some((path) => holdsPath(rule, path));
+    }
     case "modeNote":
       return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
     case "runsOnHost":
@@ -390,20 +408,20 @@ function runPartialArgs(input: Fixture): unknown {
   return whole;
 }
 
-type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string };
+type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string; arguments?: unknown };
 
 /** The groups runCalls forms, read off which calls are in flight together. Every call of a group starts at once
  * when the limit is as wide as the reply. */
 async function callGroups(calls: FixtureCall[]): Promise<{ parallel: boolean; calls: number[] }[]> {
   const groups: { parallel: boolean; calls: number[] }[] = [];
-  const parallel = (call: FixtureCall) => runsInParallel(call.name, call.annotations ?? {}, call.group);
+  const laneOf = (call: FixtureCall) => callLane(call.name, call.annotations ?? {}, call.group, call.arguments);
   let running = 0;
   await runCalls(
     calls.map((call, index) => ({ ...call, index })),
     {
-      parallel,
+      laneOf,
       run: async (call) => {
-        if (running === 0) groups.push({ parallel: parallel(call), calls: [] });
+        if (running === 0) groups.push({ parallel: laneOf(call) !== null, calls: [] });
         groups[groups.length - 1].calls.push(call.index);
         running += 1;
         await Promise.resolve();

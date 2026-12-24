@@ -22,7 +22,7 @@ use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
 use draggy_agent::json::canonical;
 use draggy_agent::parallel_calls::{
-    CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel,
+    CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls, runs_in_parallel,
 };
 use draggy_agent::parsing::{
     ParsedToolCall, TOOL_MARKER_OVERLAP, ToolParser, extract_file_streaming_args, extract_thought,
@@ -367,7 +367,14 @@ fn parallel_calls(input: &Value) -> Value {
         "runsInParallel" => json!(parallel(input)),
         "groups" => {
             let calls = input["calls"].as_array().cloned().unwrap_or_default();
-            let groups = partition_calls(&calls, parallel);
+            let groups = partition_calls(&calls, |call| {
+                call_lane(
+                    call["name"].as_str().unwrap_or_default(),
+                    annotations(&call["annotations"]),
+                    call["group"].as_str(),
+                    &call["arguments"],
+                )
+            });
             Value::Array(
                 groups
                     .into_iter()
@@ -429,6 +436,10 @@ fn permissions(input: &Value) -> Value {
                 shell: Some(input["shell"].as_str().unwrap_or("bash")),
                 rules: &rules,
                 paths: &paths,
+                named: &draggy_agent::command_paths::CommandPaths {
+                    unanswered: input["unanswered"] == true,
+                    ..Default::default()
+                },
                 host_fallback: input["hostFallback"] == true,
                 rater: rater.as_ref().map(|rater| rater as &dyn draggy_risk::Rater),
             });
@@ -471,6 +482,55 @@ fn permissions(input: &Value) -> Value {
             optional(&input["command"]),
             Some(input["shell"].as_str().unwrap_or("bash"))
         )),
+        "ruleCovers" => {
+            let rule = input["rule"].as_str().unwrap_or_default();
+            let rule = draggy_agent::command_paths::rule_in(input["root"].as_str(), rule);
+            let path = input["path"].as_str().unwrap_or_default();
+            json!(if input["exact"] == true {
+                draggy_agent::permissions::path_allowed(&rule, path)
+            } else {
+                draggy_agent::permissions::path_covers(&rule, path)
+            })
+        }
+        "typedRules" => {
+            let text = |key: &str| input[key].as_str().unwrap_or_default();
+            json!(draggy_agent::permissions::typed_rules(
+                text("kind"),
+                text("text")
+            ))
+        }
+        "rulesInWorktree" => {
+            let effect = input["effect"].as_str().unwrap_or_default();
+            let root = input["root"].as_str();
+            let value = input["rule"].as_str().unwrap_or_default();
+            let rules: Vec<_> = draggy_agent::permissions::rule_paths(root, effect, value)
+                .into_iter()
+                .map(|value| draggy_agent::permissions::PermissionRule {
+                    effect: effect.to_owned(),
+                    kind: "path".to_owned(),
+                    value,
+                    ..Default::default()
+                })
+                .collect();
+            let worktree = input["worktree"].as_str().unwrap_or_default();
+            draggy_agent::permissions::rules_in_worktree(&rules, worktree, root)
+                .into_iter()
+                .map(|rule| json!(rule.value))
+                .collect()
+        }
+        "commandNamesBlocked" => {
+            let named = draggy_agent::command_paths::paths_in_command(
+                input["command"].as_str().unwrap_or_default(),
+                input["folder"].as_str(),
+                input["last"].as_str(),
+                input["elsewhere"] == true,
+            );
+            let rule = input["rule"].as_str().unwrap_or_default();
+            json!(
+                draggy_agent::permissions::names_blocked(rule, &named)
+                    || draggy_agent::permissions::takes_blocked(rule, &named)
+            )
+        }
         "modeNote" => json!(mode_change_note(
             input["previous"].as_str(),
             input["current"].as_str().unwrap_or_default()

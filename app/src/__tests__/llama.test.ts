@@ -329,6 +329,27 @@ describe("engine-chosen windows", () => {
     expect(await isLoadedAt(MODEL, 32768)).toBe(true);
     expect(await isLoadedAt(MODEL, 65536)).toBe(false);
   });
+
+  it("counts a bigger window as not loaded for one the user fixed, but never asks for less than 4096", async () => {
+    const status = { running: true, model: MODEL, contextSize: 32768 };
+    (globalThis as { window?: unknown }).window = { draggy: { gguf: { status: async () => status } } };
+    expect(await isLoadedAt(MODEL, 8192, true)).toBe(false);
+    expect(await isLoadedAt(MODEL, 32768, true)).toBe(true);
+    status.contextSize = 4096;
+    expect(await isLoadedAt(MODEL, 2048, true)).toBe(true);
+  });
+
+  it("claims no load for the auxiliary engine, which starts itself", async () => {
+    const status = { running: true, model: MODEL, contextSize: 32768 };
+    (globalThis as { window?: unknown }).window = { draggy: { gguf: { status: async () => status } } };
+    expect(await isLoadedAt("aux:small.gguf", 8192)).toBe(true);
+  });
+
+  it("counts a model that another chat is still loading as not loaded", async () => {
+    const status = { running: true, model: MODEL, contextSize: 32768, loading: true };
+    (globalThis as { window?: unknown }).window = { draggy: { gguf: { status: async () => status } } };
+    expect(await isLoadedAt(MODEL, 8192)).toBe(false);
+  });
 });
 
 describe("a provider's model, which the engine never holds", () => {

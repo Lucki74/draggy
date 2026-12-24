@@ -8,6 +8,9 @@ use std::sync::Arc;
 use draggy_tools::spawn::{CancelToken, hidden_command, kill_tree, spawn_command};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+/// The most one read of a pipe takes.
+pub(super) const READ_BYTES: usize = 8192;
+
 /// What to start. `verbatim` arguments reach the program as written (cmd's quoted command line).
 pub struct PipeLaunch<'a> {
     pub file: &'a Path,
@@ -109,7 +112,7 @@ where
 {
     tauri::async_runtime::spawn(async move {
         let mut carry: Vec<u8> = Vec::new();
-        let mut buffer = vec![0u8; 8192];
+        let mut buffer = vec![0u8; READ_BYTES];
         loop {
             match pipe.read(&mut buffer).await {
                 Ok(0) | Err(_) => break,

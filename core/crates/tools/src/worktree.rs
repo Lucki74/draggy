@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::{GitRun, GitRunner};
+use crate::git::{GitRun, GitRunner, LIST_CONFIG_HOOKS, SAFE_FLAGS, hooks_off};
 
 /// Where task worktrees live, relative to the repository's top folder.
 pub const WORKTREES_DIR: &str = ".draggy/worktrees";
@@ -133,13 +133,34 @@ impl<R: GitRunner> Worktrees<R> {
     }
 
     async fn git(&self, cwd: &Path, args: &[&str]) -> GitRun {
-        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        self.runner.run(&args, cwd).await
+        let args = SAFE_FLAGS.iter().chain(args).map(|arg| (*arg).to_string());
+        self.runner.run(&args.collect::<Vec<_>>(), cwd).await
+    }
+
+    /// Runs a call that writes, with the hooks the repository's config defines switched off first.
+    async fn git_without_hooks(&self, cwd: &Path, args: &[&str]) -> GitRun {
+        let listed = self.git(cwd, &LIST_CONFIG_HOOKS).await;
+        match hooks_off(listed) {
+            Ok(off) => {
+                let off = off.iter().map(String::as_str);
+                self.git(cwd, &off.chain(args.iter().copied()).collect::<Vec<_>>())
+                    .await
+            }
+            Err(failed) => failed,
+        }
     }
 
     /// Runs git and returns its trimmed output, or its error as the failure.
     async fn ok(&self, cwd: &Path, args: &[&str]) -> Result<String> {
-        let run = self.git(cwd, args).await;
+        Self::output(self.git(cwd, args).await, args)
+    }
+
+    /// `ok` for a call that writes.
+    async fn write(&self, cwd: &Path, args: &[&str]) -> Result<String> {
+        Self::output(self.git_without_hooks(cwd, args).await, args)
+    }
+
+    fn output(run: GitRun, args: &[&str]) -> Result<String> {
         if run.missing {
             return Err(WorktreeError("Git is not installed.".into()));
         }
@@ -184,7 +205,7 @@ impl<R: GitRunner> Worktrees<R> {
         let path = top.join(WORKTREES_DIR).join(id);
         let branch = format!("{BRANCH_PREFIX}{id}");
         let target = path.to_string_lossy().into_owned();
-        self.ok(
+        self.write(
             &top,
             &["worktree", "add", "-b", &branch, &target, &base_commit],
         )
@@ -229,7 +250,7 @@ impl<R: GitRunner> Worktrees<R> {
 
     /// The task's whole change against where it started, new files included, as a unified diff.
     pub async fn diff(&self, task: &TaskWorktree) -> Result<String> {
-        self.ok(&task.path, &["add", "--all", "--intent-to-add"])
+        self.write(&task.path, &["add", "--all", "--intent-to-add"])
             .await?;
         let run = self
             .git(
@@ -262,7 +283,7 @@ impl<R: GitRunner> Worktrees<R> {
                 task.base_branch, task.base_branch
             )));
         }
-        self.ok(&task.path, &["add", "--all"]).await?;
+        self.write(&task.path, &["add", "--all"]).await?;
         let staged = self.git(&task.path, &["diff", "--cached", "--quiet"]).await;
         if staged.code == 1 {
             self.commit(&task.path, message).await?;
@@ -283,11 +304,14 @@ impl<R: GitRunner> Worktrees<R> {
         let head = self.ok(&top, &["rev-parse", "HEAD"]).await?;
         let moved = head != task.base_commit;
         if mode == MergeMode::FastForward && !moved {
-            self.ok(&top, &["merge", "--ff-only", &task.branch]).await?;
+            self.write(&top, &["merge", "--ff-only", &task.branch])
+                .await?;
             let commit = self.ok(&top, &["rev-parse", "HEAD"]).await?;
             return Ok(MergeOutcome::Merged { commit });
         }
-        let squash = self.git(&top, &["merge", "--squash", &task.branch]).await;
+        let squash = self
+            .git_without_hooks(&top, &["merge", "--squash", &task.branch])
+            .await;
         let conflicted = self
             .ok(&top, &["diff", "--name-only", "--diff-filter=U"])
             .await?;
@@ -313,10 +337,10 @@ impl<R: GitRunner> Worktrees<R> {
             message
         };
         if named.code == 0 && !named.stdout.trim().is_empty() {
-            self.ok(cwd, &["commit", "--no-verify", "-m", message])
+            self.write(cwd, &["commit", "--no-verify", "-m", message])
                 .await?;
         } else {
-            self.ok(
+            self.write(
                 cwd,
                 &[
                     "-c",
@@ -339,11 +363,13 @@ impl<R: GitRunner> Worktrees<R> {
         let top = self.top(repo).await?;
         let target = task.path.to_string_lossy().into_owned();
         if task.path.exists() {
-            self.ok(&top, &["worktree", "remove", "--force", &target])
+            self.write(&top, &["worktree", "remove", "--force", &target])
                 .await?;
         }
         self.ok(&top, &["worktree", "prune"]).await?;
-        let _ = self.git(&top, &["branch", "-D", &task.branch]).await;
+        let _ = self
+            .git_without_hooks(&top, &["branch", "-D", &task.branch])
+            .await;
         release_all(&top, &task.id);
         Ok(())
     }

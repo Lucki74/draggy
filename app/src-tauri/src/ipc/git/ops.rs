@@ -86,10 +86,11 @@ impl<R: GitRunner> Git<R> {
     /// Runs one process and writes the `proc.spawn` diagnostic lines. An expected exit is DEBUG, since git is polled;
     /// a timeout or a failed start is a WARN whatever the command.
     async fn spawn_logged(&self, diag: &Diagnostics, root: &Path, argv: Vec<String>) -> GitRun {
+        let cwd = root.display().to_string();
         diag.debug(
             "proc.spawn",
             "spawned",
-            Some(json!({ "bin": "git", "args": argv.len() })),
+            Some(json!({ "bin": "git", "args": shown(&argv), "cwd": cwd })),
         );
         let started = Instant::now();
         let run = self.runner.run(&argv, root).await;
@@ -127,7 +128,8 @@ impl<R: GitRunner> Git<R> {
         (result.code == 0).then(|| result.stdout.trim().to_owned())
     }
 
-    /// Filter overrides for every driver the repository defines. None when a name cannot be overridden safely.
+    /// Filter overrides for every driver the repository defines. None when a name cannot be overridden safely or git did
+    /// not list them.
     async fn disarm(&self, diag: &Diagnostics, root: &Path) -> Option<Vec<String>> {
         let listed = self
             .git(
@@ -141,11 +143,7 @@ impl<R: GitRunner> Git<R> {
                 ]),
             )
             .await;
-        // Exit 1 is git's way of saying there are none.
-        if listed.code != 0 {
-            return Some(Vec::new());
-        }
-        let flags = git::filter_overrides(&listed.stdout);
+        let flags = git::filter_overrides(git::listed_names(&listed)?);
         if flags.is_none() {
             let names = listed
                 .stdout
@@ -166,6 +164,22 @@ impl<R: GitRunner> Git<R> {
             );
         }
         flags
+    }
+
+    /// Runs a call that would set off hooks, with the ones the repository's config defines switched off first.
+    async fn git_without_hooks(
+        &self,
+        diag: &Diagnostics,
+        root: &Path,
+        rest: Vec<String>,
+    ) -> GitRun {
+        let listed = self.git(diag, root, words(&git::LIST_CONFIG_HOOKS)).await;
+        let mut argv = match git::hooks_off(listed) {
+            Ok(argv) => argv,
+            Err(failed) => return failed,
+        };
+        argv.extend(rest);
+        self.git(diag, root, argv).await
     }
 
     pub async fn status(&self, diag: &Diagnostics, root: &Path) -> Value {
@@ -205,7 +219,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "status failed",
-                Some(json!({ "subcommand": "status", "code": result.code })),
+                Some(json!({ "subcommand": "status", "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             return json!({ "success": false, "available": true, "isRepo": true, "error": first_line(&result.stderr) });
         }
@@ -310,7 +324,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "diff list failed",
-                Some(json!({ "subcommand": "diff", "code": listed.code })),
+                Some(json!({ "subcommand": "diff", "code": listed.code, "stderrTail": tail_lines(&listed.stderr, 3) })),
             );
             return fail(first_line(&listed.stderr));
         }
@@ -358,7 +372,7 @@ impl<R: GitRunner> Git<R> {
             diag.error(
                 SCOPE,
                 "diff failed",
-                Some(json!({ "subcommand": "diff", "code": result.code, "files": named.len() })),
+                Some(json!({ "subcommand": "diff", "code": result.code, "files": named.len(), "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             return fail(first_line(&result.stderr));
         }
@@ -624,7 +638,7 @@ impl<R: GitRunner> Git<R> {
         }
         let mut argv = words(&["add", "--"]);
         argv.extend(named.iter().cloned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code == 0 {
             diag.info(SCOPE, "staged", Some(json!({ "files": named.len() })));
             json!({ "success": true, "files": named.len() })
@@ -632,7 +646,7 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "stage failed",
-                Some(json!({ "files": named.len(), "code": result.code })),
+                Some(json!({ "files": named.len(), "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             fail(first_line(&result.stderr))
         }
@@ -659,7 +673,7 @@ impl<R: GitRunner> Git<R> {
             words(&["rm", "--cached", "-r", "-q", "--"])
         };
         argv.extend(named.iter().cloned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code == 0 {
             diag.info(
                 SCOPE,
@@ -671,13 +685,13 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "unstage failed",
-                Some(json!({ "files": named.len(), "code": result.code })),
+                Some(json!({ "files": named.len(), "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             fail(first_line(&result.stderr))
         }
     }
 
-    /// Commits what is staged. Hooks stay off: they are programs the repository chose.
+    /// Commits what is staged, unsigned and with no hook run.
     pub async fn commit(&self, diag: &Diagnostics, root: &Path, message: &str) -> Value {
         let text = message.trim();
         if text.is_empty() {
@@ -690,21 +704,14 @@ impl<R: GitRunner> Git<R> {
             return fail(NOT_INSTALLED);
         }
 
-        let mut argv = words(&[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "--no-verify",
-            "--no-gpg-sign",
-            "-m",
-        ]);
+        let mut argv = words(&["commit", "--no-verify", "--no-gpg-sign", "-m"]);
         argv.push(text.to_owned());
-        let result = self.git(diag, root, argv).await;
+        let result = self.git_without_hooks(diag, root, argv).await;
         if result.code != 0 {
             diag.error(
                 SCOPE,
                 "commit failed",
-                Some(json!({ "subcommand": "commit", "code": result.code })),
+                Some(json!({ "subcommand": "commit", "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             let detail = if result.stderr.is_empty() {
                 &result.stdout
@@ -741,7 +748,7 @@ impl<R: GitRunner> Git<R> {
             return fail(NOT_A_BRANCH);
         }
         let result = self
-            .git(diag, root, words(&["switch", "--no-guess", name]))
+            .git_without_hooks(diag, root, words(&["switch", "--no-guess", name]))
             .await;
         if result.code == 0 {
             diag.info(SCOPE, "branch switched", Some(json!({ "hasName": true })));
@@ -750,14 +757,29 @@ impl<R: GitRunner> Git<R> {
             diag.warn(
                 SCOPE,
                 "branch switch failed",
-                Some(json!({ "code": result.code })),
+                Some(json!({ "code": result.code, "stderrTail": tail_lines(&result.stderr, 3) })),
             );
             fail(first_line(&result.stderr))
         }
     }
 }
 
-// RPC and repository arguments are deliberately not written to diagnostics.
+/// The argument list as the log shows it: the commit message is never written out.
+fn shown(argv: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(argv.len());
+    let mut hide_next = false;
+    for arg in argv {
+        if hide_next {
+            out.push("<message>".to_owned());
+            hide_next = false;
+            continue;
+        }
+        hide_next = arg == "-m";
+        out.push(arg.clone());
+    }
+    out
+}
+
 /// The `limit` a log call gets: Math.trunc of it, 50 when that is 0 or not a number, held to 1..=200.
 fn log_count(limit: Option<f64>) -> usize {
     let truncated = limit.map(f64::trunc).unwrap_or(f64::NAN);
@@ -821,6 +843,14 @@ pub fn clip_diff(text: &str) -> String {
         Some(newline) if newline > 0 => cut[..=newline].to_owned(),
         _ => cut.to_owned(),
     }
+}
+
+/// The last few stderr lines, for a failure log. Git's own messages hold no file contents.
+fn tail_lines(text: &str, count: usize) -> Option<String> {
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let start = lines.len().saturating_sub(count);
+    let joined = lines[start..].join(" | ");
+    (!joined.is_empty()).then_some(joined)
 }
 
 /// The first line of git's message, with a fixed fallback when git said nothing.
@@ -941,6 +971,25 @@ mod tests {
 
         Git::new(SlowConfig).status(&d, &root).await;
         assert_eq!(warned_exits(logs.path()), 1);
+    }
+
+    #[tokio::test]
+    async fn nothing_runs_when_the_repository_programs_could_not_be_listed() {
+        let (dir, root) = repo().await;
+        let d = diag(dir.path());
+        write(&root, "readme.md", "changed\n");
+        run(&root, &["branch", "side"]).await;
+        let git = Git::new(SlowConfig);
+        assert_eq!(git.status(&d, &root).await["success"], false);
+        for refused in [
+            git.stage(&d, &root, &["readme.md".into()]).await,
+            git.commit(&d, &root, "update").await,
+            git.checkout(&d, &root, "side").await,
+        ] {
+            assert_eq!(refused["success"], false, "{refused}");
+        }
+        let after = Git::new(SpawnRunner).status(&d, &root).await;
+        assert_eq!(after["branch"], "main");
     }
 
     #[tokio::test]
@@ -1071,6 +1120,70 @@ mod tests {
             true
         );
         assert!(files(&git.status(&d, &root).await).is_empty());
+    }
+
+    /// Hooks in a folder that core.hooksPath names, as husky sets up, each leaving a file in `out` when it runs.
+    async fn hooks_that_record(root: &Path, out: &Path) -> Vec<PathBuf> {
+        let names = [
+            "post-checkout",
+            "post-index-change",
+            "pre-commit",
+            "post-commit",
+        ];
+        for name in names {
+            let marker = out.join(name).display().to_string().replace('\\', "/");
+            write(
+                root,
+                &format!(".husky/{name}"),
+                &format!("#!/bin/sh\necho ran > \"{marker}\"\n"),
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let path = root.join(".husky").join(name);
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        run(root, &["config", "core.hooksPath", ".husky"]).await;
+        // Git 2.54 and later also read hooks from the config.
+        for name in names {
+            let marker = out.join(format!("config-{name}")).display().to_string();
+            let command = format!("echo ran > \"{}\"", marker.replace('\\', "/"));
+            let key = |part: &str| format!("hook.{name}.local.{part}");
+            run(root, &["config", &key("command"), &command]).await;
+            run(root, &["config", &key("event"), name]).await;
+        }
+        let made = names.iter().map(|name| (*name).to_owned());
+        let configured = names.iter().map(|name| format!("config-{name}"));
+        made.chain(configured).map(|name| out.join(name)).collect()
+    }
+
+    #[tokio::test]
+    async fn no_repository_hook_runs_on_any_call() {
+        let (dir, root) = repo().await;
+        let d = diag(dir.path());
+        let git = Git::new(SpawnRunner);
+        let out = tempfile::tempdir().unwrap();
+        let ran = hooks_that_record(&root, out.path()).await;
+        run(&root, &["branch", "side"]).await;
+
+        // The control: plain git runs the hooks, so the check below means something.
+        run(&root, &["switch", "-q", "side"]).await;
+        run(&root, &["switch", "-q", "main"]).await;
+        assert!(ran[0].exists());
+        for marker in &ran {
+            let _ = std::fs::remove_file(marker);
+        }
+
+        write(&root, "readme.md", "changed\n");
+        git.status(&d, &root).await;
+        git.stage(&d, &root, &["readme.md".into()]).await;
+        git.unstage(&d, &root, &["readme.md".into()]).await;
+        git.stage(&d, &root, &["readme.md".into()]).await;
+        assert_eq!(git.commit(&d, &root, "update").await["success"], true);
+        assert_eq!(git.checkout(&d, &root, "side").await["success"], true);
+        let left: Vec<_> = ran.iter().filter(|marker| marker.exists()).collect();
+        assert!(left.is_empty(), "hooks ran: {left:?}");
     }
 
     #[tokio::test]

@@ -10,7 +10,8 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 
 | Page | Holds |
 | --- | --- |
-| General | Theme, text size, interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS and in the Linux AppImage, the `draggy` command line tool, which links `draggy` for [`draggy acp`](doc:acp) |
+| General | Interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS and in the Linux AppImage, the `draggy` command line tool, which links `draggy` for [`draggy acp`](doc:acp) |
+| Appearance | Theme, accent color and text size: see [Appearance](doc:appearance) |
 | Updates | The version of Draggy and its parts, **Check for updates**, **Auto-update at startup**, and the **Channel**: **Releases**, or **Main (dev builds)** for the latest dev build as soon as it is out |
 | Models | Every installed model, the Hugging Face browser to add more, [context window](doc:glossary#context-window), [compaction limit](doc:glossary#compaction), and an Unload button, plus the image model (local or cloud), image size and the **Side model** |
 | Providers | Servers on this computer, API keys, and plan sign-ins |
@@ -23,13 +24,13 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 | Remote access | Pairing a phone or another computer, the devices already paired, and the relay |
 | Local API | An OpenAI-compatible API on this computer, off by default |
 
-![Draggy's general settings: light or dark theme, text size, language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
+![Draggy's general settings: language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
 
 ## Chat and Code
 
 Each has **Preferences**: its model, thinking mode, web access and custom instructions. Chat adds **Talk** and **Library**. Code adds **Permissions** and **Projects**, where each project keeps its permission mode, its `AGENTS.md` or `DRAGGY.md` and everything you have always-allowed.
 
-The Library page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder.
+The Library page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder. When a different model takes over, the folders you added earlier are indexed again with it.
 
 Custom instructions are added to every conversation on that side.
 
@@ -46,7 +47,7 @@ A phone gets four tabs: **Chat**, **Code**, **Models** and **Extensions**. On a 
 - Use a terminal in the project folder.
 - Turn your MCP servers and skills on or off.
 
-When the agent needs permission, the device that sent the message can answer **Allow once**, **This session** or **Deny**. Settings, API keys and **Always allow here** stay on the computer.
+When the agent needs permission, any paired device can answer **Allow once**, **This session** or **Deny**. Settings, API keys and **Always allow here** stay on the computer.
 
 **Revoke** removes one device and **Revoke all** removes every device. Turning off **Allow remote access** closes the connection.
 

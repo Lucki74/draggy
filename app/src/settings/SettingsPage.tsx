@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logBreadcrumb } from "../logger";
 import { Page } from "./Controls";
-import { SETTINGS_GROUPS, searchSettings, type SettingsPageEntry, type SettingsTab } from "./pages";
+import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab } from "./pages";
+import { SoughtSetting, useReveal } from "./reveal";
+import SettingsSearch from "./SettingsSearch";
 import { useModelManager } from "./useModelManager";
 import ModelsPage from "./ModelsPage";
 import ProvidersPage from "./ProvidersPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
 import { DataPage, ExtensionsPage, GeneralPage, WebSearchPage } from "./GeneralPages";
+import AppearancePage from "./AppearancePage";
 import { UpdatesPage } from "./UpdatesPage";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
@@ -15,6 +18,7 @@ import MemoryPage from "./MemoryPage";
 import RoutinesPage from "./RoutinesPage";
 import RemoteAccessPage from "./RemoteAccessPage";
 import ApiServerField from "./ApiServerField";
+import SandboxPage from "./SandboxPage";
 import StatisticsTab from "../stats/StatisticsTab";
 import BudgetsGroup from "./BudgetsGroup";
 import PricesGroup from "./PricesGroup";
@@ -63,6 +67,8 @@ interface SettingsPageProps {
   startDownloads?: string[];
   /** Closes the settings view and returns to the active session. */
   onClose?: () => void;
+  /** Whether settings are the view on screen; true when left out. */
+  active?: boolean;
 }
 
 /** Settings, in three groups: the app, Chat and Code. It stays mounted for the app's life, since a
@@ -75,13 +81,14 @@ export default function SettingsPage(props: SettingsPageProps) {
   const manager = useModelManager(tab);
 
   const [seenRequest, setSeenRequest] = useState(request.id);
-  const [query, setQuery] = useState("");
-  const results = query.trim() ? searchSettings(query, t) : null;
+  const mainRef = useRef<HTMLElement>(null);
+  const { sought, missing, reveal, forget } = useReveal(mainRef);
 
   // A new request from outside, like "Manage models" in the composer, moves to its page.
   if (request.id !== seenRequest) {
     setSeenRequest(request.id);
     setTab(request.tab);
+    forget();
   }
 
   const { onLibraryChange, onTabChange, startDownloads, onClose } = props;
@@ -114,11 +121,14 @@ export default function SettingsPage(props: SettingsPageProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const navItem = (page: SettingsPageEntry, match?: string) => (
+  const navItem = (page: SettingsPageEntry) => (
     <button
       key={page.id}
       type="button"
-      onClick={() => setTab(page.id)}
+      onClick={() => {
+        setTab(page.id);
+        forget();
+      }}
       aria-current={tab === page.id ? "page" : undefined}
       className={`flex w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
         tab === page.id ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised hover:text-text-primary"
@@ -127,72 +137,56 @@ export default function SettingsPage(props: SettingsPageProps) {
       <Icon name={page.icon} size={16} className="flex-shrink-0" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[0.8125rem] leading-5">{t(page.label)}</span>
-        {match && <span className="block truncate text-[0.75rem] leading-4 text-text-tertiary">{match}</span>}
       </span>
     </button>
   );
 
-  return (
+  const view = (
     <div className="flex h-full flex-1 flex-col overflow-hidden bg-surface-canvas text-text-primary">
       <div className="flex min-h-0 flex-1">
-        <nav aria-label={t("settings")} className="w-[232px] flex-shrink-0 overflow-y-auto border-e border-rule px-3 pb-6">
-          <header className="flex items-center justify-between px-2 pb-3 pt-2">
-            <h1 className="text-[0.9375rem] font-semibold leading-6">{t("settings")}</h1>
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label={t("closeDialog")}
-                title={t("closeDialog")}
-                className="flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-raised hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus cursor-pointer"
-              >
-                <Icon name="x" size={16} />
-              </button>
-            )}
-          </header>
-
-          <label className="flex h-8 items-center gap-2 rounded-sm bg-surface-base px-2.5 shadow-[inset_0_0_0_1px_var(--rule-control)] focus-within:ring-2 focus-within:ring-focus">
-            <Icon name="magnifying-glass" size={14} className="flex-shrink-0 text-text-tertiary" />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && query) {
-                  event.stopPropagation();
-                  setQuery("");
-                } else if (event.key === "Enter" && results?.[0]) {
-                  setTab(results[0].page.id);
-                }
-              }}
-              placeholder={t("settingsSearch")}
-              aria-label={t("settingsSearch")}
-              className="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
-            />
-          </label>
-
-          {results ? (
-            <div className="pt-3">
-              {results.length === 0 ? (
-                <p className="px-2 py-1.5 text-[0.8125rem] leading-5 text-text-tertiary">{fill(t("settingsNoMatch"), { query: query.trim() })}</p>
-              ) : (
-                results.map(({ page, match }) => navItem(page, match))
+        <div className="relative z-10 flex w-[232px] flex-shrink-0 flex-col border-e border-rule">
+          <div className="px-3">
+            <header className="flex items-center justify-between px-2 pb-3 pt-2">
+              <h1 className="text-[0.9375rem] font-semibold leading-6">{t("settings")}</h1>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={t("closeDialog")}
+                  title={t("closeDialog")}
+                  className="flex h-7 w-7 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-raised hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus cursor-pointer"
+                >
+                  <Icon name="x" size={16} />
+                </button>
               )}
-            </div>
-          ) : (
-            SETTINGS_GROUPS.map((group) => (
+            </header>
+
+            <SettingsSearch
+              language={settings.language}
+              active={props.active !== false}
+              onChoose={(result) => {
+                setTab(result.page);
+                reveal(result);
+              }}
+              t={t}
+            />
+          </div>
+
+          <nav aria-label={t("settings")} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+            {SETTINGS_GROUPS.map((group) => (
               <div key={group.id} className="pt-4">
                 <p className="px-2 pb-1 text-[0.75rem] font-medium leading-4 text-text-tertiary">{t(group.label)}</p>
-                {group.pages.map((page) => navItem(page))}
+                {group.pages.map(navItem)}
               </div>
-            ))
-          )}
-        </nav>
+            ))}
+          </nav>
+        </div>
 
-        <main key={tab} className="flex-1 min-w-0 overflow-y-auto">
-          <div className={tab === "providers" ? "mx-auto flex h-full w-full max-w-[1280px] flex-col px-8 pt-8 pb-6" : "mx-auto max-w-[720px] px-8 py-8"}>
+        <main key={tab} ref={mainRef} className="relative flex-1 min-w-0 overflow-y-auto">
+          <div className={tab === "providers" ? "flex h-full w-full flex-col px-8 pt-8 pb-6" : "px-8 py-8"}>
             {tab === "updates" && <UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
+            {tab === "appearance" && <AppearancePage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "models" && (
               <ModelsPage
@@ -230,6 +224,8 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             {tab === "diagnostics" && <DiagnosticsPage t={t} />}
 
+            {tab === "sandbox" && <SandboxPage settings={settings} onUpdate={onUpdate} t={t} />}
+
             {tab === "api" && (
               <Page title={t("apiServer")}>
                 <ApiServerField t={t} models={manager.installed.map((m) => m.name)} />
@@ -266,7 +262,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             )}
 
             {tab === "remote" && (
-              <RemoteAccessPage t={t} settings={settings} onUpdate={onUpdate} workspaces={props.runWorkspaces ?? props.projects} />
+              <RemoteAccessPage t={t} />
             )}
 
             {tab === "routines" && (
@@ -327,8 +323,17 @@ export default function SettingsPage(props: SettingsPageProps) {
               />
             )}
           </div>
+          <div role="status" className="pointer-events-none sticky bottom-4 z-10 flex justify-center px-8">
+            {missing && (
+              <p className="max-w-[560px] rounded-md bg-surface-base px-4 py-2.5 text-[0.8125rem] leading-5 text-text-primary shadow-elev-1">
+                {fill(t("settingsNotHere"), { setting: missing })}
+              </p>
+            )}
+          </div>
         </main>
       </div>
     </div>
   );
+
+  return <SoughtSetting.Provider value={sought}>{view}</SoughtSetting.Provider>;
 }

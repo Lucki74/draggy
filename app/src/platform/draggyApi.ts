@@ -122,9 +122,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       pairCancel: () => ipc.invoke("remote:pair-cancel"),
       revoke: (deviceId) => ipc.invoke("remote:revoke", deviceId),
       revokeAll: () => ipc.invoke("remote:revoke-all"),
-      assignWorkspace: (deviceId, workspaceId) => ipc.invoke("remote:assign-workspace", { deviceId, workspaceId }),
-      send: (deviceId, message) => ipc.invoke("remote:send", { deviceId, message }),
-      onMessage: (callback) => subscribe("remote-message", callback),
+      reply: (reply) => ipc.invoke("remote:reply", reply),
+      push: (push) => ipc.invoke("remote:push", push),
+      onCall: (callback) => subscribe("remote-call", callback),
       onStatus: (callback) => subscribe("remote-status", callback),
     },
     tier: {
@@ -198,8 +198,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
 
     db: {
       loadChats: () => ipc.invoke("db:load-chats"),
+      loadChat: (id, preview = false) => ipc.invoke("db:load-chat", id, preview),
       openNotice: () => ipc.invoke("db:open-notice"),
       saveChat: (session) => ipc.invoke("db:save-chat", session),
+      saveMessages: (save) => ipc.invoke("db:save-messages", save),
       deleteChat: (id) => ipc.invoke("db:delete-chat", id),
       clearChats: () => ipc.invoke("db:clear-chats"),
       searchChats: (query) => ipc.invoke("db:search-chats", query),
@@ -226,6 +228,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
+      blockedAliases: (paths, blocked) => ipc.invoke("fs:blockedAliases", paths, blocked),
+      blockedInCommand: (paths, blocked, root) => ipc.invoke("fs:blockedInCommand", paths, blocked, root),
+      ledOut: (paths, allowed) => ipc.invoke("fs:ledOut", paths, allowed),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
       checkpoints: (workspaceId) =>
         ipc.invoke("checkpoint:list", workspaceId),
@@ -384,7 +389,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       status: (options) => ipc.invoke("sandbox:status", options),
       image: () => ipc.invoke("sandbox:image"),
       install: (tier) => (tier ? ipc.invoke("sandbox:install", tier) : ipc.invoke("sandbox:install")),
+      onProgress: (callback) => subscribe("sandbox:progress", callback),
       setTier: (tier) => ipc.invoke("sandbox:setTier", tier),
+      cancelInstall: () => ipc.invoke("sandbox:cancelInstall"),
+      remove: () => ipc.invoke("sandbox:remove"),
+      storage: () => ipc.invoke("sandbox:storage"),
       installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
@@ -398,6 +407,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: (runId) => ipc.invoke("commands:cancel", runId),
       detach: (runId) => ipc.invoke("commands:detach", runId),
       resetState: (chatId) => ipc.invoke("commands:resetState", chatId),
+      folder: (chatId) => ipc.invoke("commands:folder", chatId),
       onOutput: (callback) => subscribe("commands:output", callback),
       onBlockStart: (callback) => subscribe("commands:blockStart", callback),
       onBlockEnd: (callback) => subscribe("commands:blockEnd", callback),
@@ -505,7 +515,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     mcp: {
       catalogue: () => ipc.invoke("mcp:catalogue"),
-      remote: () => ipc.invoke("mcp:remote"),
       config: () => ipc.invoke("mcp:config"),
       save: (id, entry) => ipc.invoke("mcp:save", id, entry),
       forget: (id) => ipc.invoke("mcp:forget", id),
@@ -558,6 +567,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       status: () => ipc.invoke("cli:status"),
       install: () => ipc.invoke("cli:install"),
       remove: () => ipc.invoke("cli:remove"),
+    },
+    modelLocation: {
+      state: () => ipc.invoke("models:location"),
+      set: (path) => ipc.invoke("models:set-location", path),
+      pick: () => ipc.invoke("models:pick-location"),
     },
     onboarding: {
       state: () => ipc.invoke("onboarding:state"),
@@ -617,6 +631,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       removeKey: (id, slot) => ipc.invoke("providers:remove-key", id, slot),
       test: (id) => ipc.invoke("providers:test", id),
       models: (id, options) => ipc.invoke("providers:models", id, options),
+      hosts: (id) => ipc.invoke("providers:hosts", id),
       scan: () => ipc.invoke("providers:scan"),
       accountSignIn: (id) => ipc.invoke("providers:account-sign-in", id),
       accountCancel: (id) => ipc.invoke("providers:account-cancel", id),
@@ -655,6 +670,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     // Only the one page the splash can hand over to; anything else is dropped here.
     bootFinished: (model, open) => ipc.send("boot-finished", model, open === "providers" ? "providers" : undefined),
     quitApp: () => ipc.send("quit-app"),
+    onWindowClosed: (callback) => subscribe("window-closed", callback),
     onBeforeQuit: (handler) => {
       beforeQuit.add(handler);
       return () => {

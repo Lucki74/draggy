@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ComposerQueueContext, type ComposerQueue } from "../../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../../chat/composerQueue";
 import { Transcript } from "../../chat/Transcript";
 import { defaultSettings } from "../../app/settings";
 import { translations } from "../../translations";

@@ -17,7 +17,6 @@ import {
   REPLY_HEADROOM_TOKENS,
   gpuShareFor,
   hasCapability,
-  isExtendingContext,
   isLoadedAt,
   mergeMetrics,
   tokenRate,
@@ -69,16 +68,17 @@ import {
 
 import { WORK_RECAP_HEADING, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "./resume";
 import { detectRepetition } from "./repetition";
-import { runCalls, runsInParallel } from "./parallelCalls";
+import { callLane, runCalls } from "./parallelCalls";
 import { announcesAction } from "./announcement";
 import { ggufModelName } from "../ai/engineAdapter";
 import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf, readFailure, sseToLlamaChunks, toLlamaMessages } from "../ai/llamaStream";
-import type { GatewayError, GatewayRetry } from "../ai/llamaStream";
+import type { GatewayError, GatewayRetry, PromptProgress } from "../ai/llamaStream";
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
   parametersFor,
+  requiredFor,
   availableTools,
   describeDeferredTools,
   describeToolsForPrompt,
@@ -88,7 +88,7 @@ import {
   withoutTools,
 } from "../tools/registry";
 import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
-import { capNestedSteps, capSummary, offerTier, offerWorktree, subagentModel, subagentSlots, subagentTurnCap, worktreeNote } from "../tools/subagent";
+import { capNestedSteps, capSummary, childTask, offerTier, offerWorktree, subagentModel, subagentSlots, subagentTurnCap, worktreeNote } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
 import { takeSubagentMessages, trackSubagent } from "./subagentStop";
 import {
@@ -103,14 +103,18 @@ import {
   addGrant,
   decide,
   deniedByUser,
+  nobodyToAsk,
   refusalFor,
   grantsFor,
   targetFromArgs,
   declaredArgs,
   pathsFromArgs,
+  missingTarget,
   modeChangeNote,
 } from "./permissions";
-import type { Grant, Verdict } from "./permissions";
+import { outsideSandbox, pathCovers, pathsInCommand } from "./commandPaths";
+import { rulesInWorktree, withoutBlockedFiles } from "./permissionRules";
+import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { describeEdit, describePlan, samePlan } from "../plan/plan";
@@ -340,6 +344,8 @@ export function estimateChars(messages: WireMessage[], toolChars = 0): number {
 /** Times a pass cut off by the window is grown or fitted and asked again before the turn gives up. */
 const MAX_FIT_RETRIES = 4;
 
+const STOPPED = "The subagent was stopped.";
+
 export interface AgentSeed {
   content: string;
   textContent: string;
@@ -408,6 +414,8 @@ export interface AgentHost {
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
    * and the call is refused rather than run unasked. */
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** Nobody answers here, as in a routine: every request comes back as a no at once. */
+  unattended?: boolean;
   /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
    * off, and then every such command is asked about as before. */
   rateCommand?: Rater;
@@ -434,6 +442,8 @@ export interface AgentHost {
   /** Where commands run now, read before each command so a setup that ends partway through the turn counts at once.
    * Absent keeps the place the turn started with. */
   commandPlace?: () => Promise<CommandSandbox | undefined>;
+  /** The project's mode as it is now. A stricter one than the turn started with holds from the next call. */
+  permissionMode?: () => PermissionMode | undefined;
   /** Resolves when the sandbox setup that is running ends. */
   sandboxSettled?: () => Promise<void>;
   /** Runs the sandbox setup the user chose on a command's card, and resolves when it ends. */
@@ -970,14 +980,15 @@ async function runTurn(
   const correlationId = request.correlationId ?? newCorrelationId();
 
   const agentTools = request.agent?.tools;
-  const mode: PermissionMode = narrowPermission(request.permission?.mode ?? "auto", request.agent?.permissions);
+  const startMode: PermissionMode = narrowPermission(request.permission?.mode ?? "auto", request.agent?.permissions);
+  const currentMode = () => narrowPermission(startMode, host.permissionMode?.());
   const steps: SearchStep[] = [...(request.seed?.steps ?? [])];
 
   logAgentStep(
     "turn_start",
     {
       model,
-      mode,
+      mode: startMode,
       hasProjectRoot: Boolean(environment.projectRoot),
       initialSteps: steps.length,
     },
@@ -1049,7 +1060,7 @@ async function runTurn(
     settings,
     workspaceId: request.workspaceId,
     chatId: request.chatId,
-    permissionMode: mode,
+    permissionMode: startMode,
     correlationId,
     projectRoot: environment.projectRoot,
     environment,
@@ -1101,27 +1112,40 @@ async function runTurn(
   /** The budget note that stops a child run, or null to let it run. */
   const childBudget = async (childModel: string) =>
     host.checkBudget ? host.checkBudget(childModel).catch(swallowed("agent", "an unreadable budget never blocks a child run", null)) : null;
-  const spawnChild = async (child: SubagentRequest): Promise<SubagentOutcome> => {
+  const spawnChild = async (asked: SubagentRequest): Promise<SubagentOutcome> => {
+    // Plan mode changes nothing, so a child asked to edit still starts there, with read-only tools.
+    const plan = currentMode() === "plan";
+    const child = plan ? { ...asked, allowEdits: false, worktree: false } : asked;
     const turnCap = subagentTurnCap(settings.subagentTurnLimit);
     if (subagentsStarted >= turnCap) {
       return { summary: `TOOL ERROR (run_subagent): this turn already started ${turnCap} subagents, so this one was not started.`, toolCount: 0, status: "failed" };
     }
-    // A child never gets shell or external tools the parent chat lacks right now: the request is refused.
+    // A child never gets tools the parent chat lacks right now. The request is refused, so the model knows it.
     const openHere = new Set(availableTools(environment).map((spec) => spec.group));
-    const lacking = child.groups.filter((group) => (group === "shell" || group === "external") && !openHere.has(group));
+    const lacking = child.groups.filter((group) => !openHere.has(group));
     if (lacking.length > 0) {
       return { summary: `TOOL ERROR (run_subagent): this chat has no ${lacking.join(" or ")} tools enabled right now, so the subagent was not started. Ask again without them.`, toolCount: 0, status: "failed" };
     }
+    // Every shell tool can change files, so a read-only child would run without the commands its task needs.
+    if (!child.allowEdits && child.groups.includes("shell")) {
+      const advice = plan
+        ? "plan mode runs no commands, so the subagent was not started. Ask again without shell."
+        : "shell needs allow_edits: true, so the subagent was not started. Ask again with it, or without shell.";
+      return { summary: `TOOL ERROR (run_subagent): ${advice}`, toolCount: 0, status: "failed" };
+    }
     const childModel = subagentModel(settings, child.tier, model);
+    // Counted before the wait, so children asked for together cannot pass the cap; given back when refused.
+    subagentsStarted += 1;
     const overBudget = await childBudget(childModel);
     if (overBudget) {
+      subagentsStarted -= 1;
       return { summary: `TOOL ERROR (run_subagent): ${overBudget} The subagent was not started.`, toolCount: 0, status: "failed" };
     }
-    subagentsStarted += 1;
     const childGroups = environment.allowedGroups
       ? child.groups.filter((group) => environment.allowedGroups?.includes(group))
       : child.groups;
     if (childGroups.length === 0) {
+      subagentsStarted -= 1;
       return { summary: "None of the tool groups asked for are open in this turn, so the subagent did not run.", toolCount: 0, status: "failed" };
     }
     // The step appears at once as queued, so the user sees a waiting child and can stop it.
@@ -1197,8 +1221,7 @@ async function runTurn(
       ...(place ? { projectRoot: place.root } : {}),
       subagentDepth: 1,
       browserAbsence: undefined,
-      // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
-      readOnlyTools: child.allowEdits && mode !== "plan" ? environment.readOnlyTools : true,
+      readOnlyTools: child.allowEdits ? environment.readOnlyTools : true,
       allowedGroups: childGroups,
     };
     /** Steps of the child's finished turns, kept above the one running now. */
@@ -1210,9 +1233,11 @@ async function runTurn(
       onSteps: (childSteps) => publish({ steps: [...earlier, ...childSteps] }),
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
+      unattended: host.unattended,
       rateCommand: host.rateCommand,
       requestAnswer: host.requestAnswer,
       commandPlace: host.commandPlace,
+      permissionMode: host.permissionMode,
       sandboxSettled: host.sandboxSettled,
       setUpSandbox: host.setUpSandbox,
       // A grant the child gets is kept by the parent too, so the parent does not ask again for it.
@@ -1229,9 +1254,9 @@ async function runTurn(
     let reply = "";
     /** Set when the budget runs out before the child could answer a message sent to it. */
     let overBudget: string | null = null;
+    let toolCount = 0;
     try {
-      let conversation: Message[] = [{ id: generateId(), role: "user", content: child.task }];
-      let toolCount = 0;
+      let conversation: Message[] = [{ id: generateId(), role: "user", content: childTask(child.task, !!childEnvironment.readOnlyTools) }];
       let result: AgentResult;
       for (;;) {
         result = await runAgentTurn(
@@ -1243,7 +1268,7 @@ async function runTurn(
             workspaceId: place?.workspaceId ?? request.workspaceId,
             chatId: request.chatId,
             correlationId: newCorrelationId(),
-            permission: { mode, grants: [...grants], rules },
+            permission: { mode: currentMode(), grants: [...grants], rules: place ? rulesInWorktree(rules, place.root, environment.projectRoot) : rules },
             seed: null,
             compaction: null,
             contextBase: null,
@@ -1287,14 +1312,14 @@ async function runTurn(
       const text = capSummary(overBudget ? `${reply}\n\n${overBudget} The subagent did not answer the message sent to it.`.trim() : reply);
       // An empty answer means the model call failed or the child stopped before it wrote anything.
       const status = result.aborted ? "stopped" : text && !result.budgetStop ? "done" : "failed";
-      const summary = result.budgetStop ? `The subagent stopped before it finished. ${result.budgetStop}${text ? `\n\n${text}` : ""}` : text || "The subagent gave no answer.";
+      const summary = result.budgetStop ? `The subagent stopped before it finished. ${result.budgetStop}${text ? `\n\n${text}` : ""}` : text || (result.aborted ? STOPPED : "The subagent gave no answer.");
       outcome = { summary: place && status === "done" ? `${summary}\n\n${worktreeNote(place.branch)}` : summary, toolCount, status };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // A stop mid-request surfaces as the request's abort error, which is a stop, not a failure.
       outcome = childSignal.aborted
-        ? { summary: "The subagent was stopped.", toolCount: 0, status: "stopped" }
-        : { summary: `The subagent failed: ${message}`, toolCount: 0, status: "failed" };
+        ? { summary: STOPPED, toolCount, status: "stopped" }
+        : { summary: `The subagent failed: ${message}`, toolCount, status: "failed" };
     }
     if (place) await window.draggy?.worktree?.release(place.workspaceId, stepId).catch(swallowed("agent", "a lock left behind is taken over once its process ends"));
     // The parent gets the capped summary; the step keeps the whole answer for the child's own view.
@@ -1327,6 +1352,7 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
+    const mode = currentMode();
     const command = name === "run_command" || name === "request_outside_sandbox";
     let place = command && host.commandPlace ? await host.commandPlace() : environment.commandSandbox;
     if (command && place === "settingUp" && host.sandboxSettled) {
@@ -1343,8 +1369,17 @@ async function runTurn(
     // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
     const noSandbox = command && (place === "notSetUp" || place === "failed" || place === "unavailable") ? place : undefined;
     const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
-    // A direct request to leave a sandbox that is not ready gets the same per-command card.
-    const hostFallback = hostPlace !== undefined || (mode !== "auto" && name === "request_outside_sandbox" && place !== "vm");
+    // Typing into a task is a command in all but name: the user is asked about the text itself.
+    const typing = name === "task_input";
+    // Control characters can rewrite the line before it runs, so no saved rule covers a text that holds one.
+    // eslint-disable-next-line no-control-regex
+    const rewrites = typing && /[\x00-\x1f\x7f]/.test(inputFor(args)?.replace(/\r$/, "") ?? "");
+    // A direct request to leave a sandbox that is not ready gets the same per-command card, and so does typing.
+    // A turn that started in YOLO runs its commands on this computer, so in a stricter mode each one is asked about.
+    const leftYolo = command && startMode === "auto" && mode !== "auto";
+    const hostFallback =
+      leftYolo ||
+      hostPlace !== undefined || (mode !== "auto" && (rewrites || ((typing || name === "request_outside_sandbox") && place !== "vm")));
     const asked = { name, args };
     if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";
@@ -1352,23 +1387,60 @@ async function runTurn(
     }
     toolCalls[name] = (toolCalls[name] ?? 0) + 1;
 
-    // Typing into a task is a command in all but name: the user is asked about the text itself, and
-    // a plain y/n or a key press is let through.
-    const typing = name === "task_input";
     // A Mac has no sandbox: run_command runs on the computer there, so it asks like any outside command.
     const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const declared = declaredArgs(args, parametersFor(name));
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
-    const paths = annotations.executes ? [] : pathsFromArgs(declared);
+    // A relative path is read from the project's folder, so a rule for a full path covers it too.
+    const paths = pathsFromArgs(declared, environment.projectRoot);
+    // Without a path the whole project is compared.
+    if (name === "git_diff" && paths.length === 0 && environment.projectRoot) paths.push(environment.projectRoot);
+    const blockedPaths = rules.filter((rule) => rule.effect === "deny" && rule.kind === "path").map((rule) => rule.value);
+    const isCommand = typing || (annotations.executes && declared.command !== undefined);
+    // Where the whole project is blocked, a word such as "npm" names nothing in it.
+    const wordsFrom = blockedPaths.some((path) => environment.projectRoot && pathCovers(path, environment.projectRoot)) ? undefined : environment.projectRoot;
+    let inCommand: string[] = [];
+    let removed: string[] = [];
+    let unanswered: boolean | undefined = false;
+    if (isCommand && target && blockedPaths.length > 0) {
+      // A command starts in the folder the last one ended in.
+      const last = wordsFrom && request.chatId ? await window.draggy?.commands?.folder?.(request.chatId).catch(swallowed("agent", "a folder nobody knows is checked as any folder", null)) : undefined;
+      // The folder is empty before the first command.
+      const found = pathsInCommand(target, wordsFrom, last || wordsFrom, typing || last === null);
+      // Where the whole project is blocked no folder was given, and the sandbox still has its own path to it.
+      const real = (names: string[]) => (wordsFrom ? names : names.flatMap((path) => outsideSandbox(path, environment.projectRoot)));
+      inCommand.push(...real(found.named));
+      removed = real(found.removed);
+    }
+    const allowedPaths = rules.filter((rule) => rule.effect === "allow" && rule.kind === "path").map((rule) => rule.value);
+    const ledOut = window.draggy?.files?.ledOut;
+    let led: string[] = [];
+    if (allowedPaths.length > 0 && paths.length > 0 && !annotations.executes && ledOut) {
+      // Without an answer a link may lead anywhere, so no Always allow path covers the call.
+      led = await ledOut([...paths], allowedPaths).catch(swallowed("agent", "no allowed path counts, so the user is asked", [""]));
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    const aliasesOf = window.draggy?.files?.blockedAliases;
+    if (blockedPaths.length > 0 && aliasesOf) {
+      // Without an answer nothing says the call stays clear of them, so it is refused.
+      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    paths.push(...led);
+    const onDisk = window.draggy?.files?.blockedInCommand;
+    if (inCommand.length + removed.length > 0 && onDisk) {
+      const reached = await onDisk({ named: inCommand, removed }, blockedPaths, wordsFrom).catch(swallowed("agent", "every blocked path counts as named, so the command is refused", { named: blockedPaths, removed: [], unanswered: true }));
+      ({ named: inCommand, removed, unanswered } = reached);
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
     // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox VM unless the call names
     // one. On the computer a missing shell is its default, which cannot be known here.
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    let verdict: Verdict =
-      typing && isHarmlessInput(args)
-        ? { decision: "allow", reason: "An answer to a prompt." }
-        : decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
+    if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };
     // Only a command the rules would ask about waits for the risk model.
     if (verdict.rateable && host.rateCommand) {
       verdict = await smartVerdict(verdict, target, shell, host.rateCommand);
@@ -1389,7 +1461,8 @@ async function runTurn(
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
-        return withPostHooks(name, args, String(toolOutput));
+        const shown = name === "code_search" || name === "repo_map" ? await withoutBlockedFiles(String(toolOutput), rules, environment.projectRoot, aliasesOf) : String(toolOutput);
+        return withPostHooks(name, args, shown);
       } catch (err) {
         logToolCall(
           name,
@@ -1416,9 +1489,12 @@ async function runTurn(
       return refusalFor(name, verdict);
     }
 
+    const missing = missingTarget(declared, requiredFor(name));
+    if (missing) return `TOOL ERROR (${name}): missing required argument(s): ${missing}.`;
+
     // Nobody to ask, or the user has already stopped the turn.
     if (!host.requestApproval || signal.aborted) {
-      return refusalFor(name, verdict);
+      return signal.aborted ? refusalFor(name, verdict) : nobodyToAsk(name);
     }
 
     pushStep({
@@ -1434,6 +1510,7 @@ async function runTurn(
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
         ...(verdict.concern ? { concern: verdict.concern } : {}),
+        ...(leftYolo ? { outside: true } : {}),
         ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
       },
     });
@@ -1453,7 +1530,7 @@ async function runTurn(
     patchStep(stepId, { answer, isComplete: true });
     syncSteps();
 
-    if (answer === "no") return deniedByUser(name);
+    if (answer === "no") return host.unattended ? nobodyToAsk(name) : deniedByUser(name);
 
     // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
     if (answer === "sandbox") {
@@ -1474,7 +1551,7 @@ async function runTurn(
 
     if (hostFallback) {
       // A command meant for the sandbox runs there if it became ready while the card waited.
-      const now = asked.name === "run_command" && host.commandPlace ? await host.commandPlace() : place;
+      const now = asked.name !== "run_command" ? undefined : host.commandPlace ? await host.commandPlace() : place;
       if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
       if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
@@ -1819,39 +1896,53 @@ async function runTurn(
 
     // A load is the long silence before the first token, and all it used to
     // show was the typing dots: 15 to 26 s for a 20 GB model on an 8 GB card.
-    const loadStepId =
-      (await isLoadedAt(model, numCtx)) === false ? generateId() : null;
-    // With the window on automatic, a reload at a bigger one is an extension, not a first load.
-    const extending =
-      loadStepId !== null && settings.fixedContextSize == null && (await isExtendingContext(model, numCtx));
-    if (loadStepId !== null) {
+    // The same row goes on to say that the engine reads the prompt.
+    let waitStepId: string | null =
+      (await isLoadedAt(model, numCtx, typeof settings.fixedContextSize === "number")) === false ? generateId() : null;
+    if (waitStepId !== null) {
       pushStep({
-        id: loadStepId,
+        id: waitStepId,
         type: "loading",
-        content: host.t(extending ? "extendingContext" : "loadingModel").replace("{model}", model).replace("{percent}", "0"),
+        content: host.t("loadingModel").replace("{model}", model),
         isComplete: false,
-        extending,
         model,
         startedAt: Date.now(),
       });
     }
 
-    let loading = loadStepId !== null;
     // A provider's retry is a wait like a load, so it shows as one, counting down to the next attempt.
     let retryStepId: string | null = null;
+    const endRetry = () => {
+      if (retryStepId === null) return;
+      dropStep(retryStepId);
+      retryStepId = null;
+      syncSteps();
+    };
+    const endWait = () => {
+      if (waitStepId === null) return;
+      dropStep(waitStepId);
+      waitStepId = null;
+      syncSteps();
+    };
     const doneLoading = () => {
-      if (retryStepId !== null) {
-        dropStep(retryStepId);
-        retryStepId = null;
-        syncSteps();
+      endRetry();
+      endWait();
+    };
+    const showPrompt = (prompt: PromptProgress) => {
+      if (signal.aborted) return;
+      endRetry();
+      if (waitStepId !== null) {
+        patchStep(waitStepId, { prompt });
+      } else {
+        waitStepId = generateId();
+        pushStep({ id: waitStepId, type: "loading", content: host.t("readingPrompt"), isComplete: false, prompt });
       }
-      if (!loading) return;
-      loading = false;
-      dropStep(loadStepId as string);
       syncSteps();
     };
     const showRetry = ({ attempt, of, retryAfterMs }: GatewayRetry) => {
       const retry = { attempt, of, until: Date.now() + retryAfterMs };
+      // What the wait was for is gone.
+      endWait();
       if (retryStepId !== null) {
         patchStep(retryStepId, { retry });
       } else {
@@ -1889,6 +1980,10 @@ async function runTurn(
           limitContextSize(model, started.contextSize);
           throw new ContextOverflowError(uiFill("engineWindowServed", { n: started.contextSize }), null, true);
         }
+        if (waitStepId !== null) {
+          patchStep(waitStepId, { loaded: true });
+          syncSteps();
+        }
       }
 
       const thinkingBudget = localBudget(effort.sent, numCtx);
@@ -1913,7 +2008,7 @@ async function runTurn(
         stream_options: { include_usage: true },
         options: { num_ctx: numCtx, num_predict: -1 },
         messages: llamaMessages,
-        ...(!isRemote(model) ? { cache_prompt: true } : {}),
+        ...(!isRemote(model) ? { cache_prompt: true, return_progress: true } : {}),
 
         // llama-server ignores `think`; the template option is what switches the reasoning on or off.
         ...(hasThinkingCapability
@@ -1973,7 +2068,10 @@ async function runTurn(
           const body = attempt.body?.getReader();
           if (!body) throw new Error(uiText("engineNoResponse"));
           // The first chunk is read here so a reply that drops before saying anything is asked for again.
-          return openStream(sseToLlamaChunks(body));
+          return openStream(sseToLlamaChunks(body), ({ prompt_progress: progress }) => {
+            if (progress) showPrompt(progress);
+            return progress !== undefined;
+          });
         },
         {
           signal: loopController.signal,
@@ -1987,6 +2085,7 @@ async function runTurn(
       let textContent = "";
       let toolMatch: string | null = null;
       let maybeToolCall = false;
+      let writesFile = false;
       fileStepId = null;
       // One live row and one scanner per call index, so each chunk scans only the new text.
       const liveCalls = new Map<number, { stepId: string; scanner: PartialArgsScanner }>();
@@ -2090,15 +2189,18 @@ async function runTurn(
 
             const scanFrom = Math.max(0, rawChunk.length - TOOL_MARKER_OVERLAP);
             rawChunk += added;
+            // Only the new text is searched on each token. Earlier tokens already searched the rest.
+            const scanned = rawChunk.slice(scanFrom);
+            if (!writesFile && scanned.includes("create_file")) writesFile = true;
 
             if (!nativeThinking) {
-              if (thinkStartTime === null && /<\/?think>/i.test(rawChunk)) {
+              if (thinkStartTime === null && /<\/?think>/i.test(scanned)) {
                 thinkStartTime = performance.now();
               }
               if (
                 thoughtTime === null &&
                 thinkStartTime !== null &&
-                rawChunk.includes("</think>")
+                scanned.includes("</think>")
               ) {
                 thoughtTime = (performance.now() - thinkStartTime) / 1000;
               }
@@ -2107,13 +2209,13 @@ async function runTurn(
             if (
               !nativeTools &&
               !maybeToolCall &&
-              TOOL_MARKER_RE.test(rawChunk.slice(scanFrom))
+              TOOL_MARKER_RE.test(scanned)
             ) {
               maybeToolCall = true;
             }
 
             // Break degenerate model repetition loops before runaway output.
-            const loopCheck = detectRepetition(rawChunk);
+            const loopCheck = detectRepetition(rawChunk, added);
             if (loopCheck.hasLoop) {
               rawChunk = loopCheck.trimmedText;
               loopController.abort();
@@ -2126,7 +2228,7 @@ async function runTurn(
           if (parsed.message?.streaming_tool_calls) {
             const fileCall = parsed.message.streaming_tool_calls.find((t) => t.name === "create_file");
             if (fileCall?.argsString) streamingCallStr = fileCall.argsString;
-          } else if (rawChunk.includes("create_file")) {
+          } else if (writesFile) {
             streamingCallStr = rawChunk;
           }
 
@@ -2498,13 +2600,13 @@ async function runTurn(
       if (nativeTools) {
         wire.push({ role: "assistant", content: rawChunk, ...kept, tool_calls: pendingCalls });
 
-        // Calls that only read go out together; anything else waits its turn, so a write is never reordered past a read.
+        // Calls that only read go out together, and so do child agents; anything else waits its turn, so a write is never reordered past a read.
         // A call counts as run once it starts, as in core, so a later call that throws still keeps the quiet retry out.
         if (!signal.aborted) toolsRan = true;
         const results = await runCalls(pendingCalls, {
-          parallel: (call) => {
+          laneOf: (call) => {
             const callName = call.function?.name || "";
-            return runsInParallel(callName, annotationsFor(callName), toolGroup(callName));
+            return callLane(callName, annotationsFor(callName), toolGroup(callName), call.function?.arguments);
           },
           run: (call) => runGuardedTool(call.function?.name || "", call.function?.arguments || {}),
           stopped: () => signal.aborted,

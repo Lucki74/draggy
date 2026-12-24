@@ -204,6 +204,18 @@ impl Rig {
         })
     }
 
+    /// How long ago the voice began and stopped, when its words came.
+    fn spoken_ms_ago(&self) -> (u64, u64) {
+        self.next(|event| match event {
+            VoiceEvent::Utterance {
+                began_ms_ago,
+                ended_ms_ago,
+                ..
+            } => Some((began_ms_ago, ended_ms_ago)),
+            _ => None,
+        })
+    }
+
     fn done(&self) -> (Option<String>, f64) {
         self.next(|event| match event {
             VoiceEvent::TtsDone {
@@ -297,6 +309,18 @@ fn a_failed_or_impossible_transcript_is_dropped_and_not_tried_again() {
         });
     }
     assert_eq!(rig.clips.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn an_utterance_says_when_its_voice_began_and_stopped() {
+    let rig = rig(None);
+    rig.hear(10, 0.0, ALONE);
+    rig.hear(20, 0.9, ALONE);
+    rig.hear(9, 0.0, ALONE);
+    let (began, ended) = rig.spoken_ms_ago();
+    // Nine frames of silence end the turn, and what the worker took comes on top.
+    assert!((288..1_288).contains(&ended), "{ended}");
+    assert_eq!(began - ended, 20 * 32 + 150);
 }
 
 #[test]

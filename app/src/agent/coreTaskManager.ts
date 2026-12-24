@@ -10,6 +10,7 @@ import type { CoreAgentEvent } from "./coreBridge";
 import { turnSetup } from "./coreSetup";
 import type { CoreChatContext, CoreFoldStart, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
 import { setLiveTurn } from "./liveTurn";
+import { createReplyReader } from "./replyDelta";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import { summarizeFold } from "./taskManager";
@@ -112,6 +113,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       planModel: next.getRoleModel?.("plan") || null,
       workspaceId: next.getWorkspaceId(),
       permissionMode: next.getPermission().mode,
+      projectModes: next.getProjectModes?.(),
       cloudModels: [...(next.listCloud?.() ?? [])],
       oneTurnAtATime: Boolean(next.oneTurnAtATime),
       fixedContext: next.getSettings().fixedContextSize != null,
@@ -130,7 +132,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const context = contexts.get(chatId);
     // A reload lost the chat's own permission and environment; running on the screen's could widen what it may do.
     if (request.hasContext && !context) throw new Error(host.t("chatContextLost"));
-    const permission = context?.permission ?? host.getPermission();
+    const permission = context?.permission ?? context?.getPermission?.() ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
     const base = context?.environment ?? host.getEnvironment();
@@ -150,7 +152,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: host.getSettings(),
+      settings: context?.settings ?? host.getSettings(),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
@@ -166,7 +168,11 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   /** The window's half of a fold Rust asked for. Null when there was nothing to fold. */
   async function fold(chatId: string, manual: boolean, signal: AbortSignal) {
     const active = host.getModel();
-    const session = host.getSession(chatId);
+    let session = host.getSession(chatId);
+    if (session?.unloaded && host.loadChat) {
+      session = await host.loadChat(chatId);
+      if (!session) throw new Error("fold failed");
+    }
     if (!active || !session) return null;
     const folded = await summarizeFold({
       session,
@@ -228,12 +234,17 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     }
   }
 
-  function onEvent(event: CoreAgentEvent) {
+  const replies = createReplyReader((runId) =>
+    call({ type: "resend", runId }).catch(swallowed("chat", "the next delta that does not fit asks again")),
+  );
+
+  function onEvent(sentEvent: CoreAgentEvent) {
+    const event = replies.read(sentEvent);
+    if (!event) return;
     const sent = swallowed("agent", "an answer to a turn that ended is dropped");
     const context = contexts.get(event.chatId);
     if (event.revision !== undefined) {
       sessions.applyTurnPatch(event);
-      if (event.type === "patch") context?.onUpdate?.(event.textContent);
       return;
     }
     switch (event.type) {
@@ -443,7 +454,8 @@ function serialContext(context: ChatContext): CoreChatContext {
   return {
     workspaceId: context.workspaceId,
     model: context.model,
-    permissionMode: context.permission?.mode,
+    permissionMode: context.permission?.mode ?? context.getPermission?.().mode,
+    ...(context.getPermission && !context.permission ? { followsProjectMode: true } : {}),
     unattended: Boolean(context.unattended),
     endsWithTurn: Boolean(context.endsWithTurn),
   };

@@ -5,7 +5,7 @@ use serde_json::Value;
 use snow::{HandshakeState, TransportState};
 
 use crate::decode;
-use crate::message::{AppMessage, DeviceMessage};
+use crate::message::{Content, DeviceMessage, Joiner};
 use crate::noise::{self, CONNECT_TAG, Keys, PAIR_TAG};
 use crate::pairing::Offer;
 
@@ -75,22 +75,34 @@ impl Dialing {
             .state
             .into_transport_mode()
             .map_err(|error| error.to_string())?;
-        Ok((Session { transport }, id))
+        Ok((
+            Session {
+                transport,
+                joiner: Joiner::default(),
+            },
+            id,
+        ))
     }
 }
 
 pub struct Session {
     transport: TransportState,
+    joiner: Joiner,
 }
 
 impl Session {
-    pub fn seal(&mut self, message: &DeviceMessage) -> Result<Vec<u8>, String> {
-        let bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-        noise::seal(&mut self.transport, &bytes).map_err(|error| error.to_string())
+    /// The frames to send for one message, in order.
+    pub fn seal(&mut self, message: &DeviceMessage) -> Result<Vec<Vec<u8>>, String> {
+        Content::json(message)
+            .pieces()
+            .iter()
+            .map(|piece| noise::seal(&mut self.transport, piece).map_err(|error| error.to_string()))
+            .collect()
     }
 
-    pub fn open(&mut self, message: &[u8]) -> Result<AppMessage, String> {
-        let bytes = noise::open(&mut self.transport, message).map_err(|error| error.to_string())?;
-        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    /// Takes one frame and gives the message once every piece of it is here.
+    pub fn open(&mut self, frame: &[u8]) -> Result<Option<Content>, String> {
+        let piece = noise::open(&mut self.transport, frame).map_err(|error| error.to_string())?;
+        self.joiner.push(&piece, usize::MAX)
     }
 }

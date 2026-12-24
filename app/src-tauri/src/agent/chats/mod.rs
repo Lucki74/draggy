@@ -2,6 +2,7 @@
 //! what changed and tells the window, so Rust alone writes those chats' transcripts and queues.
 
 mod convert;
+mod delta;
 mod fold;
 mod protocol;
 mod window;
@@ -16,7 +17,7 @@ use draggy_agent::task_manager::{
     CancelSignal, ChatSession, QueuedMessage, TaskManager, Turn, TurnOutcome, TurnPatch,
     measured_for,
 };
-use draggy_storage::{ChatMetaPatch, Storage, StoredQueueItem, TurnStateSave};
+use draggy_storage::{Chat, ChatMetaPatch, Storage, StoredQueueItem, TurnStateSave};
 use serde_json::{Value, json};
 
 use super::events::{AgentEvent, EventBody, EventSink};
@@ -28,6 +29,7 @@ use convert::{
     turn_result,
 };
 
+pub use delta::{ReplyText, StepDelta};
 pub use protocol::{
     ChatStateEvent, CompactOutcome, FoldAsk, FoldDone, FoldStart, Launch, Outbox, SetupRequest,
     TaskCommand, TaskSnapshot, TasksEvent, TurnStart, TurnWindow,
@@ -50,6 +52,8 @@ struct Live {
     /// The run was told to stop once its turn was.
     stopping: bool,
     spend: Arc<TurnSpend>,
+    /// The reply as the window last heard it.
+    heard: delta::Heard,
 }
 
 /// A fold under way: the reply its marker sits under and whether the window has started the summary.
@@ -274,6 +278,10 @@ impl ChatTurns {
                     queues: manager.queues().clone(),
                     steers: manager.pending_steers().clone(),
                 })
+            }
+            TaskCommand::Resend { run_id } => {
+                self.resend(&mut state, &run_id);
+                Value::Null
             }
             TaskCommand::Configure { view } => {
                 state.configured = true;
@@ -846,6 +854,20 @@ impl ChatTurns {
             .map_err(|error| error.to_string())
     }
 
+    /// A chat whose last save failed, as it stands here. Storage still has the version before it.
+    pub(crate) fn unsaved_chat(&self, chat_id: &str) -> Option<Chat> {
+        let state = self.lock();
+        if !state.unsaved.contains_key(chat_id) {
+            return None;
+        }
+        let session = state.manager.session(chat_id)?;
+        chat_of(session)
+            .inspect_err(|error| {
+                tracing::error!(target: "agent.chats", chat_id, %error, "unsaved chat not read");
+            })
+            .ok()
+    }
+
     /// Whether a chat whose save failed waits for its next try. The quit's flush always tries.
     fn retry_waits(state: &State, chat_id: &str, now: Instant) -> bool {
         let failing = state.unsaved.contains_key(chat_id) || state.unsaved_queues.contains(chat_id);
@@ -1018,6 +1040,7 @@ impl ChatTurns {
             children: Vec::new(),
             stopping: false,
             spend,
+            heard: delta::Heard::default(),
         };
         state.live.insert(run_id.clone(), live);
         let started = self
@@ -1134,11 +1157,17 @@ impl ChatTurns {
         self.finish(&turn, finished, outcome, grown);
     }
 
-    /// The notes the running turn reads at its next pass.
+    /// The notes the running turn reads at its next pass, and the mode its next call runs in.
     fn steering(&self, turn: &Turn) -> Steering {
         let me = self.me.clone();
+        let chat_id = turn.chat_id.clone();
+        let mode = Arc::new(move || {
+            let turns = me.upgrade()?;
+            turns.lock().manager.project_mode(&chat_id)
+        });
+        let me = self.me.clone();
         let turn = turn.clone();
-        Steering(Arc::new(move || {
+        let notes = Arc::new(move || {
             let Some(turns) = me.upgrade() else {
                 return Vec::new();
             };
@@ -1149,7 +1178,8 @@ impl ChatTurns {
             let notes = state.manager.take_steering(&turn);
             turns.commit(&mut state);
             notes
-        }))
+        });
+        Steering { notes, mode }
     }
 
     /// The window's text for `key`, as it sent it with its view.
@@ -1214,7 +1244,17 @@ impl ChatTurns {
         if writes && !current {
             return;
         }
-        let mut sent = event.clone();
+        let body = match state.live.get_mut(&event.run_id) {
+            Some(live) => live.heard.next(&event.body),
+            None => event.body.clone(),
+        };
+        let mut sent = AgentEvent {
+            run_id: event.run_id.clone(),
+            chat_id: event.chat_id.clone(),
+            body,
+            revision: event.revision,
+            message_id: event.message_id.clone(),
+        };
         if let Some(patch) = patch {
             state.manager.patch_turn(&turn, patch, now_ms());
             let at = self.timing.clock.now() + self.timing.save;
@@ -1224,6 +1264,27 @@ impl ChatTurns {
             self.changed.notify_all();
         }
         self.outbox.agent(&sent);
+    }
+
+    /// Sends the window a run's whole reply at once: a turn that waits on the user may send nothing more.
+    fn resend(&self, state: &mut State, run_id: &str) {
+        let Some(live) = state.live.get_mut(run_id) else {
+            return;
+        };
+        if !state.manager.is_latest(&live.turn) {
+            return;
+        }
+        let Some(body) = live.heard.whole() else {
+            return;
+        };
+        let turn = live.turn.clone();
+        self.outbox.agent(&AgentEvent {
+            run_id: run_id.to_owned(),
+            revision: Some(state.bump(&turn.chat_id)),
+            chat_id: turn.chat_id,
+            body,
+            message_id: turn.message_id,
+        });
     }
 
     /// Writes a running turn's notice into its chat, which sees it whole. A line shown once per chat is marked only

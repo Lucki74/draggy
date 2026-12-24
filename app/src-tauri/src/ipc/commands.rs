@@ -20,17 +20,39 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:run" => commands_run);
     register!(registry, "commands:detach" => commands_detach);
     register!(registry, "commands:resetState" => commands_reset_state);
+    register!(registry, "commands:folder" => commands_folder);
     register!(registry, "commands:cancel" => commands_cancel);
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:image" => sandbox_image);
     register!(registry, "sandbox:install" => sandbox_install);
     register!(registry, "sandbox:setTier" => sandbox_set_tier);
+    register!(registry, "sandbox:cancelInstall" => sandbox_cancel_install);
+    register!(registry, "sandbox:remove" => sandbox_remove);
+    register!(registry, "sandbox:storage" => sandbox_storage);
     register!(registry, "sandbox:installWsl" => sandbox_install_wsl);
     register!(registry, "sandbox:prepare" => sandbox_prepare);
     register!(registry, "sandbox:gitNotice" => sandbox_git_notice);
     register!(registry, "sandbox:backend" => sandbox_backend);
     register!(registry, "sandbox:setBackend" => sandbox_set_backend);
     register!(registry, "sandbox:pullDocker" => sandbox_pull_docker);
+}
+
+/// Whether the sandbox may have the network now. A reply keeps the settings it began with, so a switch turned off
+/// since is read from the saved ones.
+pub(crate) fn network_allowed(app: &AppHandle) -> bool {
+    let raw = app
+        .state::<AppState>()
+        .storage
+        .handle()
+        .and_then(|db| db.get_value(crate::theme::SETTINGS_KEY).ok().flatten());
+    network_allowed_in(raw.as_deref())
+}
+
+/// Only a saved "off" counts: missing or broken settings leave the choice to the caller.
+fn network_allowed_in(raw: Option<&str>) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|settings| settings.get("sandboxNetwork")?.as_bool())
+        != Some(false)
 }
 
 /// Where the model's commands run: a project folder, or the chat's own folder for a chat with none.
@@ -72,7 +94,33 @@ async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 async fn sandbox_install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     // A tier switches a set-up sandbox once its image is in place; none sets up the chosen tier.
     let tier = args.first().and_then(Value::as_str);
-    Ok(vm::install(&data_dir(&app), resource_dir(&app).as_deref(), tier).await)
+    let emitter = app.clone();
+    let on_progress = move |received: u64, total: u64| {
+        let progress = json!({ "received": received, "total": total });
+        emit(&emitter, "sandbox:progress", progress);
+    };
+    Ok(vm::install(
+        &data_dir(&app),
+        resource_dir(&app).as_deref(),
+        tier,
+        on_progress,
+    )
+    .await)
+}
+
+/// Stops the sandbox download that runs now. Its install call then answers `cancelled`.
+async fn sandbox_cancel_install(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": vm::cancel_install() }))
+}
+
+/// Deletes the downloaded sandbox. The renderer calls it only after the user confirmed.
+async fn sandbox_remove(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::remove(&data_dir(&app), resource_dir(&app).as_deref()).await)
+}
+
+/// The disk space the sandbox takes, for Settings.
+async fn sandbox_storage(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(vm::storage(&data_dir(&app), resource_dir(&app).as_deref()))
 }
 
 /// Picks the sandbox tier the next install downloads. Nothing is downloaded here.
@@ -122,7 +170,7 @@ async fn sandbox_prepare(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     else {
         return Ok(json!({ "success": false }));
     };
-    let network = !from_chat && flag(options, "vmNetwork");
+    let network = !from_chat && flag(options, "vmNetwork") && network_allowed(&app);
     Ok(vm::prepare(
         &data_dir(&app),
         resource_dir(&app).as_deref(),
@@ -183,7 +231,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             command,
             shell: opt_text(options, "shell"),
             timeout: option(options, "timeoutMs").and_then(Value::as_f64),
-            network: !from_chat && flag(options, "vmNetwork"),
+            network: !from_chat && flag(options, "vmNetwork") && network_allowed(&app),
             on_output: Arc::new(move |chunk: &str| {
                 emit(
                     &output_app,
@@ -247,7 +295,6 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         default_shell,
         timeout: option(options, "timeoutMs").and_then(Value::as_f64),
         chat_id,
-        hide_state: false,
         on_output: Arc::new(move |chunk: &str| {
             emit(
                 &output_app,
@@ -271,6 +318,12 @@ async fn commands_detach(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 
 async fn commands_reset_state(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": commands::reset_state(&text(args.first())) }))
+}
+
+/// Where a chat's last command ended, for the web loop's path rules.
+async fn commands_folder(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let folder = commands::last_folder(&text(args.first())).unwrap_or_default();
+    Ok(json!(folder.to_string_lossy()))
 }
 
 async fn commands_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -307,6 +360,19 @@ pub(super) fn chat_dir(app: &AppHandle, chat_id: &str) -> Result<PathBuf, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_switched_off_mid_reply_is_off_for_the_next_command() {
+        for (raw, allowed) in [
+            (Some(r#"{"sandboxNetwork":false}"#), false),
+            (Some(r#"{"sandboxNetwork":true}"#), true),
+            (Some("{}"), true),
+            (Some("not json"), true),
+            (None, true),
+        ] {
+            assert_eq!(network_allowed_in(raw), allowed, "{raw:?}");
+        }
+    }
 
     #[test]
     fn only_an_approved_command_leaves_the_sandbox() {

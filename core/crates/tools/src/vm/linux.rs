@@ -9,8 +9,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::git_guard::Guarded;
 use super::krun::{KrunConfig, KrunSandbox};
 use super::pool::{IDLE_STOP, Pool};
-use super::setup::{Catalog, ImageKind, fetch_checked, has_minimal_disk};
-pub use super::setup::{Download, SandboxTier, Status, TierInfo, Unavailable};
+use super::setup::{
+    Catalog, ImageKind, UNPACKING, fetch_checked, has_minimal_disk, remove_installed,
+    remove_partials, stored_bytes,
+};
+pub use super::setup::{Download, SandboxTier, SetupError, Status, TierInfo, Unavailable};
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
 use crate::spawn::{self, CancelToken, CaptureLimits};
 
@@ -104,16 +107,16 @@ impl Setup {
     }
 
     /// Makes `tier` the one to set up and boot, without downloading anything. An unpublished tier is refused.
-    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), String> {
+    pub fn set_tier(&self, tier: SandboxTier) -> Result<(), SetupError> {
         self.images.save(&self.dir, tier)
     }
 
     /// Downloads and unpacks `tier`, and only then saves it, so a ready sandbox keeps booting its tier until the new
     /// one is in place, and still does when the download fails. Run it only after the user agreed to the download.
-    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), String>
+    pub async fn install_tier<F, Fut>(&self, tier: SandboxTier, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         self.images.check(tier)?;
         self.install_as(Some(tier), fetch).await
@@ -176,19 +179,23 @@ impl Setup {
 
     /// Fetches the root disk with `fetch`, checks its SHA-256 against the pin, then unpacks it. Run it only after
     /// the user agreed to the download.
-    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), String>
+    pub async fn install<F, Fut>(&self, fetch: F) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         self.install_as(None, fetch).await
     }
 
     /// `install` of `tier`, or of the chosen tier with None.
-    async fn install_as<F, Fut>(&self, tier: Option<SandboxTier>, fetch: F) -> Result<(), String>
+    async fn install_as<F, Fut>(
+        &self,
+        tier: Option<SandboxTier>,
+        fetch: F,
+    ) -> Result<(), SetupError>
     where
         F: Fn(Download, PathBuf) -> Fut,
-        Fut: Future<Output = Result<(), String>>,
+        Fut: Future<Output = Result<(), SetupError>>,
     {
         let _one_at_a_time = self.installing.lock().await;
         let tier = tier.unwrap_or_else(|| self.tier());
@@ -201,10 +208,12 @@ impl Setup {
             return self.images.save(&self.dir, tier);
         }
         let zstd = self.zstd().ok_or("zstd is not installed.")?;
-        std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
-        let part = fetch_checked(&self.dir, &fetch, &image).await?;
-        let unpacking = self.dir.join("root.unpacking");
-        let _ = std::fs::remove_file(&unpacking);
+        std::fs::create_dir_all(&self.dir)?;
+        remove_partials(&self.dir);
+        let part = fetch_checked(&self.dir, &fetch, &image)
+            .await
+            .map_err(|error| error.of_tier(tier))?;
+        let unpacking = self.dir.join(UNPACKING);
         // zstd 1.5.7 writes every zero unless told otherwise; with --sparse the 8 GiB disk takes under 1 GB.
         let result = run_tool(
             &zstd,
@@ -221,13 +230,26 @@ impl Setup {
         let _ = std::fs::remove_file(&part);
         if let Err(error) = result {
             let _ = std::fs::remove_file(&unpacking);
-            return Err(format!("The root disk could not be unpacked: {error}"));
+            return Err(SetupError::unpack(&error));
         }
-        std::fs::rename(&unpacking, &root).map_err(|error| error.to_string())?;
+        std::fs::rename(&unpacking, &root)?;
         self.images.save(&self.dir, tier)?;
         self.remove_other_images(&root);
         tracing::info!(target: "tools.vm", tier = tier.as_str(), "sandbox installed");
         Ok(())
+    }
+
+    /// Deletes the downloaded sandbox and the saved tier, so the next setup starts over.
+    pub async fn remove(&self) -> Result<(), SetupError> {
+        let _one_at_a_time = self.installing.lock().await;
+        // An image from before tiers has no saved one, and its tier would be forgotten with it.
+        let _ = self.images.save(&self.dir, self.tier());
+        remove_installed(&self.dir)
+    }
+
+    /// The disk space the downloaded sandbox takes.
+    pub fn stored(&self) -> Option<u64> {
+        Some(stored_bytes(&self.dir))
     }
 
     /// Deletes the disks of other tiers and earlier pins, found by the names only this code gives them. A VM boots
@@ -451,13 +473,11 @@ mod tests {
         let error = setup
             .install(|download, dest| {
                 fetched.lock().expect("log").push(dest.clone());
-                async move {
-                    std::fs::write(&dest, format!("not {}", download.file))
-                        .map_err(|error| error.to_string())
-                }
+                async move { Ok(std::fs::write(&dest, format!("not {}", download.file))?) }
             })
             .await
-            .expect_err("refused");
+            .expect_err("refused")
+            .to_string();
         assert!(
             error.contains("does not match its pinned SHA-256"),
             "{error}"
@@ -491,7 +511,7 @@ mod tests {
         let fetches = std::sync::atomic::AtomicUsize::new(0);
         let fetch = |_: Download, dest: PathBuf| {
             fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            async move { std::fs::write(dest, "disk").map_err(|error| error.to_string()) }
+            async move { Ok(std::fs::write(dest, "disk")?) }
         };
         let (first, second) = tokio::join!(setup.install(fetch), setup.install(fetch));
         assert_eq!((first, second), (Ok(()), Ok(())));
@@ -531,7 +551,7 @@ mod tests {
         setup
     }
 
-    async fn fetch_body(download: Download, dest: PathBuf) -> Result<(), String> {
+    async fn fetch_body(download: Download, dest: PathBuf) -> Result<(), SetupError> {
         let body = download
             .url
             .rsplit('/')
@@ -539,7 +559,7 @@ mod tests {
             .unwrap_or_default()
             .trim_end_matches(".ext4.zst")
             .to_owned();
-        std::fs::write(dest, body).map_err(|error| error.to_string())
+        Ok(std::fs::write(dest, body)?)
     }
 
     #[tokio::test]
@@ -591,7 +611,8 @@ mod tests {
         let error = setup
             .install_tier(SandboxTier::Full, fetch)
             .await
-            .expect_err("refused");
+            .expect_err("refused")
+            .to_string();
         assert!(
             error.contains("full sandbox is not published yet"),
             "{error}"
@@ -626,7 +647,7 @@ mod tests {
         assert_eq!(setup.tier(), SandboxTier::Minimal);
         assert_eq!(setup.status(), Status::Ready, "nothing to download again");
         setup
-            .install(|_, _| async { Err::<(), _>("no download".to_owned()) })
+            .install(|_, _| async { Err("no download".into()) })
             .await
             .expect("already there");
         assert!(
@@ -648,10 +669,11 @@ mod tests {
                     .lock()
                     .expect("log")
                     .push((setup.status(), setup.tier()));
-                async { Err::<(), _>("cancelled".to_owned()) }
+                async { Err("cancelled".into()) }
             })
             .await
-            .expect_err("fails");
+            .expect_err("fails")
+            .to_string();
         assert!(error.contains("cancelled"), "{error}");
         assert_eq!(
             during.into_inner().expect("log"),

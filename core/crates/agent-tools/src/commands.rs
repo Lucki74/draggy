@@ -2,7 +2,7 @@
 //! sandbox VM once one is set; it goes to a background task, the editor's terminal or this computer only without one.
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -65,6 +65,11 @@ pub struct Live {
 /// `request.cancel` fires.
 pub trait CommandRunner: Send + Sync {
     fn run(&self, root: &Path, request: CommandRequest, live: Live) -> RunFuture<'_>;
+
+    /// Where this chat's last command on this computer ended, which is where the next one starts.
+    fn last_folder(&self) -> Option<PathBuf> {
+        None
+    }
 
     /// Starts `command` as a background task that runs where this runner runs, in the VM for the sandbox. `None`
     /// when this runner keeps no tasks of its own.
@@ -601,6 +606,10 @@ impl ToolGroup for CommandsGroup {
 
     fn hidden(&self) -> &[ToolSpec] {
         &self.hidden
+    }
+
+    fn command_folder(&self) -> Option<PathBuf> {
+        self.outside.as_ref()?.last_folder()
     }
 
     fn run(

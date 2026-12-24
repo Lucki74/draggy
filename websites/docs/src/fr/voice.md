@@ -31,6 +31,6 @@ L'écoute tourne sur votre machine. En anglais, le pack vocal écoute avec Coher
 
 ## Quand ça se passe mal
 
-- **Il se coupe lui-même.** Sa propre voix revient dans le micro. Mettez un casque.
+- **Il se coupe lui-même.** Sa propre voix revient dans le micro. Mettez un casque. En anglais, Draggy s'en aperçoit et termine sa réponse. Si cela se répète, vous ne pouvez plus lui couper la parole avant d'avoir rouvert Parler.
 - **Il est lent.** L'écran Parler affiche le temps de réponse en millisecondes. S'il reste élevé, essayez un modèle vocal plus petit.
 - **« Détection basique ».** Le détecteur de voix neuronal n'a pas chargé, et un détecteur plus simple est utilisé.

@@ -10,6 +10,25 @@ use serde_json::Value;
 const BACKGROUND_LIGHT: [u8; 3] = [0xf5, 0xf7, 0xf9];
 const BACKGROUND_DARK: [u8; 3] = [0x0e, 0x10, 0x12];
 
+/// The colour themes of src/app/themes.ts: name, whether it is dark, canvas.
+const COLOR_THEMES: [(&str, bool, [u8; 3]); 15] = [
+    ("black", true, [0x00, 0x00, 0x00]),
+    ("graphite", true, [0x1c, 0x1c, 0x1e]),
+    ("midnight", true, [0x0b, 0x10, 0x20]),
+    ("fjord", true, [0x1b, 0x23, 0x2e]),
+    ("ocean", true, [0x04, 0x19, 0x1d]),
+    ("forest", true, [0x0d, 0x17, 0x11]),
+    ("plum", true, [0x17, 0x0f, 0x1f]),
+    ("wine", true, [0x1c, 0x0c, 0x11]),
+    ("cocoa", true, [0x1a, 0x13, 0x0e]),
+    ("paper", false, [0xf8, 0xf3, 0xe7]),
+    ("sand", false, [0xf3, 0xe9, 0xdd]),
+    ("mint", false, [0xeb, 0xf6, 0xef]),
+    ("sky", false, [0xe8, 0xf2, 0xfb]),
+    ("rose", false, [0xfc, 0xef, 0xf1]),
+    ("lavender", false, [0xf1, 0xee, 0xfb]),
+];
+
 /// The key the renderer saves its settings JSON under.
 pub(crate) const SETTINGS_KEY: &str = "draggy_settings";
 
@@ -18,6 +37,7 @@ pub enum ThemeSetting {
     Light,
     Dark,
     System,
+    Color { dark: bool, canvas: [u8; 3] },
 }
 
 /// The theme in the saved settings JSON. No settings means a new install, which follows the system.
@@ -28,7 +48,13 @@ pub fn theme_setting(raw_settings: Option<&str>) -> ThemeSetting {
     match settings.as_ref().and_then(|s| s.get("theme")?.as_str()) {
         Some("light") => ThemeSetting::Light,
         Some("dark") => ThemeSetting::Dark,
-        _ => ThemeSetting::System,
+        Some(name) => COLOR_THEMES
+            .iter()
+            .find(|(id, ..)| *id == name)
+            .map_or(ThemeSetting::System, |&(_, dark, canvas)| {
+                ThemeSetting::Color { dark, canvas }
+            }),
+        None => ThemeSetting::System,
     }
 }
 
@@ -38,12 +64,15 @@ pub fn resolved_dark(setting: ThemeSetting, system_is_dark: bool) -> bool {
         ThemeSetting::System => system_is_dark,
         ThemeSetting::Light => false,
         ThemeSetting::Dark => true,
+        ThemeSetting::Color { dark, .. } => dark,
     }
 }
 
 /// RGB of the canvas colour for the setting.
 pub fn background_for(setting: ThemeSetting, system_is_dark: bool) -> [u8; 3] {
-    if resolved_dark(setting, system_is_dark) {
+    if let ThemeSetting::Color { canvas, .. } = setting {
+        canvas
+    } else if resolved_dark(setting, system_is_dark) {
         BACKGROUND_DARK
     } else {
         BACKGROUND_LIGHT
@@ -98,6 +127,16 @@ mod tests {
             theme_setting(Some(r#"{"theme":"system"}"#)),
             ThemeSetting::System
         );
+    }
+
+    #[test]
+    fn a_color_theme_keeps_its_own_canvas() {
+        let paper = theme_setting(Some(r#"{"theme":"paper"}"#));
+        assert_eq!(background_for(paper, true), [0xf8, 0xf3, 0xe7]);
+        assert!(!resolved_dark(paper, true));
+        let midnight = theme_setting(Some(r#"{"theme":"midnight"}"#));
+        assert_eq!(background_for(midnight, false), [0x0b, 0x10, 0x20]);
+        assert!(resolved_dark(midnight, false));
     }
 
     #[test]

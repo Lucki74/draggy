@@ -24,6 +24,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
     literals: ['"No model is selected in Draggy yet."', '"The request was cancelled."'],
   },
   { file: "api/useApiBridge.ts", reason: "the local API's answer", literals: ['"No model is selected in Draggy yet."'] },
+  { file: "app/AppShell.tsx", reason: "logged; the compare page lets the user try again", literals: ['"the chat could not be read"'] },
   { file: "app/browserDriver.ts", reason: "a failure kind; the settings row shows its own key for it", literals: ['"failed"'] },
   { file: "app/useSessions.ts", reason: "logged", literals: ['"not saved"'] },
   { file: "chat/ImageViewer.tsx", reason: "logged", literals: ['"no png"'] },
@@ -61,6 +62,14 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "tools/git.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
   { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
   { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with a title and text, or replace and remove with an id."'] },
+  {
+    file: "remote/host.ts",
+    reason: "a code the paired device turns into a sentence",
+    literals: ['"failed"'],
+  },
+  { file: "remote/ui/RemoteApp.tsx", reason: "a code that is turned into a sentence", literals: ['"not_found"'] },
+  { file: "remote/ui/photo.ts", reason: "a photo that cannot be read shows the general failure", literals: ['"no canvas"'] },
+  { file: "remote/ui/remoteContext.ts", reason: "a mistake in the code, which no user can cause", literals: ['"useRemoteTools needs RemoteContext"'] },
   {
     file: "tools/tasks.ts",
     reason: "tool results for the model",

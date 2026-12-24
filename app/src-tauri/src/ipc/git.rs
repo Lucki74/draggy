@@ -37,7 +37,18 @@ async fn status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(root) = folder(text_of(args.first())).await else {
         return Ok(json!({ "success": true, "available": false, "isRepo": false }));
     };
+    if let Some(gone) = folder_missing(&root) {
+        return Ok(gone);
+    }
     Ok(GIT.status(&diag, &root).await)
+}
+
+/// The status of a project whose folder was deleted, moved or is on a drive that is not connected.
+/// A folder that is there but cannot be read is not called missing.
+fn folder_missing(root: &Path) -> Option<Value> {
+    matches!(root.try_exists(), Ok(false)).then(
+        || json!({ "success": true, "available": false, "isRepo": false, "folderMissing": true }),
+    )
 }
 
 /// Args: workspace, target, staged, untracked, ignoreWhitespace.
@@ -205,8 +216,9 @@ fn pathspec(root: &Path, target: Option<&Value>) -> Result<String, String> {
     let resolved = guard()
         .resolve_within(&[root.to_path_buf()], &text, ResolveOptions::default())
         .map_err(|refusal| refusal.0)?;
-    to_pathspec(&real_path(root), &resolved)
-        .ok_or_else(|| "That path is outside the project.".to_owned())
+    // The guard answers with the real path, so the folder is compared in the same form.
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    to_pathspec(&real_root, &resolved).ok_or_else(|| "That path is outside the project.".to_owned())
 }
 
 /// Each target as a pathspec, at most `MAX_DIFF_FILES` of them. A single target counts as a list of one.
@@ -219,18 +231,6 @@ fn relative_paths(root: &Path, targets: Option<&Value>) -> Result<Vec<String>, S
         .take(MAX_DIFF_FILES)
         .map(|target| pathspec(root, target))
         .collect()
-}
-
-/// The folder with its links resolved, without Windows' verbatim prefix, so it compares with the paths the
-/// guard builds from the folder it was given.
-fn real_path(root: &Path) -> PathBuf {
-    let Ok(canonical) = std::fs::canonicalize(root) else {
-        return root.to_path_buf();
-    };
-    match canonical.to_string_lossy().strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
-        _ => canonical,
-    }
 }
 
 /// `String(value || "")`: the text of a truthy argument, empty otherwise.
@@ -280,5 +280,38 @@ fn js_number(value: Option<&Value>) -> Option<f64> {
             }
         }
         Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_project_folder_that_is_gone_is_said_to_be_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("notes");
+        std::fs::create_dir(&project).expect("folder");
+        assert_eq!(folder_missing(&project), None);
+
+        std::fs::remove_dir(&project).expect("removes");
+        let status = folder_missing(&project).expect("missing");
+        assert_eq!(status["folderMissing"], true);
+        assert_eq!(status["isRepo"], false);
+    }
+
+    #[test]
+    fn a_file_in_the_project_becomes_a_path_git_understands() {
+        let project = tempfile::tempdir().expect("a folder");
+        std::fs::create_dir(project.path().join("src")).expect("a folder inside");
+        std::fs::write(project.path().join("src/kept.ts"), "").expect("a file");
+        let whole = project.path().join("src/kept.ts");
+        let ask = |path: &str| pathspec(project.path(), Some(&json!(path)));
+
+        assert_eq!(ask("src/kept.ts").as_deref(), Ok("src/kept.ts"));
+        assert_eq!(ask("src/deleted.ts").as_deref(), Ok("src/deleted.ts"));
+        assert_eq!(ask(&whole.to_string_lossy()).as_deref(), Ok("src/kept.ts"));
+        assert!(ask("../other.ts").is_err());
     }
 }

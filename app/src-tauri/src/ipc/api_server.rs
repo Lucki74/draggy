@@ -326,7 +326,7 @@ impl Backend for Bridge {
             let projectors = crate::engines::locked(&state.engines.projectors);
             let mut cache = crate::engines::locked(&state.engines.capabilities);
             draggy_models::model_storage::list_gguf_models(
-                &state.engines.models_dir,
+                &state.engines.models_dir(),
                 &projectors,
                 &mut cache,
             )
@@ -526,19 +526,28 @@ impl Backend for Bridge {
     ) -> Result<Embedded, BackendError> {
         let state = self.0.state::<AppState>();
         let engines = std::sync::Arc::clone(&state.engines);
-        let chosen = if !model.is_empty() && embed_server::model_present(&engines.models_dir, model)
-        {
-            model.to_owned()
-        } else {
-            DEFAULT_EMBED_MODEL.to_owned()
-        };
+        let chosen =
+            if !model.is_empty() && embed_server::model_present(&engines.models_dir(), model) {
+                model.to_owned()
+            } else {
+                embed_server::best_present(&engines.models_dir())
+                    .unwrap_or(DEFAULT_EMBED_MODEL)
+                    .to_owned()
+            };
         let binary = find_llama_binary(&host_platform(), &engines.user_data);
         let work = async {
             let cores = engines.topology().await;
             let setup = EngineSetup::new(&engines).await;
             engines
                 .embed
-                .embed_values(binary, &engines.models_dir, cores, &chosen, &inputs, &setup)
+                .embed_values(
+                    binary,
+                    &engines.models_dir(),
+                    cores,
+                    &chosen,
+                    &inputs,
+                    &setup,
+                )
                 .await
         };
         tokio::select! {

@@ -1641,6 +1641,53 @@
       ]
     },
     {
+      "name": "an embedding model leaves its projector out",
+      "input": {
+        "responses": [
+          {
+            "match": "/api/models/acme/embeddinggemma-GGUF/tree/main",
+            "json": [
+              {
+                "type": "file",
+                "path": "embeddinggemma-F16.gguf",
+                "size": 50100000000
+              },
+              {
+                "type": "file",
+                "path": "embeddinggemma-mmproj-Q8_0.gguf",
+                "size": 600000000
+              },
+              {
+                "type": "file",
+                "path": "embeddinggemma-Q8_0.gguf",
+                "size": 28000000000
+              }
+            ]
+          }
+        ],
+        "ops": [
+          {
+            "op": "size",
+            "args": [
+              "acme/embeddinggemma-GGUF",
+              "Q8_0"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "value": {
+            "success": true,
+            "bytes": "28000000000"
+          },
+          "fetches": [
+            "https://huggingface.co/api/models/acme/embeddinggemma-GGUF/tree/main?recursive=true"
+          ]
+        }
+      ]
+    },
+    {
       "name": "quants held in sub-folders are found for sizes and downloads alike",
       "input": {
         "responses": [

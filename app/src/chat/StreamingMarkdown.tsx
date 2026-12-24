@@ -2,11 +2,33 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { MermaidStreamingContext } from "./mermaidStreaming";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
+import { OpenCodeFence } from "./CodeBlock";
 import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
-import { advanceReveal, blockStarts, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
+import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
 
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
 const QUIET_MS = 400;
+
+/** Every update parses the block being written again. One longer than this is shown in steps. */
+const LONG_BLOCK_CHARS = 20_000;
+
+/** The wait between two steps of a long block: longer as it grows, so parsing it never fills the whole time. */
+const stepMs = (chars: number) => Math.min(2000, chars / 500);
+
+/** The least time between two renders of the block being written. The word fade hides the steps. */
+const RENDER_GAP_MS = 50;
+
+/** A render that held up a frame is followed by this many times as long without one, so typing stays free. */
+const REST_FACTOR = 3;
+
+/** A wait shorter than this is spent on frames, since a timer could overshoot it. */
+const SLEEP_MIN_MS = 20;
+
+/** A frame later than this comes from a hidden window, not from a render. */
+const LATE_MAX_MS = 300;
+
+/** A longer block stops fading word by word: thousands of extra elements cost more than the fade adds. */
+const FADE_MAX_CHARS = 3000;
 
 const prefersLessMotion = () =>
   typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -24,6 +46,11 @@ interface Blocks {
 
 interface Timing extends Shown {
   budget: number;
+  /** The position last given to React, and when. */
+  rendered: number;
+  renderedAt: number;
+  justRendered: boolean;
+  gap: number;
 }
 
 interface StreamingMarkdownProps {
@@ -70,14 +97,47 @@ const MarkdownBlock = memo(function MarkdownBlock({
   );
 });
 
-/** Markdown that arrives in bursts. Each frame reveals what the pace allows, and only the
- * block still being written is rendered again. */
+/** The code fence being written, or null when the block is anything else. A diagram waits for its whole source. */
+function liveFence(block: string) {
+  const fence = readOpenFence(block);
+  return fence && !fence.language.startsWith("mermaid") ? fence : null;
+}
+
+/** Markdown that arrives in bursts. The reveal follows the pace, and only the block still being
+ * written is rendered again. */
 export default function StreamingMarkdown({
-  source,
+  source: latest,
   streaming,
   animateOnMount,
   components,
 }: StreamingMarkdownProps) {
+  const [parsed, setParsed] = useState<Blocks>(() => ({ source: latest, starts: blockStarts(latest) }));
+  const tailStart = parsed.starts.at(-1) ?? 0;
+  const tail = latest.length - tailStart;
+  // Code still being written is not parsed as Markdown, so it needs no steps.
+  const long = tail > LONG_BLOCK_CHARS && !liveFence(latest.slice(tailStart));
+  const stepped = long && streaming;
+  const source = stepped ? parsed.source : latest;
+
+  const waiting = useRef({ latest, tail });
+  useEffect(() => {
+    waiting.current = { latest, tail };
+  }, [latest, tail]);
+
+  useEffect(() => {
+    if (!stepped) return;
+    let timer = 0;
+    const wait = () => {
+      timer = window.setTimeout(() => {
+        const next = waiting.current.latest;
+        setParsed((last) => (last.source === next ? last : { source: next, starts: blockStarts(next, last) }));
+        wait();
+      }, stepMs(waiting.current.tail));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [stepped]);
+
   const [shown, setShown] = useState<Shown>(() => {
     const start = animateOnMount && !prefersLessMotion() ? 0 : source.length;
     return { source, position: start };
@@ -95,8 +155,6 @@ export default function StreamingMarkdown({
   const [animate, setAnimate] = useState(() => !prefersLessMotion() && (animateOnMount || streaming));
   if (streaming && !animate && !prefersLessMotion()) setAnimate(true);
 
-  const [parsed, setParsed] = useState<Blocks>(() => ({ source, starts: blockStarts(source) }));
-
   // Parsed again from the last blocks only: the ones before them cannot change any more.
   let blocks = parsed;
   if (parsed.source !== source) {
@@ -113,42 +171,81 @@ export default function StreamingMarkdown({
 
   useEffect(() => {
     if (timingRef.current === null) {
-      timingRef.current = { ...view, budget: 0 };
+      timingRef.current = {
+        ...view,
+        budget: 0,
+        rendered: view.position,
+        renderedAt: -Infinity,
+        justRendered: false,
+        gap: RENDER_GAP_MS,
+      };
     }
     const timing = timingRef.current;
 
     if (timing.source !== source) {
       const agreed = Math.min(timing.position, sharedPrefix(timing.source, source));
       timing.source = source;
-      timing.position = Math.min(timing.position, agreed);
+      timing.position = agreed;
+      timing.rendered = Math.min(timing.rendered, agreed);
     }
 
     let frame = 0;
+    let sleep: ReturnType<typeof setTimeout> | undefined;
+    let slept = 0;
     let last = performance.now();
     const changedAt = last;
 
+    const wakeAfter = (wait: number) => {
+      sleep = setTimeout(() => (frame = requestAnimationFrame(tick)), wait);
+    };
+
     const tick = (now: number) => {
-      const elapsed = Math.min(64, now - last);
+      const elapsed = Math.min(Math.max(64, slept), now - last);
+      slept = 0;
+      // The frame right after a render is late by what the render cost.
+      if (timing.justRendered) timing.gap = Math.max(RENDER_GAP_MS, Math.min(now - last, LATE_MAX_MS) * REST_FACTOR);
+      timing.justRendered = false;
       last = now;
 
       const flowing = streamingRef.current && now - changedAt < QUIET_MS;
-      const next = advanceReveal(source, timing, elapsed, flowing);
-      // Markdown is parsed again only on frames where a new line appeared.
-      if (next.position !== timing.position) setShown({ source, position: next.position });
+      // A long block is on screen already, so the reveal keeps up with it and the next block starts from there.
+      const next = long ? { position: source.length, budget: 0 } : advanceReveal(source, timing, elapsed, flowing);
       timing.position = next.position;
       timing.budget = next.budget;
 
-      const busy = streamingRef.current || timing.position < source.length;
-      frame = busy ? requestAnimationFrame(tick) : 0;
+      if (timing.position !== timing.rendered && now - timing.renderedAt >= timing.gap) {
+        setShown({ source, position: timing.position });
+        timing.rendered = timing.position;
+        timing.renderedAt = now;
+        timing.justRendered = true;
+      }
+
+      if (timing.justRendered) {
+        frame = requestAnimationFrame(tick);
+      } else if (timing.position !== timing.rendered || nextWordEnd(source, timing.position, flowing) > timing.position) {
+        // Nothing is shown before the gap is over, so the frames until then are left alone.
+        const wait = timing.renderedAt + timing.gap - now;
+        if (wait < SLEEP_MIN_MS) frame = requestAnimationFrame(tick);
+        else {
+          slept = wait + 64;
+          wakeAfter(wait);
+        }
+      } else if (flowing && timing.position < source.length) {
+        // Only half a word is left. It is shown once the stream has been quiet for a while.
+        wakeAfter(QUIET_MS - (now - changedAt));
+      }
     };
 
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(sleep);
+    };
     // The clock restarts for each new text; how far the reveal got lives on in timingRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, streaming]);
 
-  const end = view.position;
+  const end = long ? source.length : view.position;
   const parts: { start: number; end: number }[] = [];
   for (let index = 0; index < blocks.starts.length && blocks.starts[index] < end; index++) {
     parts.push({
@@ -157,18 +254,32 @@ export default function StreamingMarkdown({
     });
   }
 
+  const growing = streaming || end < source.length;
+
   return (
     <>
-      {parts.map((part, index) => (
-        <MermaidStreamingContext.Provider key={part.start} value={streaming && index === parts.length - 1}>
-          <MarkdownBlock
-            source={source.slice(part.start, part.end)}
-            caret={streaming && index === parts.length - 1}
-            fade={animate && index >= parts.length - 2}
-            components={components}
-          />
-        </MermaidStreamingContext.Provider>
-      ))}
+      {parts.map((part, index) => {
+        const isLast = index === parts.length - 1;
+        const block = source.slice(part.start, part.end);
+        const fence = isLast && growing ? liveFence(block) : null;
+        return (
+          <MermaidStreamingContext.Provider key={part.start} value={streaming && isLast}>
+            {fence ? (
+              <>
+                <OpenCodeFence {...fence} />
+                {streaming ? <span className="ember-caret" aria-hidden="true" /> : null}
+              </>
+            ) : (
+              <MarkdownBlock
+                source={block}
+                caret={streaming && isLast}
+                fade={animate && index >= parts.length - 2 && block.length <= FADE_MAX_CHARS}
+                components={components}
+              />
+            )}
+          </MermaidStreamingContext.Provider>
+        );
+      })}
     </>
   );
 }

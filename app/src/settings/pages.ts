@@ -5,6 +5,7 @@ import type { IconName } from "../ui/icons/Icon";
 
 export type SettingsTab =
   | "general"
+  | "appearance"
   | "updates"
   | "models"
   | "providers"
@@ -13,6 +14,7 @@ export type SettingsTab =
   | "memory"
   | "data"
   | "diagnostics"
+  | "sandbox"
   | "api"
   | "chat"
   | "talk"
@@ -29,8 +31,6 @@ export interface SettingsPageEntry {
   id: SettingsTab;
   label: string;
   icon: IconName;
-  /** Translation keys of the rows on the page, so search finds a setting by its own name. */
-  keywords?: string[];
 }
 
 export interface SettingsGroupEntry {
@@ -44,17 +44,19 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     id: "app",
     label: "settingsApp",
     pages: [
-      { id: "general", label: "settingsGeneral", icon: "palette", keywords: ["appearance", "theme", "language", "textSize", "showMetrics", "onbRunAgain"] },
-      { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise", keywords: ["checkUpdatesButton", "updateVersions", "updateChannel"] },
-      { id: "models", label: "models", icon: "cpu", keywords: ["installed", "downloadModel", "embeddingModel", "contextGroup", "fixedContextSize", "library"] },
-      { id: "providers", label: "providers", icon: "cloud", keywords: ["onThisComputer", "apiKeysGroup", "accountsGroup"] },
-      { id: "web", label: "webSearchPage", icon: "globe-simple", keywords: ["searchProvider", "provider_bing", "provider_mojeek", "openAlexKey", "githubToken", "researchModelStart", "researchMaxDepth", "researchKeep"] },
+      { id: "general", label: "settingsGeneral", icon: "gear-six" },
+      { id: "appearance", label: "appearance", icon: "palette" },
+      { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise" },
+      { id: "models", label: "models", icon: "cpu" },
+      { id: "providers", label: "providers", icon: "cloud" },
+      { id: "web", label: "webSearchPage", icon: "globe-simple" },
       { id: "usage", label: "statistics", icon: "chart-bar" },
-      { id: "memory", label: "memoryPage", icon: "brain", keywords: ["memoryEnabled", "memoryProactive", "memoryAboutYou"] },
-      { id: "data", label: "data", icon: "database", keywords: ["conversations", "messages", "attachments", "attachmentSize", "clearChats", "clearSessions", "eraseData"] },
-      { id: "diagnostics", label: "diagnostics", icon: "terminal-window", keywords: ["openLogFolder", "diagVerbose", "diagViewer", "diagExport"] },
-      { id: "extensions", label: "extensions", icon: "puzzle-piece", keywords: ["toolSearchThreshold"] },
-      { id: "remote", label: "remoteAccess", icon: "scan", keywords: ["remoteEnable", "remotePair", "remotePaired", "remoteProject"] },
+      { id: "memory", label: "memoryPage", icon: "brain" },
+      { id: "data", label: "data", icon: "database" },
+      { id: "diagnostics", label: "diagnostics", icon: "terminal-window" },
+      { id: "sandbox", label: "sandboxTitle", icon: "shield" },
+      { id: "extensions", label: "extensions", icon: "puzzle-piece" },
+      { id: "remote", label: "remoteAccess", icon: "scan" },
       { id: "api", label: "apiServer", icon: "plug" },
     ],
   },
@@ -62,20 +64,20 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     id: "chat",
     label: "chatMode",
     pages: [
-      { id: "chat", label: "preferences", icon: "chat-circle", keywords: ["model", "thinking", "webAccess", "customInstructions"] },
-      { id: "talk", label: "talk", icon: "waveform", keywords: ["voiceEngine", "naturalVoice", "systemVoice", "talkModel", "speed", "voiceSounds", "voicePack", "voiceInputMode"] },
-      { id: "library", label: "library", icon: "books", keywords: ["enableLibrary", "indexedFolders"] },
+      { id: "chat", label: "preferences", icon: "chat-circle" },
+      { id: "talk", label: "talk", icon: "waveform" },
+      { id: "library", label: "library", icon: "books" },
     ],
   },
   {
     id: "code",
     label: "codeMode",
     pages: [
-      { id: "code", label: "preferences", icon: "code", keywords: ["model", "thinking", "webAccess", "defaultPermission", "customInstructions"] },
-      { id: "projects", label: "projects", icon: "folder-simple", keywords: ["projectName", "projectFolder", "permissionMode"] },
-      { id: "hooks", label: "hooksPage", icon: "plug", keywords: ["hooksUserGroup", "hooksCommand", "hooksMatcher", "hooksProject"] },
-      { id: "routines", label: "routinesPage", icon: "clock", keywords: ["routineName", "routineSchedule", "routinePrompt", "routineRunNow"] },
-      { id: "permissions", label: "permissions", icon: "shield-check", keywords: ["alwaysAllow", "neverAllow"] },
+      { id: "code", label: "preferences", icon: "code" },
+      { id: "projects", label: "projects", icon: "folder-simple" },
+      { id: "hooks", label: "hooksPage", icon: "plug" },
+      { id: "routines", label: "routinesPage", icon: "clock" },
+      { id: "permissions", label: "permissions", icon: "shield-check" },
     ],
   },
 ];
@@ -132,24 +134,4 @@ export const webOptions = (t: Translate) => [
 
 export function groupOf(tab: SettingsTab): SettingsGroupEntry {
   return SETTINGS_GROUPS.find((group) => group.pages.some((page) => page.id === tab)) ?? SETTINGS_GROUPS[0];
-}
-
-/** The pages whose name or one of whose settings matches `query`, with the setting that matched
- * when it was not the page name itself. Case and accents are ignored. */
-export function searchSettings(query: string, t: Translate): { page: SettingsPageEntry; match?: string }[] {
-  const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  const needle = fold(query.trim());
-  if (!needle) return [];
-  const results: { page: SettingsPageEntry; match?: string }[] = [];
-  for (const group of SETTINGS_GROUPS) {
-    for (const page of group.pages) {
-      if (fold(t(page.label)).includes(needle)) {
-        results.push({ page });
-        continue;
-      }
-      const hit = page.keywords?.map(t).find((label) => fold(label).includes(needle));
-      if (hit) results.push({ page, match: hit });
-    }
-  }
-  return results;
 }

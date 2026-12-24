@@ -25,8 +25,8 @@ Draggy is a desktop app that runs AI models on your own computer and uses them a
 
 If you've used LM Studio, Jan or Ollama, the big difference is the coding agent. If you've used Claude Code or Codex, Draggy is the same kind of agent, built to run on local models.
 
-- Local models need no setup. Draggy suggests a GGUF model that fits your hardware, downloads it and runs it through an embedded `llama.cpp`, with CUDA, Metal, Vulkan or ROCm.
-- On Windows, macOS and Linux alike, the agent's commands run in a sandbox that sees only the project folder and has no network unless you turn it on. On Windows that's a WSL container, on macOS and Linux a small Debian virtual machine. You pick how many tools it comes with: Minimal, Standard or Full.
+- Local models need no setup. Draggy suggests a GGUF model that fits your hardware, downloads it and runs it through an embedded `llama.cpp`, with CUDA, Metal or Vulkan.
+- On Windows, macOS and Linux alike, in every permission mode but YOLO, the agent's commands run in a sandbox that sees only the project folder and has no network unless you turn it on. On Windows that's a WSL container, on macOS and Linux a small Debian virtual machine. You pick how many tools it comes with: Minimal, Standard or Full.
 - Every edit is an undoable diff, and you choose how much the agent may do from five permission modes.
 - You can still use a ChatGPT or Claude plan you already pay for, an API key, or a server you already run such as Ollama or LM Studio.
 - Web search needs no API key. By default Draggy asks several search engines in waves and merges their results.
@@ -40,15 +40,15 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <tr>
 <td width="50%" align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-project-dark.webp"/>
-  <img alt="Code mode: the agent edits two files in a project" src="websites/www/assets/img/app-project-light.webp"/>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/clips/code-dark.jpg"/>
+  <img alt="Code mode: the agent edits two files in a project" src="websites/www/assets/clips/code-light.jpg"/>
 </picture>
 <br/><b>Code</b><br/><sub>The agent reads, edits and runs commands in a project folder</sub>
 </td>
 <td width="50%" align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-mode-chat-dark.webp"/>
-  <img alt="Chat mode" src="websites/www/assets/img/app-mode-chat-light.webp"/>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/clips/hero-dark.jpg"/>
+  <img alt="Chat mode" src="websites/www/assets/clips/hero-light.jpg"/>
 </picture>
 <br/><b>Chat</b><br/><sub>Every chat gets a folder where the model saves files and runs code</sub>
 </td>
@@ -63,8 +63,8 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 </td>
 <td width="50%" align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="websites/www/assets/img/app-skill-request-dark.webp"/>
-  <img alt="The proofreader skill fixing a sentence in a chat" src="websites/www/assets/img/app-skill-request-light.webp"/>
+  <source media="(prefers-color-scheme: dark)" srcset="websites/docs/assets/img/app-skill-request-dark.webp"/>
+  <img alt="The proofreader skill fixing a sentence in a chat" src="websites/docs/assets/img/app-skill-request-light.webp"/>
 </picture>
 <br/><b>Skills</b><br/><sub>Type a slash and a skill name to run it</sub>
 </td>
@@ -78,10 +78,10 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <br/>
 
 - Local GGUF models via llama.cpp
-- GPU acceleration with CUDA, Metal, Vulkan or ROCm
+- GPU acceleration with CUDA, Metal or Vulkan
 - Large MoE models from disk, through colibri
 - External runtimes, cloud APIs, and ChatGPT or Claude plans
-- Providers in two panes, with several API keys per provider and named custom OpenAI-compatible endpoints
+- Providers in two panes, with several API keys per provider, named custom OpenAI-compatible endpoints and routing options for OpenRouter
 - Favorite models in the model menu of the message box
 - A local API that speaks OpenAI, Anthropic and Ollama (see [API.md](API.md))
 - A side model on a second engine for summaries, titles and quick subagents
@@ -95,7 +95,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - A coding agent with undoable diffs
 - A sandbox for the agent's commands on Windows, macOS and Linux, with Minimal, Standard or Full tools
 - Draggy's documentation mounted read only in the sandbox
-- Subagents with their own context, each with a conversation you can open and send messages to while it runs
+- Subagents with their own context, several at once on provider models, each with a conversation you can open and send messages to while it runs
 - `draggy acp` for Zed and other ACP editors
 - Hooks that run your own commands before and after tool calls
 - Smart approvals, where a small local risk model lets low-risk sandbox commands run without asking
@@ -140,7 +140,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 
 - MCP servers and 572 built-in skills
 - Skills, instructions and MCP servers imported from Claude Code and Codex
-- Routines that run a saved prompt on a schedule
+- Routines that run a saved prompt on a schedule, with the git tools when the project is a git repository
 - Recipes that bundle a prompt, skills, MCP servers and settings into one `.draggy-recipe` file
 - Remote access from a paired phone or computer to chats, code sessions, files and terminals, end-to-end encrypted through a relay
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
@@ -197,7 +197,7 @@ npm install
 npm run tauri:dev
 ```
 
-That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests. The repo layout is in [Building and architecture](https://docs.draggy.org/development).
+That starts Vite and the Tauri window with hot reload. The first run needs the Rust toolchain, CMake, a C++ compiler, the system libraries for your platform and the pinned `node` sidecar, see [CONTRIBUTING.md](CONTRIBUTING.md). Before you open a pull request, `npm run check` runs the typecheck, the linter and the tests. The repo layout is in [Building and architecture](https://docs.draggy.org/development).
 
 ![Tauri](https://img.shields.io/badge/Tauri-24C8DB?style=flat-square&logo=tauri&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)

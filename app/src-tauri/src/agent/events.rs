@@ -17,6 +17,7 @@ use draggy_research::types::ResearchPlan;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use super::chats::{ReplyText, StepDelta};
 use super::prompts::UserQuestion;
 
 /// What a `Sandbox` event asks of the window before it answers with where commands run.
@@ -62,6 +63,15 @@ pub enum EventBody {
     },
     Steps {
         steps: Vec<SearchStep>,
+    },
+    /// What a `Patch` or a `Steps` changes in the snapshot the window holds, counted from the last whole one.
+    /// Without `text` it stands for a `Steps`.
+    Delta {
+        seq: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<ReplyText>,
+        step_count: usize,
+        steps: Vec<StepDelta>,
     },
     OutOfContext {
         value: bool,

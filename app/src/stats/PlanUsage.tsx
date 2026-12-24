@@ -78,14 +78,14 @@ export default function PlanUsage({
 }) {
   // One grid for every plan, so the label and reset columns size to their longest text in any language.
   return (
-    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_auto] items-center gap-x-3 rounded-md bg-surface-base px-4 pb-2 text-[0.8125rem] tabular-nums shadow-[0_0_0_1px_var(--rule-strong)]">
+    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_auto] items-center gap-x-3 border-t border-rule pb-2 text-[0.8125rem] tabular-nums">
       {plans.map((plan, index) => {
         const limits = plan.status?.limits ?? [];
         const unread = plan.status?.limitsFailed ? look.t("planUnread") : null;
         const tier = plan.status?.plan ? plan.status.plan[0].toUpperCase() + plan.status.plan.slice(1) : null;
         return (
           <section key={plan.id} data-plan={plan.id} className="contents">
-            <div className={`col-span-full -mx-4 flex items-center gap-2.5 px-4 pb-1 pt-3 text-[0.875rem] leading-5 ${index > 0 ? "mt-2 border-t border-rule" : ""}`}>
+            <div className={`col-span-full flex items-center gap-2.5 pb-1 pt-3 text-[0.875rem] leading-5 ${index > 0 ? "mt-2 border-t border-rule" : ""}`}>
               <ProviderIcon type={plan.type} name={plan.name} />
               <span>{plan.name}</span>
               {tier && (

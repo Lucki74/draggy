@@ -199,6 +199,28 @@ describe("the task manager", () => {
     expect(pending[0].request.environment.commandSandbox).toBe("vm");
   });
 
+  it("tells a running turn the mode of its own project, and leaves a routine in its own", () => {
+    let project = "a";
+    let mode: "auto" | "plan" | "ask" = "auto";
+    const { host } = createHost();
+    const live: TaskHost = { ...host, getWorkspaceId: () => project, getPermission: () => ({ mode, grants: [] }) };
+    const manager = createTaskManager(live);
+    const show = (next: string, to: typeof mode) => {
+      [project, mode] = [next, to];
+      manager.configure(live);
+    };
+    show("a", "auto");
+    manager.send("chat-1", "question");
+    manager.setChatContext("routine", { permission: { mode: "auto", grants: [] } });
+    manager.send("routine", "question");
+
+    show("b", "plan");
+    expect(pending[0].host.permissionMode?.()).toBe("auto");
+    show("a", "ask");
+    expect(pending[0].host.permissionMode?.()).toBe("ask");
+    expect(pending[1].host.permissionMode).toBeUndefined();
+  });
+
   it("stops a turn still waiting to learn where commands run", async () => {
     const { host } = createHost();
     host.commandPlace = () => new Promise(() => {});
@@ -1577,15 +1599,19 @@ describe("notes handed to a running turn", () => {
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
   });
 
-  it("go when the turn is stopped", () => {
+  it("wait at the front of the queue when the turn is stopped, and are not sent", () => {
     const { host } = createHost();
     const manager = createTaskManager(host);
 
     manager.send("chat-1", "first");
+    manager.enqueue("chat-1", "queued");
     manager.steer("chat-1", "use tabs");
     manager.stop("chat-1");
 
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
+    expect(manager.queues()["chat-1"].map((item) => item.content)).toEqual(["use tabs", "queued"]);
+    expect(manager.running()).toEqual([]);
+    expect(pending).toHaveLength(1);
   });
 });
 
@@ -1741,6 +1767,29 @@ describe("the line for the local engine", () => {
       manager.send("a", "first");
       emit({ type: "ended", chatId: "b", wake: true });
       await vi.waitFor(() => expect(manager.running()).toEqual(["a", "b"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads a chat still on disk before an ended background task starts a turn in it", async () => {
+    let emit: (event: { type: string; chatId: string; wake?: boolean }) => void = () => {};
+    const item = { id: "t1", command: "npm test", status: "exited", exitCode: 0, durationMs: 1000, tail: "" };
+    const takeInbox = vi.fn(async () => ({ success: true, items: [item] }));
+    vi.stubGlobal("window", { addEventListener: () => {}, draggy: { tasks: { onEvent: (callback: typeof emit) => (emit = callback), takeInbox } } });
+    try {
+      const { sessions, host } = createHost();
+      const full: ChatSession = { ...seed(sessions, "old"), messages: [{ id: "m1", role: "user", content: "question" }] };
+      sessions.set("old", { ...full, messages: [], unloaded: true, messageCount: 1 });
+      let read: (chat: ChatSession | undefined) => void = () => {};
+      const manager = createTaskManager({ ...host, loadChat: () => new Promise((resolve) => (read = resolve)) });
+      emit({ type: "ended", chatId: "old", wake: true });
+      await Promise.resolve();
+      expect(takeInbox).not.toHaveBeenCalled();
+      sessions.set("old", full);
+      read(full);
+      await vi.waitFor(() => expect(manager.running()).toEqual(["old"]));
+      expect(sessions.get("old")?.messages[0].content).toBe("question");
     } finally {
       vi.unstubAllGlobals();
     }

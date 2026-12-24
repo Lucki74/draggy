@@ -11,6 +11,8 @@ use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
 use crate::auto_continue::OutOfContextInfo;
+use crate::blocked_paths::{blocked_aliases, led_out, on_disk_in_command};
+use crate::command_paths::{CommandPaths, outside_sandbox, paths_in_command};
 use crate::commands::{REQUEST_OUTSIDE_SANDBOX, RUN_AS_ADMIN, RUN_COMMAND, TASK_INPUT, input_for};
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
@@ -20,9 +22,9 @@ use crate::context_fit::{
 };
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
-use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
+use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::live_turn::LiveTurn;
-use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel};
+use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
     ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought,
     has_tool_marker_across, parse_tool_call,
@@ -30,23 +32,24 @@ use crate::parsing::{
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
-    add_grant, decide, denied_by_user, grants_for, paths_from_args, refusal_for, target_from_args,
+    add_grant, decide, denied_by_user, grants_for, missing_target, nobody_to_ask, path_covers,
+    paths_from_args, refusal_for, target_from_args, without_blocked_files,
 };
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
     PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
     describe_skills, describe_tools_for_prompt, render_memory,
 };
-use crate::repetition::detect_repetition;
+use crate::repetition::find_repetition;
 use crate::resume::{SearchStep, StepApproval, build_resume_message, join_continuation};
 use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
 use crate::subagent::{
-    ChildRunSpec, MAX_SUBAGENT_LOOPS, RUN_SUBAGENT, SubagentConfig, SubagentHost, SubagentStatus,
-    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, offer_worktree,
-    read_spawn, subagent_slots, tool_result,
+    ChildRunResult, ChildRunSpec, MAX_SUBAGENT_LOOPS, ParentSpend, RUN_SUBAGENT, SubagentConfig,
+    SubagentHost, SubagentStatus, SubagentStepState, SubagentUpdate, add_child_metrics,
+    admit_child, offer_tier, offer_worktree, read_spawn, subagent_slots, tool_result,
 };
 use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
@@ -703,8 +706,21 @@ pub struct ModelChunk {
     pub done: Option<FinalCounts>,
     pub provider_state: Option<ProviderState>,
     pub retry: Option<Retry>,
+    /// The engine is still reading the prompt; such a chunk carries nothing of the reply.
+    pub prompt_progress: Option<PromptProgress>,
     /// A failure the provider reports after the stream has opened, already worded for the user.
     pub error: Option<String>,
+}
+
+/// How far the engine is with reading a prompt, as llama-server counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptProgress {
+    pub total: u64,
+    /// Tokens still in the engine's cache from an earlier request, which `processed` counts too.
+    pub cache: u64,
+    pub processed: u64,
+    /// Milliseconds since the engine began on this prompt.
+    pub time_ms: u64,
 }
 
 /// A stream of chunks. Dropping it stops the generation.
@@ -778,8 +794,9 @@ pub trait Engine {
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64;
-    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown.
-    fn is_loaded_at(&mut self, model: &str, num_ctx: i64) -> Option<bool>;
+    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown. `exact`
+    /// is set for a window the user fixed, which a bigger one does not serve.
+    fn is_loaded_at(&mut self, model: &str, num_ctx: i64, exact: bool) -> Option<bool>;
     /// Starts the engine for the model. `exact` is set when the user fixed the window.
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String>;
     /// How much of the model sits on the GPU, when the engine can say.
@@ -918,6 +935,10 @@ pub trait ToolRuntime {
     fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
     /// The turn failed or ran out of passes or budget: a research run is let go as it stands, so it can be resumed.
     fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
+    /// Where the last command on this computer ended, which is where the next one starts. None for the project folder.
+    fn command_folder(&self) -> Option<PathBuf> {
+        None
+    }
     /// The group a tool belongs to; the browser's tools never overlap.
     fn group(&self, _name: &str) -> Option<&str> {
         None
@@ -956,6 +977,10 @@ pub trait TurnHost {
     /// Notes the user typed while the turn ran, handed over once each before every model request.
     fn take_steering(&mut self) -> Vec<String> {
         Vec::new()
+    }
+    /// The project's mode as it is now. A stricter one than the turn started with holds from the next call.
+    fn permission_mode(&mut self) -> Option<PermissionMode> {
+        None
     }
     /// Why a child run on `model` may not start, asked again before each child turn, or None to let it run.
     fn check_budget(&mut self, _model: &str) -> Option<String> {
@@ -1737,10 +1762,16 @@ struct Pass {
     thought_time: Option<f64>,
     first_token_at: Option<f64>,
     text_step_id: Option<String>,
-    load_step_id: Option<String>,
-    loading: bool,
+    /// The row of a model load, which goes on to say that the engine reads the prompt.
+    wait_step_id: Option<String>,
     retry_step_id: Option<String>,
     file_step_id: Option<String>,
+    /// A file written as text is under way, so what has streamed in holds its arguments.
+    file_in_text: bool,
+    /// Arguments of the file being written that its card does not show yet.
+    file_args: Option<String>,
+    /// The file card is behind what has streamed in.
+    file_behind: bool,
     /// One live row and one scanner per call index, so each chunk scans only the new text.
     live_calls: Vec<Option<(String, PartialArgsScanner)>>,
     raw: String,
@@ -1770,6 +1801,8 @@ struct Turn<'a> {
     ports: Ports<'a>,
     parser: ToolParser,
     prepared: PreparedTurn,
+    /// The mode the turn started in, and the one that holds for the call being checked.
+    start_mode: PermissionMode,
     mode: PermissionMode,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
@@ -1849,6 +1882,16 @@ enum PreTool {
 /// What the model reads for a call the turn was stopped before.
 const CANCELLED_RESULT: &str = "Tool execution cancelled.";
 
+/// A child run the parent waits on, and the card that shows it.
+struct ChildCard {
+    /// Its call's place among the ones asked for together.
+    call: usize,
+    step_id: String,
+    model: String,
+    state: SubagentStepState,
+    ended: bool,
+}
+
 /// A call as the model asked for it and as it is checked: a command without a ready sandbox is checked as a request
 /// to run outside it, with why the card names this computer.
 struct PlacedCall<'a> {
@@ -1859,6 +1902,7 @@ struct PlacedCall<'a> {
     place: Option<CommandSandbox>,
     host_place: Option<CommandSandbox>,
     host_fallback: bool,
+    left_yolo: bool,
 }
 
 /// The command line a call names, as the waiting step shows it.
@@ -1878,24 +1922,50 @@ struct Checked {
     remembered: Vec<Grant>,
 }
 
-/// Whether `path`, read from `root`, stays inside it once `.` and `..` are worked out. Nothing on disk is looked at.
-fn within(root: &Path, path: &str) -> bool {
-    let lexical = |path: &Path| {
-        let mut resolved = PathBuf::new();
-        for part in path.components() {
-            match part {
-                Component::CurDir => {}
-                Component::ParentDir if !resolved.pop() => return None,
-                Component::ParentDir => {}
-                other => resolved.push(other),
-            }
+/// `path` with `.` and `..` worked out, or none when it climbs above a relative start. Nothing on disk is looked at.
+fn lexical(path: &Path) -> Option<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if !resolved.pop() && !resolved.has_root() => return None,
+            Component::ParentDir => {}
+            other => resolved.push(other),
         }
-        Some(resolved)
-    };
+    }
+    Some(resolved)
+}
+
+/// `path` as a full path read from `root`, as "Never allow" path rules name it. One starting with "~" counts both
+/// ways: the file tools read it as a folder name.
+fn in_folder(root: &Path, path: String) -> Vec<String> {
+    let full = lexical(&root.join(&path)).map(|full| full.to_string_lossy().into_owned());
+    match full {
+        Some(full) if path.starts_with('~') => vec![path, full],
+        Some(full) => vec![full],
+        None => vec![path],
+    }
+}
+
+/// Whether `path`, read from `root`, stays inside it once `.` and `..` are worked out.
+fn within(root: &Path, path: &str) -> bool {
     match (lexical(root), lexical(&root.join(path))) {
         (Some(root), Some(resolved)) => resolved.starts_with(root),
         _ => false,
     }
+}
+
+/// The arguments a tool says every call must have.
+fn required_args<'a>(definitions: &'a [ToolDefinition], name: &str) -> Vec<&'a str> {
+    definitions
+        .iter()
+        .find(|definition| definition.function.name == name)
+        .and_then(|definition| definition.function.parameters.get("required"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 /// The arguments of a call that its tool declares; the permission check reads nothing else. A tool that declares
@@ -1993,6 +2063,7 @@ impl<'a> Turn<'a> {
             prepared,
             ports,
             parser,
+            start_mode: mode,
             mode,
             grants,
             rules,
@@ -2315,15 +2386,18 @@ impl<'a> Turn<'a> {
 
             // The long silence before the first token is a load; it gets its own step so it is not mistaken for a stall.
             if !self.remote
-                && self.ports.engine.is_loaded_at(&self.model, self.num_ctx) == Some(false)
+                && self
+                    .ports
+                    .engine
+                    .is_loaded_at(&self.model, self.num_ctx, self.window_is_fixed())
+                    == Some(false)
             {
                 let load_id = self.next_id();
                 let content = self
                     .ports
                     .host
                     .text("loadingModel")
-                    .replace("{model}", &self.model)
-                    .replace("{seconds}", "0.0");
+                    .replace("{model}", &self.model);
                 let mut loading = step(&load_id, "loading", &content, false);
                 loading
                     .extra
@@ -2334,8 +2408,7 @@ impl<'a> Turn<'a> {
                 self.push_step(loading);
                 // The row has to be on screen before the load is awaited.
                 self.flush_events();
-                pass.load_step_id = Some(load_id);
-                pass.loading = true;
+                pass.wait_step_id = Some(load_id);
             }
 
             let result = self.pass(&mut pass, prior_ctx);
@@ -2443,7 +2516,7 @@ impl<'a> Turn<'a> {
     /// Starts the engine. On an automatic window, a bigger window that will not start falls back to the one that did,
     /// and an engine left running at a smaller one keeps it; either way the prompt is fitted again.
     fn start_engine(&mut self, prior_ctx: i64) -> Result<(), TurnError> {
-        let exact = matches!(self.fixed_context, Some(FixedContext::Tokens(_)));
+        let exact = self.window_is_fixed();
         let started = match self
             .ports
             .engine
@@ -2526,6 +2599,7 @@ impl<'a> Turn<'a> {
     fn pass(&mut self, pass: &mut Pass, prior_ctx: i64) -> Result<(), TurnError> {
         if !self.remote {
             self.start_engine(prior_ctx)?;
+            self.show_loaded(pass);
         }
 
         let mut messages = scope_to_target(&self.wire, &self.model);
@@ -2593,9 +2667,8 @@ impl<'a> Turn<'a> {
         if !self.prepared.native_tools && pass.tool_match.is_none() {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
-        let post = detect_repetition(&pass.raw);
-        if post.has_loop {
-            pass.raw = post.trimmed_text;
+        if let Some(looped) = find_repetition(&pass.raw) {
+            pass.raw = looped.trimmed_text;
         }
         pass.text_content = self.clean_text(&pass.raw);
 
@@ -2674,22 +2747,42 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    /// Reads chunks as they arrive: text, reasoning, tool data and the counts, stopping early on a loop or a call.
+    /// Reads the stream to its end, a loop, a call or a failure, and leaves the file card with all that came in.
     fn read_stream(
         &mut self,
         pass: &mut Pass,
         stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
     ) -> Result<(), TurnError> {
-        for (read, item) in stream.enumerate() {
-            // The text throttle starts once the first chunk is in, as `agentLoop.ts` starts it. Words cut inside it
-            // were never shown, so the turn can still be retried quietly.
-            if read == 0 {
+        let read = self.read_chunks(pass, stream);
+        self.show_file_progress(pass);
+        read
+    }
+
+    /// Reads chunks as they arrive: text, reasoning, tool data and the counts, stopping early on a loop or a call.
+    fn read_chunks(
+        &mut self,
+        pass: &mut Pass,
+        stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
+    ) -> Result<(), TurnError> {
+        let mut opened = false;
+        for item in stream {
+            if let Ok(chunk) = &item
+                && let Some(progress) = chunk.prompt_progress
+                && !self.ports.cancel.is_aborted()
+            {
+                self.show_prompt(pass, progress);
+                continue;
+            }
+            // The text throttle starts once the reply's first chunk is in, as `agentLoop.ts` starts it. Words cut
+            // inside it were never shown, so the turn can still be retried quietly.
+            if !opened {
+                opened = true;
                 pass.last_update = self.ports.clock.now_ms();
             }
             if self.ports.cancel.is_aborted() {
                 break;
             }
-            let chunk = item?;
+            let mut chunk = item?;
             if let Some(error) = chunk.error.as_ref() {
                 return Err(TurnError::Model(error.clone()));
             }
@@ -2699,8 +2792,8 @@ impl<'a> Turn<'a> {
             }
             self.done_loading(pass);
 
-            let added = chunk.content.clone();
-            let thinking_added = chunk.thinking.clone();
+            let added = std::mem::take(&mut chunk.content);
+            let thinking_added = std::mem::take(&mut chunk.thinking);
             let streaming_len: usize = chunk.streaming_calls.as_ref().map_or(0, |calls| {
                 calls
                     .iter()
@@ -2740,14 +2833,19 @@ impl<'a> Turn<'a> {
                     && !pass.maybe_tool_call
                     && has_tool_marker_across(&pass.raw, &added);
                 pass.raw.push_str(&added);
+                // Only the new text can complete a marker, with as much before it as a marker is long.
+                let added_len = utf16_len(&added);
+                pass.file_in_text = pass.file_in_text
+                    || utf16_suffix(&pass.raw, added_len + FILE_TOOL.len() - 1).contains(FILE_TOOL);
 
                 if !self.prepared.native_thinking {
-                    if pass.think_start.is_none() && contains_think_tag(&pass.raw) {
+                    let fresh = utf16_suffix(&pass.raw, added_len + "</think>".len() - 1);
+                    if pass.think_start.is_none() && contains_think_tag(fresh) {
                         pass.think_start = Some(self.ports.clock.now_ms());
                     }
                     if pass.thought_time.is_none()
                         && pass.think_start.is_some()
-                        && pass.raw.contains("</think>")
+                        && fresh.contains("</think>")
                     {
                         pass.thought_time = pass
                             .think_start
@@ -2759,25 +2857,26 @@ impl<'a> Turn<'a> {
                 }
 
                 // Runaway repetition is cut before it fills the reply.
-                let check = detect_repetition(&pass.raw);
-                if check.has_loop {
-                    pass.raw = check.trimmed_text;
+                if let Some(looped) = find_repetition(&pass.raw) {
+                    pass.raw = looped.trimmed_text;
                     break;
                 }
             }
 
             // A file being written shows up as it streams, so the user sees the file grow.
-            let streaming_call = match chunk.streaming_calls.as_ref() {
-                Some(calls) => calls
-                    .iter()
-                    .find(|call| call.name == FILE_TOOL)
-                    .map(|call| call.args_string.clone())
-                    .filter(|args| !args.is_empty()),
-                None if pass.raw.contains(FILE_TOOL) => Some(pass.raw.clone()),
-                None => None,
-            };
-            if let Some(args) = streaming_call {
-                self.show_file_progress(pass, &args);
+            if let Some(calls) = chunk.streaming_calls.as_mut() {
+                let file = calls.iter_mut().find(|call| call.name == FILE_TOOL);
+                if let Some(call) = file.filter(|call| !call.args_string.is_empty()) {
+                    pass.file_args = Some(std::mem::take(&mut call.args_string));
+                    pass.file_behind = true;
+                }
+            } else if pass.file_in_text {
+                pass.file_args = None;
+                pass.file_behind = true;
+            }
+            // Its card opens at once, and then grows as often as the screen is told about it.
+            if pass.file_step_id.is_none() {
+                self.show_file_progress(pass);
             }
             if let Some(calls) = chunk.streaming_calls.as_ref() {
                 self.show_live_calls(pass, calls);
@@ -2798,16 +2897,11 @@ impl<'a> Turn<'a> {
             }
 
             let now = self.ports.clock.now_ms();
-            let all_calls_len = match chunk.streaming_calls.as_ref() {
-                Some(calls) => calls
-                    .iter()
-                    .map(|call| utf16_len(&call.args_string) + utf16_len(&call.name))
-                    .sum(),
-                None => 0,
-            };
-            let emitted = utf16_len(&pass.raw) + utf16_len(&pass.thinking_text) + all_calls_len;
-            if now - pass.last_update > STREAM_UI_INTERVAL_MS && pass.last_emitted != Some(emitted)
-            {
+            if now - pass.last_update <= STREAM_UI_INTERVAL_MS {
+                continue;
+            }
+            let emitted = utf16_len(&pass.raw) + utf16_len(&pass.thinking_text) + streaming_len;
+            if pass.last_emitted != Some(emitted) {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
                 pass.current_thought = if self.prepared.native_thinking {
@@ -2820,11 +2914,11 @@ impl<'a> Turn<'a> {
                 let thought_time = pass
                     .thought_time
                     .or_else(|| pass.think_start.map(|started| (now - started) / 1000.0));
-                let content = pass.current_thought.clone();
-                self.patch_thinking(pass, &content, thought_time);
+                self.patch_thinking(pass, thought_time);
                 let text = pass.text_content.clone();
                 self.show_text(pass, &text);
                 if pass.file_step_id.is_some() {
+                    self.show_file_progress(pass);
                     self.sync_steps();
                 }
                 self.patch_now();
@@ -2850,9 +2944,12 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Creates or updates the step for a file the model is writing.
-    fn show_file_progress(&mut self, pass: &mut Pass, args: &str) {
-        let parsed = extract_file_streaming_args(args);
+    /// Creates or updates the step for a file the model is writing, when more of it has come in.
+    fn show_file_progress(&mut self, pass: &mut Pass) {
+        if !std::mem::take(&mut pass.file_behind) {
+            return;
+        }
+        let parsed = extract_file_streaming_args(pass.file_args.as_deref().unwrap_or(&pass.raw));
         if parsed.filename.is_none() && parsed.content.is_none() {
             return;
         }
@@ -2875,9 +2972,9 @@ impl<'a> Turn<'a> {
                 let filename = parsed.filename.unwrap_or_default();
                 let file_content = parsed.content.unwrap_or_default();
                 self.patch_step(&id, "filename,content,fileContent", |file| {
-                    file.filename = Some(filename.clone());
-                    file.content = Some(content.clone());
-                    file.file_content = Some(file_content.clone());
+                    file.filename = Some(filename);
+                    file.content = Some(content);
+                    file.file_content = Some(file_content);
                 });
             }
         }
@@ -3184,10 +3281,11 @@ impl<'a> Turn<'a> {
     /// any other call waits for everything before it, so a write is never reordered past a read.
     fn run_native_calls(&mut self, calls: &[ToolCall]) {
         let groups = partition_calls(calls, |call| {
-            runs_in_parallel(
+            call_lane(
                 &call.name,
                 self.ports.tools.annotations(&call.name),
                 self.ports.tools.group(&call.name),
+                &call.arguments,
             )
         });
         for group in groups {
@@ -3243,6 +3341,7 @@ impl<'a> Turn<'a> {
                     place,
                     host_place: None,
                     host_fallback: false,
+                    left_yolo: false,
                 };
                 let result = self.settle(&placed, checked);
                 if !self.take_native_result(call, with_note(result, note)) {
@@ -3297,8 +3396,15 @@ impl<'a> Turn<'a> {
             .iter()
             .map(|(call, _)| (call.name.as_str(), &call.arguments))
             .collect();
-        let results =
-            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx));
+        let results = if batch[0].0.name == RUN_SUBAGENT {
+            let children: Vec<&Value> = pairs.iter().map(|(_, args)| *args).collect();
+            self.run_subagents(&children)
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx))
+        };
         for ((call, _), result) in batch.iter().zip(&results) {
             if result.is_some() {
                 self.count_call(&call.name);
@@ -3340,9 +3446,16 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// Takes over a stricter mode the user switched to since the turn started, or the turn's own again.
+    fn refresh_mode(&mut self) {
+        let now = self.ports.host.permission_mode();
+        self.mode = now.map_or(self.start_mode, |now| now.min(self.start_mode));
+    }
+
     /// `runCheckedTool` of the web loop: where a command runs, then the verdict, then the call. Without a ready sandbox
     /// a command runs on this computer only after the user approves that one command.
     fn run_checked(&mut self, asked_name: &str, asked_args: &Value) -> String {
+        self.refresh_mode();
         let command = asked_name == RUN_COMMAND || asked_name == REQUEST_OUTSIDE_SANDBOX;
         let mut read = if command {
             self.command_place()
@@ -3401,7 +3514,11 @@ impl<'a> Turn<'a> {
             None
         };
         // A direct request to leave a sandbox that is not ready gets the same per-command card.
+        // A turn that started in YOLO runs its commands on this computer, so in a stricter mode each one is asked about.
+        let left_yolo =
+            command && self.start_mode == PermissionMode::Auto && self.mode != PermissionMode::Auto;
         let host_fallback = guessed
+            || left_yolo
             || host_place.is_some()
             || (self.mode != PermissionMode::Auto
                 && asked_name == REQUEST_OUTSIDE_SANDBOX
@@ -3434,6 +3551,7 @@ impl<'a> Turn<'a> {
             place,
             host_place,
             host_fallback,
+            left_yolo,
         };
         self.settle(&call, checked)
     }
@@ -3457,7 +3575,11 @@ impl<'a> Turn<'a> {
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
         let declared = declared_args(&self.prepared.definitions, name, args);
-        let target = if annotations.executes {
+        // Typing into a task is a command in all but name: the text itself is judged and shown.
+        let typing = name == TASK_INPUT;
+        let target = if typing {
+            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
+        } else if annotations.executes {
             target_from_args(&json!({ "command": declared.get("command") }))
         } else {
             target_from_args(&declared)
@@ -3465,15 +3587,29 @@ impl<'a> Turn<'a> {
         // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
         let named = args.get("shell").and_then(|value| value.as_str());
         let sandboxed = !annotations.outside_sandbox && self.mode != PermissionMode::Auto;
-        let shell = if name == RUN_AS_ADMIN {
+        let shell = if typing {
+            None
+        } else if name == RUN_AS_ADMIN {
             Some("cmd")
         } else {
             named.or(sandboxed.then_some("bash"))
         };
-        let paths = if annotations.executes {
+        let is_command = typing || (annotations.executes && declared.get("command").is_some());
+        let paths = if is_command {
             Vec::new()
         } else {
             paths_from_args(args)
+        };
+        let mut paths = match &self.project_root {
+            // Without a path the whole project is compared.
+            Some(root) if name == "git_diff" && paths.is_empty() => {
+                vec![root.to_string_lossy().into_owned()]
+            }
+            Some(root) => paths
+                .into_iter()
+                .flat_map(|path| in_folder(root, path))
+                .collect(),
+            None => paths,
         };
         if !annotations.executes
             && !annotations.read_only
@@ -3486,19 +3622,61 @@ impl<'a> Turn<'a> {
             };
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
-        // Typing into a task keeps the earlier behaviour; the card shows the text.
-        let typing = name == TASK_INPUT;
+        let values = |effect: &str| -> Vec<String> {
+            self.rules
+                .iter()
+                .filter(|rule| rule.effect == effect && rule.kind == "path")
+                .map(|rule| rule.value.clone())
+                .collect()
+        };
+        let (blocked, allowed) = (values("deny"), values("allow"));
+        let led = if allowed.is_empty() || annotations.executes {
+            Vec::new()
+        } else {
+            led_out(&paths, &allowed)
+        };
+        if !blocked.is_empty() && !paths.is_empty() {
+            paths.extend(blocked_aliases(&paths, &blocked).concat());
+        }
+        paths.extend(led);
+        let mut in_command = CommandPaths::default();
+        if let (true, Some(command)) = (is_command && !blocked.is_empty(), &target) {
+            let root = self
+                .project_root
+                .as_ref()
+                .map(|root| root.to_string_lossy().into_owned())
+                // Where the whole project is blocked, a word such as "npm" names nothing in it.
+                .filter(|root| !blocked.iter().any(|rule| path_covers(rule, root)));
+            // A command starts in the folder the last one ended in.
+            let last = self
+                .ports
+                .tools
+                .command_folder()
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .filter(|_| root.is_some());
+            in_command = paths_in_command(command, root.as_deref(), last.as_deref(), typing);
+            if root.is_none() {
+                // Where the whole project is blocked, the sandbox still has its own path to it.
+                let project = self
+                    .project_root
+                    .as_ref()
+                    .map(|root| root.to_string_lossy());
+                for names in [&mut in_command.named, &mut in_command.removed] {
+                    *names = std::mem::take(names)
+                        .into_iter()
+                        .flat_map(|path| outside_sandbox(path, project.as_deref()))
+                        .collect();
+                }
+            }
+            in_command = on_disk_in_command(&in_command, &blocked, root.as_deref());
+        }
+        // Control characters can rewrite the line before it runs, so no saved rule covers a text that holds one.
+        let rewrites = target
+            .as_deref()
+            .is_some_and(|text| text.contains(|c: char| c.is_ascii_control()));
         let typing_here = typing
             && self.mode != PermissionMode::Auto
-            && matches!(
-                self.command_sandbox,
-                Some(
-                    CommandSandbox::NotSetUp
-                        | CommandSandbox::Failed
-                        | CommandSandbox::Unavailable
-                        | CommandSandbox::Mac
-                )
-            );
+            && (rewrites || self.command_sandbox != Some(CommandSandbox::Vm));
         // A host whose every command is asked about, as an editor's outside its sandbox.
         let host_fallback =
             host_fallback || typing_here || (self.host_commands && annotations.executes);
@@ -3511,6 +3689,7 @@ impl<'a> Turn<'a> {
             shell,
             rules: &self.rules,
             paths: &paths,
+            named: &in_command,
             host_fallback,
             rater: self.rater.as_ref().map(|shared| &*shared.0),
         });
@@ -3519,11 +3698,6 @@ impl<'a> Turn<'a> {
             Vec::new()
         } else {
             grants_for(name, target.as_deref(), annotations, shell)
-        };
-        let target = if typing {
-            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
-        } else {
-            target
         };
         Checked {
             verdict,
@@ -3572,10 +3746,22 @@ impl<'a> Turn<'a> {
         remembered: &[Grant],
     ) -> String {
         let name = call.name;
+        // A command tool the turn was not offered has no schema here, and still needs its command.
+        let required = if matches!(name, RUN_COMMAND | REQUEST_OUTSIDE_SANDBOX | RUN_AS_ADMIN) {
+            vec!["command"]
+        } else {
+            required_args(&self.prepared.definitions, name)
+        };
+        if let Some(missing) = missing_target(call.args, &required) {
+            return format!("TOOL ERROR ({name}): missing required argument(s): {missing}.");
+        }
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
         if !self.ports.host.can_ask() || self.ports.cancel.is_aborted() {
             tracing::warn!(target: "agent.loop", tool = name, "no one to ask, call refused");
-            return refusal_for(name, verdict);
+            if self.ports.cancel.is_aborted() {
+                return refusal_for(name, verdict);
+            }
+            return nobody_to_ask(name);
         }
 
         let id = self.next_id();
@@ -3603,6 +3789,8 @@ impl<'a> Turn<'a> {
             if call.asked_name == RUN_COMMAND {
                 approval.extra.insert("rerouted".into(), json!(true));
             }
+        } else if call.left_yolo {
+            approval.extra.insert("outside".into(), json!(true));
         }
         pending.approval = Some(approval);
         self.push_step(pending);
@@ -3617,7 +3805,7 @@ impl<'a> Turn<'a> {
         };
         let Some(answer) = self.ports.host.request_approval(&request) else {
             tracing::warn!(target: "agent.loop", tool = name, "approval unavailable, call refused");
-            return refusal_for(name, verdict);
+            return nobody_to_ask(name);
         };
         self.patch_step(&id, "answer,isComplete", |step| {
             step.answer = Some(answer.as_str().into());
@@ -3661,15 +3849,12 @@ impl<'a> Turn<'a> {
         }
         if call.host_fallback {
             // A command meant for the sandbox runs there if it became ready while the card waited.
-            let now = if call.asked_name == RUN_COMMAND {
-                self.command_place()
-            } else {
-                Ok(call.place)
-            };
+            let ready = call.asked_name == RUN_COMMAND
+                && self.command_place() == Ok(Some(CommandSandbox::Vm));
             if self.ports.cancel.is_aborted() {
                 return CANCELLED_RESULT.to_string();
             }
-            if now == Ok(Some(CommandSandbox::Vm)) {
+            if ready {
                 return self.execute(RUN_COMMAND, call.asked_args);
             }
         }
@@ -3707,12 +3892,19 @@ impl<'a> Turn<'a> {
 
     fn run_allowed(&mut self, name: &str, args: &Value) -> String {
         if name == RUN_SUBAGENT {
-            let mut host = self.ports.subagents.take();
-            let result = self.run_subagent(args, host.as_deref_mut());
-            self.ports.subagents = host;
-            return result;
+            return self.run_subagents(&[args]).remove(0);
         }
-        self.with_tools(|tools, ctx| tools.run(name, args, ctx))
+        let output = self.with_tools(|tools, ctx| tools.run(name, args, ctx));
+        match &self.project_root {
+            Some(root) if matches!(name, "code_search" | "repo_map") => {
+                without_blocked_files(output, &self.rules, |path, blocked| {
+                    let mut names = in_folder(root, path.to_owned());
+                    names.extend(blocked_aliases(&names, blocked).concat());
+                    names
+                })
+            }
+            _ => output,
+        }
     }
 
     /// Runs `work` over the turn's tools. The rows they push reach the screen when a tool shows them and get the times
@@ -3750,28 +3942,70 @@ impl<'a> Turn<'a> {
         output
     }
 
-    /// `spawnChild`: a child with a fresh context runs on the host while its card shows its progress. The parent reads
-    /// only its summary; its tool calls and spend count as this turn's.
-    fn run_subagent(&mut self, args: &Value, host: Option<&mut (dyn SubagentHost + 'a)>) -> String {
-        let (request, host) = match read_spawn(args, &self.subagent, host) {
-            Ok(read) => read,
-            Err(refusal) => return refusal,
-        };
+    /// `spawnChild`: children with a fresh context run on the host while their cards show their progress. The parent
+    /// reads only each one's summary, in the order asked; their tool calls and spend count as this turn's.
+    fn run_subagents(&mut self, calls: &[&Value]) -> Vec<String> {
+        let mut results = vec![String::new(); calls.len()];
+        let spent = ParentSpend::new(self.metrics.clone());
+        let mut specs = Vec::new();
+        let mut cards = Vec::new();
+        for (call, args) in calls.iter().enumerate() {
+            match self.queue_child(args, &spent) {
+                Ok((spec, state)) => {
+                    cards.push(ChildCard {
+                        call,
+                        step_id: spec.step_id.clone(),
+                        model: spec.model.clone(),
+                        state,
+                        ended: false,
+                    });
+                    specs.push(spec);
+                }
+                Err(refusal) => results[call] = refusal,
+            }
+        }
+        if !specs.is_empty()
+            && let Some(host) = self.ports.subagents.take()
+        {
+            host.run(specs, &mut |child, update| {
+                self.update_child(&mut cards[child], update, &mut results);
+            });
+            self.ports.subagents = Some(host);
+        }
+        for card in cards.iter_mut().filter(|card| !card.ended) {
+            let broken = SubagentUpdate::Ended(Box::new(ChildRunResult::broken()));
+            self.update_child(card, broken, &mut results);
+        }
+        results
+    }
+
+    /// Checks one `run_subagent` call and shows its queued card. The error is what the model reads.
+    fn queue_child(
+        &mut self,
+        args: &Value,
+        spent: &ParentSpend,
+    ) -> Result<(ChildRunSpec, SubagentStepState), String> {
+        let hosted = self.ports.subagents.is_some().then_some(());
+        let (mut request, ()) = read_spawn(args, &self.subagent, hosted)?;
+        let plan_mode = self.mode == PermissionMode::Plan;
+        if plan_mode {
+            request.allow_edits = false;
+            request.worktree = false;
+        }
         let budget = &mut *self.ports.host;
-        let admitted = admit_child(
+        let (groups, model) = admit_child(
             &request,
             &self.subagent,
+            plan_mode,
             &self.model,
             &mut self.subagents_started,
             &mut |model| budget.check_budget(model),
-        );
-        let (groups, model) = match admitted {
-            Ok(admitted) => admitted,
-            Err(summary) => return tool_result(SubagentStatus::Failed, 0, &summary),
-        };
+        )
+        .map_err(|summary| tool_result(SubagentStatus::Failed, 0, &summary))?;
         // The step appears at once as queued, so the user sees a waiting child and can stop it.
+        self.refresh_mode();
         let step_id = self.next_id();
-        let mut state = SubagentStepState {
+        let state = SubagentStepState {
             task: request.task.clone(),
             label: request.label.clone(),
             read_only: !request.allow_edits,
@@ -3782,13 +4016,12 @@ impl<'a> Turn<'a> {
         self.push_step(card);
         self.flush_events();
         let spec = ChildRunSpec {
-            step_id: step_id.clone(),
+            step_id,
             task: request.task,
             label: request.label,
             groups,
             read_only: !request.allow_edits,
-            // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
-            read_only_tools: !request.allow_edits || self.mode == PermissionMode::Plan,
+            read_only_tools: !request.allow_edits,
             slots: subagent_slots(is_remote(&model), self.subagent.settings.concurrency),
             loop_limit: if model == self.model {
                 self.base_limit
@@ -3806,35 +4039,49 @@ impl<'a> Turn<'a> {
                 rater: self.rater.clone(),
             },
             cancel: self.ports.cancel.child(),
-            parent_spent: self.metrics.clone(),
+            parent_spent: spent.clone(),
             worktree: request.worktree,
         };
-        let child_model = spec.model.clone();
-        let ended = host.run(spec, &mut |update| {
-            match update {
-                SubagentUpdate::Started => state.status = SubagentStatus::Running,
-                SubagentUpdate::Steps(steps) => state.steps = steps,
+        Ok((spec, state))
+    }
+
+    /// Shows one child's progress, and once it ends counts what it did as this turn's.
+    fn update_child(
+        &mut self,
+        card: &mut ChildCard,
+        update: SubagentUpdate,
+        results: &mut [String],
+    ) {
+        let ended = match update {
+            SubagentUpdate::Started => {
+                card.state.status = SubagentStatus::Running;
+                return self.show_subagent(&card.step_id, &card.state, false);
             }
-            self.show_subagent(&step_id, &state, false);
-        });
+            SubagentUpdate::Steps(steps) => {
+                card.state.steps = steps;
+                return self.show_subagent(&card.step_id, &card.state, false);
+            }
+            SubagentUpdate::Ended(ended) => *ended,
+        };
         for (tool, count) in &ended.tool_calls {
             *self.tool_calls.entry(tool.clone()).or_insert(0) += count;
         }
         // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
         for metrics in &ended.metrics {
-            if child_model == self.model {
+            if card.model == self.model {
                 self.metrics = add_child_metrics(self.metrics.take(), metrics);
             } else {
                 self.ports.host.on_child_metrics(metrics);
             }
         }
-        state.status = ended.status;
-        state.tool_count = ended.tool_count;
-        state.summary = Some(ended.summary.clone());
-        state.reply = ended.reply;
-        state.steps = ended.steps;
-        self.show_subagent(&step_id, &state, true);
-        tool_result(ended.status, ended.tool_count, &ended.summary)
+        results[card.call] = tool_result(ended.status, ended.tool_count, &ended.summary);
+        card.ended = true;
+        card.state.status = ended.status;
+        card.state.tool_count = ended.tool_count;
+        card.state.summary = Some(ended.summary);
+        card.state.reply = ended.reply;
+        card.state.steps = ended.steps;
+        self.show_subagent(&card.step_id, &card.state, true);
     }
 
     /// Puts a child's progress on its card and on screen at once, since the parent does nothing else meanwhile.
@@ -3919,11 +4166,12 @@ impl<'a> Turn<'a> {
     /// The text as the user sees it: tool syntax and reasoning removed, a runaway loop cut. A continued reply keeps
     /// its leading space, which is the only thing keeping the joined words apart.
     fn clean_text(&self, raw: &str) -> String {
-        let trimmed = detect_repetition(raw).trimmed_text;
+        let looped = find_repetition(raw);
+        let trimmed = looped.as_ref().map_or(raw, |found| &found.trimmed_text);
         let cleaned = if self.prepared.clean_stream {
-            trim_js(&trimmed).to_string()
+            trim_js(trimmed).to_string()
         } else {
-            self.parser.strip(&trimmed)
+            self.parser.strip(trimmed)
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;
@@ -3973,6 +4221,8 @@ impl<'a> Turn<'a> {
     fn show_retry(&mut self, pass: &mut Pass, retry: Retry) {
         let until = self.ports.clock.wall_ms() + retry.retry_after_ms;
         let info = json!({"attempt": retry.attempt, "of": retry.of, "until": until});
+        // What the wait was for is gone.
+        self.end_wait(pass);
         match pass.retry_step_id.clone() {
             Some(id) => {
                 self.patch_step(&id, "retry", |step| {
@@ -3991,20 +4241,62 @@ impl<'a> Turn<'a> {
         self.flush_events();
     }
 
+    /// The user fixed the window to a number of tokens, so the engine loads exactly that.
+    fn window_is_fixed(&self) -> bool {
+        matches!(self.fixed_context, Some(FixedContext::Tokens(_)))
+    }
+
+    /// The model is loaded, so the wait is no longer a load: the request waits for the engine to take it.
+    fn show_loaded(&mut self, pass: &Pass) {
+        let Some(id) = pass.wait_step_id.clone() else {
+            return;
+        };
+        self.patch_step(&id, "loaded", |step| {
+            step.extra.insert("loaded".into(), json!(true));
+        });
+        self.sync_steps();
+        self.flush_events();
+    }
+
+    /// The engine reads the prompt: the load's row goes on to say so, or a row of its own does.
+    fn show_prompt(&mut self, pass: &mut Pass, progress: PromptProgress) {
+        let info = json!(progress);
+        self.end_retry(pass);
+        match pass.wait_step_id.clone() {
+            Some(id) => self.patch_step(&id, "prompt", |step| {
+                step.extra.insert("prompt".into(), info.clone());
+            }),
+            None => {
+                let id = self.next_id();
+                let content = self.ports.host.text("readingPrompt");
+                let mut reading = step(&id, "loading", &content, false);
+                reading.extra.insert("prompt".into(), info);
+                pass.wait_step_id = Some(id);
+                self.push_step(reading);
+            }
+        }
+        self.sync_steps();
+        self.flush_events();
+    }
+
     /// Ends the load and retry waits, which last only until the first real output.
     fn done_loading(&mut self, pass: &mut Pass) {
+        self.end_retry(pass);
+        self.end_wait(pass);
+    }
+
+    fn end_retry(&mut self, pass: &mut Pass) {
         if let Some(id) = pass.retry_step_id.take() {
             self.drop_step(&id);
             self.sync_steps();
         }
-        if !pass.loading {
-            return;
-        }
-        pass.loading = false;
-        if let Some(id) = pass.load_step_id.take() {
+    }
+
+    fn end_wait(&mut self, pass: &mut Pass) {
+        if let Some(id) = pass.wait_step_id.take() {
             self.drop_step(&id);
+            self.sync_steps();
         }
-        self.sync_steps();
     }
 
     fn finish_thinking_step(&mut self, pass: &Pass) {
@@ -4028,11 +4320,9 @@ impl<'a> Turn<'a> {
         );
     }
 
-    fn patch_thinking(&mut self, pass: &Pass, content: &str, thought_time: Option<f64>) {
-        let id = pass.think_step_id.clone();
-        let content = content.to_string();
-        self.patch_step(&id, "content,thoughtTime", |step| {
-            step.content = Some(content.clone());
+    fn patch_thinking(&mut self, pass: &Pass, thought_time: Option<f64>) {
+        self.patch_step(&pass.think_step_id, "content,thoughtTime", |step| {
+            step.content = Some(pass.current_thought.clone());
             if let Some(time) = thought_time {
                 step.extra.insert("thoughtTime".into(), json!(time));
             }
@@ -4057,8 +4347,9 @@ impl<'a> Turn<'a> {
                 self.push_step(step(&id, "text", value, false));
             }
             Some(id) => {
-                let value = value.to_string();
-                self.patch_step(&id, "content", |step| step.content = Some(value.clone()));
+                self.patch_step(&id, "content", |step| {
+                    step.content = Some(value.to_string())
+                });
             }
         }
     }

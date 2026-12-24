@@ -40,7 +40,8 @@ export function WorkTab({ work, percent, warnings, yolo, t }: WorkTabProps) {
                     )}
                 </>
             )}
-            <span className="shrink-0 text-text-tertiary tabular-nums">{Math.round(percent)}%</span>
+            {/* Next to a warning the number would read as its progress. */}
+            {!warn && <span className="shrink-0 text-text-tertiary tabular-nums">{Math.round(percent)}%</span>}
         </>
     );
     const tone = warn ? "text-warn" : "text-text-primary";
@@ -75,7 +76,17 @@ export function WorkTab({ work, percent, warnings, yolo, t }: WorkTabProps) {
                                     {reason}
                                 </p>
                             ))}
-                            <SandboxNotice t={t} yolo={yolo} />
+                            <SandboxNotice
+                                t={t}
+                                yolo={yolo}
+                                onOpenSettings={
+                                    work.onSandboxSettings &&
+                                    (() => {
+                                        close();
+                                        work.onSandboxSettings?.();
+                                    })
+                                }
+                            />
                             <SandboxGitNotice t={t} />
                         </div>
                     )}

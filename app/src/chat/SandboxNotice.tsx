@@ -1,26 +1,12 @@
 import { useState } from "react";
-import { ConfirmDialog } from "../settings/Controls";
-import { NO_SANDBOX, commandSandbox, installSandbox, installWsl, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
+import SandboxSetUpDialog from "../settings/SandboxSetUpDialog";
+import { UNAVAILABLE, sandboxFailureText } from "../settings/sandboxFailure";
+import { commandSandbox, refreshSandbox, setUpSandbox, useGitNotice, useSandbox } from "../app/sandbox";
 import type { SandboxGitOff } from "../types";
 
 const megabytes = (bytes: number) => Math.ceil(bytes / 1_000_000);
 const LINK_BUTTON =
   "text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current disabled:opacity-60";
-
-const UNAVAILABLE = {
-  arch: "sandboxUnavailableArch",
-  noKvm: "sandboxUnavailableNoKvm",
-  kvmDenied: "sandboxUnavailableKvmDenied",
-  noHypervisor: "sandboxUnavailableNoHypervisor",
-  noLauncher: "sandboxUnavailableNoLauncher",
-  launcherBlocked: "sandboxUnavailableLauncherBlocked",
-  noLibkrun: "sandboxUnavailableNoLibkrun",
-  noZstd: "sandboxUnavailableNoZstd",
-  noWsl: "sandboxUnavailableNoWsl",
-  wslOld: "sandboxUnavailableWslOld",
-  noVirtualization: "sandboxUnavailableNoVirtualization",
-  restartPending: "sandboxUnavailableRestartPending",
-} as const;
 
 /** Puts `value` in for `{name}`. A function replacer, since a string one would expand `$&` from a guest's path. */
 const fill = (text: string, name: string, value: string) => text.replace(`{${name}}`, () => value);
@@ -59,13 +45,36 @@ export function SandboxGitNotice({ t }: { t: (key: string) => string }) {
 
 /** Says why no sandbox runs the model's commands and offers the setup where that is what is missing. Also says that a
  * setup runs or why it failed, and why a sandbox that is set up did not start or answer. */
-export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string; yolo?: boolean }) {
+export function SandboxNotice({
+  t,
+  yolo = false,
+  onOpenSettings,
+}: {
+  t: (key: string) => string;
+  yolo?: boolean;
+  /** Opens the Sandbox page, which has the tools to pick and the rest of the controls. */
+  onOpenSettings?: () => void;
+}) {
   const sandbox = useSandbox();
-  const { status, checking, failure, wslOffline, bootFailure } = sandbox;
+  const { status, checking, bootFailure } = sandbox;
+  const failure = sandboxFailureText(sandbox, t);
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo, sandbox);
+  const settings = onOpenSettings && (
+    <>
+      {" "}
+      <button type="button" onClick={onOpenSettings} className={LINK_BUTTON}>
+        {t("sandboxOpenSettings")}
+      </button>
+    </>
+  );
   if (commands === "vm" && bootFailure !== null) {
-    return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">{`${t("sandboxBootFailed")} ${bootFailure}`}</div>;
+    return (
+      <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">
+        {`${t("sandboxBootFailed")} ${bootFailure}`}
+        {settings}
+      </div>
+    );
   }
   if (commands === "settingUp") {
     return <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">{t("sandboxSettingUp")}</div>;
@@ -73,11 +82,12 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
   if (commands === "failed" && failure !== null) {
     return (
       <div role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
-        <span className="text-danger">{`${t("sandboxSetupFailed")} ${failure}${wslOffline ? ` ${t("sandboxWslOffline")}` : ""}`}</span>
+        <span className="text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>
         {` ${t("sandboxSetupFailedAsks")} `}
         <button type="button" onClick={() => void setUpSandbox()} className={LINK_BUTTON}>
           {t("sandboxTryAgain")}
         </button>
+        {settings}
       </div>
     );
   }
@@ -117,35 +127,9 @@ export function SandboxNotice({ t, yolo = false }: { t: (key: string) => string;
           </button>
         </>
       )}
-      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}${wslOffline ? ` ${t("sandboxWslOffline")}` : ""}`}</span>}
-      {asking && status.state === "needsWsl" && (
-        <ConfirmDialog
-          title={t("sandboxWslConfirmTitle")}
-          body={t("sandboxWslConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
-          confirmLabel={t("sandboxWslSetUp")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onConfirm={() => {
-            setAsking(false);
-            void installWsl();
-          }}
-          onCancel={() => setAsking(false)}
-        />
-      )}
-      {asking && status.state === "missing" && (
-        <ConfirmDialog
-          title={t("sandboxConfirmTitle")}
-          body={t(NO_SANDBOX ? "sandboxConfirmBodyMac" : "sandboxConfirmBody").replace("{size}", String(megabytes(status.bytes)))}
-          confirmLabel={t("sandboxConfirmDownload")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onConfirm={() => {
-            setAsking(false);
-            void installSandbox();
-          }}
-          onCancel={() => setAsking(false)}
-        />
-      )}
+      {failure !== null && <span className="block text-danger">{`${t("sandboxSetupFailed")} ${failure}`}</span>}
+      {settings}
+      {asking && <SandboxSetUpDialog onClose={() => setAsking(false)} t={t} />}
     </div>
   );
 }

@@ -11,16 +11,9 @@ import { workspaceLabel } from "../workspaces";
 import type { ModelManager } from "./useModelManager";
 import LibraryPanel from "./LibraryPanel";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
-import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
-import SandboxTierRow from "./SandboxTierRow";
-import SandboxBackendRows from "./SandboxBackendRows";
+import { RULE_KINDS, sameRule, typedRules } from "../agent/permissionRules";
 import SmartApprovalsGroup from "./SmartApprovalsGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
-import { sandboxTierName } from "./sandboxTierText";
-import { formatBytes } from "../formatBytes";
-import { fill } from "../onboarding/text";
-import type { SandboxTierInfo } from "../types";
 
 const NO_LIMIT = "none";
 
@@ -141,8 +134,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         </Row>
       </Group>
 
-      <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
-
       <LanguageServersGroup t={t} />
 
       <Group title={t("defaultPermission")}>
@@ -180,68 +171,6 @@ interface ProjectsPageProps {
   /** Present when the document library is on: each project keeps its own folders. */
   library?: { manager: ModelManager; embedModel: string; onChange?: () => void };
   t: Translate;
-}
-
-/** The sandbox's pre-loaded tools and whether its commands reach the public internet, through Draggy's proxy. Hidden
- * where no sandbox can run, as on an Intel Mac; an Apple silicon Mac has both. */
-export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
-  const { status, installing, failure } = useSandbox();
-  const [switching, setSwitching] = useState<SandboxTierInfo | null>(null);
-  if (status.state === "loading") return null;
-  // No sandbox of Draggy's own here, but commands can still run in Docker or over SSH.
-  if (status.state === "macos" || status.state === "unavailable")
-    return <SandboxBackendRows t={t} group={t("sandboxTitle")} />;
-  const tiers = sandboxTiers(status);
-  const selected = status.selectedTier;
-  const language = settings.language;
-  // A set-up sandbox downloads the new tier only after a yes; one not set up yet only remembers the choice.
-  const pick = (tier: SandboxTierInfo) => {
-    if (status.state === "ready") setSwitching(tier);
-    else void chooseSandboxTier(tier.id);
-  };
-  const busy = installing ? t("sandboxSettingUp") : failure ? `${t("sandboxSetupFailed")} ${failure}` : undefined;
-  return (
-    <Group title={t("sandboxTitle")}>
-      <SandboxBackendRows t={t} />
-      {selected && tiers.length > 0 && (
-        <SandboxTierRow
-          tiers={tiers}
-          value={selected}
-          onChange={(id) => {
-            const tier = tiers.find((info) => info.id === id);
-            if (tier && !installing) pick(tier);
-          }}
-          note={busy}
-          language={language}
-          t={t}
-        />
-      )}
-      <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
-        <Toggle
-          checked={settings.sandboxNetwork === true}
-          onChange={(sandboxNetwork) => onUpdate({ sandboxNetwork })}
-          label={t("sandboxNetwork")}
-        />
-      </Row>
-      {switching && switching.downloadBytes !== null && (
-        <ConfirmDialog
-          title={fill(t("sandboxTierSwitchTitle"), { tier: sandboxTierName(switching.id, t) })}
-          body={fill(t("sandboxTierSwitchBody"), {
-            tier: sandboxTierName(switching.id, t),
-            size: formatBytes(switching.downloadBytes, language),
-          })}
-          confirmLabel={t("sandboxConfirmDownload")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onCancel={() => setSwitching(null)}
-          onConfirm={() => {
-            setSwitching(null);
-            void switchSandboxTier(switching.id);
-          }}
-        />
-      )}
-    </Group>
-  );
 }
 
 export function ProjectsPage({
@@ -429,7 +358,7 @@ function AddRule({
 }: {
   effect: PermissionRule["effect"];
   projects: Workspace[];
-  onAdd: (rule: PermissionRule) => void;
+  onAdd: (rules: PermissionRule[]) => void;
   t: Translate;
 }) {
   const [kind, setKind] = useState<PermissionRuleKind>("command");
@@ -439,12 +368,12 @@ function AddRule({
 
   const add = () => {
     if (!trimmed) return;
-    onAdd({ effect, kind, value: trimmed, ...(scope ? { workspaceId: scope } : {}) });
+    onAdd(typedRules(kind, value).map((one) => ({ effect, kind, value: one, ...(scope ? { workspaceId: scope } : {}) })));
     setValue("");
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+    <div className="flex flex-wrap items-center gap-2 px-[var(--row-inset,0.75rem)] py-3">
       <Select
         className="w-32 flex-shrink-0"
         label={t("ruleKind")}
@@ -459,13 +388,13 @@ function AddRule({
         onKeyDown={(event) => {
           if (event.key === "Enter") add();
         }}
-        placeholder={t(KIND_PLACEHOLDER[kind])}
+        placeholder={t(kind === "command" && effect === "deny" ? "ruleBlockedCommandPlaceholder" : KIND_PLACEHOLDER[kind])}
         aria-label={t("ruleValue")}
         spellCheck={false}
         className="h-8 min-w-[10rem] flex-1 rounded-sm bg-surface-base px-3 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:font-sans placeholder:text-[0.8125rem] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
       />
       <Select
-        className="w-40 flex-shrink-0"
+        className="w-44 flex-shrink-0"
         label={t("ruleScope")}
         value={scope}
         options={[
@@ -498,13 +427,12 @@ function RuleRow({
   t: Translate;
 }) {
   return (
-    <div className="group flex items-center gap-3 py-2 pe-2 ps-4">
+    <div className="group flex items-center gap-3 px-[var(--row-inset,1rem)] py-2">
       <Icon name={icon} size={16} className="flex-shrink-0 text-text-tertiary" />
-      <p className="flex min-w-0 flex-1 items-baseline gap-2 truncate" title={value}>
+      <p className="flex min-w-0 items-baseline gap-2 truncate" title={value}>
         <code className="truncate font-mono text-[0.75rem] text-text-primary">{value}</code>
         {detail && <span className="truncate text-[0.75rem] text-text-secondary">{detail}</span>}
       </p>
-      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[0.75rem] text-text-tertiary">{scope}</span>}
       <button
         type="button"
         onClick={onRemove}
@@ -514,12 +442,13 @@ function RuleRow({
       >
         <Icon name="x" size={16} />
       </button>
+      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[0.75rem] text-text-tertiary">{scope}</span>}
     </div>
   );
 }
 
 function EmptyRow({ text }: { text: string }) {
-  return <p className="px-4 py-3 text-[0.8125rem] text-text-tertiary">{text}</p>;
+  return <p className="px-[var(--row-inset,1rem)] py-3 text-[0.8125rem] text-text-tertiary">{text}</p>;
 }
 
 /** The rules that hold in every mode: what runs without asking and what never runs. A saved
@@ -543,9 +472,9 @@ export function PermissionsPage({
     return project ? workspaceLabel(project, t) : t("everyProject");
   };
 
-  const addRule = (rule: PermissionRule) => {
-    if (rules.some((one) => sameRule(one, rule))) return;
-    onUpdate({ permissionRules: [...rules, rule] });
+  const addRules = (added: PermissionRule[]) => {
+    const fresh = added.filter((rule) => !rules.some((one) => sameRule(one, rule)));
+    if (fresh.length > 0) onUpdate({ permissionRules: [...rules, ...fresh] });
   };
   const removeRule = (rule: PermissionRule) => onUpdate({ permissionRules: rules.filter((one) => one !== rule) });
 
@@ -584,11 +513,11 @@ export function PermissionsPage({
     <Page title={t("permissions")}>
       <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
       <Group title={t("alwaysAllow")}>
-        <AddRule effect="allow" projects={projects} onAdd={addRule} t={t} />
+        <AddRule effect="allow" projects={projects} onAdd={addRules} t={t} />
         {allowed.length > 0 ? allowed : <EmptyRow text={t("nothingAllowedYet")} />}
       </Group>
       <Group title={t("neverAllow")}>
-        <AddRule effect="deny" projects={projects} onAdd={addRule} t={t} />
+        <AddRule effect="deny" projects={projects} onAdd={addRules} t={t} />
         {denied.length > 0 ? denied : <EmptyRow text={t("nothingBlockedYet")} />}
       </Group>
     </Page>

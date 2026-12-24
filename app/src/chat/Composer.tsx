@@ -1,5 +1,5 @@
 import { useProviderGroups } from "../providers/modelOptions";
-import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { WorkTab } from "./WorkTab";
 import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
@@ -12,6 +12,8 @@ import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import { RoutingModes } from "../providers/RoutingModes";
+import { ROUTED_PROVIDER } from "../providers/routing";
 import Logo from "../Logo";
 import { displayModelName, forceCapability, modelLabel, type ForcedCapability } from "../llama";
 import { ConfirmDialog } from "../settings/Controls";
@@ -25,6 +27,7 @@ import { draftKeyFor } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
+import { ComposerQueueContext } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
@@ -38,23 +41,30 @@ import type {
     ChatSession,
     PermissionMode,
     ProviderInstance,
-    QueuedMessage,
 } from "../types";
 import { effectiveEffort, nextEffort } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
 
 const MAX_INPUT_HEIGHT = 200;
+/** A short window caps the field sooner, so the buttons under it stay in view. */
+const inputCap = () => Math.min(MAX_INPUT_HEIGHT, window.innerHeight / 4);
+/** Space kept above and below a list that opens over the composer. */
+const LIST_GAP = 16;
 /** In Chat the context wheel joins the row once the window is half full. */
 const CHAT_CONTEXT_SHOWN_AT = 50;
 
 /** Grows the field with its text, up to the cap, and preserves scroll position. */
 function fitHeight(field: HTMLTextAreaElement) {
     const prevScroll = field.scrollTop;
+    const shell = field.parentElement!;
+    // Held at its height while the field is measured, or the transcript above grows for a moment and loses its place.
+    shell.style.minHeight = `${shell.offsetHeight}px`;
     field.style.height = "auto";
-    const nextHeight = Math.min(field.scrollHeight, MAX_INPUT_HEIGHT);
+    const nextHeight = Math.min(field.scrollHeight, inputCap());
     field.style.height = `${nextHeight}px`;
-    field.style.overflowY = field.scrollHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
+    field.style.overflowY = field.scrollHeight > inputCap() ? "auto" : "hidden";
     field.scrollTop = prevScroll;
+    shell.style.minHeight = "";
 }
 
 
@@ -66,27 +76,6 @@ interface ForceRequest {
     capability: ForcedCapability;
     carryOn: () => void;
 }
-
-/** Queue of the chat on screen, bound to its id by the app so the composer never acts on another chat. */
-export interface ComposerQueue {
-    chatId: string;
-    queue: QueuedMessage[];
-    /** Notes the running turn has not read yet; the transcript shows them as sent. */
-    pendingSteers?: string[];
-    enqueue: (content: string, attachments?: Attachment[]) => void;
-    steer: (content: string) => void;
-    /** Takes back an unread note; false once the turn has read it. */
-    unsteer?: (index: number) => boolean;
-    sendNow: (content: string, attachments?: Attachment[]) => void;
-    editQueued: (id: string, content: string) => void;
-    removeQueued: (id: string) => void;
-    moveQueued: (id: string, offset: number) => void;
-    sendQueuedNow: (id: string) => void;
-}
-
-// Lives beside Composer so MainColumn can supply the queue without threading props through ChatScreen.
-// eslint-disable-next-line react-refresh/only-export-components
-export const ComposerQueueContext = createContext<ComposerQueue | null>(null);
 
 export interface ComposerProps {
     model: string;
@@ -114,6 +103,8 @@ export interface ComposerProps {
     contextView: ContextWindowView;
     compacting: boolean;
     acceptAttribute: string;
+    /** Whether a picture can be made: an image model is set up, here or at a provider. */
+    imageReady?: boolean;
     tightToolbar: boolean;
     speechSupported: boolean;
     /** "home" sits centered on an empty session; "dock" is pinned under the transcript. */
@@ -162,8 +153,12 @@ export interface WorkContext {
     activeProjectId?: string;
     onSelectProject?: (id: string) => void;
     onNewProject?: () => void;
+    /** Opens the Sandbox page of Settings, from the sandbox's notice. */
+    onSandboxSettings?: () => void;
     /** Project files whose name contains the text, as paths relative to the folder. */
     searchFiles?: (name: string) => Promise<string[]>;
+    /** The project folder's path, set while there is no folder there. */
+    missingFolder?: string;
 }
 
 /** Images and stored videos get a square tile; everything else a chip. */
@@ -173,6 +168,14 @@ const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefO
  * ran on every render and pulled the list back while a reply streamed, so it could not be scrolled. */
 function useActiveOptionInView(open: boolean, index: number) {
     const listRef = useRef<HTMLDivElement>(null);
+    // The list opens upward, so a short window or a composer high on the page leaves it less than its full height.
+    useLayoutEffect(() => {
+        const list = listRef.current;
+        const anchor = list?.offsetParent;
+        if (!list || !anchor) return;
+        const top = list.closest("[data-chat-screen]")?.getBoundingClientRect().top ?? 0;
+        list.style.maxHeight = `min(20rem, ${Math.round(anchor.getBoundingClientRect().top - top - LIST_GAP)}px)`;
+    });
     useEffect(() => {
         const list = listRef.current;
         const item = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -208,6 +211,7 @@ export function Composer({
     contextView,
     compacting,
     acceptAttribute,
+    imageReady = true,
     tightToolbar,
     speechSupported,
     variant = "dock",
@@ -334,6 +338,8 @@ export function Composer({
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (!modHeld(event) || !event.shiftKey || event.altKey) return;
+            // An open dialog, such as the YOLO confirmation, is answered first.
+            if (document.querySelector('[aria-modal="true"]')) return;
             const key = event.key.toLowerCase();
             if (key === "e") {
                 event.preventDefault();
@@ -368,8 +374,12 @@ export function Composer({
     const slowModel = useSlowModel(model);
     const unavailable = downloading ?? (noModel ? t(cloudModels ? "composerPickModel" : "composerNoModel") : undefined);
 
+    // Said while /image is typed; the text stays in the box until a model can draw it.
+    const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
+
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
+        if (needsImageModel) return;
         if (!queued) {
             onStopGeneration();
             return;
@@ -396,6 +406,7 @@ export function Composer({
 
     const handleSubmit = (e?: React.FormEvent) => {
         e?.preventDefault();
+        if (needsImageModel) return;
         if (chat.isGenerating) {
             sendWhileGenerating("steer");
             return;
@@ -634,6 +645,25 @@ export function Composer({
                         >
                             {t("openModels")}
                         </button>
+                    </p>
+                )}
+
+                {needsImageModel && (
+                    <p role="status" className="mb-2 px-1 text-[0.8125rem] text-text-secondary">
+                        {t("imageErrorNoModel")}{" "}
+                        <button
+                            type="button"
+                            onClick={() => onOpenSettings("models")}
+                            className="text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current"
+                        >
+                            {t("openModels")}
+                        </button>
+                    </p>
+                )}
+
+                {workContext?.missingFolder && (
+                    <p role="status" className="mb-2 px-1 text-[0.8125rem] wrap-anywhere text-warn">
+                        {t("projectFolderMissing").replace("{path}", () => workContext.missingFolder!)}
                     </p>
                 )}
 
@@ -891,10 +921,10 @@ export function Composer({
                                         else handleSubmit();
                                     }
                                 }}
-                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
+                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
                                 className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                                 rows={1}
-                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `${MAX_INPUT_HEIGHT}px` }}
+                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
                             />
                         </div>
 
@@ -933,6 +963,7 @@ export function Composer({
                                             }
                                             t={t}
                                         />
+                                        {modelProvider?.type === ROUTED_PROVIDER && <RoutingModes instance={modelProvider} model={model} t={t} />}
                                         <div className="border-t border-rule -mx-2" />
                                         <div className="flex items-center gap-1">
                                             {(["models", "providers"] as const).map((tab) => (

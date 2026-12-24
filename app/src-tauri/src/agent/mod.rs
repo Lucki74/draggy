@@ -117,6 +117,7 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             unattended: options.tools.unattended,
             profiles: options.tier_profiles.clone(),
             spend: options.spend.clone(),
+            steering: options.steering.clone(),
             place: crate::ipc::worktree::child_place(&app, &options.tools),
         };
         TurnParts {

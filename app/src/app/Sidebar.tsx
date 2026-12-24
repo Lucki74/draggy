@@ -13,7 +13,7 @@ import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
 import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
-import { allSteps } from "../agent/allSteps";
+import { awaitsApproval } from "../agent/allSteps";
 import type { SettingsTab } from "../settings/pages";
 import { composing, keyLabel } from "../ui/shortcuts";
 
@@ -249,7 +249,7 @@ export function Sidebar({
   };
 
   const needsApprovalOf = (session: ChatSession) =>
-    session.messages?.some((m) => allSteps(m.steps).some((st) => st.type === "approval" && !st.isComplete));
+    session.messages?.some((m) => awaitsApproval(m.steps));
 
   // Rows in the order they show, for arrow keys and the one row Tab lands on.
   const visibleIds =
@@ -298,7 +298,7 @@ export function Sidebar({
     const needsApproval = needsApprovalOf(session);
     const isUnread = Boolean(session.unread);
     const isEditing = editingChatId === session.id;
-    const status = isRunning ? t("working") : needsApproval ? t("approvalNeeded") : isUnread ? t("unread") : null;
+    const status = needsApproval ? t("approvalNeeded") : isRunning ? t("working") : isUnread ? t("unread") : null;
 
     const items: MenuEntry[] = [
       ...(onRenameChat
@@ -387,10 +387,10 @@ export function Sidebar({
               role={status ? "img" : undefined}
               aria-label={status ?? undefined}
             >
-              {isRunning ? (
-                <Spark />
-              ) : needsApproval ? (
+              {needsApproval ? (
                 <StatusDot status="warn" />
+              ) : isRunning ? (
+                <Spark />
               ) : isUnread ? (
                 <span className="w-2 h-2 rounded-full border border-text-secondary" />
               ) : null}

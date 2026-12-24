@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
+import { SettledMarkdown } from "./SettledMarkdown";
 import StreamingMarkdown from "./StreamingMarkdown";
 import { copyAsMarkdown } from "./copyMarkdown";
 import BrowserConsentCard from "./BrowserConsentCard";
@@ -26,7 +27,6 @@ import { continuesBody } from "./continuation";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
-  REHYPE_PLUGINS,
   REMARK_PLUGINS,
 } from "./markdown";
 import type {
@@ -205,13 +205,7 @@ export function AssistantTurn({
               components={MARKDOWN_COMPONENTS}
             />
           ) : (
-            <ReactMarkdown
-              remarkPlugins={REMARK_PLUGINS}
-              rehypePlugins={REHYPE_PLUGINS}
-              components={MARKDOWN_COMPONENTS}
-            >
-              {withImageTokens(normalizeMath(sanitizeContent(step.content)))}
-            </ReactMarkdown>
+            <SettledMarkdown source={withImageTokens(normalizeMath(sanitizeContent(step.content)))} components={MARKDOWN_COMPONENTS} />
           )}
         </div>
       );
@@ -384,14 +378,19 @@ export function AssistantTurn({
                 key={fIdx}
                 type="button"
                 onClick={() => setPreviewFile(file)}
+                disabled={!file.content}
                 title={file.name}
                 className="rounded-sm overflow-hidden border border-rule hover:border-rule-strong cursor-pointer"
               >
-                <img
-                  src={file.content}
-                  alt={file.name}
-                  className="block w-32 h-32 object-cover"
-                />
+                {file.content ? (
+                  <img
+                    src={file.content}
+                    alt={file.name}
+                    className="block w-32 h-32 object-cover"
+                  />
+                ) : (
+                  <span className="block w-32 h-32 bg-surface-raised" />
+                )}
               </button>
             ) : (
               <span
@@ -450,13 +449,7 @@ export function AssistantTurn({
                   components={MARKDOWN_COMPONENTS}
                 />
               ) : (
-                <ReactMarkdown
-                  remarkPlugins={REMARK_PLUGINS}
-                  rehypePlugins={REHYPE_PLUGINS}
-                  components={MARKDOWN_COMPONENTS}
-                >
-                  {withImageTokens(normalizeMath(text))}
-                </ReactMarkdown>
+                <SettledMarkdown source={withImageTokens(normalizeMath(text))} components={MARKDOWN_COMPONENTS} />
               )}
             </div>
           ) : null,

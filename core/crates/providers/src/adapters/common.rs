@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::CatalogEntry;
 use crate::js::{json_text, to_string, truthy};
+use crate::routing::RoutingRules;
 use crate::sse::LineSplitter;
 use crate::types::{
     ChatRequest, Content, ContentPart, ErrorKind, FunctionSpec, ProviderError, StreamEvent,
@@ -22,6 +23,8 @@ pub struct Connection {
     pub api_key: String,
     pub headers: BTreeMap<String, String>,
     pub entry: Option<CatalogEntry>,
+    /// The host rules an OpenRouter account was given.
+    pub routing: Option<RoutingRules>,
 }
 
 /// A catalog quirk by name, when the entry sets it.
@@ -248,6 +251,16 @@ pub struct Stream<D: Decoder> {
     decoder: D,
     failed: bool,
     stopped: bool,
+}
+
+/// One `data:` event as JSON. A piece that cannot be read is skipped, and the log says so by its length only.
+pub(super) fn stream_piece(data: &str) -> Option<Value> {
+    let piece = serde_json::from_str(data).ok();
+    if piece.is_none() && !data.is_empty() {
+        let chars = data.chars().count();
+        tracing::warn!(target: "providers.stream", chars, "skipped a broken piece of a reply");
+    }
+    piece
 }
 
 impl<D: Decoder> Stream<D> {

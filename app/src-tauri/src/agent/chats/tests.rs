@@ -56,7 +56,9 @@ impl BrowserHooks for NoBrowser {
 struct Kept {
     states: Mutex<Vec<ChatStateEvent>>,
     tasks: Mutex<Vec<TasksEvent>>,
+    /// With each delta put back together, as the window does.
     agent: Mutex<Vec<AgentEvent>>,
+    windows: Mutex<HashMap<String, delta::tests::Window>>,
 }
 
 impl Outbox for Kept {
@@ -67,7 +69,15 @@ impl Outbox for Kept {
         self.tasks.lock().unwrap().push(event.clone());
     }
     fn agent(&self, event: &AgentEvent) {
-        self.agent.lock().unwrap().push(event.clone());
+        let mut windows = self.windows.lock().unwrap();
+        let body = windows
+            .entry(event.run_id.clone())
+            .or_default()
+            .read(&event.body);
+        self.agent.lock().unwrap().push(AgentEvent {
+            body,
+            ..event.clone()
+        });
     }
 }
 
@@ -217,9 +227,7 @@ impl Launch for TestLaunch {
         request.messages = start.messages;
         request.is_continuation = start.is_continuation;
         request.seed = start.seed;
-        if self.files.is_some() {
-            request.subagent.open_groups = vec!["files".to_owned()];
-        }
+        request.subagent.open_groups = vec!["files".to_owned()];
         let inner = build(&self.gateway, &self.root, false);
         // A child works in the same chat's folder, through the same file channels.
         let child_files = self.files.clone().map(|data| {
@@ -1449,6 +1457,7 @@ fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
             permission_mode: Some(PermissionMode::Plan),
             unattended: true,
             ends_with_turn: true,
+            ..ChatContext::default()
         }),
     });
     harness.send("Compare this");
@@ -1617,6 +1626,47 @@ fn a_parked_agent_message_is_refused_when_its_turn_comes() {
 }
 
 #[test]
+fn a_window_that_missed_a_part_hears_the_whole_reply_while_the_turn_waits() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let run_id = harness.turns.lock().live.keys().next().cloned();
+    let run_id = run_id.expect("a run");
+    let reply = |content: &str| EventBody::Patch {
+        content: content.to_owned(),
+        text_content: content.to_owned(),
+        steps: Vec::new(),
+    };
+    for content in ["Half", "Half a reply"] {
+        harness.turns.run_event(&AgentEvent {
+            run_id: run_id.clone(),
+            chat_id: CHAT.to_owned(),
+            body: reply(content),
+            revision: None,
+            message_id: None,
+        });
+    }
+    let heard = || harness.kept.agent.lock().unwrap().clone();
+    let before = heard();
+    harness.run(TaskCommand::Resend { run_id });
+    let after = heard();
+    assert_eq!(after.len(), before.len() + 1);
+    let (last, resent) = (before.last().unwrap(), after.last().unwrap());
+    assert_eq!(resent.body, reply("Half a reply"));
+    assert!(
+        resent.revision > last.revision,
+        "an old revision is dropped"
+    );
+    assert_eq!(resent.message_id, last.message_id);
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+}
+
+#[test]
 fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
     let go = Arc::new(AtomicBool::new(false));
     let harness = Harness::new(vec![Answer::After(
@@ -1654,6 +1704,7 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
                 None,
                 Arc::new(budget::TestMoney::default()),
             )),
+            heard: delta::Heard::default(),
         },
     );
     harness.turns.run_event(&AgentEvent {
@@ -2287,8 +2338,12 @@ fn a_failed_save_stays_due_and_lands_at_the_quit() {
         harness.stored().expect("stored").messages[1].text_content,
         None
     );
+    let unsaved = harness.turns.unsaved_chat(CHAT).expect("held");
+    let unsaved = session_of(&unsaved).expect("read");
+    assert_eq!(unsaved.messages[1].text_content.as_deref(), Some("Done."));
     db.execute_batch("DROP TRIGGER refuse;").expect("dropped");
     harness.turns.flush();
+    assert!(harness.turns.unsaved_chat(CHAT).is_none());
     assert_eq!(
         harness.stored().expect("stored").messages[1]
             .text_content
@@ -2654,7 +2709,7 @@ fn a_steering_read_after_the_quit_takes_and_writes_nothing() {
     harness.turns.flush();
     let stored = harness.stored();
     let read = harness.turns.steering(&turn);
-    assert!((read.0)().is_empty());
+    assert!((read.notes)().is_empty());
     assert_eq!(harness.turns.snapshot().steers[CHAT], ["Late note"]);
     assert_eq!(harness.stored(), stored);
     harness.settled();

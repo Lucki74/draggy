@@ -9,6 +9,7 @@ export interface CoreHostView {
   planModel: string | null;
   workspaceId: string;
   permissionMode: PermissionMode;
+  projectModes?: Record<string, PermissionMode>;
   cloudModels: string[];
   oneTurnAtATime: boolean;
   fixedContext: boolean;
@@ -23,6 +24,7 @@ export interface CoreChatContext {
   workspaceId?: string;
   model?: string | null;
   permissionMode?: PermissionMode;
+  followsProjectMode?: boolean;
   unattended: boolean;
   /** The context goes when the chat's turn ends, before its next turn is chosen. */
   endsWithTurn: boolean;
@@ -34,6 +36,7 @@ type Send = Chat & { content: string; attachments?: Attachment[]; typedText?: st
 /** `TaskCommand` of `src-tauri/src/agent/chats/protocol.rs`: one call of the task manager, as `agent:task` takes it. */
 export type CoreTaskCommand =
   | { type: "attach" }
+  | { type: "resend"; runId: string }
   | { type: "configure"; view: CoreHostView }
   | ({ type: "chatContext"; context: CoreChatContext | null } & Chat)
   | ({ type: "send" } & Send)

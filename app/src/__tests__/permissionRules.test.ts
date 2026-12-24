@@ -78,7 +78,26 @@ describe("rulesFor", () => {
     expect(kept.map((one) => one.value)).toEqual(["C:/work/app/secrets", "y"]);
   });
 
+  it("gives a task the rules of the project it was started from", () => {
+    const project = { id: "app", rootPath: "/work/app" };
+    const path = "/work/app/.draggy/worktrees/fix-1";
+    const worktree = { parentId: "app", task: { id: "fix-1", path, branch: "draggy/fix-1", baseBranch: "main", baseCommit: "a" } };
+    const all = [rule("deny", "path", "secrets/", "app"), rule("deny", "command", "git push", "app"), rule("allow", "path", "docs/**"), rule("deny", "tool", "x", "other")];
+    const kept = rulesFor(all, { id: "wt-fix-1", rootPath: path, settings: { worktree } }, [project]);
+    expect(kept.map((one) => one.value)).toEqual(["/work/app/secrets/", `${path}/secrets/`, "git push", `${path}/docs/**`]);
+  });
+
   it("tolerates a broken setting", () => {
     expect(rulesFor(undefined, null)).toEqual([]);
+  });
+});
+
+describe("a rule saved as a list", () => {
+  it("blocks each name of the list, and allows no more than it did", () => {
+    const values = (effect: "allow" | "deny", kind: PermissionRule["kind"], value: string) =>
+      rulesFor([rule(effect, kind, value)], { id: "w", rootPath: "/p" }).map((one) => one.value);
+    expect(values("deny", "path", "*.key, .env")).toEqual(["/p/**/*.key, .env", "/p/**/*.key", "/p/.env"]);
+    expect(values("deny", "command", "git push, now")).toEqual(["git push, now"]);
+    expect(values("allow", "path", "*.key, .env")).toEqual(["/p/**/*.key, .env"]);
   });
 });

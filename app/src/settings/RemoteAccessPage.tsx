@@ -1,42 +1,45 @@
 import { useEffect, useState } from "react";
-import { Block, Button, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
-import { workspaceLabel } from "../workspaces";
+import { useShowWhenSought } from "./reveal";
+import { onSecond } from "../clock";
+import { Block, Button, FIELD, Group, Page, Row, Toggle } from "./Controls";
 import { swallowed } from "../logger";
-import { qrSource } from "../remote/chats";
-import type { AppSettings, RemoteStatus, Workspace } from "../types";
+import type { RemoteStatus } from "../types";
 
 interface RemoteAccessPageProps {
-  settings: AppSettings;
-  onUpdate: (patch: Partial<AppSettings>) => void;
-  workspaces: Workspace[];
   t: (key: string) => string;
 }
 
 const NOTE = "text-[0.8125rem] leading-5 text-text-tertiary";
+
+/** The QR code as an image. The SVG comes from the app's own encoder, and an <img> never runs it. */
+function qrSource(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
 function countdown(ms: number): string {
   const seconds = Math.min(600, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** Settings > Remote access: a phone or tablet paired over an end-to-end encrypted relay carries a Draggy
- * chat. The app dials no relay until the user starts pairing or has a paired device. */
-export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: RemoteAccessPageProps) {
+/** Settings > Remote access: a phone or laptop paired over an end-to-end encrypted relay drives this
+ * Draggy. The app dials no relay until the user starts pairing or has a paired device. */
+export default function RemoteAccessPage({ t }: RemoteAccessPageProps) {
   const api = window.draggy?.remote;
   const [status, setStatus] = useState<RemoteStatus | null>(null);
   const [relay, setRelay] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
+  useShowWhenSought([t("remoteCustomRelay")], () => setAdvanced(true));
   const [copied, setCopied] = useState("");
   const [failure, setFailure] = useState("");
   const [now, setNow] = useState(() => Date.now());
-  const accept = (next: RemoteStatus) => {
-    setNow(Date.now());
-    setStatus(next);
-  };
 
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
+    const accept = (next: RemoteStatus) => {
+      setNow(Date.now());
+      setStatus(next);
+    };
     api
       .status()
       .then((next) => {
@@ -51,11 +54,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
   }, [api]);
 
   const pairing = status?.pairing ?? null;
-  useEffect(() => {
-    if (!pairing) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [pairing]);
+  useEffect(() => (pairing ? onSecond(setNow) : undefined), [pairing]);
 
   if (!api) {
     return (
@@ -143,7 +142,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
               <Button onClick={() => run(api.pairCancel())}>{t("cancel")}</Button>
             </div>
           )}
-          {failure && <p className="mt-2 text-[0.8125rem] leading-5 text-danger">{failure}</p>}
+          {failure && <p role="alert" className="mt-2 text-[0.8125rem] leading-5 text-danger">{failure}</p>}
         </Block>
       </Group>
 
@@ -160,27 +159,9 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
                 label={device.name}
                 description={device.online ? t("remoteOnline") : t("remotePairedOn").replace("{date}", new Date(device.pairedAt).toLocaleDateString())}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select
-                    label={`${t("remoteProject")} ${device.name}`}
-                    value={device.workspaceId ?? ""}
-                    options={[
-                      { id: "", label: t("remoteProjectHelp") },
-                      ...workspaces.filter((one) => one.kind === "project" && Boolean(one.rootPath)).map((one) => ({ id: one.id, label: workspaceLabel(one, t) })),
-                    ]}
-                    onChange={(workspaceId) => {
-                      void api
-                        .assignWorkspace(device.id, workspaceId || undefined)
-                        .then(accept)
-                        .catch((error: unknown) =>
-                          setFailure(error instanceof Error ? error.message : String(error)),
-                        );
-                    }}
-                  />
-                  <Button tone="danger" onClick={() => run(api.revoke(device.id))}>
-                    {t("remoteRevoke")}
-                  </Button>
-                </div>
+                <Button tone="danger" onClick={() => run(api.revoke(device.id))}>
+                  {t("remoteRevoke")}
+                </Button>
               </Row>
             ))}
             <Block>
@@ -190,28 +171,6 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
             </Block>
           </>
         )}
-      </Group>
-
-      <Group title={t("remoteChats")}>
-        <Row label={t("remoteProject")} description={t("remoteProjectHelp")}>
-          <Select
-            label={t("remoteProject")}
-            value={settings.remoteWorkspaceId}
-            options={workspaces.filter((one) => one.kind === "project" && Boolean(one.rootPath)).map((one) => ({ id: one.id, label: workspaceLabel(one, t) }))}
-            onChange={(remoteWorkspaceId) => onUpdate({ remoteWorkspaceId })}
-          />
-        </Row>
-        <Row label={t("remoteMode")}>
-          <Segmented
-            value={settings.remoteMode}
-            options={[
-              { id: "chat", label: t("chatMode") },
-              { id: "code", label: t("codeMode") },
-            ]}
-            onChange={(remoteMode) => onUpdate({ remoteMode })}
-            label={t("remoteMode")}
-          />
-        </Row>
       </Group>
 
       <Button onClick={() => setAdvanced((open) => !open)} expanded={advanced}>

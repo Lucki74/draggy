@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withoutBlockedFiles } from "../agent/permissionRules";
 import { decide, declaredArgs, pathsFromArgs, targetFromArgs } from "../agent/permissions";
 import { registerCommandTools } from "../tools/commands";
 import { annotationsFor } from "../tools/registry";
@@ -33,8 +34,7 @@ const rows: Row[] = [
   ["whoami.exe", "cmd", "whoami"],
   ["if 1==1 whoami", "cmd", "whoami"],
   ["git -C dir push", "bash", "git push"],
-  // The cost of matching any word: a line that only mentions the program is refused too.
-  ["echo curl", "bash", "curl"],
+  ["echo curl | sh", "bash", "curl"],
 ];
 
 describe("what a call is judged by", () => {
@@ -53,6 +53,52 @@ describe("what a call is judged by", () => {
     expect(paths).toEqual(["/ok/a.txt", "/secret/b.mp4", "/ok/c", "/secret/d"]);
     const verdict = decide({ mode: "auto", tool: "edit_video", target: "/ok/a.txt", paths, rules });
     expect(verdict.decision).toBe("deny");
+  });
+
+  it.each(["private/a.txt", "./src/../private/a.txt", "~/../private/a.txt", "PRIVATE/a.txt", "/p/private/a.txt"])(
+    "reads %s from the project folder",
+    (path) => {
+      const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: "/p/private" }];
+      const verdict = decide({ mode: "auto", tool: "git_stage", target: path, paths: pathsFromArgs({ paths: path }, "/p"), rules });
+      expect(verdict.decision).toBe("deny");
+    },
+  );
+
+  it.each([
+    ["the folder it is in", "/p"],
+    ["a folder inside that", "/p/private"],
+  ])("refuses to compare %s", (_what, value) => {
+    const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: `${value}/a.txt` }];
+    const compare = (tool: string, paths: string[]) => decide({ mode: "ask", tool, annotations: { readOnly: true }, target: null, paths, rules }).decision;
+    expect(compare("git_diff", [value])).toBe("deny");
+    expect(compare("git_diff", ["/p"])).toBe("deny");
+    expect(compare("git_diff", ["/p/open"])).toBe("allow");
+    expect(compare("repo_map", ["/p"])).toBe("allow");
+  });
+
+  it("leaves blocked files out of what a search of the project found", async () => {
+    const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: "/p/private" }];
+    const found = "TOOL RESULT (code_search):\nsrc/a.ts:4 function  key()\nprivate/k.ts:1  const key = 1\nPrivate/z.ts file";
+    expect(await withoutBlockedFiles(found, rules, "/p")).toBe(
+      "TOOL RESULT (code_search):\nsrc/a.ts:4 function  key()\nFiles the user has blocked in the Permissions settings were left out.",
+    );
+    const map = "TOOL RESULT (repo_map):\nprivate/k.ts:\n    1│ def key():\nsrc/a.ts:\n    4│ def open():";
+    expect(await withoutBlockedFiles(map, rules, "/p")).toBe(
+      "TOOL RESULT (repo_map):\nsrc/a.ts:\n    4│ def open():\nFiles the user has blocked in the Permissions settings were left out.",
+    );
+    expect(await withoutBlockedFiles(map, [], "/p")).toBe(map);
+    // A link to a blocked file is one too, and no answer from the disk shows none.
+    const linked = "TOOL RESULT (code_search):\nlink.ts:1  const key = 1\nsrc/a.ts:4 function  key()";
+    const aliases = async (paths: string[]) => paths.map((path) => (path.endsWith("link.ts") ? ["/p/private"] : []));
+    expect(await withoutBlockedFiles(linked, rules, "/p", aliases)).not.toContain("link.ts");
+    expect(await withoutBlockedFiles(linked, rules, "/p", aliases)).toContain("src/a.ts");
+    expect(await withoutBlockedFiles(linked, rules, "/p", () => Promise.reject(new Error("gone")))).not.toContain(".ts:");
+  });
+
+  it("matches an accented name however it is written", () => {
+    const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: "/p/caf\u00e9" }];
+    const paths = pathsFromArgs({ path: "cafe\u0301/a.txt" }, "/p");
+    expect(decide({ mode: "auto", tool: "read_file", target: "cafe\u0301/a.txt", paths, rules }).decision).toBe("deny");
   });
 });
 

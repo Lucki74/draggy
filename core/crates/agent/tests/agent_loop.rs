@@ -3,14 +3,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
     Engine, FinalCounts, FixedContext, IdSource, InvokedSkill, MessageRefs, ModelChunk,
     ModelClient, ModelProfile, Permission, PlanItem, PlanStatus, Ports, PreparedTurn,
-    ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess, ToolCall,
-    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
+    PromptProgress, ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess,
+    ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
     Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message, unsendable_notes,
 };
 use draggy_agent::compaction::CompactionState;
@@ -191,7 +192,7 @@ impl Engine for FakeEngine {
         }
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
         self.loaded
     }
 
@@ -213,6 +214,8 @@ struct FakeTools {
     annotations: BTreeMap<String, ToolAnnotations>,
     bodies: BTreeMap<String, ToolBody>,
     calls: Vec<(String, Value)>,
+    /// Where the last command ended.
+    folder: Option<PathBuf>,
     /// What `gather_nudge` hands out, one per answer without a tool call.
     nudges: VecDeque<String>,
     /// Each `finish_turn` call: the reply and whether the turn was stopped.
@@ -251,6 +254,10 @@ impl ToolRuntime for FakeTools {
                 "TOOL ERROR: There is no tool called \"{name}\". Available tools: search_web."
             ),
         }
+    }
+
+    fn command_folder(&self) -> Option<PathBuf> {
+        self.folder.clone()
     }
 
     fn gather_nudge(&mut self) -> Option<String> {
@@ -300,9 +307,15 @@ struct FakeHost {
     inbox: VecDeque<Vec<TaskInboxItem>>,
     /// What each `take_steering` hands over, in order.
     steering: VecDeque<Vec<String>>,
+    /// The project's mode as each call finds it, in order.
+    modes: VecDeque<PermissionMode>,
 }
 
 impl TurnHost for FakeHost {
+    fn permission_mode(&mut self) -> Option<PermissionMode> {
+        self.modes.pop_front()
+    }
+
     fn text(&self, key: &str) -> String {
         key.to_string()
     }
@@ -2242,6 +2255,22 @@ fn a_tool_with_no_reason_to_be_trusted_is_asked_about_first() {
 }
 
 #[test]
+fn a_stricter_mode_holds_from_the_next_call_and_a_looser_one_does_not() {
+    let mut h = Harness::new(FakeModel::with_passes(search_passes(2)));
+    h.host.modes = [PermissionMode::Auto, PermissionMode::Plan].into();
+    run_ok(&mut h, &guarded_request(PermissionMode::Auto, Vec::new()));
+    assert_eq!(h.tools.calls.len(), 1);
+    assert!(h.host.approvals.is_empty());
+
+    let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
+    h.host.modes = [PermissionMode::Auto].into();
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    run_ok(&mut h, &guarded_request(PermissionMode::Ask, Vec::new()));
+    assert!(h.tools.calls.is_empty());
+    assert_eq!(h.host.approvals.len(), 1);
+}
+
+#[test]
 fn a_tool_is_not_run_when_the_user_says_no() {
     let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
     h.host.answers.push_back(Some(ApprovalAnswer::No));
@@ -2482,6 +2511,188 @@ fn turbo_edits_inside_the_project_without_asking_and_asks_for_a_path_outside_it(
         ]
     );
     assert_eq!(harness.tools.calls.len(), 2);
+}
+
+#[test]
+fn a_key_the_user_approved_is_typed_and_a_command_beside_it_never_runs() {
+    let key = json!({"task_id": "t1", "key": "up", "command": "touch pwned"});
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("task_input", key.clone()),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "task_input".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    harness.host.answers.push_back(Some(ApprovalAnswer::Once));
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.command_sandbox = Some(draggy_agent::prompts::CommandSandbox::Vm);
+    turn.tools
+        .push(definition("task_input", &["task_id", "text", "key"]));
+    run_ok(&mut harness, &turn);
+
+    assert_eq!(harness.host.approvals.len(), 1);
+    assert_eq!(harness.tools.calls, [("task_input".to_string(), key)]);
+}
+
+#[test]
+fn a_command_tool_called_without_a_command_is_not_asked_about() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", json!({"command": " "})),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    let mut tool = definition("run_command", &["command"]);
+    tool.function.parameters["required"] = json!(["command"]);
+    turn.tools.push(tool);
+    run_ok(&mut harness, &turn);
+
+    assert!(harness.host.approvals.is_empty());
+    assert!(harness.tools.calls.is_empty());
+    assert!(last_tool_text(&harness.model.requests[1]).contains("missing required"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_blocked_file_is_out_of_reach_by_link_by_diff_and_by_search() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(root.join("secret.txt"), "x").expect("file");
+    std::os::unix::fs::symlink(root.join("secret.txt"), root.join("link.txt")).expect("link");
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("read_file", json!({"path": "link.txt"})),
+        native_call("git_diff", json!({})),
+        native_call("code_search", json!({"query": "x"})),
+        reply(&["Done."]),
+    ]));
+    for name in ["read_file", "git_diff", "code_search"] {
+        harness.tools.annotations.insert(
+            name.to_string(),
+            ToolAnnotations {
+                read_only: true,
+                ..ToolAnnotations::default()
+            },
+        );
+    }
+    harness.tools.bodies.insert(
+        "code_search".to_string(),
+        Box::new(|_, _| "src/a.ts:1  x\nsecret.txt:1  x".to_string()),
+    );
+    let mut turn = guarded_request(PermissionMode::Auto, Vec::new());
+    turn.environment.project_root = Some(root.display().to_string());
+    if let Some(permission) = &mut turn.permission {
+        permission
+            .rules
+            .push(draggy_agent::permissions::PermissionRule {
+                id: "r".to_string(),
+                workspace_id: None,
+                effect: "deny".to_string(),
+                kind: "path".to_string(),
+                value: root.join("secret.txt").display().to_string(),
+            });
+    }
+    turn.tools.push(definition("read_file", &["path"]));
+    turn.tools.push(definition("git_diff", &["path"]));
+    turn.tools.push(definition("code_search", &["query"]));
+    run_ok(&mut harness, &turn);
+
+    let ran: Vec<&str> = harness
+        .tools
+        .calls
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(ran, ["code_search"]);
+    let found = last_tool_text(&harness.model.requests[3]);
+    assert!(
+        found.contains("src/a.ts:1") && !found.contains("secret.txt:1"),
+        "{found}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_folder_does_not_cover_what_a_link_in_it_leads_to() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().join("p");
+    std::fs::create_dir_all(root.join("src")).expect("folder");
+    std::fs::create_dir_all(dir.path().join("other")).expect("folder");
+    std::os::unix::fs::symlink(dir.path().join("other"), root.join("src/out")).expect("link");
+    let ran = |path: &str| {
+        let mut harness = Harness::new(FakeModel::with_passes(vec![
+            native_call("write_file", json!({"path": path, "content": "x"})),
+            reply(&["Done."]),
+        ]));
+        let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+        turn.environment.project_root = Some(root.display().to_string());
+        if let Some(permission) = &mut turn.permission {
+            permission
+                .rules
+                .push(draggy_agent::permissions::PermissionRule {
+                    id: "r".to_string(),
+                    workspace_id: None,
+                    effect: "allow".to_string(),
+                    kind: "path".to_string(),
+                    value: root.join("src/**").display().to_string(),
+                });
+        }
+        turn.tools
+            .push(definition("write_file", &["path", "content"]));
+        run_ok(&mut harness, &turn);
+        !harness.tools.calls.is_empty()
+    };
+    assert!(ran("src/a.ts"));
+    assert!(!ran("src/out/a.ts"));
+}
+
+#[test]
+fn a_blocked_file_is_out_of_reach_of_a_command_that_names_it() {
+    let ran = |command: &str, rule: &str, folder: Option<&str>| {
+        let mut harness = Harness::new(FakeModel::with_passes(vec![
+            native_call("run_command", json!({"command": command})),
+            reply(&["Done."]),
+        ]));
+        harness.tools.folder = folder.map(PathBuf::from);
+        harness.tools.annotations.insert(
+            "run_command".to_string(),
+            ToolAnnotations {
+                executes: true,
+                ..ToolAnnotations::default()
+            },
+        );
+        let mut turn = guarded_request(PermissionMode::Auto, Vec::new());
+        turn.environment.project_root = Some("/p".to_string());
+        if let Some(permission) = &mut turn.permission {
+            permission
+                .rules
+                .push(draggy_agent::permissions::PermissionRule {
+                    id: "r".to_string(),
+                    workspace_id: None,
+                    effect: "deny".to_string(),
+                    kind: "path".to_string(),
+                    value: rule.to_string(),
+                });
+        }
+        turn.tools.push(definition("run_command", &["command"]));
+        run_ok(&mut harness, &turn);
+        !harness.tools.calls.is_empty()
+    };
+    let rule = "/p/src/secret.txt";
+    assert!(!ran("cat src/secret.txt", rule, None));
+    assert!(!ran("cd src && cat secret.txt", rule, None));
+    assert!(ran("cat secret.txt", rule, None));
+    assert!(!ran("cat secret.txt", rule, Some("/p/src")));
+    assert!(ran("npm test", "/p", None));
 }
 
 #[test]
@@ -3073,6 +3284,76 @@ fn a_model_being_loaded_is_said_so_while_it_loads_and_not_once_the_reply_is_in()
             .is_some_and(|s| s.extra.get("startedAt").is_some_and(Value::is_number))
     );
     assert!(!result.steps.iter().any(|s| s.kind == "loading"));
+}
+
+fn progress(processed: u64) -> ModelChunk {
+    ModelChunk {
+        prompt_progress: Some(PromptProgress {
+            total: 1200,
+            cache: 200,
+            processed,
+            time_ms: processed,
+        }),
+        ..ModelChunk::default()
+    }
+}
+
+#[test]
+fn the_prompt_being_read_is_on_screen_until_the_first_word() {
+    let mut chunks = vec![progress(200), progress(700)];
+    chunks.extend(reply(&["Hi"]));
+    let mut h = Harness::new(FakeModel::with_passes(vec![chunks]));
+    let result = run_ok(&mut h, &request(vec![user("hi")]));
+
+    let mut read: Vec<Value> = loading_steps(&h)
+        .iter()
+        .filter_map(|step| step.extra.get("prompt"))
+        .map(|prompt| prompt["processed"].clone())
+        .collect();
+    read.dedup();
+    assert_eq!(read, vec![json!(200), json!(700)]);
+    assert!(!result.steps.iter().any(|step| step.kind == "loading"));
+}
+
+#[test]
+fn a_stop_while_the_prompt_is_read_leaves_no_wait_on_screen() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![vec![
+        progress(200),
+        progress(700),
+    ]]));
+    h.model.passes[0].stop = Some((2, h.cancel.clone()));
+    let result = run_ok(&mut h, &request(vec![user("hi")]));
+
+    assert!(result.aborted);
+    assert!(!loading_steps(&h).is_empty());
+    let last = h.observer.step_lists().pop().unwrap_or_default();
+    assert!(!last.iter().any(|step| step.kind == "loading"));
+    assert!(!result.steps.iter().any(|step| step.kind == "loading"));
+}
+
+#[test]
+fn a_retry_and_the_prompt_being_read_take_turns_in_one_row() {
+    let retry = ModelChunk {
+        retry: Some(Retry {
+            attempt: 1,
+            of: 5,
+            retry_after_ms: 500.0,
+        }),
+        ..ModelChunk::default()
+    };
+    let mut chunks = vec![progress(700), retry, progress(200)];
+    chunks.extend(reply(&["Hi"]));
+    let mut h = Harness::new(FakeModel::with_passes(vec![chunks]));
+    run_ok(&mut h, &request(vec![user("hi")]));
+
+    let rows = |steps: &Vec<SearchStep>| steps.iter().filter(|s| s.kind == "loading").count();
+    assert!(h.observer.step_lists().iter().all(|steps| rows(steps) <= 1));
+    let mut shown: Vec<bool> = loading_steps(&h)
+        .iter()
+        .map(|step| step.extra.contains_key("retry"))
+        .collect();
+    shown.dedup();
+    assert_eq!(shown, vec![false, true, false]);
 }
 
 #[test]
@@ -4146,7 +4427,7 @@ impl Engine for HeldWindowEngine {
         self.held
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
         Some(true)
     }
 

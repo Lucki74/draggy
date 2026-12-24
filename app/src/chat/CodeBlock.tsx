@@ -1,4 +1,4 @@
-import { isValidElement, useEffect, useState } from "react";
+import { Fragment, isValidElement, memo, useEffect, useMemo, useState } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { SYNTAX_THEME } from "./syntaxTheme";
@@ -13,9 +13,51 @@ import { requestPrefill, shellForLanguage } from "../terminal/terminalBus";
 interface CodeBlockProps {
   language: string;
   value: string;
+  /** More code is still coming. */
+  live?: boolean;
 }
 
-export function CodeBlock({ language, value }: CodeBlockProps) {
+const CODE_STYLE = {
+  margin: 0,
+  padding: "12px 16px",
+  background: "transparent",
+  overflowX: "auto",
+} as const;
+
+/** How many lines are coloured together while code is still arriving. */
+const LIVE_CHUNK_LINES = 40;
+
+const Bare = ({ children }: { children?: React.ReactNode }) => <Fragment>{children}</Fragment>;
+
+const CodeChunk = memo(function CodeChunk({ language, value }: CodeBlockProps) {
+  return (
+    <SyntaxHighlighter style={SYNTAX_THEME} language={language} PreTag={Bare} CodeTag={Bare}>
+      {value}
+    </SyntaxHighlighter>
+  );
+});
+
+/** Code still arriving, coloured a few lines at a time so finished lines are never coloured again. */
+function LiveCode({ language, value }: CodeBlockProps) {
+  const chunks = useMemo(() => {
+    const lines = value.split(/(?<=\n)/);
+    const joined: string[] = [];
+    for (let i = 0; i < lines.length; i += LIVE_CHUNK_LINES) joined.push(lines.slice(i, i + LIVE_CHUNK_LINES).join(""));
+    return joined;
+  }, [value]);
+
+  return (
+    <div style={CODE_STYLE}>
+      <code className={`language-${language}`} style={SYNTAX_THEME['code[class*="language-"]']}>
+        {chunks.map((chunk, index) => (
+          <CodeChunk key={index} language={language} value={chunk} />
+        ))}
+      </code>
+    </div>
+  );
+}
+
+export const CodeBlock = memo(function CodeBlock({ language, value, live }: CodeBlockProps) {
   const [isCopied, setIsCopied] = useState(false);
   const lang = typeof document !== "undefined" ? document.documentElement.lang || "en" : "en";
   const t = (key: string) => translate(lang, key);
@@ -61,22 +103,16 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
         </button>
         </div>
       </div>
-      <SyntaxHighlighter
-        style={SYNTAX_THEME}
-        language={language}
-        PreTag="div"
-        customStyle={{
-          margin: 0,
-          padding: "12px 16px",
-          background: "transparent",
-          overflowX: "auto",
-        }}
-      >
-        {value}
-      </SyntaxHighlighter>
+      {live ? (
+        <LiveCode language={language} value={value} />
+      ) : (
+        <SyntaxHighlighter style={SYNTAX_THEME} language={language} PreTag="div" customStyle={CODE_STYLE}>
+          {value}
+        </SyntaxHighlighter>
+      )}
     </div>
   );
-}
+});
 
 interface CodeProps {
   className?: string;
@@ -104,6 +140,21 @@ function normalizePrismLanguage(raw: string): string {
   return LANGUAGE_ALIASES[lower] ?? lower;
 }
 
+/** The language class markdown gives a fence, read the same way for one that is still open. */
+function fenceLanguage(className: string): string | undefined {
+  return /language-([A-Za-z0-9_#-]+)/.exec(className)?.[1];
+}
+
+/** A fence still being written. It skips markdown, which would read all of its code again for every new word. */
+export function OpenCodeFence({ language, code }: { language: string; code: string }) {
+  const known = fenceLanguage(`language-${language}`);
+  return (
+    <pre>
+      <CodeBlock language={known ? normalizePrismLanguage(known) : "text"} value={code.replace(/\n$/, "")} live />
+    </pre>
+  );
+}
+
 /** Markdown puts every block of code in a <pre>: fenced with or without a language, or indented.
  * So the <pre> makes the block, and a <code> outside one is inline. */
 export function MarkdownPre({ children }: CodeProps) {
@@ -113,11 +164,11 @@ export function MarkdownPre({ children }: CodeProps) {
   if (!code || typeof text !== "string") return <pre>{children}</pre>;
 
   const value = text.replace(/\n$/, "");
-  const match = /language-([A-Za-z0-9_#-]+)/.exec(code.className || "");
-  if (match?.[1] === "mermaid") return <pre><MermaidBlock source={value} /></pre>;
+  const language = fenceLanguage(code.className || "");
+  if (language === "mermaid") return <pre><MermaidBlock source={value} /></pre>;
   return (
     <pre>
-      <CodeBlock language={match ? normalizePrismLanguage(match[1]) : "text"} value={value} />
+      <CodeBlock language={language ? normalizePrismLanguage(language) : "text"} value={value} />
     </pre>
   );
 }

@@ -1,5 +1,5 @@
 import type { SystemSpecs } from "../types";
-import { getRecommendedDownload, ggufLadder, rungFits, type ModelRecommendation, type RuntimeTarget } from "../modelRecommendations";
+import { getRecommendedModel, ggufLadder, rungFits, type ModelRecommendation, type RuntimeTarget } from "../modelRecommendations";
 import { selectableModels } from "../modelKinds";
 import { describeInstalled, pullModel } from "../llama";
 import { isRemote } from "../ai/providers";
@@ -113,13 +113,14 @@ export interface FirstDownloadPlan {
   specs: SystemSpecs | null;
   recommended: DownloadOption;
   lighter?: DownloadOption;
-  stronger?: DownloadOption;
   freeBytes: number;
 }
 
 function optionFor(rung: ModelRecommendation, specs: SystemSpecs | null, freeBytes: number): DownloadOption {
   const sizeBytes = Math.round(rung.sizeGB * 1e9);
-  const input = { modelBytes: sizeBytes, vramGB: specs?.vram || 0, ramGB: specs?.ram, unifiedMemory: specs?.unifiedMemory };
+  // What the model takes in memory, which is less than the download when part of the file stays on disk.
+  const modelBytes = (rung.weightsGB + rung.projectorGB) * 1e9;
+  const input = { modelBytes, vramGB: specs?.vram || 0, ramGB: specs?.ram, unifiedMemory: specs?.unifiedMemory };
   const fit = describeFit(input);
   return {
     reference: rung.model,
@@ -132,21 +133,25 @@ function optionFor(rung: ModelRecommendation, specs: SystemSpecs | null, freeByt
   };
 }
 
-/** The splash's own choice, the best rung under it that also fits, and the one above unless it would not run. */
+/** A quick start weighs at most this share of the recommended download. */
+const LIGHTER_SHARE = 0.5;
+
+/** The best model for the machine, and the best one that also fits and downloads in half the time or less. */
 export function planFromSpecs(specs: SystemSpecs | null, freeBytes: number): FirstDownloadPlan {
   const vram = specs?.vram || 0;
   const machine: RuntimeTarget = { platform: specs?.platform, arch: specs?.arch, ram: specs?.ram, cpuModel: specs?.cpu };
-  const target = getRecommendedDownload(vram, machine);
-  const index = Math.max(0, ggufLadder.findIndex((rung) => rung.model === target.reference));
+  const reference = getRecommendedModel(vram, machine);
+  const best = ggufLadder.find((rung) => rung.model === reference) ?? ggufLadder[0];
+  const small = ggufLadder.findLast(
+    (rung) => !rung.pending && rung.sizeGB <= best.sizeGB * LIGHTER_SHARE && rungFits(rung, vram, machine),
+  );
 
-  const recommended = optionFor(ggufLadder[index], specs, freeBytes);
-  const below = ggufLadder.slice(0, index).findLast((rung) => !rung.pending && rungFits(rung, vram, machine));
-  const lighter = below ? optionFor(below, specs, freeBytes) : undefined;
-  const next = ggufLadder.slice(index + 1).find((rung) => !rung.pending);
-  const above = next ? optionFor(next, specs, freeBytes) : undefined;
-  const stronger = above && above.fit.tone !== "red" ? above : undefined;
-
-  return { specs, recommended, lighter, stronger, freeBytes };
+  return {
+    specs,
+    recommended: optionFor(best, specs, freeBytes),
+    lighter: small ? optionFor(small, specs, freeBytes) : undefined,
+    freeBytes,
+  };
 }
 
 export async function planFirstDownload(api: BootBridge): Promise<FirstDownloadPlan> {
@@ -228,24 +233,21 @@ export async function autoSetup(
 
   onStatus("checkingHardware");
   const specs = await api.getSystemSpecs?.();
-  const target = getRecommendedDownload(specs?.vram || 0, {
-    platform: specs?.platform,
-    arch: specs?.arch,
-    ram: specs?.ram,
-    cpuModel: specs?.cpu,
-  });
 
   onStatus("checkingInternet");
   if (!(await api.checkInternet?.())) throw new BootError("noInternetConnection");
 
   onStatus("checkingDisk");
   const freeBytes = normalizeFreeBytes(await api.checkDiskSpace?.());
-  if (!fitsOnDisk(freeBytes, target.size)) throw new BootError("notEnoughSpace", undefined, true);
+  // Nobody is asked here, so a disk too full for the best model gets the lighter one instead of an error.
+  const plan = planFromSpecs(specs ?? null, freeBytes);
+  const target = [plan.recommended, plan.lighter].find((option) => option?.fitsOnDisk);
+  if (!target) throw new BootError("notEnoughSpace", undefined, true);
 
   onStatus("preparingDownload");
   const resolved = await api.resolveModelUrl?.(target.reference);
   if (!resolved?.url) throw new BootError("downloadFailed", target.label);
-  onProgress({ percent: 0, completed: 0, total: resolved.size ?? target.size, label: resolved.filename });
+  onProgress({ percent: 0, completed: 0, total: resolved.size ?? target.sizeBytes, label: resolved.filename });
 
   onStatus("downloadingModel");
   const filename = await transfer(target.reference, resolved, onProgress);

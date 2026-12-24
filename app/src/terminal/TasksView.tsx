@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useNow } from "../clock";
 import type { BackgroundTask } from "../types";
 import { subscribeTasks, taskSnapshot } from "../tasks/taskStore";
 import { Icon } from "../ui/icons/Icon";
@@ -89,14 +90,9 @@ function AttachedTask({ task, t, onBack }: { task: BackgroundTask; t: (key: stri
 export default function TasksView({ t }: TasksViewProps) {
   const { tasks, tails } = useSyncExternalStore(subscribeTasks, taskSnapshot);
   const [attached, setAttached] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
 
   const anyRunning = tasks.some((task) => task.status === "running");
-  useEffect(() => {
-    if (!anyRunning) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [anyRunning]);
+  const now = useNow(anyRunning);
 
   const attachedTask = attached ? tasks.find((task) => task.uid === attached) : undefined;
   if (attachedTask) return <AttachedTask task={attachedTask} t={t} onBack={() => setAttached(null)} />;

@@ -24,7 +24,7 @@ describe("the setup's screens", () => {
 
   it("calls a machine weak only when the ladder lands under ~2B parameters", () => {
     const weak = ggufLadder.filter((rung) => smallModelsOnly(rung.model)).map((rung) => rung.params);
-    expect(weak).toEqual(["0.8B", "2B"]);
+    expect(weak).toEqual(["1.7B"]);
     expect(smallModelsOnly("someone/unknown-GGUF:Q4_K_M")).toBe(false);
   });
 

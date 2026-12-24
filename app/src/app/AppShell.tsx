@@ -21,7 +21,7 @@ import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
-import type { ComposerQueue } from "../chat/Composer";
+import type { ComposerQueue } from "../chat/composerQueue";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -39,9 +39,11 @@ import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
 import { syncMcpTools } from "../tools/mcp";
 import type { McpServerState } from "../tools/mcp";
-import { useSessions } from "./useSessions";
+import { storageProblemText, useSessions } from "./useSessions";
+import { useShownChats } from "./chatLoading";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
+import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
@@ -367,7 +369,7 @@ export default function AppShell({
 
   useEffect(() => {
     clearCustomCommands();
-    if (!window.draggy?.files) return;
+    if (!window.draggy?.files || !active.rootPath) return;
     const reload = () => void loadCustomCommands(active.id, active.rootPath);
     reload();
     // Files edited outside the app are picked up when the window is focused again.
@@ -434,7 +436,8 @@ export default function AppShell({
     settings: effectiveSettings,
     environment,
     workspaceId: active.id,
-    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active) },
+    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
+    projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;
@@ -443,6 +446,7 @@ export default function AppShell({
     },
     t,
     getSession: store.getSession,
+    loadChat: store.loadChat,
     addSession: store.addSession,
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
@@ -464,6 +468,19 @@ export default function AppShell({
     updateSettings,
     ready: store.hydrated && workspaces.workspaces.length > 0,
     t,
+  });
+  useRemoteHost({
+    store,
+    runs,
+    workspaces: runWorkspaces,
+    setPermissionMode: workspaces.setPermissionMode,
+    environment,
+    indexedWorkspaces,
+    settings,
+    updateSettings,
+    model,
+    selectChatModel: onSelectModel,
+    ready: store.hydrated && workspaces.workspaces.length > 0,
   });
   // Read again when a reply starts or ends, which is when a model gets loaded.
 
@@ -581,10 +598,13 @@ export default function AppShell({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [toggleSidebar, handleNewChat, openSettings]);
 
+  const { showChat } = store;
   const selectChat = useCallback((id: string) => {
+    // Asked for before the screen is drawn, so the read runs meanwhile.
+    void showChat(id);
     setSelectedChatId(id);
     setViewMode("chat");
-  }, []);
+  }, [showChat]);
 
   const clearSide = useCallback(
     (side: AppMode) => {
@@ -688,10 +708,9 @@ export default function AppShell({
       }
       if (workspace) enterMode(modeOf(workspace));
 
-      setSelectedChatId(id);
-      setViewMode("chat");
+      selectChat(id);
     },
-    [store.sessions, workspaces, enterMode],
+    [store.sessions, workspaces, enterMode, selectChat],
   );
 
   const removeProject = useCallback(
@@ -837,15 +856,19 @@ export default function AppShell({
   const [rewind, setRewind] = useState<(RewindRequest & { chatId: string }) | null>(null);
   // Undefined while closed, null while models are being picked.
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
+  useShownChats(store, [...(currentChatId ? [currentChatId] : []), ...(compare ?? []).map((entry) => entry.chatId)]);
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
+    const from = chatId ? await store.loadChat(chatId) : undefined;
+    // Thrown so the page lets the user try again.
+    if (!from && chatId && store.getSession(chatId)) throw new Error("the chat could not be read");
     const entries = startCompare({
-      from: chatId ? store.getSession(chatId) : undefined,
+      from,
       workspaceId: active.id,
       environment,
       models,
       prompt,
-      rules: rulesFor(settings.permissionRules, active),
+      rules: rulesFor(settings.permissionRules, active, workspaces.workspaces),
       label: modelLabel,
       newId: generateId,
       addSession: store.addSession,
@@ -1426,7 +1449,6 @@ export default function AppShell({
     <OpenOutsideContext.Provider value={openOutside}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
-      <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <TitleBar
         t={t}
         onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
@@ -1454,6 +1476,7 @@ export default function AppShell({
         viewMode={transcriptView}
         onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
+      <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
         {compare !== undefined && (
@@ -1541,7 +1564,7 @@ export default function AppShell({
           open={Boolean(store.chatStorageProblem)}
           onClose={store.dismissChatStorageProblem}
           tone="danger"
-          title={store.chatStorageProblem ? Object.entries(store.chatStorageProblem.values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(store.chatStorageProblem.key)) : undefined}
+          title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 
         <Toast
@@ -1571,9 +1594,14 @@ export default function AppShell({
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
-          onExportChat={(id, format, choices) => {
-            const session = store.sessions.find((s) => s.id === id);
+          onExportChat={function exportChat(id, format, choices) {
+            const session = store.getSession(id);
             if (!session) return;
+            // The session archive is made by Rust, which reads the messages itself.
+            if (session.unloaded && format !== "session") {
+              void store.loadChat(id).then((loaded) => loaded && exportChat(id, format, choices));
+              return;
+            }
             if (format === "recipe") {
               const recipe = recipeFromChat(session, permissionMode);
               if (!recipe) {
@@ -1609,8 +1637,13 @@ export default function AppShell({
             if (!session) return;
             // The same text Export saves: the Markdown or HTML transcript, or the session archive's chat.json.
             const sessionJson = format === "session" ? window.draggy?.sessionJson({ chatId: id }) : undefined;
-            const copied =
-              format !== "session" ? copyText(transcriptText(session, format, choices)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
+            const transcript = async (as: "md" | "html") => {
+              const loaded = await store.loadChat(id);
+              if (!loaded) throw new Error(t("exportCopyFailed"));
+              return transcriptText(loaded, as, choices);
+            };
+            const pending = format === "session" ? sessionJson : session.unloaded ? transcript(format) : undefined;
+            const copied = pending ? copyPendingText(pending) : format === "session" ? Promise.resolve(false) : copyText(transcriptText(session, format, choices));
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
           }}
           onImportSession={() => {
@@ -1653,6 +1686,7 @@ export default function AppShell({
           canvasPath={canvasPath}
           currentChatId={currentChatId}
           currentSession={currentSession}
+          preview={currentChatId ? store.previews.get(currentChatId) : undefined}
           openedAt={openedAt}
           turnModel={turnModel}
           skills={skills}
@@ -1698,6 +1732,8 @@ export default function AppShell({
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
           noLimits={noLimits.noLimits}
+          // Until the engine has answered, nothing is known to be missing.
+          imageReady={imageEngine.ready || !imageEngine.success}
           onNoLimits={viewMode === "chat" ? noLimits.toggle : undefined}
           onPermissionMode={
             mode === "code"
@@ -1788,6 +1824,7 @@ export default function AppShell({
             onLibraryChange={refreshLibraryReadiness}
             startDownloads={startDownloads}
             onClose={closeSettings}
+            active={viewMode === "settings"}
           />
         </div>
       </div>

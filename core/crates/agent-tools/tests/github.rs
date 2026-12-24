@@ -284,6 +284,7 @@ fn posting_asks_in_every_mode_but_yolo() {
                 shell: None,
                 rules: &[],
                 paths: &[],
+                named: &draggy_agent::command_paths::CommandPaths::default(),
                 host_fallback: false,
                 rater: None,
             });

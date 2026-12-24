@@ -9,9 +9,9 @@ import { MODE_KEY, type AppMode } from "../app/modes";
 import { writeLocalStorage } from "../utils";
 import { speechDevice, voiceParts, type SpeechDevice } from "../voice/voiceParts";
 import { installedMatch, tierForEmbed } from "../embedModel";
-import { adoptInstalled, planFirstDownload, type FirstDownloadPlan } from "../boot/bootSequence";
+import { adoptInstalled, fitsOnDisk, planFirstDownload, type FirstDownloadPlan } from "../boot/bootSequence";
 import { getRecommendedImageModel } from "../images/imageRecommendations";
-import type { AppSettings, BrowserDriverSetup, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
+import type { AppSettings, BrowserDriverSetup, ModelLocationState, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
 import { useProviders } from "../providers/useProviders";
 import { canContinue, nextStep, previousStep, stepsFor, type SetupPath, type StepId } from "./flow";
 import { localeToLanguage } from "./locale";
@@ -27,7 +27,11 @@ import Preferences, { type ExtraKind, type ExtraOffer } from "./steps/Preference
 import { logSwallow, swallowed } from "../logger";
 import Logo from "../Logo";
 import type { IconName } from "../ui/icons/Icon";
-import { ensureSandbox, refreshSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
+import { ensureSandbox, refreshSandbox, sandboxTiers, tierInstead, useSandbox } from "../app/sandbox";
+import { asSentence, sandboxFailureText } from "../settings/sandboxFailure";
+import { sandboxTierName } from "../settings/sandboxTierText";
+import { formatBytes } from "../formatBytes";
+import { fill } from "./text";
 import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import AgentSetupCard, { AgentBrowserUnavailableCard } from "../browser/AgentSetupCard";
 import type { ExtraDownload } from "./useFirstDownload";
@@ -70,6 +74,7 @@ interface Surroundings {
   modelsDir: string;
   /** Which recognizer weights Talk will load here, which sets the Voice download's size. */
   speechDevice: SpeechDevice;
+  location: ModelLocationState | null;
 }
 
 /** The extra each kind downloads on this machine, as its own feature would size it on first use.
@@ -84,6 +89,22 @@ function extraTiers(specs: SystemSpecs | null | undefined) {
 }
 
 const CODES = languages.map((language) => language.code);
+
+/** Where models go. A user who never chose gets the recommended drive. */
+async function defaultLocation(api: Window["draggy"]): Promise<ModelLocationState | null> {
+  const bridge = api?.modelLocation;
+  if (!bridge) return null;
+  try {
+    const state = await bridge.state();
+    const best = state.candidates.find((drive) => drive.recommended);
+    if (state.chosen || state.locked || !best || best.path === state.current) return state;
+    const saved = await bridge.set(best.path);
+    return saved.success ? await bridge.state() : state;
+  } catch (error) {
+    logSwallow("onboarding", error, "model location unknown: the default folder is kept");
+    return null;
+  }
+}
 
 /** The first-run setup, in the main window. Nothing downloads until the Local model step's Continue,
  * and Skip, on every screen, closes the setup with no model chosen. */
@@ -161,6 +182,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   const loadSurroundings = useCallback(() => {
     if (!loadingRef.current) {
       loadingRef.current = (async () => {
+        // Before the plan and the engine status, which both read the folder.
+        const location = await defaultLocation(api);
         const [plan, installed, status, listing, images, device] = await Promise.all([
           planFirstDownload(api ?? {}),
           api ? adoptInstalled(api, settings.modelName) : Promise.resolve(null),
@@ -173,7 +196,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         const imageFiles = (images?.models ?? [])
           .filter((entry) => entry.installed)
           .flatMap((entry) => entry.files.map((file) => file.filename));
-        const loaded = { plan, installed, installedFiles, imageFiles, modelsDir: status?.modelsDir ?? "", speechDevice: device };
+        const loaded = { plan, installed, installedFiles, imageFiles, modelsDir: status?.modelsDir ?? "", speechDevice: device, location };
         setSurroundings(loaded);
         setChoice(
           (current) =>
@@ -206,6 +229,43 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     // The check runs when the step opens and on Retry, not on every render of it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
+
+  const [storeError, setStoreError] = useState<string | null>(null);
+  /** Moves the folder, then redoes the disk arithmetic for the drive it is now on. */
+  const storeOn = useCallback(
+    async (path: string) => {
+      const bridge = api?.modelLocation;
+      if (!bridge) return;
+      try {
+        const saved = await bridge.set(path);
+        setStoreError(saved.success || saved.error === "has-models" ? null : (saved.error ?? ""));
+        const [location, plan] = await Promise.all([bridge.state(), planFirstDownload(api ?? {})]);
+        setSurroundings((current) => {
+          if (!current) return current;
+          const updated = { ...current, location, plan, modelsDir: location.current };
+          loadingRef.current = Promise.resolve(updated);
+          return updated;
+        });
+        setChoice((current) =>
+          current && !current.installed
+            ? { ...current, fitsOnDisk: fitsOnDisk(plan.freeBytes, current.sizeBytes ?? 0) }
+            : current,
+        );
+      } catch (error) {
+        logSwallow("onboarding", error, "model folder unchanged");
+        setStoreError(String(error));
+      }
+    },
+    [api],
+  );
+  const browseStore = useCallback(async () => {
+    try {
+      const picked = await api?.modelLocation?.pick();
+      if (picked?.success && picked.path) await storeOn(picked.path);
+    } catch (error) {
+      logSwallow("onboarding", error, "folder picker failed: model folder unchanged");
+    }
+  }, [api, storeOn]);
 
   // Settings remember a model by its file, which is only known once the download resolves.
   const finished = download.model.phase === "done" ? download.model.filename : undefined;
@@ -364,8 +424,33 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     const base = { id: "sandbox", label: t("onbExtraSandbox"), icon: "shield-check" as const };
     if (status === "ready") return { ...base, state: "ready" };
     const busy = sandbox.installing || sandbox.checking || status === "loading";
-    if (busy) return { ...base, state: "working" };
-    return { ...base, state: "failed", error: t("onbSandboxFailed"), onRetry: () => void ensureSandbox(true) };
+    if (busy) {
+      const { progress } = sandbox;
+      if (!progress) return { ...base, state: "working" };
+      // The unpack after the download reports nothing, so a full bar would look stuck for a minute.
+      if (progress.received >= progress.total) return { ...base, state: "working", note: t("sandboxUnpacking") };
+      return { ...base, state: "working", percent: (100 * progress.received) / progress.total };
+    }
+    const failure = sandboxFailureText(sandbox, t, settings.language);
+    const smaller = tierInstead(sandbox);
+    return {
+      ...base,
+      state: "failed",
+      error: failure ? asSentence(failure) : t("onbSandboxFailed"),
+      onRetry: () => void ensureSandbox(true),
+      instead: smaller
+        ? {
+            label: fill(t("sandboxUseTier"), {
+              tier: sandboxTierName(smaller.id, t),
+              size: formatBytes(smaller.downloadBytes ?? 0, settings.language),
+            }),
+            onSelect: () => {
+              setPickedTier(smaller.id);
+              void ensureSandbox(false, smaller.id);
+            },
+          }
+        : undefined,
+    };
   }
 
   const open = () => {
@@ -459,6 +544,17 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               }}
               choice={choice}
               onChoose={setChoice}
+              store={
+                surroundings?.location
+                  ? {
+                      state: surroundings.location,
+                      busy: download.model.phase === "downloading" || download.model.phase === "done",
+                      error: storeError,
+                      onSelect: (path) => void storeOn(path),
+                      onBrowse: () => void browseStore(),
+                    }
+                  : null
+              }
               language={settings.language}
               t={t}
             />
@@ -508,7 +604,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
             {t("onbSkip")}
           </Button>
           {step !== "ready" && (
-            <Button onClick={next} disabled={!allowed} className="min-w-28">
+            // The next step's Continue sits in the same place, so the second click of a double click lands on it.
+            <Button onClick={(event) => event.detail < 2 && next()} disabled={!allowed} className="min-w-28">
               {t("onbContinue")}
             </Button>
           )}

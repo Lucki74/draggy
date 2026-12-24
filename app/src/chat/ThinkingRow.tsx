@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useNow } from "../clock";
+import { SettledMarkdown } from "./SettledMarkdown";
 import StreamingMarkdown from "./StreamingMarkdown";
 import { normalizeMath } from "../utils";
-import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
 import { Icon, Spark } from "../ui";
 import type { SearchStep } from "../types";
 import { useTranscriptView, useViewOverride } from "./transcriptView";
@@ -18,12 +18,7 @@ export interface ThinkingRowProps {
 
 /** Whole seconds since `from`, ticking once a second while `running`. */
 function useElapsed(from: number, running: boolean) {
-  const [now, setNow] = useState(from);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
+  const now = useNow(running, from);
   return Math.max(0, Math.floor((now - from) / 1000));
 }
 
@@ -67,9 +62,7 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
     const prose = live && thinking ? (
       <StreamingMarkdown source={normalizeMath(step.content)} streaming={isGenerating} animateOnMount={isGenerating} />
     ) : (
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-        {normalizeMath(step.content)}
-      </ReactMarkdown>
+      <SettledMarkdown source={normalizeMath(step.content)} />
     );
     if (view === "normal") return <ThoughtTail>{prose}</ThoughtTail>;
     return (
@@ -121,9 +114,7 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
             animateOnMount={isGenerating && thinking}
           />
         ) : (
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-            {normalizeMath(step.content)}
-          </ReactMarkdown>
+          <SettledMarkdown source={normalizeMath(step.content)} />
         )}
       </div>
     </details>

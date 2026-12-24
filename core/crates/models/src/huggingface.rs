@@ -1477,6 +1477,10 @@ impl<C: HttpClient> HuggingFace<C> {
     }
 
     async fn repo_projector(&self, repo: &str) -> Option<RepoFile> {
+        // An embedding model only reads text here, so its image half would be a large download nobody uses.
+        if repo.to_lowercase().contains("embed") {
+            return None;
+        }
         self.repo_files(repo).await;
         let projectors = locked(&self.state)
             .projectors

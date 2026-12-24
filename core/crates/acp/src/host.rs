@@ -143,7 +143,7 @@ impl Engine for NoEngine {
         max_context.unwrap_or(0)
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
         None
     }
 

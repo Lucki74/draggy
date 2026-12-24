@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { everyVisible } from "../clock";
 import { uiLocale } from "../i18n";
 import { Badge, Block, Button, FIELD, Group, Page, Row, Segmented, Toggle } from "./Controls";
 import { Icon } from "../ui/icons/Icon";
@@ -121,8 +122,7 @@ function LogViewer({ t }: { t: Translate }) {
 
   useEffect(() => {
     load();
-    const timer = window.setInterval(load, FOLLOW_MS);
-    return () => window.clearInterval(timer);
+    return everyVisible(load, FOLLOW_MS);
   }, [load]);
 
   const session = lines?.at(-1)?.session;
@@ -184,7 +184,7 @@ function LogViewer({ t }: { t: Translate }) {
         <div className="flex flex-wrap items-center gap-3">
           <Segmented value={level} options={levelOptions} onChange={setLevel} label={t("diagnostics")} />
           <input type="text" value={scope} onChange={(event) => setScope(event.target.value)} aria-label={t("diagFilterScope")} placeholder={t("diagFilterScope")} className={`${fieldClass} w-28`} />
-          <input type="text" value={cid} onChange={(event) => setCid(event.target.value)} aria-label={t("diagFilterCid")} placeholder={t("diagFilterCid")} className={`${fieldClass} w-36 font-mono`} />
+          <input type="text" value={cid} onChange={(event) => setCid(event.target.value)} aria-label={t("diagFilterCid")} placeholder={t("diagFilterCid")} className={`${fieldClass} w-48 font-mono`} />
           <label className="flex items-center gap-2 text-[0.8125rem] text-text-secondary">
             <Toggle checked={thisSession} onChange={setThisSession} label={t("diagThisSession")} />
             {t("diagThisSession")}
@@ -201,7 +201,7 @@ function LogViewer({ t }: { t: Translate }) {
           </button>
         </div>
       </Block>
-      <div ref={listRef} onScroll={onScroll} className={`min-h-24 overflow-auto px-2 py-2 ${full ? "min-h-0 flex-1" : "max-h-[360px]"}`} role="log" aria-live="off" aria-busy={lines === null}>
+      <div ref={listRef} onScroll={onScroll} className={`min-h-24 overflow-auto py-2 ${full ? "min-h-0 flex-1 px-2" : "-mx-2 max-h-[360px]"}`} role="log" aria-live="off" aria-busy={lines === null}>
         {failed && (
           <div className="flex items-center justify-between gap-3 px-2 py-3 text-[0.8125rem] text-danger">
             <span>{t("diagLoadFailed")}</span>
@@ -317,13 +317,13 @@ function ExportGroup({ t }: { t: Translate }) {
               setStatus("idle");
               setOpen(true);
             }}
-            className="flex w-full items-center justify-center gap-2 px-4 py-3.5 text-[0.875rem] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+            className="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-2 px-3 py-3.5 text-[0.875rem] font-medium text-text-primary outline-none transition-colors hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
           >
             <Icon name="download-simple" size={16} />
             {t("diagExport")}
           </button>
-          {status === "saved" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-text-secondary">{saved}</p>}
-          {status === "error" && <p className="px-4 pb-3 text-[0.8125rem] leading-5 text-danger">{t("diagExportFailed")}</p>}
+          {status === "saved" && <p className="px-[var(--row-inset,1rem)] pb-3 text-[0.8125rem] leading-5 text-text-secondary">{saved}</p>}
+          {status === "error" && <p className="px-[var(--row-inset,1rem)] pb-3 text-[0.8125rem] leading-5 text-danger">{t("diagExportFailed")}</p>}
         </>
       )}
       {open && (

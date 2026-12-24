@@ -4,7 +4,8 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useEffect, useLayoutEffect } from "react";
 import { flushSessionSaves, markSessionsSaved, queueSessionSave } from "../storage";
 import { useSessions } from "../app/useSessions";
-import type { ChatSession, Message } from "../types";
+import type { ChangedMessagesSave, ChatSession, Message } from "../types";
+import { withChanges } from "./helpers/changedMessages";
 
 /** Saves wait up to 700 ms, so a quit has to write the last ones itself before storage closes. */
 
@@ -18,14 +19,21 @@ const bridge = vi.hoisted(() => {
     quitHandlers: new Set<() => unknown>(),
   };
 
+  const saveChat = async (session: ChatSession) => {
+    state.calls.push(`save ${session.id}`);
+    if (state.hold) await state.hold;
+    state.saved.push(session);
+    state.calls.push(`saved ${session.id}`);
+    return { success: true };
+  };
+
   (window as unknown as { draggy: unknown }).draggy = {
     db: {
-      saveChat: async (session: ChatSession) => {
-        state.calls.push(`save ${session.id}`);
-        if (state.hold) await state.hold;
-        state.saved.push(session);
-        state.calls.push(`saved ${session.id}`);
-        return { success: true };
+      saveChat,
+      saveMessages: async (save: ChangedMessagesSave) => {
+        const { id } = save.chat as ChatSession;
+        const next = withChanges([...state.stored, ...state.saved].findLast((session) => session.id === id), save);
+        return next ? saveChat(next) : { success: false, stale: true };
       },
       deleteChat: async (id: string) => {
         state.calls.push(`delete ${id}`);
@@ -69,6 +77,7 @@ const lastWords = (session: ChatSession | undefined) => session?.messages.at(-1)
 const quit = () => Promise.all([...bridge.quitHandlers].map((handler) => handler()));
 
 let releaseHeld = () => {};
+
 
 afterEach(async () => {
   cleanup();
@@ -154,6 +163,24 @@ describe("saving while a reply streams", () => {
 
     expect(bridge.saved.length).toBeGreaterThanOrEqual(6);
     expect(bridge.saved.length).toBeLessThanOrEqual(8);
+  });
+
+  it("waits two seconds when a reply only gains text, and less once something else changes", async () => {
+    vi.useFakeTimers();
+    queueSessionSave(chat("w1", "word"), undefined, true);
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(bridge.saved).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(bridge.saved).toHaveLength(1);
+
+    queueSessionSave(chat("w1", "word word"), undefined, true);
+    queueSessionSave(chat("w1", "word word, approve?"));
+    queueSessionSave(chat("w1", "word word, approve? yes"), undefined, true);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(bridge.saved).toHaveLength(2);
+    expect(lastWords(bridge.saved.at(-1))).toBe("word word, approve? yes");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.saved).toHaveLength(2);
   });
 
   it("sends a newer version only after the older one has landed", async () => {
@@ -388,4 +415,29 @@ describe("removing a chat while it is being saved", () => {
     await act(() => forgetting);
     expect(bridge.calls).toEqual(["save p1", "saved p1"]);
   });
+});
+
+it("saves the newest text of a reply without drawing the window for every piece of it", async () => {
+  let draws = 0;
+  const { result } = renderHook(() => {
+    draws += 1;
+    return useSessions();
+  });
+  const write = (change: Partial<ChatSession>) => act(() => result.current.updateSession("live", (session) => ({ ...session, ...change })));
+  const reply = (content: string) => [message("live-r", "assistant", content)];
+
+  await waitFor(() => expect(result.current.hydrated).toBe(true));
+  act(() => result.current.addSession({ ...chat("live", ""), messages: reply("One") }));
+  write({ isGenerating: true });
+  const drawn = draws;
+  write({ messages: reply("One two") });
+  write({ messages: reply("One two three") });
+
+  expect(draws).toBe(drawn);
+  expect(lastWords(result.current.getSession("live"))).toBe("One two three");
+  await act(quit);
+  expect(lastWords(bridge.saved.at(-1))).toBe("One two three");
+
+  write({ isGenerating: false });
+  expect(lastWords(result.current.sessions.find((session) => session.id === "live"))).toBe("One two three");
 });

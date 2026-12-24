@@ -43,6 +43,9 @@ pub enum VoiceEvent {
         duration_s: f64,
         transcribe_ms: u64,
         turn_ms: u64,
+        /// How long before this event the voice began and stopped. An echo stops with the voice it repeats.
+        began_ms_ago: u64,
+        ended_ms_ago: u64,
         ended: bool,
     },
     HearingState {
@@ -114,11 +117,13 @@ mod tests {
             duration_s: 0.5,
             transcribe_ms: 120,
             turn_ms: 50,
+            began_ms_ago: 900,
+            ended_ms_ago: 450,
             ended: true,
         };
         assert_eq!(
             to_value(utterance).unwrap(),
-            json!({"text": "Stop.", "durationS": 0.5, "transcribeMs": 120, "turnMs": 50, "ended": true})
+            json!({"text": "Stop.", "durationS": 0.5, "transcribeMs": 120, "turnMs": 50, "beganMsAgo": 900, "endedMsAgo": 450, "ended": true})
         );
         let state = VoiceEvent::HearingState {
             state: HearingState::CheckingTurn,
