@@ -1,11 +1,11 @@
 //! Ad blocking for the macOS and Linux pane. WebKit cannot ask the engine about each request, so the
 //! same lists are turned into its content rules, compiled by WebKit and attached to each page webview.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use adblock::content_blocking::{CbRule, CbType};
+use adblock::content_blocking::{CbTrigger, CbType};
 use adblock::lists::{FilterSet, ParseOptions};
 use tauri::AppHandle;
 
@@ -13,23 +13,78 @@ use super::adblock::{EXTRA_RULES, fetch_lists};
 
 /// The version is in the name: a cache is a converted copy of the lists.
 const CACHE_FILE: &str = "adblock-content-rules-v1.json";
-/// Rules of one kind per list. WebKit refuses a list above 150,000 rules.
+/// WebKit refuses a list above this many rules.
+const LIST_LIMIT: usize = 150_000;
+/// Block or hide rules per list, which leaves the rest of the limit for exceptions.
 const CHUNK: usize = 50_000;
 /// Pages and frames still load, as they do under the Windows blocker.
 const DOCUMENT_EXCEPTION: &str = r#"{"action":{"type":"ignore-previous-rules"},"trigger":{"url-filter":".*","resource-type":["document"]}}"#;
+
+/// Where a selector must stay visible: the named sites, or every site for `None`.
+type Excepted = HashMap<String, Option<HashSet<String>>>;
+
+/// Records one cosmetic exception line, such as `site.test#@#.promo`.
+fn except(excepted: &mut Excepted, sites: &str, selector: &str) {
+    // A negated, wildcard or non-ASCII site cannot be written as a WebKit domain, so such an
+    // exception applies everywhere.
+    let named =
+        !sites.is_empty() && sites.is_ascii() && !sites.contains('~') && !sites.contains(".*");
+    let entry = excepted
+        .entry(selector.trim().to_owned())
+        .or_insert_with(|| Some(HashSet::new()));
+    match entry {
+        Some(known) if named => known.extend(
+            sites
+                .split(',')
+                .map(|site| site.trim().to_ascii_lowercase()),
+        ),
+        _ => *entry = None,
+    }
+}
+
+/// Narrows one hide rule by its exceptions. Returns false when nothing is left to hide.
+fn unhide(trigger: &mut CbTrigger, sites: Option<&Option<HashSet<String>>>) -> bool {
+    let related =
+        |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"));
+    match sites {
+        Some(None) => return false,
+        Some(Some(sites)) => match &mut trigger.if_domain {
+            Some(domains) => {
+                domains.retain(|domain| !sites.iter().any(|site| related(domain, site)));
+                if domains.is_empty() {
+                    return false;
+                }
+            }
+            None => {
+                let unless = trigger.unless_domain.get_or_insert_default();
+                unless.extend(sites.iter().cloned());
+                unless.sort();
+                unless.dedup();
+            }
+        },
+        None => {}
+    }
+    // A filter's site covers its subdomains, which WebKit only does with a leading `*`.
+    for domains in [&mut trigger.if_domain, &mut trigger.unless_domain] {
+        for domain in domains.iter_mut().flatten() {
+            domain.insert(0, '*');
+        }
+    }
+    true
+}
 
 /// Converts the lists into WebKit rule lists, each one a JSON array.
 fn rule_lists(texts: &[String]) -> Vec<String> {
     let mut set = FilterSet::new(true);
     // The converter turns a cosmetic exception into a hide rule, so those lines are taken out and
-    // their selectors are not hidden at all.
-    let mut excepted = HashSet::new();
+    // applied to the hide rules here.
+    let mut excepted = Excepted::new();
     for text in texts.iter().map(String::as_str).chain([EXTRA_RULES]) {
         let mut kept = String::with_capacity(text.len());
         for line in text.lines() {
-            if let Some((_, rest)) = line.split_once("#@") {
+            if let Some((sites, rest)) = line.split_once("#@") {
                 if let Some((_, selector)) = rest.split_once('#') {
-                    excepted.insert(selector.trim().to_owned());
+                    except(&mut excepted, sites, selector);
                 }
                 continue;
             }
@@ -44,15 +99,11 @@ fn rule_lists(texts: &[String]) -> Vec<String> {
 
     let (mut blocks, mut exceptions, mut hides) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen = HashSet::new();
-    for rule in rules {
-        let CbRule { action, .. } = &rule;
-        let target = match action.typ {
+    for mut rule in rules {
+        let target = match rule.action.typ {
             CbType::CssDisplayNone => {
-                if action
-                    .selector
-                    .as_ref()
-                    .is_some_and(|selector| excepted.contains(selector))
-                {
+                let selector = rule.action.selector.as_deref().unwrap_or_default();
+                if !unhide(&mut rule.trigger, excepted.get(selector)) {
                     continue;
                 }
                 &mut hides
@@ -66,12 +117,21 @@ fn rule_lists(texts: &[String]) -> Vec<String> {
             target.push(json);
         }
     }
-    split(&blocks, &exceptions, &hides, CHUNK)
+    split(&blocks, &exceptions, &hides, CHUNK, LIST_LIMIT)
 }
 
 /// An exception only reaches rules in its own list, so every block list carries all of them. Hide
-/// rules go in lists of their own, where no exception can switch them off.
-fn split(blocks: &[String], exceptions: &[String], hides: &[String], size: usize) -> Vec<String> {
+/// rules go in lists of their own, where no exception can switch them off. Exceptions that would take
+/// a list past `limit` are left out, so the list still compiles.
+fn split(
+    blocks: &[String],
+    exceptions: &[String],
+    hides: &[String],
+    size: usize,
+    limit: usize,
+) -> Vec<String> {
+    let room = limit.saturating_sub(size + 1);
+    let exceptions = &exceptions[..exceptions.len().min(room)];
     let document = DOCUMENT_EXCEPTION.to_owned();
     let blocking = blocks.chunks(size).map(|chunk| {
         let rules: Vec<&str> = chunk
@@ -94,21 +154,28 @@ async fn load(dir: &Path) -> Result<Vec<String>, &'static str> {
     let cached = fs::read(&cache)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok());
-    if let Some(lists) = cached {
+    if let Some(lists) = cached.filter(|lists| !lists.is_empty()) {
         return Ok(lists);
     }
     let texts = fetch_lists().await?;
     let dir = dir.to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
+    let lists = tauri::async_runtime::spawn_blocking(move || {
         let lists = rule_lists(&texts);
-        // A cache that cannot be written only costs the next start a fetch.
-        if let Ok(bytes) = serde_json::to_vec(&lists) {
+        // A failed conversion is not cached, so the next start tries again. A cache that cannot
+        // be written only costs the next start a fetch.
+        if !lists.is_empty()
+            && let Ok(bytes) = serde_json::to_vec(&lists)
+        {
             let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(cache, bytes));
         }
         lists
     })
     .await
-    .map_err(|_| "the content rules failed to build")
+    .map_err(|_| "the content rules failed to build")?;
+    if lists.is_empty() {
+        return Err("the lists could not be converted");
+    }
+    Ok(lists)
 }
 
 /// Loads the rule lists in the background and hands them to WebKit.
@@ -463,30 +530,44 @@ mod tests {
     }
 
     #[test]
-    fn hide_rules_get_their_own_list_and_excepted_selectors_stay_visible() {
-        let lists = converted("||ads.example^\n##.banner\n##.promo\nsite.test#@#.promo\n");
+    fn hide_rules_get_their_own_list_and_exceptions_stay_on_their_site() {
+        let lists = converted(concat!(
+            "||ads.example^\n##.banner\n##.promo\nsite.test#@#.promo\n#@#.banner\n",
+            "a.test,b.test##.side\nwww.a.test#@#.side\n"
+        ));
         let hiding = lists.last().expect("a hide list");
         assert!(
             hiding
                 .iter()
                 .all(|rule| rule["action"]["type"] == "css-display-none")
         );
-        let all = serde_json::to_string(hiding).unwrap();
-        assert!(all.contains(".banner"));
-        assert!(!all.contains(".promo"));
+        let trigger = |selector: &str| {
+            hiding
+                .iter()
+                .find(|rule| rule["action"]["selector"] == selector)
+                .map(|rule| rule["trigger"].clone())
+        };
+        assert_eq!(trigger(".banner"), None);
+        let promo = trigger(".promo").expect("still hidden elsewhere");
+        assert_eq!(promo["unless-domain"], serde_json::json!(["*site.test"]));
+        let side = trigger(".side").expect("still hidden on the other site");
+        assert_eq!(side["if-domain"], serde_json::json!(["*b.test"]));
     }
 
     #[test]
-    fn every_block_list_repeats_the_exceptions() {
+    fn every_block_list_repeats_the_exceptions_within_the_limit() {
         let owned = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let lists = split(&owned(&["1", "2", "3"]), &owned(&["9"]), &[], 2);
+        let blocks = owned(&["1", "2", "3"]);
+        let lists = split(&blocks, &owned(&["8", "9"]), &[], 2, 10);
         assert_eq!(
             lists,
             [
-                format!("[1,2,9,{DOCUMENT_EXCEPTION}]"),
-                format!("[3,9,{DOCUMENT_EXCEPTION}]"),
+                format!("[1,2,8,9,{DOCUMENT_EXCEPTION}]"),
+                format!("[3,8,9,{DOCUMENT_EXCEPTION}]"),
             ]
         );
+        let full = split(&blocks, &owned(&["8", "9"]), &[], 2, 4);
+        assert_eq!(full[0], format!("[1,2,8,{DOCUMENT_EXCEPTION}]"));
     }
 
     #[cfg(target_os = "linux")]
