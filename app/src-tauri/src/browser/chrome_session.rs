@@ -1,7 +1,6 @@
 //! The agent's own headless Chrome for Testing on macOS and Linux: the process, its tabs, and the
 //! request guard that keeps every page off this machine and its network. The user's pane stays native.
 
-use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
