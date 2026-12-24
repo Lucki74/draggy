@@ -387,7 +387,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       status: (options) => ipc.invoke("sandbox:status", options),
       image: () => ipc.invoke("sandbox:image"),
       install: (tier) => (tier ? ipc.invoke("sandbox:install", tier) : ipc.invoke("sandbox:install")),
+      onProgress: (callback) => subscribe("sandbox:progress", callback),
       setTier: (tier) => ipc.invoke("sandbox:setTier", tier),
+      cancelInstall: () => ipc.invoke("sandbox:cancelInstall"),
+      remove: () => ipc.invoke("sandbox:remove"),
+      storage: () => ipc.invoke("sandbox:storage"),
       installWsl: () => ipc.invoke("sandbox:installWsl"),
       prepare: (workspaceId, options) => ipc.invoke("sandbox:prepare", workspaceId, options),
       gitNotice: (workspaceId, options) => ipc.invoke("sandbox:gitNotice", workspaceId, options),
@@ -621,6 +625,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       removeKey: (id, slot) => ipc.invoke("providers:remove-key", id, slot),
       test: (id) => ipc.invoke("providers:test", id),
       models: (id, options) => ipc.invoke("providers:models", id, options),
+      hosts: (id) => ipc.invoke("providers:hosts", id),
       scan: () => ipc.invoke("providers:scan"),
       accountSignIn: (id) => ipc.invoke("providers:account-sign-in", id),
       accountCancel: (id) => ipc.invoke("providers:account-cancel", id),
@@ -659,6 +664,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     // Only the one page the splash can hand over to; anything else is dropped here.
     bootFinished: (model, open) => ipc.send("boot-finished", model, open === "providers" ? "providers" : undefined),
     quitApp: () => ipc.send("quit-app"),
+    onWindowClosed: (callback) => subscribe("window-closed", callback),
     onBeforeQuit: (handler) => {
       beforeQuit.add(handler);
       return () => {

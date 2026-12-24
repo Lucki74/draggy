@@ -32,4 +32,9 @@ export default defineConfig([
       globals: { ...globals.node },
     },
   },
+  // The benchmark runs parts of these inside the page it opens.
+  {
+    files: ['scripts/ui-bench.mjs', 'scripts/ui-bench/shell.mjs'],
+    languageOptions: { globals: globals.browser },
+  },
 ])

@@ -10,8 +10,10 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use crate::blobs::blob_path;
+use crate::chats::{chat_messages, read_payload};
 use crate::checkpoints::{COLUMNS, checkpoint_from_row};
-use crate::js::{now_millis, parse_any, parse_json};
+use crate::columns::{number_in, text_in};
+use crate::js::{now_millis, parse_json};
 use crate::{Storage, StorageError};
 
 pub const SESSION_FORMAT: &str = "draggy-session";
@@ -196,12 +198,12 @@ impl Storage {
                 [chat_id],
                 |row| {
                     Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, f64>(1)?,
-                        row.get::<_, i64>(2)? != 0,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
+                        text_in(row, 0)?.unwrap_or_default(),
+                        number_in(row, 1)?,
+                        number_in(row, 2)? != 0.0,
+                        text_in(row, 3)?,
+                        text_in(row, 4)?,
+                        text_in(row, 5)?,
                     ))
                 },
             )
@@ -210,22 +212,19 @@ impl Storage {
             return Ok(None);
         };
 
-        let stored: Vec<(i64, String)> = conn
-            .prepare_cached(
-                "SELECT row_id, payload FROM messages WHERE chat_id = ?1 ORDER BY position ASC",
-            )?
-            .query_map([chat_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
+        let stored = chat_messages(&conn, Some(chat_id), read_payload)?;
         let mut blobs: Vec<String> = Vec::new();
         let mut messages = Vec::with_capacity(stored.len());
         for (row_id, payload) in stored {
-            let payload: Map<String, Value> = parse_any(&payload)?;
             let mut message = clean_message(&payload);
             let files: Vec<(String, String, String)> = conn
                 .prepare_cached(
                     "SELECT name, type, blob_hash FROM attachments WHERE message_row_id = ?1 ORDER BY position ASC",
                 )?
-                .query_map([row_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .query_map([row_id], |row| {
+                    let text = |at| Ok::<_, rusqlite::Error>(text_in(row, at)?.unwrap_or_default());
+                    Ok((text(0)?, text(1)?, text(2)?))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             if !files.is_empty() {
                 let refs: Vec<Value> = files
@@ -247,7 +246,13 @@ impl Storage {
                 "SELECT {COLUMNS} FROM checkpoints WHERE chat_id = ?1 ORDER BY id ASC"
             ))?
             .query_map([chat_id], checkpoint_from_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .filter_map(|row| {
+                row.inspect_err(|error| {
+                    tracing::warn!(target: "storage.chats", error = %error, "a damaged checkpoint is left out of the export");
+                })
+                .ok()
+            })
+            .collect::<Vec<_>>();
         drop(conn);
 
         let summary = SessionExport {

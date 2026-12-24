@@ -21,9 +21,10 @@ fn groups_default_to_files_dedupe_and_refuse_unknown_names() {
     assert_eq!(read(json!(null)), Some(vec!["files".to_string()]));
     assert_eq!(read(json!("  ")), Some(vec!["files".to_string()]));
     assert_eq!(
-        read(json!(" Files, code,files ,")),
-        Some(vec!["files".to_string(), "code".to_string()])
+        read(json!(" Files, code,git,files ,")),
+        Some(vec!["files".to_string(), "git".to_string()])
     );
+    assert_eq!(read(json!("code")), Some(vec!["files".to_string()]));
     assert_eq!(read(json!(" , ")), Some(Vec::new()));
     assert_eq!(read(json!("files,agent")), None);
     assert_eq!(read(json!("browser")), None);
@@ -207,6 +208,7 @@ fn admission_checks_the_cap_open_groups_and_budget_before_counting() {
             turn_limit: Some(4),
             ..SubagentSettings::default()
         },
+        open_groups: ["files", "git", "shell"].map(String::from).to_vec(),
         ..SubagentConfig::default()
     };
     let mut no_budget = |_: &str| None;
@@ -214,61 +216,99 @@ fn admission_checks_the_cap_open_groups_and_budget_before_counting() {
     let refused = admit_child(
         &request(&["files"]),
         &capped,
+        false,
         "m",
         &mut started,
         &mut no_budget,
     );
     assert!(refused.unwrap_err().contains("already started 4 subagents"));
     let mut started = 0;
-    let shell = admit_child(
-        &request(&["files", "shell"]),
+    let closed = admit_child(
+        &request(&["files", "web", "external"]),
         &capped,
+        false,
         "m",
         &mut started,
         &mut no_budget,
     );
     assert!(
-        shell
+        closed
             .unwrap_err()
-            .contains("no shell tools enabled right now")
+            .contains("no web or external tools enabled right now")
     );
     let mut over = |_: &str| Some("Over.".to_string());
-    let budget = admit_child(&request(&["files"]), &capped, "m", &mut started, &mut over);
+    let budget = admit_child(
+        &request(&["files"]),
+        &capped,
+        false,
+        "m",
+        &mut started,
+        &mut over,
+    );
     assert_eq!(
         budget.unwrap_err(),
         "TOOL ERROR (run_subagent): Over. The subagent was not started."
     );
     assert_eq!(started, 0);
     let narrowed = SubagentConfig {
-        allowed_groups: Some(vec!["agent".to_string(), "code".to_string()]),
-        ..SubagentConfig::default()
+        allowed_groups: Some(vec!["agent".to_string(), "git".to_string()]),
+        ..capped.clone()
     };
     let empty = admit_child(
         &request(&["files"]),
         &narrowed,
+        false,
         "m",
         &mut started,
         &mut no_budget,
     );
     assert!(empty.unwrap_err().contains("None of the tool groups"));
-    assert_eq!(started, 1);
+    assert_eq!(started, 0);
     let mut unlimited = 1000;
+    let uncapped = SubagentConfig {
+        settings: SubagentSettings::default(),
+        ..capped
+    };
     let open = admit_child(
         &request(&["files"]),
-        &SubagentConfig::default(),
+        &uncapped,
+        false,
         "m",
         &mut unlimited,
         &mut no_budget,
     );
     assert!(open.is_ok());
     let admitted = admit_child(
-        &request(&["files", "code"]),
+        &request(&["files", "git"]),
         &narrowed,
+        false,
         "m",
         &mut started,
         &mut no_budget,
     );
-    assert_eq!(admitted, Ok((vec!["code".to_string()], "m".to_string())));
+    assert_eq!(admitted, Ok((vec!["git".to_string()], "m".to_string())));
+    assert_eq!(started, 1);
+}
+
+#[test]
+fn a_child_that_may_not_edit_is_refused_the_shell() {
+    let config = SubagentConfig {
+        open_groups: vec!["files".to_string(), "shell".to_string()],
+        ..SubagentConfig::default()
+    };
+    let mut started = 0;
+    let mut admit = |request: &SpawnRequest, plan_mode: bool| {
+        admit_child(request, &config, plan_mode, "m", &mut started, &mut |_| {
+            None
+        })
+    };
+    let mut asked = request(&["files", "shell"]);
+    let refused = admit(&asked, false).unwrap_err();
+    assert!(refused.contains("shell needs allow_edits: true"));
+    let planning = admit(&asked, true).unwrap_err();
+    assert!(planning.contains("plan mode runs no commands"));
+    asked.allow_edits = true;
+    assert!(admit(&asked, false).is_ok());
 }
 
 #[test]
@@ -438,11 +478,11 @@ fn spec() -> ChildRunSpec {
         },
         cancel: CancelSignal::new(),
         worktree: false,
-        parent_spent: Some(GenerationMetrics {
+        parent_spent: ParentSpend::new(Some(GenerationMetrics {
             prompt_tokens: 50.0,
             model: "parent".to_string(),
             ..GenerationMetrics::default()
-        }),
+        })),
     }
 }
 
@@ -460,10 +500,21 @@ fn a_child_answers_from_a_fresh_context_and_counts_its_calls() {
         late: Vec::new(),
     });
     let (result, updates) = drive(&mut turns, &spec());
-    assert_eq!(
-        turns.conversations,
-        [vec![("user".to_string(), "Find it".to_string())]]
-    );
+    let [first] = turns.conversations.as_slice() else {
+        panic!("one turn: {:?}", turns.conversations);
+    };
+    let [(role, task)] = first.as_slice() else {
+        panic!("one message: {first:?}");
+    };
+    assert_eq!(role, "user");
+    assert!(task.starts_with("Find it\n\n"));
+    assert!(task.contains("up to 4000 characters"));
+    assert!(task.contains("You cannot change files or run commands."));
+    let editing = ChildRunSpec {
+        read_only_tools: false,
+        ..spec()
+    };
+    assert!(!child_task(&editing).contains("cannot change files"));
     assert_eq!(updates[0], SubagentUpdate::Started);
     assert_eq!(result.status, SubagentStatus::Done);
     assert_eq!(result.summary, "Found it.");
@@ -497,6 +548,25 @@ fn a_late_message_gets_one_more_turn_with_the_whole_exchange() {
     assert_eq!(kinds, ["text", "text", "steer", "text"]);
     // The follow-up was priced with the parent's spend plus the child's first turn on the same model.
     assert_eq!(turns.pass_budget[0].1[0].prompt_tokens, 150.0);
+}
+
+#[test]
+fn a_child_is_priced_with_what_its_sibling_spent() {
+    let first = spec();
+    let sibling = ChildRunSpec {
+        parent_spent: first.parent_spent.clone(),
+        ..spec()
+    };
+    let mut turns = ScriptedTurns::default();
+    for late in [vec![], vec!["More".to_string()], vec![]] {
+        turns.turns.push_back(Scripted {
+            result: Ok(answer("Done.", &[])),
+            late,
+        });
+    }
+    drive(&mut turns, &sibling);
+    drive(&mut turns, &first);
+    assert_eq!(turns.pass_budget[0].1[0].prompt_tokens, 250.0);
 }
 
 #[test]
@@ -575,7 +645,25 @@ fn a_failed_or_stopped_turn_reads_as_such() {
         result: Ok(empty),
         late: Vec::new(),
     });
-    assert_eq!(drive(&mut turns, &spec()).0.status, SubagentStatus::Stopped);
+    let (result, _) = drive(&mut turns, &spec());
+    assert_eq!(result.status, SubagentStatus::Stopped);
+    assert_eq!(result.summary, "The subagent was stopped.");
+}
+
+#[test]
+fn a_child_that_fails_later_keeps_the_calls_it_made() {
+    let mut turns = ScriptedTurns::default();
+    turns.turns.push_back(Scripted {
+        result: Ok(answer("First.", &[("read_file", 3)])),
+        late: vec!["More".to_string()],
+    });
+    turns.turns.push_back(Scripted {
+        result: Err(TurnError::Model("engine gone".to_string())),
+        late: Vec::new(),
+    });
+    let (result, _) = drive(&mut turns, &spec());
+    assert_eq!(result.status, SubagentStatus::Failed);
+    assert_eq!(result.tool_count, 3);
 }
 
 #[test]

@@ -49,6 +49,7 @@ if (broken) {
  * a no-op: none of them decide anything under test. */
 if (typeof window !== "undefined") {
   Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.setPointerCapture = () => {};
 
   window.matchMedia ??= ((query: string) => ({
     matches: false,

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { startTransition, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
 
 interface InViewProps {
   children: ReactNode;
-  rootMargin?: string;
   estimatedHeight?: number;
   className?: string;
   forceRender?: boolean;
@@ -13,60 +13,44 @@ interface InViewProps {
 /** Skips mounting children until in or near the viewport, holding space with measured height. */
 export default function InView({
   children,
-  rootMargin = "300px",
   estimatedHeight = 70,
   className = "",
   forceRender = false,
   anchor,
 }: InViewProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const shared = useContext(ViewWatcherContext);
   // Default to true when IntersectionObserver is not available (Node / jsdom / unit tests).
   const [isInView, setIsInView] = useState(() => typeof IntersectionObserver === "undefined");
   const [height, setHeight] = useState<number | undefined>(undefined);
 
   useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-
-    const node = ref.current;
-    if (!node) return;
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsInView(true);
-        } else {
-          if (node.offsetHeight > 0) setHeight(node.offsetHeight);
-          setIsInView(false);
-        }
+    if (typeof IntersectionObserver === "undefined" || !ref.current) return;
+    return (shared ?? createViewWatcher()).watch(ref.current, {
+      enter: (onScreen) => {
+        if (onScreen) setIsInView(true);
+        // Still outside the view, so building it can give way to scrolling.
+        else startTransition(() => setIsInView(true));
       },
-      { rootMargin },
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [rootMargin]);
-
-  // Not on every render: a layout read per streamed token would cost more than culling saves.
-  useEffect(() => {
-    if (isInView && ref.current?.offsetHeight) {
-      setHeight(ref.current.offsetHeight);
-    }
-  }, [isInView]);
+      leave: (measured) => {
+        if (measured > 0) setHeight(measured);
+      },
+      unmount: () => setIsInView(false),
+    });
+  }, [shared]);
 
   const currentHeight = height ?? estimatedHeight;
+  const mounted = isInView || forceRender;
 
   return (
     <div
       ref={ref}
       data-anchor={anchor}
       className={className}
-      style={{
-        minHeight: !isInView && !forceRender ? `${currentHeight}px` : undefined,
-        contentVisibility: "auto",
-        containIntrinsicSize: `auto ${currentHeight}px`,
-      }}
+      // An empty row has nothing to skip, and the browser checks every skippable one on each frame.
+      style={mounted ? { contentVisibility: "auto", containIntrinsicSize: `auto ${currentHeight}px` } : { minHeight: `${currentHeight}px` }}
     >
-      {isInView || forceRender ? children : null}
+      {mounted ? children : null}
     </div>
   );
 }

@@ -151,7 +151,7 @@ export function arrangeSessions({ sessions, groupBy, sortBy, groups, assignments
     }
   } else if (groupBy === "status") {
     const by = [
-      ["running", t("filterRunning"), (s: ChatSession) => runningIds.includes(s.id)],
+      ["running", t("filterRunning"), (session: ChatSession) => runningIds.includes(session.id) && !needsApproval(session)],
       ["approval", t("filterApproval"), (s: ChatSession) => Boolean(needsApproval(s))],
       ["unread", t("unread"), (s: ChatSession) => Boolean(s.unread)],
     ] as const;

@@ -2,8 +2,8 @@
 //! move, send its queue, or ask for a fold.
 
 use super::{
-    CompactGate, FoldRequest, MetricRow, OutOfContextInfo, QueuedMessage, SearchStep, TaskManager,
-    Turn, TurnMetrics, TurnOptions, TurnOutcome, TurnResult, reply_of,
+    CompactGate, FoldRequest, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
+    TurnMetrics, TurnOptions, TurnOutcome, TurnResult, reply_of,
 };
 use crate::agent_loop::is_remote;
 use crate::auto_continue::auto_continue_window;
@@ -54,19 +54,7 @@ impl TaskManager {
         let aborted = turn.signal.is_aborted();
         self.end_turn(chat_id, aborted, failed);
 
-        // Notes the turn ended before reading wait at the front of the queue.
-        if let Some(unread) = self.steers.remove(chat_id) {
-            let mut queue: Vec<QueuedMessage> = unread
-                .into_iter()
-                .map(|content| QueuedMessage {
-                    id: ids(),
-                    content,
-                    ..QueuedMessage::default()
-                })
-                .collect();
-            queue.extend(self.queue(chat_id).iter().cloned());
-            self.set_queue(chat_id, queue);
-        }
+        self.queue_unread_steers(chat_id, ids);
 
         let others_waiting = self.line.has_waiting();
         if !aborted {

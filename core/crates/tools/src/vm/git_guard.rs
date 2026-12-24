@@ -33,6 +33,12 @@ pub struct GitShare {
 /// Refuses a project whose git the sandbox cannot protect: a linked `.git`, a pointer that leads nowhere, or a bare
 /// repository as the project. Otherwise returns what to share read-only, if anything.
 pub fn inspect(project: &Path) -> Result<Option<GitShare>, String> {
+    if GitGuard::global().data_folder_is_in(project) {
+        return Err(format!(
+            "{} holds Draggy's own data folder, with its key and every chat, so the sandbox cannot share it. Open a folder inside it instead",
+            project.display()
+        ));
+    }
     if is_git_dir(project) {
         return Err(format!(
             "{} is a bare git repository, so the sandbox cannot share it read-only",
@@ -390,6 +396,14 @@ impl GitGuard {
         inner.unreadable = read.as_ref().err().cloned();
         inner.projects = read.as_ref().cloned().unwrap_or_default();
         read.map(|_| ())
+    }
+
+    /// Whether the folder the state is kept in, Draggy's data folder, lies inside `project`.
+    fn data_folder_is_in(&self, project: &Path) -> bool {
+        let file = self.lock().file.clone();
+        file.as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|data| real(data).starts_with(real(project)))
     }
 
     /// Starts a session for a VM about to boot: refuses what cannot be protected, pins the repository and lists the
@@ -1143,6 +1157,16 @@ mod tests {
     fn a_missing_state_is_a_first_run() {
         let (_state, state) = project();
         assert_eq!(GitGuard::default().load(&state.join("none.json")), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_project_that_holds_the_data_folder_is_not_shared() {
+        let (_dir, root) = project();
+        let data = root.join("Draggy");
+        fs::create_dir(&data).expect("folder");
+        let _turn = global(&data).await;
+        assert!(inspect(&root).is_err_and(|error| error.contains("data folder")));
+        assert_eq!(inspect(&data.join("chat")), Ok(None));
     }
 
     #[test]

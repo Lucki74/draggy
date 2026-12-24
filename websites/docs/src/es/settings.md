@@ -28,7 +28,7 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 
 Cada uno tiene sus **Preferencias**: su modelo, modo de pensamiento, acceso a la web e instrucciones personalizadas. Chat añade **Hablar** y **Biblioteca**. Code añade **Permisos** y **Proyectos**, donde cada proyecto guarda su modo de permisos, su `AGENTS.md` o `DRAGGY.md` y todo lo que hayas permitido siempre.
 
-La página Biblioteca indexa una carpeta de documentos por significado, para que las búsquedas en Chat encuentren los fragmentos relevantes. La indexación necesita un modelo de embedding. Draggy usa el que hayas elegido, o elige uno adaptado a tu tarjeta gráfica, y lo descarga la primera vez que añades una carpeta.
+La página Biblioteca indexa una carpeta de documentos por significado, para que las búsquedas en Chat encuentren los fragmentos relevantes. La indexación necesita un modelo de embedding. Draggy usa el que hayas elegido, o elige uno adaptado a tu tarjeta gráfica, y lo descarga la primera vez que añades una carpeta. Cuando otro modelo toma el relevo, las carpetas que ya habías añadido se vuelven a indexar con él.
 
 Las instrucciones personalizadas se añaden a cada conversación de ese lado.
 

@@ -18,6 +18,22 @@
       }
     },
     {
+      "name": "plan mode starts a subagent, which only reads there",
+      "input": {
+        "op": "decide",
+        "mode": "plan",
+        "tool": "run_subagent",
+        "annotations": {
+          "readOnly": false,
+          "destructive": false
+        }
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "In plan mode a subagent gets read-only tools."
+      }
+    },
+    {
       "name": "a server's read-only hint asks in plan mode",
       "input": {
         "op": "decide",

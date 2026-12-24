@@ -5,6 +5,7 @@ import { createSentenceChunker, speakableText } from "./chunker";
 import { HISTORY_TURNS, PAINT_INTERVAL_MS, SEED_CHARS } from "./constants";
 import { NATIVE_CHUNKS, createCallQueue, createNativeVoiceEngine, encodeFloat32Base64, isTurn, wireTurns } from "./nativeVoice";
 import { LOCAL_PHONON_VOICES, resolveLocalPhononVoice } from "./neuralVoice";
+import { isOwnVoice, isRetort, isStop, soundsLikeOwnVoice, wordsAround } from "./ownVoice";
 import { generateReply, searchTheWeb } from "./reply";
 import { warmTalkModel } from "./talkModel";
 import { stripCues } from "./vocalSounds";
@@ -23,6 +24,24 @@ const PUSH_TO_TALK_TAIL_MS = 120;
 
 /** Frames waiting for Rust before new ones are dropped: 10 s, far past any healthy backlog. */
 const MAX_WAITING_FRAMES = 312;
+
+/** Echoes before talking over the reply is off: for the rest of it, then for good. One can be chance. */
+const MAX_ECHOES_IN_REPLY = 2;
+const MAX_ECHOES = 3;
+
+/** Echo ends 20 ms after the voice it repeats, and a room adds some. Words of the user's go on for longer. */
+const ECHO_TAIL_MS = 250;
+/** The reply gets quieter once a voice is heard, and its echo fades within this. A user's sentence goes on. */
+const FADE_MS = 450;
+
+/** An answer may start this long before a reply ends. Anything earlier was said over it. */
+const OVERLAP_MS = 500;
+
+/** Voice this long before the first word it finds is counted in by Rust, and a reply can sound that quickly. */
+const PREROLL_MS = 150;
+
+/** Up to this many words can answer a question by repeating a part of it: "Python or Rust?" and "Rust". */
+const MAX_ANSWER_WORDS = 4;
 
 /** The notes sit in the model's own turns, and a small model repeats what it finds there. */
 const CUTPOINT_PROMPT =
@@ -45,6 +64,29 @@ interface Answer {
   generated: boolean;
   /** The voice is through with it: heard to the end, or unable to speak it. */
   voiced: boolean;
+  /** What the voice calls it. A reply that carries on after a pause is a new turn there. */
+  voiceTurn: number;
+  /** Silenced because the user spoke, until their words say whether it carries on. Settles once `heard` and `rest` are exact. */
+  held: Promise<void> | null;
+  heldAt: number;
+  /** Given to the voice in its turn so far. */
+  sent: string[];
+  /** Of the pauses before this one too. */
+  heard: { text: string; seconds: number; words: number };
+  /** Written for the voice but not heard, while it is held. */
+  rest: string[];
+  /** Times it came back through the microphone. */
+  echoes: number;
+  /** When it was first heard. */
+  soundedAt: number;
+}
+
+/** Times are on the page's clock. */
+interface Heard extends Pick<LocalVoiceUtterance, "text" | "durationS" | "transcribeMs" | "turnMs"> {
+  beganAt: number;
+  endedAt: number;
+  /** It ended soon after the reply got quieter for it. */
+  faded: boolean;
 }
 
 /** Clock marks of the reply in progress, for the stage breakdown. */
@@ -54,6 +96,8 @@ interface Marks {
   token?: number;
   fragment?: number;
 }
+
+const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 export async function openNativeConversation(
   config: ConversationConfig,
@@ -90,6 +134,15 @@ export async function openNativeConversation(
   let hearing: LocalVoiceHearingState = "listening";
   let answer: Answer | null = null;
   let marks: Marks | null = null;
+  let echoes = 0;
+  /** Matches that could as well have been the user, since the user last said something of their own. */
+  let doubts = 0;
+  /** The last reply was heard to its end and never came back, so this microphone does not hear them. */
+  let wasClean = false;
+  /** The last reply that sounded, whose echo may still be on its way. */
+  let lastHeard = { text: "", endedAt: 0, echoBeforeAt: 0 };
+  /** When the reply last got quieter for a voice. */
+  let duckedAt = -Infinity;
   let painted = 0;
   /** Running between letting go of the push-to-talk key and handing the turn over. */
   let tail: ReturnType<typeof setTimeout> | null = null;
@@ -100,10 +153,11 @@ export async function openNativeConversation(
   };
 
   const pushToTalk = () => view.inputMode === "push-to-talk";
+  const isHearing = () => hearing === "speech" || hearing === "checking_turn";
 
   /** What the conversation is doing, from what is true right now. */
   const activityNow = (): Activity => {
-    if (view.pushToTalkHeld || hearing === "speech" || hearing === "checking_turn") return "hearing";
+    if (view.pushToTalkHeld || isHearing()) return "hearing";
     if (hearing === "transcribing") return "thinking";
     if (answer?.searching) return "searching";
     if (speaking) return "speaking";
@@ -134,8 +188,9 @@ export async function openNativeConversation(
     waiting++;
     const pushToTalkActive = pushToTalk() ? true : undefined;
     const assistantSpeaking = speaking;
+    const bargeInEnabled = !pushToTalkActive && (answer?.echoes ?? 0) < MAX_ECHOES_IN_REPLY && !view.hearsItself;
     toRust(() =>
-      api.feed({ pcmBase64: encodeFloat32Base64(frame), assistantSpeaking, bargeInEnabled: !pushToTalkActive, pushToTalkActive }),
+      api.feed({ pcmBase64: encodeFloat32Base64(frame), assistantSpeaking, bargeInEnabled, pushToTalkActive }),
     )
       .then(() => {
         deaf = false;
@@ -166,11 +221,63 @@ export async function openNativeConversation(
   };
 
   /** Files a reply that was both written and heard. */
-  const complete = (current: Answer) => {
+  const complete = (current: Answer, endedAt = performance.now()) => {
     if (answer !== current || !current.generated || !current.voiced) return;
     answer = null;
+    lastHeard = { text: current.text, endedAt, echoBeforeAt: endedAt - OVERLAP_MS };
+    wasClean = current.echoes === 0 && !pushToTalk() && !view.muted;
     const text = current.text.trim();
     if (text) file({ id: current.id, role: "assistant", text });
+    settle();
+  };
+
+  /** Silences a reply without giving it up: over an "mhm" it carries on from the word it stopped at. */
+  const hold = (current: Answer, known?: LocalVoiceCutpoint) => {
+    if (current.held) return;
+    current.heldAt = performance.now();
+    const sent = current.sent.splice(0);
+    current.held = (async () => {
+      // The event's cut rests on the last report; the player's own answer is exact to the sample.
+      const cut = (await engine?.stop(true)) ?? known;
+      if (!cut) {
+        // The voice had failed, so nobody can say how far it got.
+        current.rest.unshift(...sent);
+        return;
+      }
+      const { heard } = current;
+      heard.text = [heard.text, cut.spoken.trim()].filter(Boolean).join(" ");
+      heard.seconds += cut.interruptedAtS;
+      heard.words += cut.wordsHeard;
+      if (cut.unspoken.trim()) current.rest.unshift(cut.unspoken.trim());
+    })();
+  };
+
+  /** Goes on with a held reply when what silenced it was no turn. */
+  const carryOn = async () => {
+    const current = answer;
+    const held = current?.held;
+    if (!current || !held) return;
+    await held;
+    // A new input mode and the hearing it resets can both ask for this.
+    if (closed || answer !== current || current.held !== held) return;
+    // They went on after their "mhm", and those words will decide.
+    if (isHearing()) return;
+    current.held = null;
+    current.voiced = false;
+    const rest = current.rest.splice(0).join(" ");
+    logRendererEvent("renderer.voice", "DEBUG", "reply carried on", { turn: current.id, chars: rest.length });
+    if (!rest && current.generated) {
+      current.voiced = true;
+      complete(current, current.heldAt);
+      return;
+    }
+    current.voiceTurn = ++counter;
+    engine?.beginTurn(current.voiceTurn);
+    if (rest) {
+      current.sent.push(rest);
+      engine?.enqueue(rest);
+    }
+    if (current.generated) engine?.flush();
     settle();
   };
 
@@ -180,28 +287,16 @@ export async function openNativeConversation(
     // Written, but not yet a whole sentence, so the voice never got it.
     const unsaid = stripCues(chunker.flush() ?? "").trim();
     chunker.reset();
-    // The event's cut rests on the last report; the player's own answer is exact to the sample.
-    const cut = (await engine?.stop(true)) ?? known;
+    hold(current, known);
+    await current.held;
 
-    const spoken = cut?.spoken.trim() ?? "";
-    const queued = cut?.unspoken.trim() ?? "";
+    const { text: spoken, seconds: atS, words: wordsHeard } = current.heard;
+    lastHeard = { text: spoken, endedAt: current.heldAt, echoBeforeAt: current.heldAt };
+    const queued = current.rest.join(" ");
     const unspoken = spoken || queued ? [queued, unsaid].filter(Boolean).join(" ") : current.text.trim();
-    logRendererEvent("renderer.voice", "DEBUG", "reply interrupted", {
-      turn: current.id,
-      atS: cut?.interruptedAtS,
-      wordsHeard: cut?.wordsHeard,
-    });
+    logRendererEvent("renderer.voice", "DEBUG", "reply interrupted", { turn: current.id, atS, wordsHeard });
     if (!spoken && !unspoken) return;
-    const atS = cut?.interruptedAtS ?? 0;
-    file({
-      id: current.id,
-      role: "assistant",
-      text: spoken,
-      cut: true,
-      interruptedAtS: atS,
-      unspoken,
-      wordsHeard: cut?.wordsHeard ?? 0,
-    });
+    file({ id: current.id, role: "assistant", text: spoken, cut: true, interruptedAtS: atS, unspoken, wordsHeard });
     publish({ lastInterrupted: { atS, spoken, unspoken } });
   };
 
@@ -219,19 +314,35 @@ export async function openNativeConversation(
     const text = stripCues(piece).trim();
     if (!text) return;
     if (marks?.token !== undefined) marks.fragment ??= performance.now();
+    if (answer?.held) {
+      answer.rest.push(text);
+      return;
+    }
+    answer?.sent.push(text);
     engine?.enqueue(text);
   };
 
   const respond = async (question: string) => {
+    const id = ++counter;
     const current: Answer = {
-      id: ++counter,
+      id,
       raw: "",
       text: "",
       controller: new AbortController(),
       searching: false,
       generated: false,
       voiced: false,
+      voiceTurn: id,
+      held: null,
+      heldAt: 0,
+      sent: [],
+      heard: { text: "", seconds: 0, words: 0 },
+      rest: [],
+      echoes: 0,
+      soundedAt: Infinity,
     };
+    if (wasClean) echoes = 0;
+    wasClean = false;
     const startedAt = performance.now();
     const mine = () => !closed && answer === current;
     answer = current;
@@ -296,7 +407,57 @@ export async function openNativeConversation(
 
   const holding = () => view.pushToTalkHeld === true || tail !== null;
 
-  const takeTurn = async (utterance: Pick<LocalVoiceUtterance, "text" | "transcribeMs" | "turnMs">) => {
+  const noteEcho = (isDoubtful: boolean) => {
+    wasClean = false;
+    if (answer) answer.echoes++;
+    // Quick answers in a row are no reason to stop listening over every reply to come.
+    if (isDoubtful) {
+      doubts++;
+      return;
+    }
+    echoes++;
+    logRendererEvent("renderer.voice", "WARN", "the microphone hears the reply", { echoes });
+    if (echoes >= MAX_ECHOES) publish({ hearsItself: true });
+  };
+
+  /** Whether the words are the reply itself, picked up by the microphone. */
+  const isEcho = ({ text, durationS, beganAt, endedAt, faded }: Heard): boolean => {
+    const { spoken, unspoken, latencyMs } = engine?.position() ?? { spoken: "", unspoken: "", latencyMs: 0 };
+    const isOverBy = (silentAt: number) => endedAt <= silentAt + latencyMs + ECHO_TAIL_MS;
+    const isOwn = (around: string) => isOwnVoice(text, around) || (faded && soundsLikeOwnVoice(text, around));
+    if (!answer) {
+      const isOver = beganAt < lastHeard.echoBeforeAt && isOverBy(lastHeard.endedAt);
+      return isOver && isOwn(wordsAround(lastHeard.text, "", durationS));
+    }
+    const { heard, held, heldAt, rest, soundedAt } = answer;
+    if (beganAt + PREROLL_MS < soundedAt) return false;
+    if (held) return isOverBy(heldAt) && isOwn(wordsAround(heard.text, rest.join(" "), durationS));
+    return isOwn(wordsAround(`${heard.text} ${spoken}`, unspoken, (performance.now() - beganAt) / 1000));
+  };
+
+  /** Whether the reply goes on regardless. */
+  const isNoTurn = async (utterance: Heard) => {
+    const current = answer;
+    await (current ? current.held : cutting);
+    if (answer !== current || isStop(utterance.text)) return false;
+    const left = current ? (current.held ? current.rest.join(" ") : (engine?.position().unspoken ?? "")) : "";
+    const asked = left || (current?.held ? current.heard.text : current ? "" : lastHeard.text);
+    // Only the end of a question is left. "main.ts?" is one sentence.
+    const isAsked = current?.generated !== false && /\?\W*$/.test(asked) && (!left || !/[.!?]\W*\s\W*\p{Lu}/u.test(left));
+    if (isEcho(utterance)) {
+      // The user could have said these too. The first time it is taken for them, and an echo comes again.
+      const isDoubtful = isRetort(utterance.text) || (isAsked && countWords(utterance.text) <= MAX_ANSWER_WORDS);
+      const isTurn = isDoubtful && echoes === 0 && doubts === 0;
+      noteEcho(isDoubtful);
+      return !isTurn;
+    }
+    doubts = 0;
+    if (!current || !isBackchannel(utterance.text, config.language)) return false;
+    if (!current.generated) return true;
+    return left ? !isAsked : !current.held;
+  };
+
+  const takeTurn = async (utterance: Heard) => {
     if (closed) return;
     const text = [kept, utterance.text.trim()].filter(Boolean).join(" ");
     kept = "";
@@ -306,8 +467,8 @@ export async function openNativeConversation(
       settle();
       return;
     }
-    // "Mhm" over a reply is not a turn. With nothing being said, "yes" is an answer.
-    if (!text || (answer && isBackchannel(text, config.language))) {
+    if (!text || (await isNoTurn({ ...utterance, text }))) {
+      await carryOn();
       settle();
       return;
     }
@@ -330,7 +491,9 @@ export async function openNativeConversation(
   /** The last hold had no words in it, so what was kept from the one before is the whole turn. */
   const takeKept = () => {
     if (!kept || holding()) return;
-    inTurn(() => (kept ? takeTurn({ text: "", transcribeMs: 0, turnMs: 0 }) : undefined)).catch(
+    const now = performance.now();
+    const silent: Heard = { text: "", durationS: 0, transcribeMs: 0, turnMs: 0, beganAt: now, endedAt: now, faded: false };
+    inTurn(() => (kept ? takeTurn(silent) : undefined)).catch(
       swallowed("renderer.voice", "a failed reply reports itself"),
     );
   };
@@ -338,6 +501,7 @@ export async function openNativeConversation(
   const onSpeakingChange = (active: boolean) => {
     speaking = active;
     if (active) {
+      if (answer) answer.soundedAt = Math.min(answer.soundedAt, performance.now());
       publish({ lastInterrupted: null });
       if (marks?.token !== undefined && marks.fragment !== undefined) {
         const audio = performance.now();
@@ -358,7 +522,7 @@ export async function openNativeConversation(
 
   const onTurnEnd = (turnId: number, error?: string) => {
     if (error) publish({ error });
-    if (answer?.id !== turnId) return;
+    if (answer?.voiceTurn !== turnId) return;
     answer.voiced = true;
     complete(answer);
   };
@@ -367,16 +531,22 @@ export async function openNativeConversation(
   const listen = () => {
     unsubscribe.push(
       api.onHearingState(({ state }) => {
+        if (speaking && !isHearing() && state === "speech") duckedAt = performance.now();
         hearing = state;
         // Quieter the moment a voice appears; a cough brings the level straight back.
         if (speaking) engine?.duck(state !== "listening");
         settle();
-        if (state === "listening") takeKept();
+        if (state !== "listening") return;
+        takeKept();
+        // A cough makes no words. Words come before this, and are looked at first.
+        if (answer?.held) inTurn(carryOn).catch(swallowed("renderer.voice", "the next turn ends the silent reply"));
       }),
       api.onBargeIn((cut) => {
         // One that comes late is about a reply already over. The input mode may have changed since: Rust has stopped.
-        if (closed || !isTurn(cut.turnId, answer?.id)) return;
-        void interrupt(cut).then(settle);
+        if (closed || !answer || !isTurn(cut.turnId, answer.voiceTurn)) return;
+        // Between holds of the key nothing is heard, so no words would follow to decide it.
+        if (pushToTalk()) void interrupt(cut).then(settle);
+        else hold(answer, cut);
       }),
       api.onEngineFailed(({ stage, kind }) => {
         logRendererEvent("renderer.voice", "WARN", "a listening model failed", { stage, kind });
@@ -384,14 +554,19 @@ export async function openNativeConversation(
         if (stage !== "end_of_turn") publish({ error: uiText("voiceHearingFailed") });
       }),
       api.onUtterance((utterance) => {
-        hearing = "listening";
-        if (speaking) engine?.duck(false);
+        // They may be speaking again already.
+        if (!isHearing()) hearing = "listening";
+        const now = performance.now();
+        const endedAt = now - utterance.endedMsAgo;
+        const fadedBy = duckedAt + (engine?.position().latencyMs ?? 0) + FADE_MS;
+        const faded = endedAt >= duckedAt && endedAt <= fadedBy;
+        if (speaking && !isHearing()) engine?.duck(false);
         logRendererEvent("renderer.voice", "INFO", "turn transcribed", {
           chars: utterance.text.length,
           transcribeMs: utterance.transcribeMs,
           turnMs: utterance.turnMs,
         });
-        inTurn(() => takeTurn(utterance)).catch((error: unknown) => {
+        inTurn(() => takeTurn({ ...utterance, beganAt: now - utterance.beganMsAgo, endedAt, faded })).catch((error: unknown) => {
           logRendererEvent("renderer.voice", "ERROR", "turn failed", { error });
           publish({ error: error instanceof Error ? error.message : String(error) });
           settle();
@@ -485,6 +660,7 @@ export async function openNativeConversation(
         level = value;
       },
       onFrame,
+      onLost: hooks.onMicLost,
     });
     guard();
 
@@ -562,6 +738,8 @@ export async function openNativeConversation(
       logRendererEvent("renderer.voice", "INFO", "input mode changed", { mode });
       dropTail();
       forgetHearing();
+      // What silenced the reply was just forgotten with it.
+      void carryOn();
       publish({ inputMode: mode, pushToTalkHeld: false });
       // Holding the key is the mute here, so a muted microphone would only look broken.
       if (mode === "push-to-talk" && view.muted) setMuted(false);

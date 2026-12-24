@@ -1,6 +1,6 @@
 {
   "area": "web",
-  "description": "checkConnectivity against a fake Hugging Face HEAD request: online is true for 2xx and 3xx only. calls lists each request with its method, whether it followed redirects (node:https never does, so always false) and its timeout in ms.",
+  "description": "checkConnectivity against a fake Hugging Face HEAD request: online is true for 2xx, 3xx and 429 only, and a request with no answer is sent once more. calls lists each request with its method, whether it followed redirects (always false) and its timeout in ms.",
   "cases": [
     {
       "name": "200 is online",
@@ -88,6 +88,23 @@
       }
     },
     {
+      "name": "429 is online, the host answered",
+      "input": {
+        "outcome": 429
+      },
+      "expected": {
+        "online": true,
+        "calls": [
+          {
+            "url": "https://huggingface.co/api/models?limit=1",
+            "method": "HEAD",
+            "followRedirects": false,
+            "timeoutMs": 3000
+          }
+        ]
+      }
+    },
+    {
       "name": "500 is offline",
       "input": {
         "outcome": 500
@@ -117,6 +134,12 @@
             "method": "HEAD",
             "followRedirects": false,
             "timeoutMs": 3000
+          },
+          {
+            "url": "https://huggingface.co/api/models?limit=1",
+            "method": "HEAD",
+            "followRedirects": false,
+            "timeoutMs": 3000
           }
         ]
       }
@@ -129,6 +152,12 @@
       "expected": {
         "online": false,
         "calls": [
+          {
+            "url": "https://huggingface.co/api/models?limit=1",
+            "method": "HEAD",
+            "followRedirects": false,
+            "timeoutMs": 3000
+          },
           {
             "url": "https://huggingface.co/api/models?limit=1",
             "method": "HEAD",

@@ -790,12 +790,12 @@ impl TaskManager {
         }
     }
 
-    /// Stops a chat: refuses the calls waiting on the user, drops its notes, cancels a message waiting in the engine
+    /// Stops a chat: refuses the calls waiting on the user, queues its unread notes, cancels a message waiting in the engine
     /// line and stops its turn and fold. What the turn wrote stays, marked stopped, so it can be carried on.
     pub fn stop(&mut self, chat_id: &str, now: f64, ids: &mut dyn FnMut() -> String) {
         let refused = self.refuse_waiting(chat_id);
         self.effects.refused.extend(refused);
-        self.steers.remove(chat_id);
+        self.queue_unread_steers(chat_id, ids);
         let was_parked = self.cancel_parked(chat_id);
 
         let run = self

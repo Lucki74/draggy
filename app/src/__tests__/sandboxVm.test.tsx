@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { SandboxGitNotice, SandboxNotice } from "../chat/SandboxNotice";
-import { SandboxGroup } from "../settings/CodePages";
+import SandboxPage from "../settings/SandboxPage";
 import { commandPlace, commandSandbox, installSandbox, publishGitNotice, recheckSandbox, refreshSandbox, useSandbox, useVmBoot, whenSetUp } from "../app/sandbox";
 import { translations } from "../translations";
 import type { AppSettings, SandboxGitNotice as GitNotice, SandboxStatus } from "../types";
@@ -436,7 +436,7 @@ describe("the network setting", () => {
   it("can be turned on and says what network on reaches", async () => {
     await withStatus({ state: "ready" });
     const onUpdate = vi.fn();
-    render(<SandboxGroup settings={{} as AppSettings} onUpdate={onUpdate} t={t} />);
+    render(<SandboxPage settings={{} as AppSettings} onUpdate={onUpdate} t={t} />);
     const toggle = screen.getByRole("switch", { name: "sandboxNetwork" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(toggle);
@@ -446,7 +446,9 @@ describe("the network setting", () => {
 
   it("is not shown on a Mac, which has no sandbox", async () => {
     await withStatus({ state: "macos" });
-    expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
+    render(<SandboxPage settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />);
+    expect(screen.getByText("sandboxIntelMac")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 
   it.each([
@@ -455,7 +457,9 @@ describe("the network setting", () => {
     ["on an old WSL", "wslOld"],
   ] as const)("is not shown where the sandbox cannot run, as %s", async (_where, reason) => {
     await withStatus({ state: "unavailable", reason });
-    expect(render(<SandboxGroup settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />).container.textContent).toBe("");
+    render(<SandboxPage settings={{} as AppSettings} onUpdate={vi.fn()} t={t} />);
+    expect(screen.getByText("sandboxStateUnavailable")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 });
 

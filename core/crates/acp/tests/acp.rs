@@ -912,7 +912,7 @@ fn install_from(files: &str, launcher: &str, data: &Path) {
         async move {
             std::fs::copy(&source, &dest)
                 .map(|_| ())
-                .map_err(|error| format!("{}: {error}", source.display()))
+                .map_err(|error| format!("{}: {error}", source.display()).into())
         }
     };
     tokio::runtime::Runtime::new()

@@ -177,6 +177,26 @@ describe("a command waiting on the user", () => {
     expect(screen.getByRole("button", { name: "Always allow npm test" })).toBeTruthy();
   });
 
+  it("says that text goes into a running task", () => {
+    const typing: SearchStep = { ...command, approval: { ...command.approval!, tool: "task_input", target: "rm notes.md", allows: [] } };
+    render(<ApprovalCard step={typing} t={t} />);
+
+    expect(screen.getByText("Type into a running task")).toBeTruthy();
+    expect(screen.queryByText("Run a command")).toBeNull();
+  });
+
+  it("says that nothing will be typed when the model gave no text", () => {
+    const typing: SearchStep = { ...command, approval: { ...command.approval!, tool: "task_input", target: null, allows: [] } };
+    const { container, rerender } = render(<ApprovalCard step={typing} t={t} />);
+
+    expect(screen.getByText(translations.en.approvalTaskInputEmpty)).toBeTruthy();
+    expect(container.querySelector("pre")).toBeNull();
+
+    rerender(<ApprovalCard step={{ ...typing, answer: "once" }} t={t} />);
+    expect(container.textContent).toContain("Type into a running task");
+    expect(container.textContent).not.toContain("task_input");
+  });
+
   it("offers only once for a command that cannot be remembered safely", () => {
     const unreadable: SearchStep = {
       ...command,

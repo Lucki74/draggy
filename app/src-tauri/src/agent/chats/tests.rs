@@ -217,9 +217,7 @@ impl Launch for TestLaunch {
         request.messages = start.messages;
         request.is_continuation = start.is_continuation;
         request.seed = start.seed;
-        if self.files.is_some() {
-            request.subagent.open_groups = vec!["files".to_owned()];
-        }
+        request.subagent.open_groups = vec!["files".to_owned()];
         let inner = build(&self.gateway, &self.root, false);
         // A child works in the same chat's folder, through the same file channels.
         let child_files = self.files.clone().map(|data| {

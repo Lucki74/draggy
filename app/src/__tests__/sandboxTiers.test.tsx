@@ -7,14 +7,14 @@ import { useState } from "react";
 import Onboarding from "../onboarding/Onboarding";
 import Preferences, { type SandboxChoice } from "../onboarding/steps/Preferences";
 import { useFirstDownload } from "../onboarding/useFirstDownload";
-import { SandboxGroup } from "../settings/CodePages";
+import SandboxPage from "../settings/SandboxPage";
 import { ensureSandbox, refreshSandbox, sandboxTools, useSandbox } from "../app/sandbox";
 import { buildSystemPrompt, vmToolsPrompt } from "../prompts";
 import { registerCommandTools } from "../tools/commands";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
 import { formatBytes } from "../formatBytes";
-import type { AppSettings, SandboxStatus, SandboxTierId, SandboxTierInfo } from "../types";
+import type { AppSettings, SandboxProgress, SandboxSetupFailure, SandboxStatus, SandboxTierId, SandboxTierInfo } from "../types";
 import type { ToolEnvironment } from "../tools/registry";
 
 /** The sandbox's tiers of pre-loaded tools: what core reports, how Setup and Settings pick one, and what the model is
@@ -38,7 +38,13 @@ function tiers(published: SandboxTierId[] = ["minimal"]): SandboxTierInfo[] {
 
 /** A main process whose saved tier and installed tier follow the calls, as core's do. */
 function fakeSandbox({ published = ["minimal"] as SandboxTierId[], installed = null as SandboxTierId | null, chosen = "minimal" as SandboxTierId } = {}) {
-  const machine = { installed, chosen, calls: [] as string[], failure: null as string | null };
+  const machine = {
+    installed,
+    chosen,
+    calls: [] as string[],
+    failure: null as string | null,
+    failureReason: undefined as SandboxSetupFailure | undefined,
+  };
   const listed = tiers(published);
   const status = async (): Promise<SandboxStatus> => {
     const ready = machine.installed === machine.chosen;
@@ -59,7 +65,7 @@ function fakeSandbox({ published = ["minimal"] as SandboxTierId[], installed = n
     install: vi.fn(async (tier?: SandboxTierId) => {
       const target = tier ?? machine.chosen;
       machine.calls.push(`install ${target}`);
-      if (machine.failure) return { success: false, error: machine.failure };
+      if (machine.failure) return { success: false, error: machine.failure, failure: machine.failureReason };
       machine.installed = target;
       machine.chosen = target;
       return { success: true };
@@ -302,6 +308,50 @@ describe("the tier through Setup", () => {
     await waitFor(() => expect(sandbox.machine.calls).toEqual(["install minimal"]));
   });
 
+  it("says why the setup failed and sets up Minimal instead when Standard is on no release", async () => {
+    const sandbox = fakeSandbox({ published: ["minimal", "standard"], chosen: "standard" });
+    sandbox.machine.failure = "https://github.com/x/y: 404 Not Found";
+    sandbox.machine.failureReason = { reason: "notPublished", tier: "standard" };
+    setupMachine(sandbox);
+    await toPreferences();
+    fireEvent.click(continueButton());
+    const instead = await screen.findByRole("button", { name: `Use Minimal instead (${formatBytes(154_469_567, "en")})` });
+    expect(screen.getByText(/^The files for Standard are not on Draggy's download page yet/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("404");
+    expect(screen.getAllByRole("button", { name: en("retry") }).length).toBeGreaterThan(0);
+
+    sandbox.machine.failure = null;
+    await act(async () => {
+      fireEvent.click(instead);
+    });
+    await waitFor(() => expect(sandbox.machine.calls).toEqual(["install standard", "setTier minimal", "install minimal"]));
+    await waitFor(() => expect(screen.queryByText(/download page yet/)).toBeNull());
+    expect(await sandbox.api.status()).toMatchObject({ state: "ready", tier: "minimal" });
+  });
+
+  it("shows how far the download is, then that it unpacks instead of a full bar", async () => {
+    const sandbox = fakeSandbox();
+    let hear: (progress: SandboxProgress) => void = () => {};
+    const onProgress = (callback: typeof hear) => {
+      hear = callback;
+      return () => {};
+    };
+    let finish: (answer: { success: boolean }) => void = () => {};
+    sandbox.api.install.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    Object.assign(sandbox.api, { onProgress });
+    setupMachine(sandbox);
+    await toPreferences();
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbReadyTitle") });
+    await waitFor(() => expect(sandbox.api.install).toHaveBeenCalledTimes(1));
+    act(() => hear({ received: 40, total: 100 }));
+    expect(screen.getByText("40%")).toBeTruthy();
+    act(() => hear({ received: 100, total: 100 }));
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(screen.getByText(en("sandboxUnpacking"))).toBeTruthy();
+    await act(async () => finish({ success: true }));
+  });
+
   it("downloads nothing when the sandbox is switched off", async () => {
     const sandbox = fakeSandbox({ published: ["minimal", "standard"], chosen: "standard" });
     setupMachine(sandbox);
@@ -315,7 +365,7 @@ describe("the tier through Setup", () => {
 });
 
 describe("the tier in Settings", () => {
-  const renderGroup = () => render(<SandboxGroup settings={{ language: "en" } as AppSettings} onUpdate={vi.fn()} t={en} />);
+  const renderGroup = () => render(<SandboxPage settings={{ language: "en" } as AppSettings} onUpdate={vi.fn()} t={en} />);
 
   it("switches a set-up sandbox only after a yes, then downloads the new tier", async () => {
     const sandbox = await withSandbox(fakeSandbox({ published: ["minimal", "standard"], installed: "minimal" }));
@@ -387,6 +437,8 @@ describe("the tier in Settings", () => {
     await act(async () => {
       await refreshSandbox();
     });
-    expect(renderGroup().container.textContent).toBe("");
+    renderGroup();
+    expect(screen.getByText(en("sandboxIntelMac"))).toBeTruthy();
+    expect(tierGroup()).toBeNull();
   });
 });

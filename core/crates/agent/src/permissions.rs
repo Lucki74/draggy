@@ -17,6 +17,7 @@ use crate::command_rules::{
 use crate::commands::TASK_INPUT;
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space, trim_js};
 use crate::smart::{Concern, smart_check};
+use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
 use unicode_normalization::UnicodeNormalization;
 
@@ -189,6 +190,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         return verdict(Decision::Allow, "This tool only reads.");
     }
     if query.mode == PermissionMode::Plan {
+        if query.tool == RUN_SUBAGENT {
+            return verdict(
+                Decision::Allow,
+                "In plan mode a subagent gets read-only tools.",
+            );
+        }
         if annotations.read_only {
             return verdict(
                 Decision::Ask,

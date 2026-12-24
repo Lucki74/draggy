@@ -32,7 +32,7 @@ type RemotePrompt = { text: string; code: boolean; chatId: string; workspaceId: 
 type RemoteReply = { chatId: string; turn: number; text: string; started: boolean; timer?: ReturnType<typeof setTimeout> };
 
 /** The tools a chat in `workspace` gets, whichever workspace is on screen. */
-function environmentFor(base: ToolEnvironment, workspace: Workspace, code: boolean, libraryReady: boolean): ToolEnvironment {
+function environmentFor(base: ToolEnvironment, workspace: Workspace, code: boolean, libraryReady: boolean, hasGit = false): ToolEnvironment {
   const hasCommands = Boolean(window.draggy?.commands);
   return {
     ...base,
@@ -42,7 +42,7 @@ function environmentFor(base: ToolEnvironment, workspace: Workspace, code: boole
     chatFolder: !code && !workspace.rootPath && hasCommands,
     hasFolder: Boolean(workspace.rootPath),
     projectRoot: workspace.rootPath ?? undefined,
-    hasGit: false,
+    hasGit,
   };
 }
 
@@ -75,7 +75,7 @@ export function useBackgroundChats(input: Input) {
   }, []);
 
   const startRoutine = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const { store, runs, workspaces, environment, indexedWorkspaces, settings, t } = latest.current;
       const routine = routinesRef.current.find((one) => one.id === id);
       if (!routine || running.current.has(id)) return;
@@ -96,12 +96,15 @@ export function useBackgroundChats(input: Input) {
       });
       running.current.add(id);
       patchRoutine(id, { lastStatus: "running", lastChatId: chatId, lastRunAt: now });
+      const git = workspace.rootPath
+        ? await window.draggy?.git?.status(workspace.id).catch(swallowed("app", "without an answer the routine runs without the git tools"))
+        : undefined;
       runs.setChatContext(chatId, {
         workspaceId: workspace.id,
-        environment: environmentFor(environment, workspace, isProject(workspace), settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
+        environment: environmentFor(environment, workspace, isProject(workspace), settings.libraryEnabled && indexedWorkspaces.includes(workspace.id), Boolean(git?.available && git.isRepo)),
         // The most a routine may do is the mode saved on it. Nobody answers a prompt, so a call that
         // needs approval is refused.
-        permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace) },
+        permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace, workspaces) },
         unattended: true,
         endsWithTurn: true,
         onEnded: (endedChat, outcome) => {
@@ -122,7 +125,7 @@ export function useBackgroundChats(input: Input) {
     if (!input.ready) return;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      for (const routine of dueRoutines(routinesRef.current, Date.now(), running.current)) startRoutine(routine.id);
+      for (const routine of dueRoutines(routinesRef.current, Date.now(), running.current)) void startRoutine(routine.id);
       timer = setTimeout(tick, msToNextMinute(Date.now()));
     };
     tick();
@@ -240,7 +243,7 @@ export function useBackgroundChats(input: Input) {
       runs.setChatContext(chatId, {
         workspaceId: workspace.id,
         environment: environmentFor(environment, workspace, prompt.code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
-        permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace) },
+        permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace, workspaces) },
         endsWithTurn: true,
         onUpdate: (reply) => {
           if (disposed || (turns.get(deviceId) ?? 0) !== turn) return;

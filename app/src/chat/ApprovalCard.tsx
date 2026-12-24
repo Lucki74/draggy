@@ -3,6 +3,7 @@ import { Button, Icon } from "../ui";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
+import { sandboxFailureText } from "../settings/sandboxFailure";
 import type { Concern } from "../agent/smart";
 
 interface ApprovalCardProps {
@@ -37,7 +38,8 @@ const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 /** A command that would run on this computer because no sandbox is ready: why, what setting it up downloads, and only
  * the choices for this one command, the setup first where it is what is missing. */
 function useHostFallback(approval: SearchStep["approval"], t: (key: string) => string) {
-  const { status, failure } = useSandbox();
+  const sandbox = useSandbox();
+  const { status } = sandbox;
   const place = approval?.sandbox;
   if (!place) return null;
   // A sandbox that became ready while the card waited takes a rerouted run_command, so the card asks plainly.
@@ -58,7 +60,7 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
       : place === "notSetUp"
       ? t("sandboxCardNotSetUp")
       : place === "failed"
-        ? `${t("sandboxCardFailed")} ${failure ?? (status.state === "failed" ? status.error : "")}`
+        ? `${t("sandboxCardFailed")} ${sandboxFailureText(sandbox, t) ?? (status.state === "failed" ? status.error : "")}`
         : place === "unavailable"
           ? t("sandboxCardUnavailable")
           : null;
@@ -128,6 +130,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
 
+  const typing = approval.tool === "task_input";
+
   if (step.answer) {
     const allowed = step.answer !== "no";
 
@@ -136,7 +140,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
         {!onRail && <Icon name={allowed ? "check" : "x"} size={16} className="flex-shrink-0" />}
         <span className="flex-none">{allowed ? t("approvalAllowed") : t("approvalDeclined")}</span>
         <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
-          {command && target ? target : approval.tool}
+          {(command && target) || (typing ? t("approvalTaskInput") : approval.tool)}
         </span>
       </div>
     );
@@ -161,10 +165,14 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
 
       {command ? (
         <>
-          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
-          <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
-            {target ?? approval.tool}
-          </pre>
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t(typing ? "approvalTaskInput" : "approvalRunCommand")}</p>
+          {typing && target == null ? (
+            <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>
+          ) : (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
+              {target ?? approval.tool}
+            </pre>
+          )}
           {lines > MANY_LINES && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalLines").replace("{n}", String(lines))}</p>}
           {outside && <p className="mt-2 text-[0.8125rem] text-warn">{t("approvalOutside")}</p>}
           {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}

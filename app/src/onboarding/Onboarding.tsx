@@ -27,7 +27,11 @@ import Preferences, { type ExtraKind, type ExtraOffer } from "./steps/Preference
 import { logSwallow, swallowed } from "../logger";
 import Logo from "../Logo";
 import type { IconName } from "../ui/icons/Icon";
-import { ensureSandbox, refreshSandbox, sandboxTiers, useSandbox } from "../app/sandbox";
+import { ensureSandbox, refreshSandbox, sandboxTiers, tierInstead, useSandbox } from "../app/sandbox";
+import { asSentence, sandboxFailureText } from "../settings/sandboxFailure";
+import { sandboxTierName } from "../settings/sandboxTierText";
+import { formatBytes } from "../formatBytes";
+import { fill } from "./text";
 import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import AgentSetupCard, { AgentBrowserUnavailableCard } from "../browser/AgentSetupCard";
 import type { ExtraDownload } from "./useFirstDownload";
@@ -364,8 +368,33 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     const base = { id: "sandbox", label: t("onbExtraSandbox"), icon: "shield-check" as const };
     if (status === "ready") return { ...base, state: "ready" };
     const busy = sandbox.installing || sandbox.checking || status === "loading";
-    if (busy) return { ...base, state: "working" };
-    return { ...base, state: "failed", error: t("onbSandboxFailed"), onRetry: () => void ensureSandbox(true) };
+    if (busy) {
+      const { progress } = sandbox;
+      if (!progress) return { ...base, state: "working" };
+      // The unpack after the download reports nothing, so a full bar would look stuck for a minute.
+      if (progress.received >= progress.total) return { ...base, state: "working", note: t("sandboxUnpacking") };
+      return { ...base, state: "working", percent: (100 * progress.received) / progress.total };
+    }
+    const failure = sandboxFailureText(sandbox, t, settings.language);
+    const smaller = tierInstead(sandbox);
+    return {
+      ...base,
+      state: "failed",
+      error: failure ? asSentence(failure) : t("onbSandboxFailed"),
+      onRetry: () => void ensureSandbox(true),
+      instead: smaller
+        ? {
+            label: fill(t("sandboxUseTier"), {
+              tier: sandboxTierName(smaller.id, t),
+              size: formatBytes(smaller.downloadBytes ?? 0, settings.language),
+            }),
+            onSelect: () => {
+              setPickedTier(smaller.id);
+              void ensureSandbox(false, smaller.id);
+            },
+          }
+        : undefined,
+    };
   }
 
   const open = () => {
@@ -508,7 +537,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
             {t("onbSkip")}
           </Button>
           {step !== "ready" && (
-            <Button onClick={next} disabled={!allowed} className="min-w-28">
+            // The next step's Continue sits in the same place, so the second click of a double click lands on it.
+            <Button onClick={(event) => event.detail < 2 && next()} disabled={!allowed} className="min-w-28">
               {t("onbContinue")}
             </Button>
           )}

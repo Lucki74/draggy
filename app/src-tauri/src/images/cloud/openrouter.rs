@@ -18,6 +18,11 @@ pub fn build(request: &Request) -> Built {
     }
 }
 
+/// Adds the account's privacy rules as the `provider` object.
+pub fn restrict(built: &mut Built, provider: Value) {
+    built.body["provider"] = provider;
+}
+
 pub fn parse(body: &[u8]) -> Result<Vec<u8>, CloudError> {
     let reply: Value = serde_json::from_slice(body).map_err(|_| CloudError::Malformed)?;
     let encoded = reply
@@ -46,6 +51,27 @@ mod tests {
         assert_eq!(built.url, "https://openrouter.ai/api/v1/images");
         assert_eq!(built.body["aspect_ratio"], "9:16");
         assert_eq!(built.body["prompt"], "a fox");
+    }
+
+    #[test]
+    fn privacy_rules_go_out_as_the_provider_object() {
+        let mut built = build(&Request {
+            base: "https://openrouter.ai/api/v1",
+            key: "or-test",
+            model: "m",
+            prompt: "a fox",
+            width: 1024,
+            height: 1024,
+        });
+        assert!(built.body.get("provider").is_none());
+        restrict(
+            &mut built,
+            json!({ "zdr": true, "data_collection": "deny" }),
+        );
+        assert_eq!(
+            built.body["provider"],
+            json!({ "zdr": true, "data_collection": "deny" })
+        );
     }
 
     #[test]

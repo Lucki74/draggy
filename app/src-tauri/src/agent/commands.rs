@@ -151,7 +151,7 @@ impl AppRunner {
         }
         let network = match self.place {
             CommandPlace::Vm => false,
-            CommandPlace::VmOnline => true,
+            CommandPlace::VmOnline => crate::ipc::commands::network_allowed(&self.app),
             CommandPlace::Host => {
                 let request = host_request(&self.chat_id, root, request, live);
                 return host_commands::run(tasks_manager(&self.app), request).await;
@@ -192,7 +192,6 @@ fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Liv
         timeout: request.timeout_ms,
         chat_id: chat_id.to_owned(),
         on_output: live.output,
-        hide_state: true,
     }
 }
 
@@ -230,7 +229,7 @@ impl CommandRunner for AppRunner {
     ) -> Option<Result<TaskInfo, TaskError>> {
         let network = match self.place {
             CommandPlace::Vm => false,
-            CommandPlace::VmOnline => true,
+            CommandPlace::VmOnline => crate::ipc::commands::network_allowed(&self.app),
             CommandPlace::Host => return None,
         };
         if self.elevated {

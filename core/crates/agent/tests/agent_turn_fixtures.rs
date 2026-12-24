@@ -25,8 +25,8 @@ use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
 use draggy_agent::subagent::{
-    ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentHost, SubagentInbox,
-    SubagentUpdate, run_child_loop,
+    ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentConfig, SubagentHost,
+    SubagentInbox, SubagentUpdate, run_child_loop,
 };
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
@@ -984,7 +984,16 @@ struct FixtureSubagents<'a> {
 }
 
 impl SubagentHost for FixtureSubagents<'_> {
-    fn run(
+    fn run(&mut self, specs: Vec<ChildRunSpec>, on_update: &mut dyn FnMut(usize, SubagentUpdate)) {
+        for (child, spec) in specs.into_iter().enumerate() {
+            let ended = self.run_one(spec, &mut |update| on_update(child, update));
+            on_update(child, SubagentUpdate::Ended(Box::new(ended)));
+        }
+    }
+}
+
+impl FixtureSubagents<'_> {
+    fn run_one(
         &mut self,
         spec: ChildRunSpec,
         on_update: &mut dyn FnMut(SubagentUpdate),
@@ -1362,8 +1371,19 @@ fn turn_request(input: &Value) -> TurnRequest {
         compaction: None,
         permission: permission_of(&input["permission"]),
         context_base: None,
-        subagent: serde_json::from_value(input["subagent"].clone()).unwrap_or_default(),
+        subagent: subagent_config(input),
     }
+}
+
+/// As the app does, a case that names no open groups opens those of its tools.
+fn subagent_config(input: &Value) -> SubagentConfig {
+    let mut config: SubagentConfig =
+        serde_json::from_value(input["subagent"].clone()).unwrap_or_default();
+    if input["subagent"]["openGroups"].is_null() {
+        let tools = input["tools"].as_array().into_iter().flatten();
+        config.open_groups = tools.map(|tool| text(tool, "group")).collect();
+    }
+    config
 }
 
 fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {

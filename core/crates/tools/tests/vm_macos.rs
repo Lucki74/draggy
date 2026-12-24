@@ -45,7 +45,7 @@ async fn installed() -> Option<Arc<Setup>> {
                 async move {
                     std::fs::copy(&source, &dest)
                         .map(|_| ())
-                        .map_err(|error| format!("{}: {error}", source.display()))
+                        .map_err(|error| format!("{}: {error}", source.display()).into())
                 }
             })
             .await
@@ -334,21 +334,22 @@ async fn a_dead_vm_is_replaced_on_the_next_command() {
     assert!(run(&pool, project.path(), false, "true").await.success);
     kill_launcher(project.path());
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let failed = run_in_vm(
-        &pool,
-        project.path(),
-        false,
-        command(project.path(), "true"),
-        None,
-    )
-    .await;
-    assert!(
-        failed.is_err(),
-        "the command that met the dead VM reports it"
-    );
-    assert!(
-        run(&pool, project.path(), false, "true").await.success,
-        "the next command boots a new VM"
-    );
+    let next = run(&pool, project.path(), false, "echo x >> ran; cat ran").await;
+    assert_eq!(next.output, "x\n", "it ran once, in a new VM");
+    pool.stop_all().await;
+}
+
+#[tokio::test]
+async fn a_command_that_kills_everything_in_the_guest_costs_only_itself() {
+    let Some(setup) = installed().await else {
+        return;
+    };
+    let pool = pool(setup);
+    let project = tempfile::tempdir().expect("temp dir");
+    let request = command(project.path(), "kill -9 -1");
+    let ended = run_in_vm(&pool, project.path(), false, request, None).await;
+    assert!(ended.is_err(), "the agent died with it: {ended:?}");
+    let next = run(&pool, project.path(), false, "echo back").await;
+    assert_eq!(next.output, "back\n");
     pool.stop_all().await;
 }

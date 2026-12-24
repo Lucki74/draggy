@@ -176,6 +176,18 @@
       }
     },
     {
+      "name": "an unfinished here document prints no report",
+      "input": {
+        "op": "parse",
+        "marker": "DGab12",
+        "output": "hello\n__dg_rc=0\nprintf '\\n%s\\n' \"DGab12:cwd:/w\"\nenv | sed \"s/^/DGab12:env:/\"\nprintf '%s\\n' \"DGab12:end\"\nexit 0\n"
+      },
+      "expected": {
+        "output": "hello",
+        "state": null
+      }
+    },
+    {
       "name": "diff finds changed added and removed variables",
       "input": {
         "op": "diff",

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import Sidebar, { type SidebarProps } from "../app/Sidebar";
+import { arrangeSessions } from "../app/sessionView";
 import { translations } from "../translations";
 import type { ChatSession, Workspace } from "../types";
 
@@ -71,6 +72,18 @@ describe("the session list", () => {
     expect(screen.getByRole("img", { name: "Working" })).toBeTruthy();
   });
 
+  it("says a running chat needs approval while it waits for the user", () => {
+    const messages = [{ id: "a1", role: "assistant", content: "", steps: [{ id: "p1", type: "approval", content: "", isComplete: false }] }];
+    const waiting = session("s4", "Waiting", { messages: messages as ChatSession["messages"] });
+    show({ sessions: [waiting], runningSessionIds: ["s4"] });
+
+    expect(screen.getByRole("img", { name: "Needs your approval" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Working" })).toBeNull();
+
+    const sections = arrangeSessions({ sessions: [waiting], groupBy: "status", sortBy: "activity", groups: [], assignments: {}, runningIds: ["s4"], t: (key) => key });
+    expect(sections.map((section) => section.id)).toEqual(["approval"]);
+  });
+
   it("renames with F2", () => {
     const onRenameChat = vi.fn();
     show({ onRenameChat });
@@ -88,7 +101,7 @@ describe("the session list", () => {
     show({ onDeleteChat });
 
     fireEvent.keyDown(row("First"), { key: "Delete" });
-    expect(screen.getByRole("dialog", { name: "Delete this session?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Delete this chat?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onDeleteChat).not.toHaveBeenCalled();
 

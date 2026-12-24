@@ -60,6 +60,14 @@ describe("the GitHub star card", () => {
     expect(card()).toBeNull();
   });
 
+  it("waits while the composer is too narrow for it", () => {
+    finish(STAR_AFTER);
+    const row = card()!.parentElement!;
+    expect(row.className).toMatch(/(^| )hidden /);
+    expect(row.className).toContain("@md:flex");
+    expect(row.parentElement!.className).toContain("@container");
+  });
+
   it("remembers the count across launches", () => {
     finish(STAR_AFTER - 1);
     cleanup();

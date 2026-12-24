@@ -31,6 +31,6 @@ La escucha se ejecuta en tu equipo. En inglés, el paquete de voz escucha con Co
 
 ## Cuando algo sale mal
 
-- **Se interrumpe solo.** Su propia voz llega al micrófono. Usa auriculares.
+- **Se interrumpe solo.** Su propia voz llega al micrófono. Usa auriculares. En inglés, Draggy se da cuenta y termina su respuesta. Si vuelve a pasar, ya no puedes hablar por encima hasta que abras Hablar de nuevo.
 - **Va lento.** La pantalla Hablar muestra el tiempo de respuesta en milisegundos. Si se mantiene alto, prueba con un modelo de voz más pequeño.
 - **«Detección básica».** El detector de voz neuronal no se cargó, y se usa uno más sencillo.

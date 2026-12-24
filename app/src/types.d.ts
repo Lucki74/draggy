@@ -1137,6 +1137,8 @@ export interface GitStatus {
   /** Whether a git is installed at all. */
   available: boolean;
   isRepo: boolean;
+  /** The project's folder is not where it was. */
+  folderMissing?: boolean;
   branch?: string | null;
   detached?: boolean;
   upstream?: string | null;
@@ -1647,6 +1649,45 @@ export interface ProviderFailure {
 
 export type ProviderCapability = "tools" | "vision" | "thinking";
 
+export type RoutingMode = "flex" | "balanced" | "nitro" | "exacto" | "custom";
+export type ServiceTier = "flex" | "standard" | "priority" | "ultrafast";
+export type RoutingSort = "automatic" | "price" | "throughput" | "latency" | "exacto";
+export type HostRule = "any" | "only" | "ignore" | "order";
+
+/** How OpenRouter picks a host. The tier and the sort count only in Custom; each other mode sets both. */
+export interface Routing {
+  mode: RoutingMode;
+  serviceTier: ServiceTier;
+  sort: RoutingSort;
+  /** Dollars per million tokens. */
+  maxPriceIn?: number;
+  maxPriceOut?: number;
+  /** Tokens per second. */
+  minThroughput?: number;
+  /** Seconds. */
+  maxLatency?: number;
+  hostRule: HostRule;
+  hosts: string[];
+  allowFallbacks: boolean;
+  requireParameters: boolean;
+  quantizations: string[];
+  zdr: boolean;
+  allowTraining: boolean;
+  distillable: boolean;
+}
+
+/** A model with its own set ignores the defaults. */
+export interface RoutingRules {
+  defaults: Routing;
+  models?: Record<string, Routing>;
+}
+
+/** A company that serves models through OpenRouter. */
+export interface RoutingHost {
+  slug: string;
+  name: string;
+}
+
 /** One provider the user set up, as main shows it: whether a key is stored, never the key. */
 export interface ProviderInstance {
   id: string;
@@ -1666,6 +1707,8 @@ export interface ProviderInstance {
   needsKey: boolean;
   /** Curated models providers.json added after the user last chose theirs. */
   newModels: string[];
+  /** OpenRouter only, once its rules were changed. */
+  routing?: RoutingRules;
   /** Every stored key, listed once there is more than one or the first has a name. */
   keys?: ProviderKey[];
 }
@@ -1900,8 +1943,29 @@ export type SandboxStatus = (
   backend?: SandboxBackend;
   /** Why the chosen backend cannot run a command now, so commands fall back to Draggy's own sandbox. */
   fallback?: string;
-  vmState?: string;
+  vmState?: "ready" | "missing" | "needsWsl" | "unavailable" | "failed" | "macos";
 };
+
+/** Why a sandbox setup failed, as core names it; `sandboxFailureText` words each for people. */
+export type SandboxSetupFailure =
+  | { reason: "notPublished"; tier: SandboxTierId | null }
+  | { reason: "offline" | "interrupted" | "other"; detail: string }
+  | { reason: "server"; status: number; detail: string }
+  | { reason: "mismatch"; file: string }
+  /** Bytes; `needed` is 0 when the disk filled up and the size is not known. */
+  | { reason: "diskFull"; needed: number; free: number };
+
+/** Bytes received and in all, over every file of a setup. */
+export interface SandboxProgress {
+  received: number;
+  total: number;
+}
+
+/** Bytes; null where the system does not say. */
+export interface SandboxStorage {
+  bytes: number | null;
+  freeBytes: number | null;
+}
 
 /** Where commands run: Draggy's own sandbox, a Docker container or a host from `~/.ssh/config`. */
 export type SandboxBackend = "vm" | "docker" | "ssh";
@@ -1976,6 +2040,9 @@ export interface LocalVoiceUtterance {
   durationS: number;
   transcribeMs: number;
   turnMs: number;
+  /** How long before the event the voice began and stopped. */
+  beganMsAgo: number;
+  endedMsAgo: number;
   ended: boolean;
 }
 
@@ -2493,7 +2560,7 @@ declare global {
 
       db: {
         loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
-        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
+        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;
@@ -2881,9 +2948,17 @@ declare global {
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
          * With `tier`, switches a set-up sandbox: the tier before keeps running until the new one is in place, and
          * stays when the download fails. */
-        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
+        install: (tier?: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean }>;
+        /** Stops the running download; `install` then answers `cancelled`. The check and unpack after it go on. */
+        cancelInstall: () => Promise<{ success: boolean }>;
+        /** How far the running download is. */
+        onProgress: (callback: (progress: SandboxProgress) => void) => Unsubscribe;
+        /** Deletes the downloaded sandbox and keeps the chosen tier. Call it only after the user confirmed. */
+        remove: () => Promise<{ success: boolean; busy?: boolean; error?: string }>;
+        /** The disk space the sandbox takes and what is free beside it. */
+        storage: () => Promise<SandboxStorage>;
         /** Picks the tier the next install downloads, without downloading. A tier not published yet is refused. */
-        setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string }>;
+        setTier: (tier: SandboxTierId) => Promise<{ success: boolean; error?: string; failure?: SandboxSetupFailure }>;
         /** Windows: the installer's WSL step, behind the UAC prompt. `declined` when the user said No there. */
         installWsl: () => Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }>;
         /** Boots the VM of the chat's folder ahead of its first command. */
@@ -3180,7 +3255,7 @@ declare global {
         catalog: () => Promise<ProviderCatalogEntry[]>;
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         remove: (id: string) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */
         setKey: (id: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
@@ -3188,6 +3263,8 @@ declare global {
         removeKey: (id: string, slot: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
+        /** OpenRouter only: the hosts its routing rules can name. */
+        hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
         scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
         /** Hears after each port a running scan checks. */
@@ -3245,6 +3322,8 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** The main window was closed while the app runs on, as on a Mac. */
+      onWindowClosed?: (callback: () => void) => Unsubscribe;
 
       terminal?: {
         spawn: (id: string, cwd?: string) => Promise<{ success: boolean; id: string; shell: string; error?: string }>;

@@ -1,7 +1,9 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
-import MessageItem from "./MessageItem";
+import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
+import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
+import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button, Icon } from "../ui";
@@ -28,6 +30,16 @@ export interface TranscriptProps {
   t: (key: string) => string;
 }
 
+/** How far ahead of the view a turn is built, in pixels. */
+const MOUNT_AHEAD = 800;
+/** Turns out of view that stay built, enough to scroll back a few screens at no cost. */
+const KEEP_MOUNTED = 30;
+
+/** A turn that follows its own reply, so the text of a stream renders this row alone. */
+function LiveMessageItem(props: MessageItemProps) {
+  return <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />;
+}
+
 /* Scrollable message transcript managing automatic stream following and view virtualization. */
 export function Transcript({
   chat,
@@ -49,6 +61,7 @@ export function Transcript({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isAtBottom = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
@@ -83,12 +96,15 @@ export function Transcript({
     const box = scrollContainerRef.current;
     if (!box) return;
     const top = box.getBoundingClientRect().top + 48;
-    let found: string | null = null;
-    for (const node of anchors()) {
-      if (node.getBoundingClientRect().top > top) break;
-      found = node.dataset.anchor ?? null;
+    const nodes = anchors();
+    let low = 0;
+    let high = nodes.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (nodes[middle].getBoundingClientRect().top > top) high = middle;
+      else low = middle + 1;
     }
-    setCurrentPrompt(found ?? prompts[0]?.id ?? null);
+    setCurrentPrompt(nodes[low - 1]?.dataset.anchor ?? prompts[0]?.id ?? null);
   };
 
   const jumpToPrompt = (id: string) => {
@@ -131,6 +147,8 @@ export function Transcript({
     box.scrollTop = box.scrollHeight;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      lastScrollHeight.current = box.scrollHeight;
+      lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
@@ -148,10 +166,13 @@ export function Transcript({
     const { scrollTop, scrollHeight, clientHeight } =
       scrollContainerRef.current;
     const distance = scrollHeight - scrollTop - clientHeight;
+    // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
+    const resized = scrollHeight !== lastScrollHeight.current;
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
-    if (scrollTop < lastScrollTop.current && distance > 1) setAtBottom(false);
+    if (scrollTop < lastScrollTop.current && distance > 1 && !resized) setAtBottom(false);
     else if (distance < 100) setAtBottom(true);
     lastScrollTop.current = scrollTop;
+    lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
   };
 
@@ -192,57 +213,76 @@ export function Transcript({
     scrollBoxToEnd("smooth");
   };
 
+  const [watcher] = useState(() => createViewWatcher({ root: "[data-scroller]", margin: MOUNT_AHEAD, keep: KEEP_MOUNTED }));
+  // The turns that were there when the chat opened do not slide in, now or when scrolled back to.
+  const [opened, setOpened] = useState(() => ({ chatId: chat.id, ids: new Set(chat.messages.map((one) => one.id)) }));
+  if (opened.chatId !== chat.id) setOpened({ chatId: chat.id, ids: new Set(chat.messages.map((one) => one.id)) });
+
+  // Kept between renders, so a scroll or a key typed in the composer does not go through every turn.
+  const { messages, isGenerating, compaction, id: chatId } = chat;
+  const condensedUpTo = compaction?.throughIndex;
+  const rows = useMemo(
+    () =>
+      messages.map((msg, idx) => msg.notice === "skill_draft" ? null : (
+        <InView
+          key={msg.id}
+          estimatedHeight={100}
+          forceRender={idx === messages.length - 1 && isGenerating}
+          anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
+          className="scroll-mt-4"
+        >
+          <ErrorBoundary>
+            {condensedUpTo === idx && (
+              <div className="max-w-[var(--chat-column)] mx-auto py-4 flex items-center gap-3">
+                <div className="h-px flex-1 bg-rule" />
+                <span className="text-[0.75rem] text-text-secondary whitespace-nowrap">
+                  {t("earlierCondensed")}
+                </span>
+                <div className="h-px flex-1 bg-rule" />
+              </div>
+            )}
+            <LiveMessageItem
+              chatId={chatId}
+              msg={msg}
+              idx={idx}
+              isGenerating={isGenerating}
+              isLast={idx === messages.length - 1}
+              arrives={!opened.ids.has(msg.id)}
+              skillOffer={messages[idx + 1]?.notice === "skill_draft" ? messages[idx + 1] : undefined}
+              onRegenerate={onRegenerate}
+              onResume={onResume}
+              onSwitchVersion={onSwitchVersion}
+              copiedIndex={copiedIndex}
+              copyToClipboard={copyToClipboard}
+              settings={settings}
+              onEditMessage={onEditMessage}
+              onFork={onFork}
+              onRewind={onRewind}
+              onApproval={onApproval}
+              onRevert={onRevert}
+            />
+          </ErrorBoundary>
+        </InView>
+      )),
+    [messages, isGenerating, condensedUpTo, chatId, showJumpList, opened, copiedIndex, settings, t, copyToClipboard,
+      onRegenerate, onResume, onSwitchVersion, onEditMessage, onFork, onRewind, onApproval, onRevert],
+  );
+
   return (
     <TranscriptViewContext.Provider value={chat.view ?? "normal"}>
     <ChatImagesContext.Provider value={chatImages}>
     <div data-region="transcript" tabIndex={-1} className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollContainerRef}
+        data-scroller
         onScroll={handleScroll}
         {...scrollInput}
         className="flex-1 overflow-y-auto p-6 pt-10"
+        // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
+        style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
         <div ref={contentRef} className="space-y-6">
-        {chat.messages.map((msg, idx) => msg.notice === "skill_draft" ? null : (
-          <InView
-            key={msg.id}
-            estimatedHeight={100}
-            forceRender={idx === chat.messages.length - 1 && chat.isGenerating}
-            anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
-            className="scroll-mt-4"
-          >
-            <ErrorBoundary>
-              {chat.compaction?.throughIndex === idx && (
-                <div className="max-w-[var(--chat-column)] mx-auto py-4 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-rule" />
-                  <span className="text-[0.75rem] text-text-secondary whitespace-nowrap">
-                    {t("earlierCondensed")}
-                  </span>
-                  <div className="h-px flex-1 bg-rule" />
-                </div>
-              )}
-              <MessageItem
-                chatId={chat.id}
-                msg={msg}
-                idx={idx}
-                isGenerating={chat.isGenerating}
-                isLast={idx === chat.messages.length - 1}
-                skillOffer={chat.messages[idx + 1]?.notice === "skill_draft" ? chat.messages[idx + 1] : undefined}
-                onRegenerate={onRegenerate}
-                onResume={onResume}
-                onSwitchVersion={onSwitchVersion}
-                copiedIndex={copiedIndex}
-                copyToClipboard={copyToClipboard}
-                settings={settings}
-                onEditMessage={onEditMessage}
-                onFork={onFork}
-                onRewind={onRewind}
-                onApproval={onApproval}
-                onRevert={onRevert}
-              />
-            </ErrorBoundary>
-          </InView>
-        ))}
+        <ViewWatcherContext.Provider value={watcher}>{rows}</ViewWatcherContext.Provider>
         {pendingNotes.map((note, index) => (
           <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[0.875rem] text-text-secondary">
             <Icon name="user" size={14} className="mt-1 flex-shrink-0" />

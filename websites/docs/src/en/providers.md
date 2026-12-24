@@ -20,6 +20,24 @@ ChatGPT and Claude take a sign-in instead of a key. Draggy reaches each plan thr
 
 Adding OpenAI or Anthropic asks which way you want: **Sign in with your plan** or **Use an API key**.
 
+## OpenRouter routing
+
+OpenRouter sends each request to one of several hosts that run the same model. The **Routing** section on its page decides which host gets it. No other provider has this section.
+
+| Mode | What it asks for |
+| --- | --- |
+| Flex | The cheapest host first, including slower flex capacity. Other hosts are still tried if it fails |
+| Balanced | OpenRouter's own choice |
+| Nitro | The fastest host first, including priority capacity, which can cost more |
+| Exacto | Hosts that handle tool calls best |
+| Custom | The service tier and order you set |
+
+Changing the service tier or the order moves the mode to Custom. The same section limits price, speed and delay, picks which hosts are allowed and in what order, and can keep requests to hosts that store no data or don't train on it. A rule can leave a model with no host, and the request then fails.
+
+The rules cover every OpenRouter model. To give one model its own, pick it in **These rules apply to**. The list holds the models in your picker. You can also change the mode from the model picker in a chat.
+
+**What Draggy sends** shows the exact fields added to the request. Image generation doesn't use these rules.
+
 ## What goes where
 
 | Group | Where the model runs | What it costs |

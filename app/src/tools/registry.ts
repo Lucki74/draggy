@@ -402,6 +402,9 @@ export async function runTool(
   }
 
   if (spec.available && !spec.available(environment)) {
+    if (spec.group === "browser" && environment.browserAvailable === false) {
+      return `TOOL RESULT (${name}): The browser is not available on this computer.`;
+    }
     if (spec.group === "web" || spec.group === "browser") {
       return "TOOL RESULT: Web access is turned off for this conversation. Answer from your own knowledge.";
     }
