@@ -391,6 +391,12 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       onProgress: () => () => {},
     },
+    remote: new Proxy({ onCall: () => () => {}, onStatus: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
+    shell: new Proxy({ onData: () => () => {}, onExit: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
     browserBar: {
       action: async () => ({ success: true }),
       setMenuOpen: async () => ({ success: true }),

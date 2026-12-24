@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Transcript } from "../chat/Transcript";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
 import type { ChatSession, SearchStep } from "../types";

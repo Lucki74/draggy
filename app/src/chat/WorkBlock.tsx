@@ -15,6 +15,7 @@ import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
 import { useTranscriptView, useViewOverride } from "./transcriptView";
+import { ApprovalCardContext } from "./approvalCardContext";
 import { OpenFileContext, OpenOutsideContext, ProjectRootContext } from "./openFileContext";
 import { relativePath } from "../files/tree";
 import DiffBlock from "./DiffBlock";
@@ -48,8 +49,8 @@ function PassageView({ id, t }: { id: number; t: (key: string) => string }) {
   const [passage, setPassage] = useState<CitedPassage | null>(null);
   useEffect(() => {
     let live = true;
-    window.draggy?.library
-      .passage(id)
+    // A paired device has no library of its own to read from.
+    Promise.resolve<CitedPassage>(window.draggy?.library.passage(id) ?? { success: false })
       .then((found) => live && setPassage(found))
       .catch(() => live && setPassage({ success: false }));
     return () => {
@@ -471,6 +472,7 @@ export function WorkBlock({
   const openOutside = useContext(OpenOutsideContext);
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
+  const drawApproval = useContext(ApprovalCardContext);
   // null follows the step: details show while it runs and fold once it is done. A click overrides it until the view changes.
   const [clicked, setClicked] = useViewOverride();
   if (step.type === "results" && step.results && step.results.length > 0) {
@@ -533,6 +535,7 @@ export function WorkBlock({
   if (step.type === "approval") {
     // The call it allowed shows right after it, so only the verbose view repeats the yes.
     if (step.answer && step.answer !== "no" && !verbose) return null;
+    if (drawApproval) return drawApproval({ step, t, onAnswer: onApproval });
     return (
       <ApprovalCard
         key={step.id}

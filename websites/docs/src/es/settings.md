@@ -38,7 +38,7 @@ Las Preferencias de Code también tienen **Subagentes** y **Modelos de los subag
 
 Abre **Ajustes > Acceso remoto**, pulsa **Vincular un dispositivo** y escanea el código QR o abre el enlace en tu teléfono. **Revocar todos** corta el acceso de todos los dispositivos.
 
-Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**.
+Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**. Cualquier dispositivo vinculado puede responder una aprobación pendiente.
 
 ## La API local
 

@@ -1,0 +1,59 @@
+{
+  "area": "projectMode",
+  "description": "Live project permission mode returned for a running chat: ordinary and live-context chats follow their project, while a fixed-mode context (such as a routine) keeps its own.",
+  "cases": [
+    {
+      "name": "ordinary chat follows its project mode",
+      "input": {
+        "ops": [
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "auto" },
+          { "op": "send", "chatId": "c1", "content": "go" },
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "ask" },
+          { "op": "query", "chatId": "c1" }
+        ]
+      },
+      "expected": ["ask"]
+    },
+    {
+      "name": "routine with fixed permission mode keeps its own",
+      "input": {
+        "ops": [
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "auto" },
+          { "op": "context", "chatId": "c1", "context": { "workspaceId": "p1", "permissionMode": "auto" } },
+          { "op": "send", "chatId": "c1", "content": "go" },
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "ask" },
+          { "op": "query", "chatId": "c1" }
+        ]
+      },
+      "expected": [null]
+    },
+    {
+      "name": "phone chat with followsProjectMode follows its project mode",
+      "input": {
+        "ops": [
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "auto" },
+          { "op": "context", "chatId": "c1", "context": { "workspaceId": "p1", "permissionMode": "auto", "followsProjectMode": true } },
+          { "op": "send", "chatId": "c1", "content": "go" },
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "ask" },
+          { "op": "query", "chatId": "c1" }
+        ]
+      },
+      "expected": ["ask"]
+    },
+    {
+      "name": "phone chat follows its own project even when another project is on screen",
+      "input": {
+        "ops": [
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "auto" },
+          { "op": "context", "chatId": "c1", "context": { "workspaceId": "p1", "permissionMode": "auto", "followsProjectMode": true } },
+          { "op": "send", "chatId": "c1", "content": "go" },
+          { "op": "configure", "workspaceId": "p2", "permissionMode": "plan" },
+          { "op": "query", "chatId": "c1" },
+          { "op": "configure", "workspaceId": "p1", "permissionMode": "ask" },
+          { "op": "query", "chatId": "c1" }
+        ]
+      },
+      "expected": ["auto", "ask"]
+    }
+  ]
+}

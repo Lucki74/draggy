@@ -260,7 +260,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             )}
 
             {tab === "remote" && (
-              <RemoteAccessPage t={t} settings={settings} onUpdate={onUpdate} workspaces={props.runWorkspaces ?? props.projects} />
+              <RemoteAccessPage t={t} />
             )}
 
             {tab === "routines" && (

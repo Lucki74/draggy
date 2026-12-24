@@ -71,6 +71,8 @@ export interface TaskHost {
   /** The resolved model for a background role, or null to use the active model. */
   getRoleModel?: (role: "plan" | "summary") => string | null;
   getPermission: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  /** Live mode of every project, so off-screen chats still hear of stricter modes. */
+  getProjectModes?: () => Record<string, PermissionMode>;
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
   /** A turn that ended on its own, for a conversation nobody may be watching. */
@@ -119,16 +121,20 @@ export interface ChatContext {
   environment?: ToolEnvironment;
   /** How much a turn may do here. A chat with a context never reads the mode of the workspace on screen. */
   permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  /** Reads permission when each turn starts and follows live mode switches, unlike a fixed `permission`. */
+  getPermission?: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
+  /** The settings of its own project and mode, else those of the workspace on screen. */
+  settings?: AppSettings;
   /** Nobody is there to answer: a call that needs approval is refused and a question is dismissed. */
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
-  /** The current reply text changed while the turn is running. */
-  onUpdate?: (text: string) => void;
   /** The turn is over, stopped or not. */
-  onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean }) => void;
+  onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean; continuing?: boolean }) => void;
+  /** The chat's last queued message was taken back, and no paired device's turn runs or waits here. */
+  onQueueCleared?: (chatId: string) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
   endsWithTurn?: boolean;
 }
@@ -145,6 +151,8 @@ export interface RunOptions {
   agent?: AgentTurn;
   /** An interrupted research run the turn carries on. */
   resumeResearchRunId?: string;
+  /** The paired device that started this turn, if any. */
+  deviceId?: string;
 }
 
 /** How a fold the user asked for went. */
@@ -158,11 +166,11 @@ export interface TaskManager {
     contextMessages: Message[],
     options?: RunOptions,
   ) => Promise<void>;
-  send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
-  regenerate: (chatId: string, index?: number) => void;
+  send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) => void;
+  regenerate: (chatId: string, index?: number, deviceId?: string) => void;
   /** Rewords the user message at `messageIndex` and sends it. False while a turn runs or waits; the core runtime
    * answers once Rust has. */
-  editMessage: (chatId: string, messageIndex: number, content: string) => boolean | Promise<boolean>;
+  editMessage: (chatId: string, messageIndex: number, content: string, deviceId?: string) => boolean | Promise<boolean>;
   switchVersion: (
     chatId: string,
     messageIndex: number,
@@ -170,12 +178,14 @@ export interface TaskManager {
   ) => void;
   /** Cuts the chat at the user message at `messageIndex` as `rewindCut` lays it out. False while a turn runs or waits. */
   rewindTo: (chatId: string, messageIndex: number) => boolean | Promise<boolean>;
-  continueGeneration: (chatId: string) => void;
+  continueGeneration: (chatId: string, deviceId?: string) => void;
   /** A turn that carries on an interrupted research run from its saved state, with `content` as the user's line. */
   resumeResearch: (chatId: string, runId: string, content: string) => void;
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
   setChatContext: (chatId: string, context: ChatContext | null) => void;
+  /** Updates one project's live mode without waiting for it to be shown on screen. */
+  setProjectMode?: (workspaceId: string, mode: PermissionMode) => void;
   /** The user's answer to a call that was waiting on them. */
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   /** The user's reply to a question the model asked, or null to dismiss it. */
@@ -200,12 +210,14 @@ export interface TaskManager {
   running: () => string[];
   subscribe: (listener: (running: string[]) => void) => () => void;
   /** Holds a message until the running turn ends, then sends it; sends at once when idle. */
-  enqueue: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  enqueue: (chatId: string, content: string, attachments?: Attachment[], deviceId?: string) => void;
   editQueued: (chatId: string, id: string, content: string) => void;
   removeQueued: (chatId: string, id: string) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
   sendQueuedNow: (chatId: string, id: string) => void;
+  /** Stops the turns and drops the queued messages of every device that is no longer paired, seen since the start or not. */
+  keepDevices?: (paired: string[]) => void;
   /** Hands a note to the running turn at its next step; sent as a message when nothing runs. */
   steer: (chatId: string, content: string) => void;
   /** Takes back a note the running turn has not read yet; false once it was read. */
@@ -315,7 +327,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   let steerSnapshot: Record<string, string[]> = {};
   const steerListeners = new Set<() => void>();
   /** Chats whose message waits behind another chat's turn, with the reply that says so. */
-  const parked = new Map<string, { replyId: string; stepId: string; agent?: AgentTurn }>();
+  const parked = new Map<string, { replyId: string; stepId: string; agent?: AgentTurn; deviceId?: string }>();
+  /** The paired device that started each running turn, if any. */
+  const turnOwner = new Map<string, string>();
   /** The agent policy of each chat's latest turn, reapplied to its continuations and retries. */
   const chatAgent = new Map<string, AgentTurn | undefined>();
   const queueMap = new Map<string, QueuedMessage[]>(Object.entries(loadQueues()));
@@ -376,16 +390,23 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const holdsEngine = (models: string[]) => models.some((model) => !host.isCloud?.(model));
   const engineBusy = () => [...runs.keys()].some((id) => holdsEngine(turnModels.get(id) ?? []));
 
+  const permissionOf = (chatId: string) => {
+    const context = chatContexts.get(chatId);
+    return context?.permission ?? context?.getPermission?.() ?? host.getPermission();
+  };
+
   /** The model a turn of this chat runs: its agent's, else the plan model in plan mode, else the chat's or the active one. */
   function turnModel(chatId: string, agent?: AgentTurn): string | null {
     const context = chatContexts.get(chatId);
     const active = context?.model || host.getModel();
     if (!active) return null;
-    const permission = context?.permission ?? host.getPermission();
+    const permission = permissionOf(chatId);
     // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
     const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
     return agent?.model ?? planned;
   }
+
+  const settingsOf = (chatId: string) => chatContexts.get(chatId)?.settings ?? host.getSettings();
 
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
@@ -490,7 +511,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           session,
           active,
           model,
-          settings: host.getSettings(),
+          settings: settingsOf(chatId),
           manual,
           signal,
           onStarted: (tokens) => {
@@ -633,7 +654,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const context = chatContexts.get(chatId);
     const model = turnModel(chatId, options.agent);
     if (!model) return;
-    const permission = context?.permission ?? host.getPermission();
+    const permission = permissionOf(chatId);
 
     runs.get(chatId)?.abort();
     const unwinding = settling.get(chatId);
@@ -646,6 +667,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const correlationId = newCorrelationId();
     const controller = new AbortController();
     runs.set(chatId, controller);
+    if (options.deviceId) turnOwner.set(chatId, options.deviceId);
+    else turnOwner.delete(chatId);
     turnModels.set(chatId, [model]);
     latest.set(chatId, controller);
     notify();
@@ -664,9 +687,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn that was replaced or stopped and replaced may still be unwinding; its writes are dropped.
     const live = () => latest.get(chatId) === controller;
     const patch = (change: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
-      if (!live()) return;
-      host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
-      if (change.textContent !== undefined) context?.onUpdate?.(change.textContent);
+      if (live()) host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
     };
 
     const history = modelHistory(options.isContinuation ? laid.messages : laid.messages.slice(0, -1));
@@ -746,7 +767,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const request = {
         correlationId,
         model,
-        settings: host.getSettings(),
+        settings: settingsOf(chatId),
         environment,
         messages: history,
         isContinuation: Boolean(options.isContinuation),
@@ -792,8 +813,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const callbacks: AgentHost = {
         t: host.t,
         commandPlace: readPlace && (() => readPlace(yolo)),
-        // A chat with a mode of its own, as a routine's, keeps it.
-        permissionMode: context?.permission ? undefined : () => projectModes.get(workspaceId),
+        // A chat with a fixed mode of its own, as a routine's, keeps it; a live context follows its project.
+        permissionMode: context?.permission
+          ? undefined
+          : () => context?.getPermission?.().mode ?? projectModes.get(workspaceId),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
         rateCommand: request.settings.smartApprovals ? rateCommand : undefined,
@@ -1021,6 +1044,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       if (settling.get(chatId) === settled) settling.delete(chatId);
 
       if (runs.get(chatId) === controller) {
+        const previousOwner = turnOwner.get(chatId);
+        turnOwner.delete(chatId);
         runs.delete(chatId);
         setLiveTurn(chatId, null);
         notify();
@@ -1029,7 +1054,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         host.updateSession(chatId, (s) =>
           s.isGenerating ? { ...s, isGenerating: false } : s,
         );
-        context?.onEnded?.(chatId, { aborted: controller.signal.aborted, failed });
+        const cutSession = !controller.signal.aborted && !failed ? host.getSession(chatId) : undefined;
+        const cut = cutSession?.isOutOfContext ? cutSession.outOfContextInfo : undefined;
+        const continuing = Boolean(cutSession && cut && model && !inOtherProject(cutSession) && autoContinueWindow(cut, nextContextSize(model, cut.modelMax, cut.loaded)) !== null);
+        context?.onEnded?.(chatId, { aborted: controller.signal.aborted, failed, continuing });
 
         queueUnreadSteers(chatId);
 
@@ -1039,18 +1067,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         if (!controller.signal.aborted) {
           host.onFinished?.(chatId);
           // A reply the context cut resumes at the next window up, ahead of queued messages.
-          const cutSession = failed ? undefined : host.getSession(chatId);
-          const cut = cutSession?.isOutOfContext ? cutSession.outOfContextInfo : undefined;
-          if (cutSession && cut && model && !inOtherProject(cutSession) && autoContinueWindow(cut, nextContextSize(model, cut.modelMax, cut.loaded)) !== null) {
+          if (continuing && cutSession && cut && model) {
             growWindow(chatId, model, cut);
             dismissOutOfContext(chatId);
-            void run(chatId, cutSession.messages, { isContinuation: true, agent: chatAgent.get(chatId) });
+            void run(chatId, cutSession.messages, { isContinuation: true, agent: chatAgent.get(chatId), deviceId: previousOwner });
           } else if (othersWaiting && holdsEngine([turnModel(chatId, queueOf(chatId)[0]?.agent) ?? ""])) {
             // Another chat asked first, so this chat's own queue goes behind it.
             if (!failed && queueOf(chatId).length > 0) waitForTurn(chatId);
           } else if (failed) {
             // Retry has to see the whole conversation; only a window that cannot grow is folded first, as /compact would.
-            if (failedKind === "context" && (host.getSettings().fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
+            if (failedKind === "context" && (settingsOf(chatId).fixedContextSize != null || isRemote(model))) void compactChat(chatId, true);
           } else if (!dispatchNext(chatId)) {
             void compactChat(chatId, false);
             void wakeForEnded(chatId);
@@ -1080,14 +1106,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const held = parked.get(chatId);
     if (held) {
       parked.delete(chatId);
-      releaseParked(chatId, held.replyId, held.agent);
+      releaseParked(chatId, held.replyId, held.agent, held.deviceId);
       labelParked();
       return true;
     }
     const [next, ...rest] = queueOf(chatId);
     if (!next) return false;
     setQueue(chatId, rest);
-    send(chatId, next.content, next.attachments, next.typedText, next.agent);
+    send(chatId, next.content, next.attachments, next.typedText, next.agent, next.deviceId);
     return true;
   }
 
@@ -1133,7 +1159,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   /** The chat's turn at last: the waiting reply goes and the stored message runs as a normal turn. */
-  function releaseParked(chatId: string, replyId: string, agent?: AgentTurn) {
+  function releaseParked(chatId: string, replyId: string, agent?: AgentTurn, deviceId?: string) {
     const session = host.getSession(chatId);
     const messages = (session?.messages ?? []).filter((message) => message.id !== replyId);
     if (!chatContexts.get(chatId)?.model && !host.getModel()) {
@@ -1142,7 +1168,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }
     host.updateSession(chatId, (s) => ({ ...s, messages }));
     chatAgent.set(chatId, agent);
-    void run(chatId, messages, { waitForFold: true, agent });
+    void run(chatId, messages, { waitForFold: true, agent, deviceId });
   }
 
   /** Hands the model to the chat that has waited longest and still has something queued. */
@@ -1151,19 +1177,19 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   /** A new message from the user. While another chat's turn runs it waits in this chat's queue. */
-  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
+  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
     if (host.oneTurnAtATime && holdsEngine([turnModel(chatId, agent) ?? ""]) && engineBusy() && !runs.has(chatId)) {
       if (parked.has(chatId) || queueOf(chatId).length > 0) {
-        setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent }]);
+        setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
         waitForTurn(chatId);
       } else {
-        park(chatId, content, attachments, typedText, agent);
+        park(chatId, content, attachments, typedText, agent, deviceId);
       }
       return;
     }
-    deliver(chatId, content, attachments, undefined, typedText, agent);
+    deliver(chatId, content, attachments, undefined, typedText, agent, undefined, deviceId);
   }
 
   /** A background task ended while nobody was looking: tell the model, in a turn of its own. The
@@ -1207,10 +1233,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   /** Puts the message in its chat at once, with a reply saying it waits, so the chat exists meanwhile. */
-  function park(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
+  function park(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
     const existing = host.getSession(chatId);
     const userMessage: Message = { id: generateId(), role: "user", content, attachments, ...(typedText ? { typedText } : {}) };
-    const held = { replyId: generateId(), stepId: generateId(), agent };
+    const held = { replyId: generateId(), stepId: generateId(), agent, deviceId };
     const reply: Message = { id: held.replyId, role: "assistant", content: "", steps: [] };
     parked.set(chatId, held);
 
@@ -1247,6 +1273,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     typedText?: string,
     agent?: AgentTurn,
     resumeResearchRunId?: string,
+    deviceId?: string,
   ) {
     chatAgent.set(chatId, agent);
     const existing = host.getSession(chatId);
@@ -1279,6 +1306,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       waitForFold: true,
       agent,
       resumeResearchRunId,
+      deviceId,
     });
   }
 
@@ -1320,13 +1348,21 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     for (const listener of [...queueListeners]) listener();
   }
 
-  function enqueue(chatId: string, content: string, attachments?: Attachment[]) {
+  function clearIdleWait(chatId: string) {
+    if (queueOf(chatId).length > 0 || parked.has(chatId)) return;
+    if (!turnOwner.has(chatId)) chatContexts.get(chatId)?.onQueueCleared?.(chatId);
+    if (runs.has(chatId)) return;
+    const place = waitingTurn.indexOf(chatId);
+    if (place !== -1) waitingTurn.splice(place, 1);
+  }
+
+  function enqueue(chatId: string, content: string, attachments?: Attachment[], deviceId?: string) {
     if (!content.trim() && !(attachments && attachments.length > 0)) return;
     if (!runs.has(chatId)) {
-      send(chatId, content, attachments);
+      send(chatId, content, attachments, undefined, undefined, deviceId);
       return;
     }
-    setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments }]);
+    setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, ...(deviceId ? { deviceId } : {}) }]);
   }
 
   function editQueued(chatId: string, id: string, content: string) {
@@ -1334,7 +1370,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   function removeQueued(chatId: string, id: string) {
-    setQueue(chatId, queueOf(chatId).filter((item) => item.id !== id));
+    const before = queueOf(chatId);
+    const kept = before.filter((item) => item.id !== id);
+    if (kept.length === before.length) return;
+    setQueue(chatId, kept);
+    clearIdleWait(chatId);
   }
 
   function moveQueued(chatId: string, id: string, offset: number) {
@@ -1347,9 +1387,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, queue);
   }
 
-  function sendNow(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
+  function sendNow(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
     if (runs.has(chatId)) stop(chatId);
-    send(chatId, content, attachments, typedText, agent);
+    send(chatId, content, attachments, typedText, agent, deviceId);
   }
 
   // Sent now as it would be after the turn: with what the user typed and the agent it was queued for.
@@ -1357,7 +1397,26 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const item = queueOf(chatId).find((queued) => queued.id === id);
     if (!item) return;
     removeQueued(chatId, id);
-    sendNow(chatId, item.content, item.attachments, item.typedText, item.agent);
+    sendNow(chatId, item.content, item.attachments, item.typedText, item.agent, item.deviceId);
+  }
+
+  function keepDevices(paired: string[]) {
+    const revoked = (deviceId?: string) => deviceId !== undefined && !paired.includes(deviceId);
+    for (const [chatId, queue] of [...queueMap]) {
+      const kept = queue.filter((item) => !revoked(item.deviceId));
+      if (kept.length === queue.length) continue;
+      setQueue(chatId, kept);
+      clearIdleWait(chatId);
+    }
+    for (const [chatId, held] of [...parked]) {
+      if (!revoked(held.deviceId)) continue;
+      stop(chatId);
+      // Keep waiting turns for other devices queued in the same chat alive.
+      if (queueOf(chatId).length > 0) waitForTurn(chatId);
+    }
+    for (const [chatId, owner] of [...turnOwner]) {
+      if (revoked(owner) && runs.has(chatId)) stop(chatId);
+    }
   }
 
   function steer(chatId: string, content: string) {
@@ -1377,7 +1436,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return true;
   }
 
-  function regenerate(chatId: string, index?: number) {
+  function regenerate(chatId: string, index?: number, deviceId?: string) {
     const session = host.getSession(chatId);
     if (!session) return;
 
@@ -1403,13 +1462,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       delete resumed.error;
       const messages = [...session.messages.slice(0, failedIdx), resumed];
       host.updateSession(chatId, (s) => ({ ...s, messages }));
-      void run(chatId, messages, { isContinuation: true, waitForFold, agent: chatAgent.get(chatId) });
+      void run(chatId, messages, { isContinuation: true, waitForFold, agent: chatAgent.get(chatId), deviceId });
       return;
     }
 
     // A question that never got its reply is simply asked again.
     if (at === session.messages.length - 1 && session.messages[at]?.role === "user") {
-      void run(chatId, session.messages, { agent: chatAgent.get(chatId) });
+      void run(chatId, session.messages, { agent: chatAgent.get(chatId), deviceId });
       return;
     }
 
@@ -1430,10 +1489,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       host.updateSession(chatId, (s) => ({ ...s, compaction: survived }));
     }
 
-    void run(chatId, next, { isRetry: true, waitForFold, agent: chatAgent.get(chatId) });
+    void run(chatId, next, { isRetry: true, waitForFold, agent: chatAgent.get(chatId), deviceId });
   }
 
-  function editMessage(chatId: string, messageIndex: number, content: string): boolean {
+  function editMessage(chatId: string, messageIndex: number, content: string, deviceId?: string): boolean {
     const session = host.getSession(chatId);
     // Saving an edit rewinds the files first, so like a rewind it waits for the turn to end.
     if (!session || runs.has(chatId) || parked.has(chatId)) return false;
@@ -1450,7 +1509,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       compaction: compactionSurvives(s.compaction, msgs, messageIndex),
     }));
 
-    void run(chatId, msgs, { agent: chatAgent.get(chatId) });
+    void run(chatId, msgs, { agent: chatAgent.get(chatId), deviceId });
     return true;
   }
 
@@ -1496,7 +1555,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     host.updateSession(chatId, (s) => ({ ...s, isOutOfContext: false, outOfContextInfo: undefined }));
   }
 
-  function continueGeneration(chatId: string) {
+  function continueGeneration(chatId: string, deviceId?: string) {
     const session = host.getSession(chatId);
     if (!session) return;
 
@@ -1505,7 +1564,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const model = host.getModel();
     if (cut?.canGrow && model) growWindow(chatId, model, cut);
     dismissOutOfContext(chatId);
-    void run(chatId, session.messages, { isContinuation: true, agent: chatAgent.get(chatId) });
+    void run(chatId, session.messages, { isContinuation: true, agent: chatAgent.get(chatId), deviceId });
   }
 
   async function measure(
@@ -1553,6 +1612,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // The run's own ending is skipped once it leaves `runs`, so the context hears it here.
     if (controller || wasParked) chatContexts.get(chatId)?.onEnded?.(chatId, { aborted: true, failed: false });
     if (controller) {
+      turnOwner.delete(chatId);
       controller.abort();
       runs.delete(chatId);
       setLiveTurn(chatId, null);
@@ -1579,6 +1639,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   function forget(chatId: string) {
     stop(chatId);
+    turnOwner.delete(chatId);
     const place = waitingTurn.indexOf(chatId);
     if (place !== -1) waitingTurn.splice(place, 1);
     setQueue(chatId, []);
@@ -1589,6 +1650,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     for (const controller of runs.values()) controller.abort();
     for (const chatId of runs.keys()) setLiveTurn(chatId, null);
     const hadRuns = runs.size > 0;
+    turnOwner.clear();
     runs.clear();
     if (hadRuns) host.onIdle?.();
     for (const fold of folds.values()) fold.controller.abort();
@@ -1599,8 +1661,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   return {
     configure: (next: TaskHost) => {
       host = next;
+      const all = host.getProjectModes?.();
+      if (all) for (const [id, mode] of Object.entries(all)) projectModes.set(id, mode);
       projectModes.set(host.getWorkspaceId(), host.getPermission().mode);
       if (heldForProject.size > 0) resumeHeld();
+    },
+    setProjectMode: (workspaceId: string, mode: PermissionMode) => {
+      projectModes.set(workspaceId, mode);
     },
     run,
     send,
@@ -1623,6 +1690,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     removeQueued,
     moveQueued,
     sendQueuedNow,
+    keepDevices,
     steer,
     unsteer,
     sendNow,

@@ -1,0 +1,11 @@
+{
+  "area": "remote",
+  "description": "How a message is cut before each piece is sealed. The first byte of a piece is 1 when more follow, plus 2 for bytes.",
+  "cases": [
+    { "name": "empty", "input": { "binary": false, "bytes": 0 }, "expected": [{ "flags": 0, "bytes": 0 }] },
+    { "name": "short", "input": { "binary": false, "bytes": 12 }, "expected": [{ "flags": 0, "bytes": 12 }] },
+    { "name": "exactly one piece", "input": { "binary": false, "bytes": 65518 }, "expected": [{ "flags": 0, "bytes": 65518 }] },
+    { "name": "one byte over", "input": { "binary": false, "bytes": 65519 }, "expected": [{ "flags": 1, "bytes": 65518 }, { "flags": 0, "bytes": 1 }] },
+    { "name": "bytes in three", "input": { "binary": true, "bytes": 140000 }, "expected": [{ "flags": 3, "bytes": 65518 }, { "flags": 3, "bytes": 65518 }, { "flags": 2, "bytes": 8964 }] }
+  ]
+}

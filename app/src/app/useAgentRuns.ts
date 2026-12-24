@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createTaskManager } from "../agent/taskManager";
 import { createCoreTaskManager, type CoreSessionWriter } from "../agent/coreTaskManager";
 import type { CompactOutcome, TaskHost, TaskManager } from "../agent/taskManager";
-import type { AgentTurn } from "../chat/agentPolicy";
 import type { ToolEnvironment } from "../tools/registry";
 import type { ModelRole } from "./modelRoles";
 import type { Grant } from "../agent/permissions";
@@ -10,7 +9,6 @@ import type {
   ApprovalAnswer,
   UserReply,
   AppSettings,
-  Attachment,
   ChatSession,
   MessageVersion,
   PermissionMode,
@@ -32,6 +30,7 @@ interface AgentRunsInput {
   environment: ToolEnvironment;
   workspaceId: string;
   permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  projectModes?: Record<string, PermissionMode>;
   /** Keeps a permission for the workspace, past the task that asked for it. */
   onGrant: (grant: Grant) => void;
   /** A turn that finished on its own, so the window can say so. */
@@ -56,8 +55,8 @@ interface AgentRunsInput {
 export interface AgentRuns {
   /** Ids of the conversations with a turn in flight right now. */
   running: string[];
-  send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
-  regenerate: (chatId: string, index?: number) => void;
+  send: TaskManager["send"];
+  regenerate: TaskManager["regenerate"];
   editMessage: TaskManager["editMessage"];
   switchVersion: (
     chatId: string,
@@ -65,11 +64,15 @@ export interface AgentRuns {
     versionIndex: number,
   ) => void;
   rewindTo: TaskManager["rewindTo"];
-  continueGeneration: (chatId: string) => void;
+  continueGeneration: TaskManager["continueGeneration"];
   resumeResearch: TaskManager["resumeResearch"];
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   setChatContext: TaskManager["setChatContext"];
+  setProjectMode?: TaskManager["setProjectMode"];
+  getQueues?: TaskManager["queues"];
+  keepDevices?: TaskManager["keepDevices"];
+  isRunning?: TaskManager["isRunning"];
   answerQuestion: (questionId: string, reply: UserReply | null) => void;
   /** Folds the older conversation into notes now. */
   compact: (chatId: string) => Promise<CompactOutcome>;
@@ -121,6 +124,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getEnvironment: () => input.environment,
     getWorkspaceId: () => input.workspaceId,
     getPermission: () => input.permission,
+    getProjectModes: input.projectModes ? () => input.projectModes! : undefined,
     onGrant: (grant) => input.onGrant(grant),
     onFinished: (chatId) => input.onFinished(chatId),
     onTurnStart: recheckSandbox,
@@ -172,6 +176,10 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
+      setProjectMode: manager.setProjectMode,
+      getQueues: manager.queues,
+      keepDevices: manager.keepDevices,
+      isRunning: manager.isRunning,
       answerQuestion: manager.answerQuestion,
       compact: manager.compact,
       measure: manager.measure,
