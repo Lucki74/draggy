@@ -458,7 +458,24 @@ impl Setup {
     pub async fn remove(&self) -> Result<(), SetupError> {
         let _one_at_a_time = self.installing.lock().await;
         self.forget();
+        let removed = self.remove_images().await;
+        // A check during the removal may have found an image that is gone now.
+        let _no_check_running = self.checking.lock().await;
+        self.forget();
+        removed
+    }
+
+    async fn remove_images(&self) -> Result<(), SetupError> {
         if self.wslc().is_file() {
+            // `draggy acp` runs containers of its own, and a container whose stop failed is still there.
+            self.sweep_runs().await;
+            let left = self
+                .containers()
+                .await
+                .ok_or("WSL did not list its containers, so nothing was removed.")?;
+            if !left.is_empty() {
+                return Err("The sandbox is still in use, so nothing was removed. Stop its commands or restart Draggy, then try again.".into());
+            }
             let names = self
                 .images_listed()
                 .await
@@ -487,14 +504,16 @@ impl Setup {
         None
     }
 
+    /// Every sandbox container with the process that started it, or None when WSL does not list them.
+    async fn containers(&self) -> Option<Vec<(String, u32)>> {
+        let args = ["list", "--all", "--format", "json"];
+        let listed = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
+        listed.success.then(|| container_names(&listed.stdout))
+    }
+
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
     pub async fn sweep_runs(&self) {
-        let args = ["list", "--all", "--format", "json"];
-        let listed = match self.wslc_call(&args, wslc::ANSWER).await {
-            Ok(listed) if listed.success => listed,
-            _ => return,
-        };
-        let names = container_names(&listed.stdout);
+        let names = self.containers().await.unwrap_or_default();
         if names.is_empty() {
             return;
         }
@@ -1279,6 +1298,65 @@ CONTAINER ID   IMAGE   NAMES draggy-5-5"#;
         assert!(!cut_off.exists());
         assert_eq!(setup.status().await, Status::Missing { bytes: 7 });
         assert_eq!(setup.tier(), SandboxTier::Minimal, "the choice is kept");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_during_a_removal_does_not_leave_the_sandbox_ready() {
+        let machine = fake::Machine::new();
+        images_wslc(&machine);
+        let setup = Arc::new(tiered(&machine));
+        setup
+            .install_tier(SandboxTier::Minimal, fetch_tier)
+            .await
+            .expect("imports");
+        // The removal pauses before the image goes, with a file to say so.
+        let body = std::fs::read_to_string(machine.path("wsl/wslc.body")).expect("body");
+        let going = machine.path("going");
+        machine.program(
+            "wsl/wslc.exe",
+            &format!(
+                "[ \"$1 $2\" = 'image remove' ] && touch '{}' && sleep 1\n{body}",
+                going.display()
+            ),
+        );
+        let removing = tokio::spawn({
+            let setup = Arc::clone(&setup);
+            async move { setup.remove().await }
+        });
+        while !going.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(setup.status().await, Status::Ready);
+        removing.await.expect("joins").expect("removes");
+        assert_eq!(setup.status().await, Status::Missing { bytes: 7 });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nothing_is_removed_while_a_container_is_left() {
+        let machine = fake::Machine::new();
+        let has = images_wslc(&machine);
+        let setup = tiered(&machine);
+        setup
+            .install_tier(SandboxTier::Minimal, fetch_tier)
+            .await
+            .expect("imports");
+        let kept = std::fs::read_to_string(&has).expect("images");
+        let body = std::fs::read_to_string(machine.path("wsl/wslc.body")).expect("body");
+        let ours = spawn::current_pid();
+        for list in [
+            format!(r#"echo '{{"Names":"draggy-{ours}-0"}}'; exit 0"#),
+            "exit 1".to_owned(),
+        ] {
+            machine.program(
+                "wsl/wslc.exe",
+                &format!("if [ \"$1\" = list ]; then {list}; fi\n{body}"),
+            );
+            let error = setup.remove().await.expect_err("refuses").to_string();
+            assert!(error.contains("nothing was removed"), "{error}");
+            assert_eq!(std::fs::read_to_string(&has).expect("images"), kept);
+        }
     }
 
     /// A resumed setup that fails would otherwise download the image again at every start without asking.
