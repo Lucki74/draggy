@@ -151,7 +151,9 @@ function CommandLineToolRow({ t }: { t: Translate }) {
         ? t("cliMoveApp")
         : status.state === "linked" && !status.onPath
           ? t("cliNotOnPath").replace("{path}", folder)
-          : undefined;
+          : status.state === "linked"
+            ? t("cliInstalled").replace("{path}", status.link)
+            : t("cliToolHint");
   const byHand = failed && (
     <>
       {failed.error || t("cliByHand")}

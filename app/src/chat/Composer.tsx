@@ -13,7 +13,8 @@ import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import Logo from "../Logo";
-import { displayModelName, modelLabel } from "../llama";
+import { displayModelName, forceCapability, modelLabel, type ForcedCapability } from "../llama";
+import { ConfirmDialog } from "../settings/Controls";
 import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
@@ -58,6 +59,13 @@ function fitHeight(field: HTMLTextAreaElement) {
 
 
 type OpenMenu = "permission" | "model" | null;
+
+/** A click on a feature the model was detected without, held until the user answers. */
+interface ForceRequest {
+    model: string;
+    capability: ForcedCapability;
+    carryOn: () => void;
+}
 
 /** Queue of the chat on screen, bound to its id by the app so the composer never acts on another chat. */
 export interface ComposerQueue {
@@ -192,6 +200,7 @@ export function Composer({
     slashMatches,
     expandCommands,
     activeSlashIndex,
+    modelInfo,
     modelProvider,
     thinkingUnavailable,
     toolsUnavailable,
@@ -232,6 +241,8 @@ export function Composer({
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+    const [forceRequest, setForceRequest] = useState<ForceRequest | null>(null);
+    const askToForce = (capability: ForcedCapability, carryOn: () => void) => setForceRequest({ model, capability, carryOn });
     const showPermission = surface === "code" && Boolean(permissionMode && onPermissionMode);
     const queueCtx = useContext(ComposerQueueContext);
     const queued = queueCtx?.chatId === chat.id ? queueCtx : null;
@@ -310,9 +321,13 @@ export function Composer({
         return () => observer.disconnect();
     }, []);
 
+    const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
     // Ctrl+Shift+E steps to the next level; the gauge shows it, and plays Ignition on the way into Max.
     const cycleEffort = useEffectEvent(() => {
-        onPatchSettings({ effort: nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat }) });
+        const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
+        // The gauge shows nothing lit here, so a yes brings back the saved level instead of stepping past it.
+        if (thinkingUnavailable) askForThinking(settings.effort === "off" ? next : settings.effort);
+        else onPatchSettings({ effort: next });
     });
 
     // Claude Code's menu keys: Ctrl+Shift+M mode, Ctrl+Shift+E effort, Ctrl+Shift+I model.
@@ -320,7 +335,7 @@ export function Composer({
         const onKey = (event: KeyboardEvent) => {
             if (!modHeld(event) || !event.shiftKey || event.altKey) return;
             const key = event.key.toLowerCase();
-            if (key === "e" && !thinkingUnavailable) {
+            if (key === "e") {
                 event.preventDefault();
                 cycleEffort();
                 return;
@@ -332,7 +347,7 @@ export function Composer({
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [showPermission, thinkingUnavailable, settings.effort, settings.allowMaxInChat, surface]);
+    }, [showPermission, settings.effort, settings.allowMaxInChat, surface]);
 
     const menuState = (name: Exclude<OpenMenu, null>) => ({
         open: openMenu === name,
@@ -473,6 +488,17 @@ export function Composer({
                   } satisfies MenuEntry,
               ]
             : []),
+        ...(modelInfo?.forced ?? []).map(
+            (capability) =>
+                ({
+                    id: `forced-${capability}`,
+                    label: t(capability === "tools" ? "toolsForcedOn" : "thinkingForcedOn"),
+                    icon: <Icon name="warning" size={16} />,
+                    checked: true,
+                    toggle: true,
+                    onSelect: () => void forceCapability(model, capability, false),
+                }) satisfies MenuEntry,
+        ),
         ...(tightToolbar && showContext
             ? [
                   {
@@ -644,10 +670,13 @@ export function Composer({
                         />
                         <WebSwitch
                             on={webMode === "on"}
-                            disabled={toolsUnavailable}
+                            unavailable={toolsUnavailable}
                             label={t("webAccess")}
                             title={webTitle}
-                            onToggle={() => onPatchSettings({ webMode: webMode === "on" ? "off" : "on" })}
+                            onToggle={() => {
+                                if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
+                                else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
+                            }}
                         />
                         {showPermission && (
                             <PermissionPicker
@@ -655,6 +684,7 @@ export function Composer({
                                 {...menuState("permission")}
                                 onPick={onPermissionMode!}
                                 toolsUnavailable={toolsUnavailable}
+                                onEnableTools={(carryOn) => askToForce("tools", carryOn)}
                                 t={t}
                             />
                         )}
@@ -665,6 +695,7 @@ export function Composer({
                             mode={surface}
                             allowMaxInChat={settings.allowMaxInChat}
                             unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
+                            onEnableThinking={askForThinking}
                             onChange={(effort) => onPatchSettings({ effort })}
                             onAllowMax={() => onOpenSettings("chat")}
                             t={t}
@@ -989,6 +1020,21 @@ export function Composer({
                     </div>
                 </form>
             </div>
+            {forceRequest && (
+                <ConfirmDialog
+                    title={t(forceRequest.capability === "tools" ? "forceToolsTitle" : "forceThinkingTitle")}
+                    body={t("forceCapabilityBody")}
+                    confirmLabel={t("answerYes")}
+                    cancelLabel={t("answerNo")}
+                    tone="primary"
+                    onCancel={() => setForceRequest(null)}
+                    onConfirm={() => {
+                        setForceRequest(null);
+                        void forceCapability(forceRequest.model, forceRequest.capability, true);
+                        forceRequest.carryOn();
+                    }}
+                />
+            )}
         </div>
     );
 }

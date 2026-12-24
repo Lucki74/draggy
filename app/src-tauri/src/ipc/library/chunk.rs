@@ -252,12 +252,12 @@ pub fn to_search_query(term: &str) -> Option<String> {
     )
 }
 
-/// The best rows by dot product against the query, optionally only one source's rows.
+/// The best rows by dot product against the query, from the given sources only.
 pub fn rank_chunks(
     query: &[f32],
     matrix: &Matrix,
     limit: usize,
-    source: Option<i64>,
+    sources: &[i64],
 ) -> Vec<(i64, f64)> {
     if matrix.ids.is_empty() || matrix.dim == 0 {
         return Vec::new();
@@ -266,7 +266,7 @@ pub fn rank_chunks(
         .ids
         .iter()
         .enumerate()
-        .filter(|(index, _)| source.is_none_or(|wanted| matrix.sources[*index] == wanted))
+        .filter(|(index, _)| sources.contains(&matrix.sources[*index]))
         .map(|(index, id)| {
             let row = &matrix.data[index * matrix.dim..(index + 1) * matrix.dim];
             (*id, dot(query, row))
@@ -368,10 +368,7 @@ mod tests {
             data: vec![1.0, 0.0, 0.0, 1.0],
             dim: 2,
         };
-        assert_eq!(rank_chunks(&[1.0, 0.0], &matrix, 5, None)[0].0, 1);
-        assert_eq!(
-            rank_chunks(&[1.0, 0.0], &matrix, 5, Some(2)),
-            vec![(2, 0.0)]
-        );
+        assert_eq!(rank_chunks(&[1.0, 0.0], &matrix, 5, &[1, 2])[0].0, 1);
+        assert_eq!(rank_chunks(&[1.0, 0.0], &matrix, 5, &[2]), vec![(2, 0.0)]);
     }
 }

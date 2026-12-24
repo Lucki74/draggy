@@ -11,7 +11,7 @@ afterEach(() => {
 
 function Host({ start = false }: { start?: boolean }) {
   const [on, setOn] = useState(start);
-  return <WebSwitch on={on} disabled={false} label="Web access" title="Web access" onToggle={() => setOn((v) => !v)} />;
+  return <WebSwitch on={on} unavailable={false} label="Web access" title="Web access" onToggle={() => setOn((v) => !v)} />;
 }
 
 describe("WebSwitch", () => {
@@ -37,10 +37,12 @@ describe("WebSwitch", () => {
     expect(button.getAttribute("data-fresh")).toBe("off");
   });
 
-  it("takes no click while disabled", () => {
+  it("passes a click on without playing the switch while the model lacks tools", () => {
     const onToggle = vi.fn();
-    render(<WebSwitch on={false} disabled label="Web access" title="Not available" onToggle={onToggle} />);
-    fireEvent.click(screen.getByTestId("web-switch"));
-    expect(onToggle).not.toHaveBeenCalled();
+    render(<WebSwitch on={false} unavailable label="Web access" title="Not available" onToggle={onToggle} />);
+    const button = screen.getByTestId("web-switch");
+    fireEvent.click(button);
+    expect(onToggle).toHaveBeenCalledOnce();
+    expect(button.hasAttribute("data-fresh")).toBe(false);
   });
 });

@@ -32,8 +32,10 @@ export interface EffortGaugeProps {
     sent: EffortLevel;
     mode: AppMode;
     allowMaxInChat: boolean;
-    /** Why the model cannot think. The gauge then shows nothing lit and takes no input. */
+    /** Why the model cannot think. The gauge then shows nothing lit and changes no level. */
     unavailable?: string;
+    /** Asks to turn thinking on at a level. Without it an unavailable gauge takes no input at all. */
+    onEnableThinking?: (level: EffortLevel) => void;
     onChange: (level: EffortLevel) => void;
     /** Opens the setting that allows Max in Chat. */
     onAllowMax: () => void;
@@ -49,10 +51,11 @@ interface Drag {
 const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
 
 /** The rail's effort control: five cells that fill from the bottom, Off to Max. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
+export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
+    const canAsk = disabled && Boolean(onEnableThinking);
     const [drag, setDrag] = useState<Drag | null>(null);
     const [capNote, setCapNote] = useState(false);
     const [announce, setAnnounce] = useState("");
@@ -163,7 +166,12 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-        if (disabled) return;
+        if (disabled) {
+            if (!onEnableThinking || !["Enter", " ", "ArrowUp", "ArrowRight"].includes(event.key)) return;
+            event.preventDefault();
+            onEnableThinking(value === "off" ? "low" : clampDown(value));
+            return;
+        }
         const keys: Record<string, () => void> = {
             ArrowUp: () => step(1),
             ArrowRight: () => step(1),
@@ -203,20 +211,20 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
             )}
             <div
                 role="slider"
-                tabIndex={disabled ? -1 : 0}
+                tabIndex={disabled && !canAsk ? -1 : 0}
                 aria-label={t("effort")}
                 aria-orientation="vertical"
                 aria-valuemin={0}
                 aria-valuemax={EFFORT_ORDER.length - 1}
                 aria-valuenow={indexOf(value)}
                 aria-valuetext={`${label}${sentNote}`}
-                aria-disabled={disabled || undefined}
+                aria-disabled={(disabled && !canAsk) || undefined}
                 title={title}
                 onKeyDown={onKeyDown}
                 data-testid="effort-gauge"
                 className={`effort-gauge flex flex-col-reverse items-center rounded-[10px] px-[7px] py-1.5 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${
-                    disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-                } ${igniting ? "is-igniting" : ""}`}
+                    disabled && !canAsk ? "cursor-not-allowed" : "cursor-pointer"
+                } ${disabled ? "opacity-60" : ""} ${igniting ? "is-igniting" : ""}`}
             >
                 {CELLS.map((level, i) => {
                     const at = i + 1;
@@ -237,6 +245,10 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                                 if (target.hasPointerCapture?.(event.pointerId)) target.releasePointerCapture(event.pointerId);
                                 (target.parentElement as HTMLElement | null)?.focus({ focusVisible: false } as FocusOptions);
                                 setDrag({ start: level, current: level, moved: false });
+                            }}
+                            onClick={() => {
+                                // On the click, not the press: the release would land on the dialog's backdrop.
+                                if (disabled) onEnableThinking?.(clampDown(level));
                             }}
                             onPointerOver={() => {
                                 if (drag && drag.current !== level) setDrag({ ...drag, current: level, moved: true });
