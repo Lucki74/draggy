@@ -166,13 +166,21 @@ export function Transcript({
     return () => observer.disconnect();
   }, [chat.id]);
 
-  // On the window: after a click in the transcript its keys scroll it while the focus stays on the page.
+  // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
+  // that starts there can end anywhere.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (SCROLL_UP_KEYS.has(event.key) && !(event.target as Element).closest?.("input, textarea, [contenteditable]")) scrollKeyAt.current = performance.now();
     };
+    const onDragEnd = () => {
+      draggingScroll.current = false;
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerup", onDragEnd);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerup", onDragEnd);
+    };
   }, []);
 
   const handleScroll = () => {
@@ -198,9 +206,6 @@ export function Transcript({
     },
     onPointerDown: () => {
       draggingScroll.current = true;
-    },
-    onPointerUp: () => {
-      draggingScroll.current = false;
     },
     onTouchStart: () => {
       draggingScroll.current = true;
