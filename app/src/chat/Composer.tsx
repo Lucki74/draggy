@@ -12,6 +12,8 @@ import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import { RoutingModes } from "../providers/RoutingModes";
+import { ROUTED_PROVIDER } from "../providers/routing";
 import Logo from "../Logo";
 import { displayModelName, forceCapability, modelLabel, type ForcedCapability } from "../llama";
 import { ConfirmDialog } from "../settings/Controls";
@@ -933,6 +935,7 @@ export function Composer({
                                             }
                                             t={t}
                                         />
+                                        {modelProvider?.type === ROUTED_PROVIDER && <RoutingModes instance={modelProvider} model={model} t={t} />}
                                         <div className="border-t border-rule -mx-2" />
                                         <div className="flex items-center gap-1">
                                             {(["models", "providers"] as const).map((tab) => (

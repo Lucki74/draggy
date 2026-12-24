@@ -18,6 +18,7 @@ use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
 };
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
+use draggy_providers::routing::RoutingRules;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, WindowEvent};
 
@@ -65,6 +66,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:add-key" => add_key);
     register!(registry, "providers:remove-key" => remove_key);
     register!(registry, "providers:models" => models);
+    register!(registry, "providers:hosts" => hosts);
     register!(registry, "providers:test" => test);
     register!(registry, "providers:scan" => scan);
     register!(registry, "providers:account-sign-in" => account::sign_in);
@@ -209,6 +211,18 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             Err(error) => failed(&app, &error),
         }
     })
+    .await
+}
+
+/// The hosts behind an OpenRouter account, for the host rules in its settings.
+async fn hosts(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = text(&args, 0);
+    blocking(
+        move || match with_lister(&id, |lister| lister.hosts(&store(&app), &id, now_ms())) {
+            Ok(hosts) => json!({ "success": true, "hosts": hosts }),
+            Err(error) => failed(&app, &error),
+        },
+    )
     .await
 }
 
@@ -635,6 +649,11 @@ fn instances_of(
         .filter_map(|view| serde_json::to_value(view).ok())
         .filter_map(|view| serde_json::from_value(view).ok())
         .collect()
+}
+
+/// The host rules saved for a connected provider.
+pub(super) fn routing_of(app: &AppHandle, id: &str) -> Option<RoutingRules> {
+    store(app).get(id)?.routing
 }
 
 fn store(app: &AppHandle) -> Store {
