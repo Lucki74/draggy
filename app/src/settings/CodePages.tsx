@@ -427,13 +427,12 @@ function RuleRow({
   t: Translate;
 }) {
   return (
-    <div className="group flex items-center gap-3 py-2 pe-2 ps-[var(--row-inset,1rem)]">
+    <div className="group flex items-center gap-3 px-[var(--row-inset,1rem)] py-2">
       <Icon name={icon} size={16} className="flex-shrink-0 text-text-tertiary" />
-      <p className="flex min-w-0 flex-1 items-baseline gap-2 truncate" title={value}>
+      <p className="flex min-w-0 items-baseline gap-2 truncate" title={value}>
         <code className="truncate font-mono text-[0.75rem] text-text-primary">{value}</code>
         {detail && <span className="truncate text-[0.75rem] text-text-secondary">{detail}</span>}
       </p>
-      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[0.75rem] text-text-tertiary">{scope}</span>}
       <button
         type="button"
         onClick={onRemove}
@@ -443,6 +442,7 @@ function RuleRow({
       >
         <Icon name="x" size={16} />
       </button>
+      {scope && <span className="max-w-[40%] flex-shrink-0 truncate text-[0.75rem] text-text-tertiary">{scope}</span>}
     </div>
   );
 }

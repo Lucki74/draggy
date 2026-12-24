@@ -11,14 +11,16 @@ import { MermaidStreamingContext } from "./mermaidStreaming";
 const TOOLBAR_BUTTON =
   "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-50 disabled:pointer-events-none";
 
-function useDarkTheme(): boolean {
-  const [dark, setDark] = useState(isDarkTheme);
+/** Changes with the page's theme, so a diagram is redrawn in the new colours. */
+function useThemeKey(): string {
+  const read = () => `${isDarkTheme() ? "d" : "l"}${document.body.style.getPropertyValue("--surface-canvas")}`;
+  const [theme, setTheme] = useState(read);
   useEffect(() => {
-    const observer = new MutationObserver(() => setDark(isDarkTheme()));
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    const observer = new MutationObserver(() => setTheme(read()));
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
     return () => observer.disconnect();
   }, []);
-  return dark;
+  return theme;
 }
 
 async function saveFile(format: "svg" | "png", svg: string): Promise<boolean> {
@@ -34,13 +36,13 @@ async function saveFile(format: "svg" | "png", svg: string): Promise<boolean> {
 
 export function MermaidBlock({ source }: { source: string }) {
   const streaming = useContext(MermaidStreamingContext);
-  const dark = useDarkTheme();
+  const theme = useThemeKey();
   const [view, setView] = useState<"diagram" | "source">("diagram");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState<{ key: string; out: Awaited<ReturnType<typeof renderMermaid>> } | null>(null);
-  const key = `${dark ? "d" : "l"}\n${source}`;
+  const key = `${theme}\n${source}`;
 
   useEffect(() => {
     if (streaming) return;

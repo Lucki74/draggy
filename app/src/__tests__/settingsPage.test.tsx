@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 describe("the settings layout", () => {
-  it.each<SettingsTab>(["general", "models", "code", "permissions"])("lets %s fill the window without cards", (tab) => {
+  it.each<SettingsTab>(["appearance", "models", "code", "permissions"])("lets %s fill the window without cards", (tab) => {
     renderSettings(tab);
 
     const sections = [...document.querySelectorAll("section[data-setting]")];

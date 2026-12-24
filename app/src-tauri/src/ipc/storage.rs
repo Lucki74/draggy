@@ -209,9 +209,9 @@ fn apply_theme(app: &AppHandle, raw: &str) {
     };
     let setting = crate::theme::theme_setting(Some(raw));
     let forced = match setting {
-        crate::theme::ThemeSetting::Light => Some(tauri::Theme::Light),
-        crate::theme::ThemeSetting::Dark => Some(tauri::Theme::Dark),
         crate::theme::ThemeSetting::System => None,
+        fixed if crate::theme::resolved_dark(fixed, false) => Some(tauri::Theme::Dark),
+        _ => Some(tauri::Theme::Light),
     };
     let _ = window.set_theme(forced);
     let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));

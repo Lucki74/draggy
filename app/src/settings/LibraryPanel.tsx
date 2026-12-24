@@ -112,7 +112,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
           {sources.map((source) => (
             <div key={source.id} className="flex items-center gap-3 py-2.5">
               <Icon name="folder-open" size={16} className="flex-shrink-0 text-text-tertiary" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0">
                 <p className="truncate text-[0.8125rem] leading-5 text-text-primary" title={source.path}>
                   {source.path}
                 </p>

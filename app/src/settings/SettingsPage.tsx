@@ -9,6 +9,7 @@ import ModelsPage from "./ModelsPage";
 import ProvidersPage from "./ProvidersPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
 import { DataPage, ExtensionsPage, GeneralPage, WebSearchPage } from "./GeneralPages";
+import AppearancePage from "./AppearancePage";
 import { UpdatesPage } from "./UpdatesPage";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
@@ -185,6 +186,7 @@ export default function SettingsPage(props: SettingsPageProps) {
           <div className={tab === "providers" ? "flex h-full w-full flex-col px-8 pt-8 pb-6" : "px-8 py-8"}>
             {tab === "updates" && <UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
+            {tab === "appearance" && <AppearancePage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "models" && (
               <ModelsPage

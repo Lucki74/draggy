@@ -183,7 +183,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                         onClick={() => void expand(skill)}
                         aria-label={`${t("skillInstructions")}: ${skill.name}`}
                         aria-expanded={open}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xs text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        className="flex min-w-0 items-center gap-2.5 rounded-xs text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
                       >
                         <span className="flex-shrink-0 text-[0.8125rem] font-medium text-text-primary">{skill.name}</span>
                         {tag && (
@@ -191,13 +191,13 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
                             {tag}
                           </span>
                         )}
-                        <span className="min-w-0 flex-1 truncate text-[0.75rem] text-text-secondary">{description}</span>
                         <Icon name="caret-right" size={12} className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-90" : ""}`} />
                       </button>
+                      <Toggle checked={isOn(skill)} disabled={skill.locked} label={skill.name} onChange={(value) => void toggle(skill, value)} />
                       {skill.source === "user" && (
                         <IconButton name="pencil-simple" label={`${t("skillEditAction")}: ${skill.name}`} size="dense" onClick={() => void edit(skill)} />
                       )}
-                      <Toggle checked={isOn(skill)} disabled={skill.locked} label={skill.name} onChange={(value) => void toggle(skill, value)} />
+                      <span className="min-w-0 flex-1 truncate text-[0.75rem] text-text-secondary">{description}</span>
                     </div>
 
                     {open && (

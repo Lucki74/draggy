@@ -30,6 +30,9 @@ export function Page({
   );
 }
 
+/** True inside a card, where a row's control sits at the right edge. */
+const Boxed = createContext(false);
+
 /** Related rows under an optional heading, flat on the page with hairlines between them.
  * `boxed` draws the card the setup screens use. Rows read their side padding from `--row-inset`. */
 export function Group({
@@ -62,7 +65,7 @@ export function Group({
             : `border-t [--row-inset:0px] ${danger ? "border-danger/40" : "border-rule"}`
         }`}
       >
-        {children}
+        <Boxed.Provider value={Boolean(boxed)}>{children}</Boxed.Provider>
       </div>
     </section>
   );
@@ -78,7 +81,7 @@ export const NUMBER_FIELD =
 /** Gives the control in a row the id its label points at, so clicking the label toggles it. */
 const RowLabelId = createContext<string | undefined>(undefined);
 
-/** One setting: what it is on the left, its control on the right. */
+/** One setting. Flat rows put the control right after the label with the description under both. */
 export function Row({
   label,
   description,
@@ -92,18 +95,34 @@ export function Row({
   children?: React.ReactNode;
 }) {
   const labelId = useId();
+  const boxed = useContext(Boxed);
+  const name = (
+    <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">
+      {label}
+    </label>
+  );
+  const about = description && <div className="mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{description}</div>;
   return (
     <RowLabelId.Provider value={labelId}>
-      <div data-setting={label} className="flex flex-col gap-3 px-[var(--row-inset,1rem)] py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
-        {icon && <div className={`-me-3 hidden sm:block ${description ? "self-start" : ""}`}>{icon}</div>}
-        <div className="min-w-0 flex-1">
-          <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">
-            {label}
-          </label>
-          {description && <div className="mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{description}</div>}
+      {boxed ? (
+        <div data-setting={label} className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
+          {icon && <div className={`-me-3 hidden sm:block ${description ? "self-start" : ""}`}>{icon}</div>}
+          <div className="min-w-0 flex-1">
+            {name}
+            {about}
+          </div>
+          {children !== undefined && <div className="flex-shrink-0 sm:max-w-[60%]">{children}</div>}
         </div>
-        {children !== undefined && <div className="flex-shrink-0 sm:max-w-[60%]">{children}</div>}
-      </div>
+      ) : (
+        <div data-setting={label} className="flex min-h-14 flex-col justify-center px-[var(--row-inset,1rem)] py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {icon}
+            {name}
+            {children !== undefined && <div className="min-w-0 max-w-full">{children}</div>}
+          </div>
+          {about}
+        </div>
+      )}
     </RowLabelId.Provider>
   );
 }
@@ -134,7 +153,7 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      className={`relative h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`relative block h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
         checked ? "bg-accent-ink" : "bg-rule-control"
       }`}
     >

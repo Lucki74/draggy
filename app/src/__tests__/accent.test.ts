@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ACCENTS, accentVars, contrast } from "../app/accent";
+import { ACCENTS, accentVars } from "../app/accent";
+import { contrast } from "../app/color";
 
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 const css = readFileSync(path.join(__dirname, "..", "index.css"), "utf8");
