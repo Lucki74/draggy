@@ -129,12 +129,19 @@ pub fn save(data_dir: &Path, dir: &Path) -> Result<(), String> {
         return Err("The models folder needs a full path".to_owned());
     }
     let text = |error: std::io::Error| error.to_string();
+    // Saving the folder already in use again must not unlock it.
+    let in_use = dir == resolve(data_dir);
     std::fs::create_dir_all(dir).map_err(text)?;
     let probe = dir.join(format!(".draggy-write-test-{}", std::process::id()));
     std::fs::File::create_new(&probe).map_err(text)?;
     std::fs::remove_file(&probe).map_err(text)?;
     let mut record = json!({ "path": dir.to_string_lossy() });
-    if holds_models(dir) {
+    let unlocked = if in_use {
+        saved_record(data_dir).is_some_and(|(path, had_files)| had_files && path == dir)
+    } else {
+        holds_models(dir)
+    };
+    if unlocked {
         record["hadFiles"] = json!(true);
     }
     write_record(data_dir, &record)
@@ -616,6 +623,18 @@ mod tests {
         assert!(!is_locked(data.path(), &comfy));
         mark_downloaded(data.path());
         assert!(is_locked(data.path(), &comfy));
+    }
+
+    #[test]
+    fn saving_the_folder_in_use_again_keeps_it_locked() {
+        let data = tempfile::tempdir().expect("dir");
+        let existing = tempfile::tempdir().expect("dir");
+        let picked = existing.path().join("models");
+        save(data.path(), &picked).expect("saved");
+        std::fs::write(picked.join("model.gguf"), b"x").expect("written");
+        assert!(is_locked(data.path(), &picked));
+        save(data.path(), &picked).expect("saved");
+        assert!(is_locked(data.path(), &picked));
     }
 
     #[test]

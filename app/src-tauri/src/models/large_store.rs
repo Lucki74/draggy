@@ -286,12 +286,17 @@ pub fn on_disk_bytes(dir: &Path, files: &[RepoFile]) -> u64 {
     have
 }
 
-/// The folder for a repository on a volume.
+/// The folder for a repository on a volume. A chosen `models` folder standing in for a volume takes it directly.
 pub fn default_dir(volume: &Path, repo: &str) -> PathBuf {
-    volume
-        .join("Draggy")
-        .join("models")
-        .join(repo.replace('/', "--"))
+    let models = if volume
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("models"))
+    {
+        volume.to_path_buf()
+    } else {
+        volume.join("Draggy").join("models")
+    };
+    models.join(repo.replace('/', "--"))
 }
 
 /// The first volume holding a copy of `repo`, and whether that copy finished.
