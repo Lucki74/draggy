@@ -1973,6 +1973,9 @@ export interface LocalVoiceUtterance {
   durationS: number;
   transcribeMs: number;
   turnMs: number;
+  /** How long before the event the voice began and stopped. */
+  beganMsAgo: number;
+  endedMsAgo: number;
   ended: boolean;
 }
 
@@ -3234,6 +3237,8 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** The main window was closed while the app runs on, as on a Mac. */
+      onWindowClosed?: (callback: () => void) => Unsubscribe;
 
       terminal?: {
         spawn: (id: string, cwd?: string) => Promise<{ success: boolean; id: string; shell: string; error?: string }>;

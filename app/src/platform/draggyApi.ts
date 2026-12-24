@@ -655,6 +655,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     // Only the one page the splash can hand over to; anything else is dropped here.
     bootFinished: (model, open) => ipc.send("boot-finished", model, open === "providers" ? "providers" : undefined),
     quitApp: () => ipc.send("quit-app"),
+    onWindowClosed: (callback) => subscribe("window-closed", callback),
     onBeforeQuit: (handler) => {
       beforeQuit.add(handler);
       return () => {

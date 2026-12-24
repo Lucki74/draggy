@@ -83,6 +83,8 @@ export interface ConversationView {
   availableVoices?: string[];
   inputMode?: VoiceInputMode;
   pushToTalkHeld?: boolean;
+  /** The microphone picks up the assistant's own voice, so talking over it is off. */
+  hearsItself?: boolean;
   /** The latest reply that was cut short, until the next one starts to sound. */
   lastInterrupted?: { atS: number; spoken: string; unspoken: string } | null;
 }
@@ -145,6 +147,8 @@ export interface ConversationHooks {
   onStep: (step: StartupStep) => void;
   /** A finished turn, once, to be kept in the chat. */
   onTurn?: (turn: Utterance) => void;
+  /** The microphone went away, so nothing more can be heard. */
+  onMicLost?: () => void;
   /** Translated, so nothing user-visible is written in this module. */
   strings: ConversationStrings;
 }
@@ -525,9 +529,10 @@ export async function openConversation(
         transcribeMs: Math.round(performance.now() - silenceAt),
       });
 
-      // Whisper writes "Thank you." or "[BLANK_AUDIO]" for silence. Both that
-      // and an acknowledgement are reasons to carry on rather than answer.
-      if (!text || isBackchannel(text, language())) {
+      // Whisper writes "Thank you." or "[BLANK_AUDIO]" for silence. Both that and an acknowledgement of a reply
+      // in progress are reasons to carry on. With no reply to carry on, "yes" is an answer.
+      const isReplying = answer !== null || speaking || speaker?.suspended();
+      if (!text || (isReplying && isBackchannel(text, language()))) {
         resume();
         return;
       }
@@ -633,6 +638,7 @@ export async function openConversation(
         level = value;
       },
       onFrame: (frame) => detector?.push(frame),
+      onLost: hooks.onMicLost,
     });
     guard();
 
