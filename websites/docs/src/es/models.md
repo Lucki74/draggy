@@ -16,7 +16,7 @@ Cada modelo instalado lleva etiquetas: **Chat**, **Code**, **Embedding** o **Ima
 
 ## Carga en memoria
 
-Draggy carga un modelo solo cuando envías una petición. Mientras el motor arranca, la línea de estado muestra el progreso: copia del modelo a la memoria RAM o de vídeo, lectura del modelo desde el disco, lectura de la petición y preparación del motor.
+Draggy carga un modelo solo cuando envías una petición. La línea de estado dice en qué fase está: inicio del motor, carga del modelo, lectura de la petición. Si un modelo tiene que volver a cargarse, dice por qué, por ejemplo para un contexto más grande. El porcentaje y el tiempo restante solo aparecen cuando el motor indica por dónde va.
 
 ![Los ajustes de Modelos de Draggy con tres descargas en curso: dos activas con tiempo restante y barra de progreso, una en cola, y una insignia roja con el 3 en el icono de descarga.](shot:app-settings-downloads)
 

@@ -16,7 +16,7 @@ Each installed model carries tags: **Chat**, **Code**, **Embedding** or **Images
 
 ## Loading into memory
 
-Draggy loads a model only when you send a prompt. While the engine starts, the status line displays the load progress: copying the model into RAM or video memory, reading the model from disk, reading the prompt, and readying the engine.
+Draggy loads a model only when you send a prompt. The status line names the phase it is in: starting the engine, loading the model, reading the prompt. A model that has to load again says why, such as for a larger context. A percentage and the time left appear only when the engine reports how far it is.
 
 ![Draggy's Models settings with three downloads in progress: two running with time remaining and progress bars, one waiting in the queue, and a red badge showing 3 on the download icon.](shot:app-settings-downloads)
 

@@ -4,16 +4,16 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_engine::binary_manager::{
-    BinaryError, Downloader, Extractor, RunnerOptions, SetupFailure, SetupOutcome, Toolkit,
-    detect_gpu_runner, download_engine, ensure_engine_ready, ms_from_iso, read_engine_meta,
-    server_for_start,
+    BinaryError, DownloadProgress, Downloader, Extractor, RunnerOptions, SetupFailure,
+    SetupOutcome, Toolkit, detect_gpu_runner, download_engine, ensure_engine_ready, ms_from_iso,
+    read_engine_meta, server_for_start,
 };
 use draggy_engine::card_probe;
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
@@ -226,7 +226,7 @@ fn now() -> i64 {
     ms_from_iso("2026-09-24T12:00:00Z").unwrap_or(0)
 }
 
-fn no_progress(_: draggy_engine::binary_manager::DownloadProgress) {}
+fn no_progress(_: DownloadProgress) {}
 
 #[tokio::test]
 async fn an_engine_already_inside_is_ready_without_a_download() {
@@ -287,6 +287,50 @@ async fn a_release_is_downloaded_checked_and_unpacked_when_nothing_is_local() {
     let meta = draggy_engine::binary_manager::read_engine_meta(&llama);
     assert_eq!(meta.get("tag").and_then(|v| v.as_str()), Some("b500"));
     assert_eq!(meta.get("variant").and_then(|v| v.as_str()), Some("cpu"));
+}
+
+/// Notes in the installer's own log that it unpacks, so the log shows what was reported before it.
+struct LoggedExtract(Arc<Mutex<Vec<&'static str>>>);
+
+impl Extractor for LoggedExtract {
+    async fn extract(&self, _archive: &Path, dest: &Path) -> Result<(), BinaryError> {
+        self.0.lock().expect("log").push("unpacks");
+        Ok(fs::write(dest.join("llama-server"), "x")?)
+    }
+}
+
+#[tokio::test]
+async fn an_install_reports_each_phase_as_it_begins() {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let listing = releases(&[release(
+        "b500",
+        10,
+        now(),
+        &["llama-b500-bin-ubuntu-x64.tar.gz"],
+    )]);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let kit = Toolkit {
+        runner: &ScriptedRunner::new(vec![]),
+        downloader: &FakeNet::new(&listing, b"abc"),
+        extractor: &LoggedExtract(Arc::clone(&log)),
+        policy: &Mutex::new(UrlPolicy::new()),
+        clock: &now,
+    };
+    let progress = |progress: DownloadProgress| {
+        log.lock().expect("log").push(progress.phase.name());
+    };
+    ensure_engine_ready(&kit, &linux(), user_data.path(), 0.0, false, &progress).await;
+
+    assert_eq!(
+        *log.lock().expect("log"),
+        [
+            "preparing",
+            "downloading",
+            "verifying",
+            "extracting",
+            "unpacks"
+        ]
+    );
 }
 
 /// Runs a first install on Linux without a GPU against `listing` and returns the outcome and the tag it recorded.

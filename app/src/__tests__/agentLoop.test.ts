@@ -455,6 +455,98 @@ describe("a model the GGUF engine has to load first", () => {
 
     expect(loadingSteps(seen).length).toBeGreaterThan(0);
   });
+
+  const progress = (processed: number) => ({
+    choices: [{ delta: { role: "assistant", content: null }, finish_reason: null }],
+    prompt_progress: { total: 1200, cache: 200, processed, time_ms: processed },
+  });
+
+  /** Serves the chat's streams one after another; an Error in a stream breaks it off there. */
+  function serveStreams(streams: unknown[][], signal?: AbortSignal) {
+    const { requests } = installFetch([{ content: [] }], []);
+    const encoder = new TextEncoder();
+    let served = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url !== "draggy-ai://chat") throw new Error(`unexpected fetch to ${url}`);
+      requests.push(JSON.parse(String(init?.body)));
+      const events = [...streams[served++]];
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              const event = events.shift();
+              if (signal?.aborted) controller.error(new DOMException("The user aborted a request.", "AbortError"));
+              else if (event instanceof Error) controller.error(event);
+              else if (event === undefined) controller.close();
+              else controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+            },
+          },
+          new CountQueuingStrategy({ highWaterMark: 0 }),
+        ),
+        { status: 200 },
+      );
+    });
+    return requests;
+  }
+
+  const spoken = turnToSseChunks({ content: ["Hi"] });
+
+  it("asks for a reply again when it breaks off while the prompt is read, and shows one wait at a time", async () => {
+    const requests = serveStreams([[progress(200), progress(700), new Error("connection lost")], [progress(200), ...spoken]]);
+    const { host, seen } = watchSteps();
+
+    const result = await run([userMessage("hi")], undefined, host).promise;
+
+    expect(result.textContent).toBe("Hi");
+    expect(requests).toHaveLength(2);
+    const waits = seen.map((steps) => steps.filter((step) => step.type === "loading"));
+    expect(waits.every((rows) => rows.length <= 1)).toBe(true);
+    const order = waits.flat().map((step) => (step.retry ? "retry" : step.prompt!.processed));
+    expect(order.filter((entry, index) => entry !== order[index - 1])).toEqual([200, 700, "retry", 200]);
+    expect(seen.at(-1)?.some((step) => step.type === "loading")).toBe(false);
+  });
+
+  it("leaves nothing on screen when it is stopped while the prompt is read", async () => {
+    const stop = new AbortController();
+    serveStreams([[progress(200), progress(700), ...spoken]], stop.signal);
+    const { host, seen } = watchSteps();
+    const watch = host.host.onSteps;
+    host.host.onSteps = (steps) => {
+      watch(steps);
+      if (steps.some((step) => step.prompt?.processed === 700)) stop.abort();
+    };
+
+    await run([userMessage("hi")], stop.signal, host).promise.catch(() => {});
+
+    expect(loadingSteps(seen).at(-1)?.prompt?.processed).toBe(700);
+    expect(seen.at(-1)?.some((step) => step.type === "loading")).toBe(false);
+  });
+
+  it("leaves nothing on screen when the engine cannot start the model", async () => {
+    installFetch([{ content: ["Hi"] }], [], []);
+    window.draggy!.gguf!.start = async () => ({ success: false, error: "The engine stopped." });
+    const { host, seen } = watchSteps();
+
+    await expect(run([userMessage("hi")], undefined, host).promise).rejects.toThrow();
+
+    expect(loadingSteps(seen).length).toBeGreaterThan(0);
+    expect(seen.at(-1)?.some((step) => step.type === "loading")).toBe(false);
+  });
+
+  it("asks only the app's own engine for the prompt's progress", async () => {
+    const own = installFetch([{ content: ["Hi"] }], []);
+    await run([userMessage("hi")]).promise;
+    expect(own.requests[0]).toMatchObject({ return_progress: true });
+
+    const { requests } = installFetch([{ content: ["Hi"] }], []);
+    const { host, seen } = watchSteps();
+    await runAgentTurn(
+      { model: TOOL_PROVIDER_MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("hi")], signal: new AbortController().signal },
+      host.host,
+    );
+    expect(requests[0]).not.toHaveProperty("return_progress");
+    expect(loadingSteps(seen)).toEqual([]);
+  });
 });
 
 describe("the budget between tool passes", () => {

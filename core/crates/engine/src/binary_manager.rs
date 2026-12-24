@@ -132,8 +132,30 @@ pub struct DownloadProgress {
     pub percent: f64,
     pub completed: u64,
     pub total: u64,
-    pub phase: &'static str,
+    pub phase: InstallPhase,
     pub label: &'static str,
+}
+
+/// What an engine install is doing, reported as each begins. A build in two files goes through the last three twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallPhase {
+    /// Choosing the build: the graphics card is asked what it runs, and GitHub for its releases.
+    Preparing,
+    Downloading,
+    /// Comparing the file with its published checksum.
+    Verifying,
+    Extracting,
+}
+
+impl InstallPhase {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Preparing => "preparing",
+            Self::Downloading => "downloading",
+            Self::Verifying => "verifying",
+            Self::Extracting => "extracting",
+        }
+    }
 }
 
 /// The result of making sure an engine is installed.
@@ -993,14 +1015,8 @@ where
 
     let completed = AtomicU64::new(0);
     let last_emit = AtomicU64::new(0);
-    let on_bytes = |bytes: u64| {
-        let done = completed.fetch_add(bytes, Ordering::Relaxed) + bytes;
-        let now = u64::try_from((kit.clock)()).unwrap_or(0);
-        let last = last_emit.load(Ordering::Relaxed);
-        if now.saturating_sub(last) < 100 && done < total {
-            return;
-        }
-        last_emit.store(now, Ordering::Relaxed);
+    let report = |phase: InstallPhase| {
+        let done = completed.load(Ordering::Relaxed);
         let percent = if total > 0 {
             js::to_fixed1(done as f64 / total as f64 * 100.0)
         } else {
@@ -1010,9 +1026,19 @@ where
             percent,
             completed: done,
             total,
-            phase: "downloading",
+            phase,
             label: ENGINE_LABEL,
         });
+    };
+    let on_bytes = |bytes: u64| {
+        let done = completed.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let now = u64::try_from((kit.clock)()).unwrap_or(0);
+        let last = last_emit.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < 100 && done < total {
+            return;
+        }
+        last_emit.store(now, Ordering::Relaxed);
+        report(InstallPhase::Downloading);
     };
 
     fs::create_dir_all(stage_dir)?;
@@ -1026,19 +1052,14 @@ where
         kit.downloader
             .download(&asset.browser_download_url, &archive, &on_bytes)
             .await?;
+        report(InstallPhase::Verifying);
         verify_digest(asset, &archive)?;
+        report(InstallPhase::Extracting);
         let unpacked = work_dir.join(format!("x{index}"));
         fs::create_dir_all(&unpacked)?;
         kit.extractor.extract(&archive, &unpacked).await?;
         copy_tree(&unwrap_dir(&unpacked)?, &out_dir)?;
     }
-    progress(DownloadProgress {
-        percent: 100.0,
-        completed: total,
-        total,
-        phase: "extracting",
-        label: ENGINE_LABEL,
-    });
     Ok(DownloadedEngine {
         out_dir,
         tag: release.tag_name,
@@ -1267,6 +1288,13 @@ where
     D: Downloader,
     X: Extractor,
 {
+    progress(DownloadProgress {
+        percent: 0.0,
+        completed: 0,
+        total: 0,
+        phase: InstallPhase::Preparing,
+        label: ENGINE_LABEL,
+    });
     let now = (kit.clock)();
     let installed_at = iso_from_ms(now);
     let mut meta = Map::new();

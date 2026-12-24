@@ -1,7 +1,8 @@
 //! Handlers for the GGUF engine channels. Port of the `gguf:*` handlers in main.cjs and the glue around them.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, LazyLock};
 
 use draggy_engine::binary_manager::{
     DownloadProgress, ENGINE_LABEL, SetupFailure, SetupOutcome, TarExtractor, Toolkit,
@@ -10,6 +11,7 @@ use draggy_engine::binary_manager::{
 use draggy_engine::command::ProcessRunner;
 use draggy_engine::engine_updater::{UpdateStatus, check_for_update};
 use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
+use draggy_engine::load_stage::LoadStages;
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
 use draggy_models::draft_pairing::plan_draft;
 use draggy_models::model_storage::{ModelEntry, delete_gguf_model, list_gguf_models};
@@ -18,7 +20,6 @@ use tauri::{AppHandle, Manager};
 
 use super::{IpcError, Registry, emit};
 use crate::AppState;
-use crate::engines::load_stage::StageWatch;
 use crate::engines::{host_platform, locked, now_ms};
 
 pub fn register_all(registry: &mut Registry) {
@@ -33,6 +34,8 @@ pub fn register_all(registry: &mut Registry) {
 }
 
 const DEFAULT_PORT: u16 = 11435;
+/// Counts model starts, so only the newest one reports its phases.
+static STARTS: LazyLock<Arc<AtomicU64>> = LazyLock::new(Arc::default);
 
 fn text_arg(args: &[Value], index: usize) -> String {
     args.get(index)
@@ -140,7 +143,7 @@ fn setup_progress_value(progress: &DownloadProgress) -> Value {
         "percent": progress.percent,
         "completed": progress.completed,
         "total": progress.total,
-        "phase": progress.phase,
+        "phase": progress.phase.name(),
         "label": progress.label,
     })
 }
@@ -165,6 +168,7 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
         .map(|o| json!({ "layers": o.layers, "total": o.total }));
     Ok(json!({
         "running": server.running,
+        "loading": server.loading,
         "port": server.port,
         "model": server.model.map(|p| p.to_string_lossy().into_owned()),
         "contextSize": server.context_size,
@@ -182,7 +186,7 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state.diag.info("gguf", "gguf:setup-engine requested", None);
-    let (ready, runner_type, error) = match install_engine(&app).await {
+    let (ready, runner_type, error) = match install_engine(&app, None).await {
         SetupOutcome::Ready { runner_type, .. } => (true, runner_type, Value::Null),
         SetupOutcome::NotReady(failure) => (false, "cpu", json!(failure.error)),
     };
@@ -195,8 +199,8 @@ async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
 }
 
 /// Installs the engine, reporting progress on the channel the setup's download bar reads, and ends with "done" or
-/// "failed" so the bar also closes for an install a model start began.
-async fn install_engine(app: &AppHandle) -> SetupOutcome {
+/// "failed" so the bar also closes for an install a model start began. `stages` is that start's, whose chat waits too.
+async fn install_engine(app: &AppHandle, stages: Option<Arc<LoadStages>>) -> SetupOutcome {
     let state = app.state::<AppState>();
     let engines = &state.engines;
     let Some(net) = engines.net.as_ref() else {
@@ -219,6 +223,9 @@ async fn install_engine(app: &AppHandle) -> SetupOutcome {
     };
     let sink = app.clone();
     let report = move |progress: DownloadProgress| {
+        if let Some(stages) = &stages {
+            stages.installing(&progress);
+        }
         let value = setup_progress_value(&progress);
         emit(&sink, "gguf:progress", value.clone());
         emit(&sink, "download-progress", value);
@@ -333,6 +340,15 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
             None,
         );
     }
+    let model_name = Path::new(&model_arg)
+        .file_name()
+        .map_or_else(|| model_arg.clone(), |name| name.to_string_lossy().into());
+    let stages = Arc::new(LoadStages::new(&model_name, Arc::clone(&STARTS), {
+        let app = app.clone();
+        move |event| {
+            emit(&app, "gguf:stage", event);
+        }
+    }));
     let platform = host_platform();
     let (_, vram) = engines.specs().await;
     let nvidia = nvidia();
@@ -351,13 +367,14 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
             state
                 .diag
                 .info("gguf", &format!("gguf:start {reason}"), None);
-            install_engine(&app)
+            install_engine(&app, Some(Arc::clone(&stages)))
         },
     )
     .await;
     let binary = match installed {
         Ok(binary) => binary,
         Err(failure) => {
+            stages.end();
             state.diag.error(
                 "gguf",
                 &format!(
@@ -387,12 +404,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         let environment =
             engine_environment(&platform, &engines.user_data, vram, Some(&binary), nvidia);
         let mut request = StartRequest::new(binary, model.clone());
-        request.load_watch = Some(Arc::new(StageWatch::new({
-            let app = app.clone();
-            move |event| {
-                emit(&app, "gguf:stage", event);
-            }
-        })));
+        request.load_watch = Some(stages.clone());
         request.context = context;
         request.port = Some(
             options
@@ -410,6 +422,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         request
     };
     let result = llama.start(build_request(binary)).await;
+    stages.end();
     let value = match &result {
         Ok(started) => started_value(started),
         Err(failure) => failure_value(failure),

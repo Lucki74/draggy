@@ -76,6 +76,9 @@ function bareModelName(model: string): string {
   return name.toLowerCase().startsWith("gguf:") ? name.slice(5) : name;
 }
 
+/** The file name the engine's own reports give this model. */
+export const engineFileName = (model: string): string => servedFileName(bareModelName(model));
+
 /** The engine reports the full path of the file it serves; the app names models by file name. */
 function servedFileName(served: string): string {
   return served.split(/[\\/]/).pop() || served;
@@ -566,44 +569,34 @@ export async function unloadModel(model: string): Promise<void> {
   await window.draggy?.gguf?.stop();
 }
 
-/** Whether the model is already loaded at this window. Null when the engine could not say. */
+/** Whether the model is already loaded at this window. Null when the engine could not say. `exact` is set for a
+ * window the user fixed, which a bigger one does not serve. */
 export async function isLoadedAt(
   model: string,
   contextSize: number,
+  exact = false,
 ): Promise<boolean | null> {
-  // Nothing loads locally for a provider's model, so no loading step is shown for one.
-  if (isRemote(model)) return true;
+  // Nothing loads locally for a provider's model, and the auxiliary engine starts itself on the request.
+  if (isRemote(model) || isAux(model)) return true;
   if (typeof window === "undefined") return null;
 
   try {
     const status = await window.draggy?.gguf?.status();
     if (!status) return null;
-    if (!status.running || !status.model) return false;
+    // Another chat's start may still be loading it.
+    if (!status.running || !status.model || status.loading) return false;
 
     const target = bareModelName(model);
     const served = servedFileName(status.model);
     if (status.model !== target && status.model !== model && served !== target) return false;
 
+    // The engine never runs below the smallest bucket, whatever window was fixed.
+    if (exact && status.contextSize > Math.max(contextSize, CONTEXT_BUCKETS[0])) return false;
     // A bigger window serves a smaller request: the engine reuses it rather than reloading.
     return status.contextSize >= contextSize;
   } catch (error) {
     logSwallow("app", error, "checking the loaded model failed: treated as unknown");
     return null;
-  }
-}
-
-/** Whether the engine holds this model at a smaller window, so loading it at `contextSize` is an extension. */
-export async function isExtendingContext(model: string, contextSize: number): Promise<boolean> {
-  if (isRemote(model) || typeof window === "undefined") return false;
-  try {
-    const status = await window.draggy?.gguf?.status();
-    if (!status?.running || !status.model) return false;
-    const target = bareModelName(model);
-    const same = status.model === target || status.model === model || servedFileName(status.model) === target;
-    return same && status.contextSize < contextSize;
-  } catch (error) {
-    logSwallow("app", error, "checking the context size failed: no reload");
-    return false;
   }
 }
 

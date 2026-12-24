@@ -552,8 +552,6 @@ export interface SubagentStepState {
 
 export interface SearchStep {
   id: string;
-  /** A loading step for a reload at a bigger window, which shows as one "Extending context" step. */
-  extending?: boolean;
   type:
     | "thinking"
     /** The GGUF engine loading the weights, gone again at the first token. */
@@ -688,6 +686,10 @@ export interface SearchStep {
   /** On a "loading" step: the model being loaded, and when it started, to count the seconds. */
   model?: string;
   startedAt?: number;
+  /** On a "loading" step: the model is up, and the request waits for the engine to take it. */
+  loaded?: boolean;
+  /** On a "loading" step: how far the engine is with reading the prompt. */
+  prompt?: import("./ai/llamaStream").PromptProgress;
   /** How long the step ran, for the verbose view. */
   tookMs?: number;
   /** On a "loading" step: a provider's retry, counted down to when the next attempt goes out. */
@@ -3358,6 +3360,8 @@ declare global {
           baseUrl: string;
           hasBinary: boolean;
           ready: boolean;
+          /** A server is up, or coming up, and not ready to answer yet. */
+          loading?: boolean;
           runnerType?: string;
           engineBuild?: string | null;
           modelsDir?: string;
@@ -3415,8 +3419,8 @@ declare global {
           /** The file this event is for; downloads run side by side and share one channel. */
           label?: string;
         }) => void) => Unsubscribe;
-        /** Where a wait has got to. Every figure is one the engine reported; the disk step has none. */
-        onStage: (callback: (stage: { stage: "disk" | "loading" | "readying" | "reading"; percent?: number; tokensPerSecond?: number }) => void) => Unsubscribe;
+        /** The phase a model start is in, from the engine's own reports, and "ended" once it is over. */
+        onStage: (callback: (stage: import("./chat/modelLoad").ModelLoadEvent) => void) => Unsubscribe;
       };
     };
   }
