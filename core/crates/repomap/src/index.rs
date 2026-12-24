@@ -87,6 +87,8 @@ struct State {
 
 pub struct RepoIndex {
     root: PathBuf,
+    /// Draggy's own data folder when it lies inside the root, relative to it. Nothing in it is read.
+    kept_out: Option<String>,
     pub(crate) conn: Mutex<Connection>,
     state: Mutex<State>,
 }
@@ -121,9 +123,23 @@ impl RepoIndex {
         )?;
         Ok(Self {
             root: root.to_path_buf(),
+            kept_out: None,
             conn: Mutex::new(conn),
             state: Mutex::new(State::default()),
         })
+    }
+
+    /// Leaves `folder` and everything in it out of the index.
+    pub fn without(mut self, folder: &Path) -> Self {
+        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        self.kept_out = self.relative(&folder);
+        self
+    }
+
+    fn keeps_out(&self, path: &str) -> bool {
+        self.kept_out
+            .as_deref()
+            .is_some_and(|out| Path::new(path).starts_with(out))
     }
 
     pub fn root(&self) -> &Path {
@@ -241,7 +257,7 @@ impl RepoIndex {
         let transaction = conn.transaction()?;
         for path in dirty {
             let full = self.root.join(&path);
-            match stamp(&full).filter(|_| wanted(&path)) {
+            match stamp(&full).filter(|_| wanted(&path) && !self.keeps_out(&path)) {
                 Some((mtime, size)) if full.is_file() => {
                     let known: Option<(i64, i64)> = transaction
                         .query_row(
@@ -301,7 +317,7 @@ impl RepoIndex {
             let Some(path) = self.relative(entry.path()) else {
                 continue;
             };
-            if !wanted(&path) {
+            if !wanted(&path) || self.keeps_out(&path) {
                 continue;
             }
             if let Some(stamp) = stamp(entry.path()) {

@@ -171,3 +171,23 @@ fn the_index_survives_a_restart() {
     assert_eq!(again.refresh().unwrap().indexed, 0);
     assert!(again.counts().unwrap().1 >= 5);
 }
+
+#[test]
+fn a_project_that_holds_draggys_data_folder_does_not_index_it() {
+    let dir = project();
+    write(dir.path(), "data/notes.md", "The vault code is seven.\n");
+    write(
+        dir.path(),
+        "database/notes.md",
+        "The harbour code is nine.\n",
+    );
+    let cache = dir.path().join("data").join("repomap");
+    fs::create_dir_all(&cache).unwrap();
+    let index = draggy_repomap::shared(dir.path(), &cache).unwrap();
+    let found = |query: &str| {
+        let hits = index.search(query, 10, None).unwrap();
+        hits.iter().map(|hit| hit.path.clone()).collect::<Vec<_>>()
+    };
+    assert!(!found("vault").iter().any(|path| path.starts_with("data/")));
+    assert!(found("harbour").contains(&"database/notes.md".to_owned()));
+}
