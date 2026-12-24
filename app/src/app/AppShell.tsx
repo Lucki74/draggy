@@ -77,6 +77,7 @@ import {
 } from "./modes";
 import type { AppMode } from "./modes";
 import {
+  DEFAULT_WORKSPACE_ID,
   fallbackWorkspace,
   isDefault,
   permissionModeOf,
@@ -161,7 +162,7 @@ export default function AppShell({
     id: 0,
   });
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
-  const [libraryReady, setLibraryReady] = useState(false);
+  const [indexedWorkspaces, setIndexedWorkspaces] = useState<string[]>([]);
   // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
   const browserStatus = useBrowserDriver().status;
   const browserAvailable = browserDriverReady(browserStatus);
@@ -355,12 +356,12 @@ export default function AppShell({
     if (!library) return;
 
     library
-      .list(defaultWorkspace.id)
+      .list()
       .then((result) =>
-        setLibraryReady(Boolean(result?.sources?.some((source) => source.chunks > 0))),
+        setIndexedWorkspaces((result?.sources ?? []).filter((source) => source.chunks > 0).map((source) => source.workspaceId ?? DEFAULT_WORKSPACE_ID)),
       )
-      .catch(() => setLibraryReady(false));
-  }, [defaultWorkspace.id]);
+      .catch(() => setIndexedWorkspaces([]));
+  }, []);
 
   useEffect(refreshLibraryReadiness, [refreshLibraryReadiness, viewMode]);
 
@@ -410,7 +411,7 @@ export default function AppShell({
     sandboxTools: sandboxTools(sandbox.status),
     canElevate:
       mode === "code" && permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
-    libraryReady: mode === "chat" && libraryReady && effectiveSettings.libraryEnabled,
+    libraryReady: indexedWorkspaces.includes(active.id) && effectiveSettings.libraryEnabled,
     chatFolder: mode === "chat" && !active.rootPath && Boolean(window.draggy?.commands),
     hasFolder: Boolean(active.rootPath),
     memory: effectiveSettings.memoryEnabled !== false,
@@ -458,6 +459,7 @@ export default function AppShell({
     runs,
     workspaces: runWorkspaces,
     environment,
+    indexedWorkspaces,
     settings,
     updateSettings,
     ready: store.hydrated && workspaces.workspaces.length > 0,
@@ -1786,6 +1788,7 @@ export default function AppShell({
             onLibraryChange={refreshLibraryReadiness}
             startDownloads={startDownloads}
             onClose={closeSettings}
+            active={viewMode === "settings"}
           />
         </div>
       </div>

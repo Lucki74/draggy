@@ -135,3 +135,76 @@ async fn an_untouched_task_has_nothing_to_merge() {
     );
     assert!(trees.create(root, "Bad Id").await.is_err());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn no_repository_hook_runs_for_a_task() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(dir) = repo().await else { return };
+    let root = dir.path();
+    let out = tempfile::tempdir().unwrap();
+    let hooks = tempfile::tempdir().unwrap();
+    for name in [
+        "post-checkout",
+        "post-index-change",
+        "post-commit",
+        "post-merge",
+        "reference-transaction",
+    ] {
+        let command = |from: &str| {
+            format!(
+                "echo ran > '{}'",
+                out.path().join(format!("{from}-{name}")).display()
+            )
+        };
+        let file = hooks.path().join(name);
+        fs::write(&file, format!("#!/bin/sh\n{}\n", command("folder"))).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        // Git 2.54 and later also read hooks from the config.
+        git(
+            root,
+            &[
+                "config",
+                &format!("hook.{name}.local.command"),
+                &command("config"),
+            ],
+        )
+        .await;
+        git(root, &["config", &format!("hook.{name}.local.event"), name]).await;
+    }
+    git(
+        root,
+        &[
+            "config",
+            "core.hooksPath",
+            &hooks.path().display().to_string(),
+        ],
+    )
+    .await;
+    let ran = || {
+        fs::read_dir(out.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>()
+    };
+    // The control: plain git runs them, so the check below means something.
+    git(root, &["branch", "side"]).await;
+    git(root, &["switch", "-q", "side"]).await;
+    git(root, &["switch", "-q", "main"]).await;
+    assert!(!ran().is_empty());
+    for marker in ran() {
+        fs::remove_file(marker).unwrap();
+    }
+
+    let trees = Worktrees::new(SpawnRunner);
+    let task = trees.create(root, "hooked").await.unwrap();
+    fs::write(task.path.join("notes.txt"), "changed\n").unwrap();
+    trees.diff(&task).await.unwrap();
+    let landed = trees
+        .merge_back(root, &task, MergeMode::FastForward, "Work")
+        .await
+        .unwrap();
+    assert!(matches!(landed, MergeOutcome::Merged { .. }), "{landed:?}");
+    trees.prune(root, &task).await.unwrap();
+    assert_eq!(ran(), Vec::<std::path::PathBuf>::new());
+}

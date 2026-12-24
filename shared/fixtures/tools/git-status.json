@@ -43,7 +43,7 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix"
         ]
       }
     },
@@ -67,8 +67,8 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$"
         ]
       }
     },
@@ -112,9 +112,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -164,9 +164,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false -c filter.lfs.clean= -c filter.lfs.smudge= -c filter.lfs.process= -c filter.evil.clean= -c filter.evil.smudge= -c filter.evil.process= status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false -c filter.lfs.clean= -c filter.lfs.smudge= -c filter.lfs.process= -c filter.evil.clean= -c filter.evil.smudge= -c filter.evil.process= status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -190,9 +190,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -241,9 +241,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -299,9 +299,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -355,9 +355,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -3904,9 +3904,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     },
@@ -3934,9 +3934,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ],
         "logs": [
           {
@@ -3974,9 +3974,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all -- ."
         ]
       }
     }

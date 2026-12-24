@@ -5,6 +5,7 @@ mod blobs;
 mod chat_writes;
 mod chats;
 mod checkpoints;
+mod columns;
 mod export;
 mod import;
 mod js;
@@ -112,12 +113,13 @@ impl Storage {
         let blob_dir = user_data.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
+        let finished = recovery::finish(&db_path)?;
         let (conn, schema_before, set_aside) = match open_existing(&db_path) {
             Ok(Opened {
                 conn,
                 schema_before,
                 usable: true,
-            }) => (conn, schema_before, None),
+            }) => (conn, schema_before, finished),
             Ok(Opened { conn, .. }) => {
                 drop(conn);
                 let (conn, kept) = recovery::rebuild(&db_path)?;
@@ -136,7 +138,7 @@ impl Storage {
 
         let migrated = set_aside.is_none()
             && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
-        // After either path: a rebuilt database has the tables but no rows, and a rescued chat has no workspace.
+        // After either path: a new file has no rows, and a rebuilt one lacks the default workspace if its table was lost.
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
         }

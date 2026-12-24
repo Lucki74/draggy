@@ -28,6 +28,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("commandPalette"), keys: [keyLabel("Mod+K"), keyLabel("Mod+Shift+P")] },
         { label: t("keyboardShortcuts"), keys: [keyLabel("Mod+/")] },
         { label: t("settings"), keys: [keyLabel("Mod+,")] },
+        { label: t("settingsSearch"), keys: [keyLabel("Mod+F")] },
         { label: t("toggleSidebar"), keys: [keyLabel("Mod+B")] },
         { label: t("stopGenerating"), keys: ["Esc"] },
       ],

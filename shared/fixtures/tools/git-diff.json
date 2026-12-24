@@ -40,7 +40,7 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix"
         ]
       }
     },
@@ -71,10 +71,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- src/app.ts",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- src/app.ts"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- src/app.ts",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- src/app.ts"
         ]
       }
     },
@@ -108,10 +108,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- readme.md"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- readme.md"
         ]
       }
     },
@@ -141,9 +141,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
         ]
       }
     },
@@ -165,9 +165,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
         ]
       }
     },
@@ -198,10 +198,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --cached --name-only -z -- .",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --cached -- a.ts"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --cached --name-only -z -- .",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --cached -- a.ts"
         ]
       }
     },
@@ -222,8 +222,8 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$"
         ]
       }
     },
@@ -259,10 +259,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- big.txt",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- big.txt"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- big.txt",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- big.txt"
         ]
       }
     },
@@ -596,10 +596,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- file000.txt file001.txt file002.txt file003.txt file004.txt file005.txt file006.txt file007.txt file008.txt file009.txt file010.txt file011.txt file012.txt file013.txt file014.txt file015.txt file016.txt file017.txt file018.txt file019.txt file020.txt file021.txt file022.txt file023.txt file024.txt file025.txt file026.txt file027.txt file028.txt file029.txt file030.txt file031.txt file032.txt file033.txt file034.txt file035.txt file036.txt file037.txt file038.txt file039.txt file040.txt file041.txt file042.txt file043.txt file044.txt file045.txt file046.txt file047.txt file048.txt file049.txt file050.txt file051.txt file052.txt file053.txt file054.txt file055.txt file056.txt file057.txt file058.txt file059.txt file060.txt file061.txt file062.txt file063.txt file064.txt file065.txt file066.txt file067.txt file068.txt file069.txt file070.txt file071.txt file072.txt file073.txt file074.txt file075.txt file076.txt file077.txt file078.txt file079.txt file080.txt file081.txt file082.txt file083.txt file084.txt file085.txt file086.txt file087.txt file088.txt file089.txt file090.txt file091.txt file092.txt file093.txt file094.txt file095.txt file096.txt file097.txt file098.txt file099.txt file100.txt file101.txt file102.txt file103.txt file104.txt file105.txt file106.txt file107.txt file108.txt file109.txt file110.txt file111.txt file112.txt file113.txt file114.txt file115.txt file116.txt file117.txt file118.txt file119.txt file120.txt file121.txt file122.txt file123.txt file124.txt file125.txt file126.txt file127.txt file128.txt file129.txt file130.txt file131.txt file132.txt file133.txt file134.txt file135.txt file136.txt file137.txt file138.txt file139.txt file140.txt file141.txt file142.txt file143.txt file144.txt file145.txt file146.txt file147.txt file148.txt file149.txt file150.txt file151.txt file152.txt file153.txt file154.txt file155.txt file156.txt file157.txt file158.txt file159.txt file160.txt file161.txt file162.txt file163.txt file164.txt file165.txt file166.txt file167.txt file168.txt file169.txt file170.txt file171.txt file172.txt file173.txt file174.txt file175.txt file176.txt file177.txt file178.txt file179.txt file180.txt file181.txt file182.txt file183.txt file184.txt file185.txt file186.txt file187.txt file188.txt file189.txt file190.txt file191.txt file192.txt file193.txt file194.txt file195.txt file196.txt file197.txt file198.txt file199.txt file200.txt file201.txt file202.txt file203.txt file204.txt file205.txt file206.txt file207.txt file208.txt file209.txt file210.txt file211.txt file212.txt file213.txt file214.txt file215.txt file216.txt file217.txt file218.txt file219.txt file220.txt file221.txt file222.txt file223.txt file224.txt file225.txt file226.txt file227.txt file228.txt file229.txt file230.txt file231.txt file232.txt file233.txt file234.txt file235.txt file236.txt file237.txt file238.txt file239.txt file240.txt file241.txt file242.txt file243.txt file244.txt file245.txt file246.txt file247.txt file248.txt file249.txt file250.txt file251.txt file252.txt file253.txt file254.txt file255.txt file256.txt file257.txt file258.txt file259.txt file260.txt file261.txt file262.txt file263.txt file264.txt file265.txt file266.txt file267.txt file268.txt file269.txt file270.txt file271.txt file272.txt file273.txt file274.txt file275.txt file276.txt file277.txt file278.txt file279.txt file280.txt file281.txt file282.txt file283.txt file284.txt file285.txt file286.txt file287.txt file288.txt file289.txt file290.txt file291.txt file292.txt file293.txt file294.txt file295.txt file296.txt file297.txt file298.txt file299.txt"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- file000.txt file001.txt file002.txt file003.txt file004.txt file005.txt file006.txt file007.txt file008.txt file009.txt file010.txt file011.txt file012.txt file013.txt file014.txt file015.txt file016.txt file017.txt file018.txt file019.txt file020.txt file021.txt file022.txt file023.txt file024.txt file025.txt file026.txt file027.txt file028.txt file029.txt file030.txt file031.txt file032.txt file033.txt file034.txt file035.txt file036.txt file037.txt file038.txt file039.txt file040.txt file041.txt file042.txt file043.txt file044.txt file045.txt file046.txt file047.txt file048.txt file049.txt file050.txt file051.txt file052.txt file053.txt file054.txt file055.txt file056.txt file057.txt file058.txt file059.txt file060.txt file061.txt file062.txt file063.txt file064.txt file065.txt file066.txt file067.txt file068.txt file069.txt file070.txt file071.txt file072.txt file073.txt file074.txt file075.txt file076.txt file077.txt file078.txt file079.txt file080.txt file081.txt file082.txt file083.txt file084.txt file085.txt file086.txt file087.txt file088.txt file089.txt file090.txt file091.txt file092.txt file093.txt file094.txt file095.txt file096.txt file097.txt file098.txt file099.txt file100.txt file101.txt file102.txt file103.txt file104.txt file105.txt file106.txt file107.txt file108.txt file109.txt file110.txt file111.txt file112.txt file113.txt file114.txt file115.txt file116.txt file117.txt file118.txt file119.txt file120.txt file121.txt file122.txt file123.txt file124.txt file125.txt file126.txt file127.txt file128.txt file129.txt file130.txt file131.txt file132.txt file133.txt file134.txt file135.txt file136.txt file137.txt file138.txt file139.txt file140.txt file141.txt file142.txt file143.txt file144.txt file145.txt file146.txt file147.txt file148.txt file149.txt file150.txt file151.txt file152.txt file153.txt file154.txt file155.txt file156.txt file157.txt file158.txt file159.txt file160.txt file161.txt file162.txt file163.txt file164.txt file165.txt file166.txt file167.txt file168.txt file169.txt file170.txt file171.txt file172.txt file173.txt file174.txt file175.txt file176.txt file177.txt file178.txt file179.txt file180.txt file181.txt file182.txt file183.txt file184.txt file185.txt file186.txt file187.txt file188.txt file189.txt file190.txt file191.txt file192.txt file193.txt file194.txt file195.txt file196.txt file197.txt file198.txt file199.txt file200.txt file201.txt file202.txt file203.txt file204.txt file205.txt file206.txt file207.txt file208.txt file209.txt file210.txt file211.txt file212.txt file213.txt file214.txt file215.txt file216.txt file217.txt file218.txt file219.txt file220.txt file221.txt file222.txt file223.txt file224.txt file225.txt file226.txt file227.txt file228.txt file229.txt file230.txt file231.txt file232.txt file233.txt file234.txt file235.txt file236.txt file237.txt file238.txt file239.txt file240.txt file241.txt file242.txt file243.txt file244.txt file245.txt file246.txt file247.txt file248.txt file249.txt file250.txt file251.txt file252.txt file253.txt file254.txt file255.txt file256.txt file257.txt file258.txt file259.txt file260.txt file261.txt file262.txt file263.txt file264.txt file265.txt file266.txt file267.txt file268.txt file269.txt file270.txt file271.txt file272.txt file273.txt file274.txt file275.txt file276.txt file277.txt file278.txt file279.txt file280.txt file281.txt file282.txt file283.txt file284.txt file285.txt file286.txt file287.txt file288.txt file289.txt file290.txt file291.txt file292.txt file293.txt file294.txt file295.txt file296.txt file297.txt file298.txt file299.txt"
         ]
       }
     },
@@ -630,10 +630,10 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- a.txt"
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- .",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative -- a.txt"
         ],
         "logs": [
           {
@@ -671,9 +671,9 @@
         },
         "calls": [
           "--version",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
-          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false rev-parse --show-prefix",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false config --name-only --get-regexp ^filter\\..*\\.(clean|smudge|process)$",
+          "--no-pager --literal-pathspecs -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=false -c color.ui=false diff --no-color --no-ext-diff --no-textconv --ignore-submodules=all --relative --name-only -z -- ."
         ],
         "logs": [
           {

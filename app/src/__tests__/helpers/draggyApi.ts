@@ -283,6 +283,7 @@ export function installFakeDraggyApi(): FakeApi {
     }),
     onDownloadProgress: () => () => {},
     onBeforeQuit: () => () => {},
+    onWindowClosed: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),
     apiServer: {
       status: async () => ({

@@ -192,7 +192,6 @@ fn host_request(chat_id: &str, root: PathBuf, request: CommandRequest, live: Liv
         timeout: request.timeout_ms,
         chat_id: chat_id.to_owned(),
         on_output: live.output,
-        hide_state: true,
     }
 }
 

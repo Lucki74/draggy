@@ -48,7 +48,7 @@ export default function ThemeCards({ value, onChange, t }: { value: Theme; onCha
   ];
 
   return (
-    <div role="radiogroup" aria-label={t("theme")} className="grid grid-cols-3 gap-3">
+    <div role="radiogroup" aria-label={t("theme")} data-setting={t("theme")} className="grid grid-cols-3 gap-3">
       {cards.map((card) => {
         const selected = card.id === value;
         return (

@@ -54,6 +54,13 @@ describe("the tools each side gets", () => {
     }
     expect(code).not.toContain("create_file");
   });
+
+  it("lets both search the documents added to them", () => {
+    for (const side of [CHAT, CODE]) {
+      expect(names({ ...side, libraryReady: true })).toContain("search_library");
+      expect(names(side)).not.toContain("search_library");
+    }
+  });
 });
 
 describe("what each side is told it can do", () => {
