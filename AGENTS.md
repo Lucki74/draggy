@@ -114,7 +114,7 @@ On an Apple silicon Mac the same launcher boots the VM with Apple's Virtualizati
 
 Every child process must be started through the hidden-spawn helpers in `core/crates/tools/src/spawn.rs` (`spawn_hidden`, `hidden_command`). A GUI build has no console, so a bare process spawn can flash a console window. `core/crates/tools/tests/spawn_guard.rs` fails when any other file names the process APIs. Never launch npm packages through `npx` at runtime.
 
-Outbound HTTP requests on behalf of models must pass through the URL policy in `core/crates/web/src/policy.rs`. Only `http:` and `https:` schemes are permitted, and private network addresses are blocked.
+Outbound HTTP requests on behalf of models must pass through the URL policy in `core/crates/web/src/policy.rs`. Only `http:` and `https:` schemes are permitted, and private network addresses are blocked. The policy reads an address as written, so a client for addresses that a model, a page or a public name gave also needs `core/crates/web/src/public_net.rs`, which checks where a name leads.
 
 A cloud or hosted model request is routed through the `draggy-ai` protocol handled in `app/src-tauri/src/chat_gateway.rs`. Provider API keys stay encrypted in `secrets.bin` (`app/src-tauri/src/secrets.rs` over `core/crates/storage/src/secrets.rs`; on macOS and Linux the key comes from `core/crates/storage/src/secrets/key_file.rs`) and are never returned to the renderer or written to logs. Cloud image and voice requests are the exception to the gateway: `app/src-tauri/src/images/cloud/` and `app/src-tauri/src/tts/cloud/` send them from the Rust process to the provider the user picked, with the key from that store, and hand the renderer only picture bytes or PCM frames.
 
