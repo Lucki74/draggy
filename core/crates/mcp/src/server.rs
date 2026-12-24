@@ -1,21 +1,27 @@
 //! The servers Draggy runs: starting each one, calling its tools and stopping it. Processes and HTTP come in through
 //! traits, so tests answer with scripts. A call runs on a `LinkHandle`, outside the lock on `Servers`.
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
 
 use crate::catalogue::{Config as CatalogueConfig, Entry, command_for, missing_requirements};
 use crate::definition::{
     Definition, LocalDefinition, RemoteCredentials, ServerConfig, api_key_headers, definition_for,
     direct_definition,
 };
-use crate::http::{PROTOCOL_VERSION, Transport, TransportError};
+use crate::http::{
+    PROTOCOL_VERSION, Transport, TransportError, announces_tools, is_event_stream, loggable,
+    message_of_line,
+};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
+use crate::lines::LineBuffer;
 use crate::log::{Level, Log};
 use crate::names::{qualified_name, scope_for};
 use crate::net::Http;
@@ -24,13 +30,25 @@ use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
 use crate::result::{render_tool_result, widget_uri};
 use crate::signin::vault_key;
-use crate::stdio::Conn;
+use crate::stdio::{Conn, Health};
 
 /// How long a server may take to answer `initialize` and `tools/list`.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(60_000);
 
 /// How long any single tool call, or widget read, may take.
 pub const CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
+
+/// How many pages of tools one server may list, since a server can always name another page.
+const MAX_TOOL_PAGES: usize = 100;
+
+/// The pause between two looks at a changed tool list. It doubles up to the second value while nothing is new.
+const REFRESH_PAUSE: Duration = Duration::from_secs(1);
+const MAX_REFRESH_PAUSE: Duration = Duration::from_secs(60);
+
+/// The pause before a remote server's own stream is opened again. It doubles up to the second value, and starts over
+/// after a stream that lasted that long.
+const LISTEN_PAUSE: Duration = Duration::from_secs(5);
+const MAX_LISTEN_PAUSE: Duration = Duration::from_secs(300);
 
 /// How much markup a widget may be before it is treated as a mistake.
 const MAX_WIDGET_CHARS: usize = 256 * 1024;
@@ -172,11 +190,11 @@ impl LinkError {
 
 /// The way a running server is talked to.
 enum Link<H: Http, P: Process> {
-    Http(Transport<H, RemoteCredentials<H>>),
+    Http(Box<Transport<H, RemoteCredentials<H>>>),
     Stdio(Conn<P>),
     /// A link whose answers the test controls: a request waits until the gate is opened.
     #[cfg(test)]
-    Gate(Arc<tokio::sync::Notify>),
+    Gate(Arc<Notify>),
 }
 
 impl<H: Http, P: Process> Link<H, P> {
@@ -189,16 +207,6 @@ impl<H: Http, P: Process> Link<H, P> {
         }
     }
 
-    fn alive(&self) -> bool {
-        match self {
-            Self::Http(_) => true,
-            Self::Stdio(conn) => conn.is_live(),
-            #[cfg(test)]
-            Self::Gate(_) => true,
-        }
-    }
-
-    /// HTTP uses its own per-request limit, so `limit` only applies to stdio.
     async fn request(
         &mut self,
         method: &str,
@@ -207,7 +215,7 @@ impl<H: Http, P: Process> Link<H, P> {
     ) -> Result<Value, LinkError> {
         match self {
             Self::Http(transport) => transport
-                .send(method, Some(params))
+                .send(method, Some(params), limit)
                 .await
                 .map_err(LinkError::from_transport),
             Self::Stdio(conn) => conn
@@ -222,10 +230,15 @@ impl<H: Http, P: Process> Link<H, P> {
         }
     }
 
-    async fn notify(&mut self, method: &str, params: Value) -> Result<(), LinkError> {
+    async fn notify(
+        &mut self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<(), LinkError> {
         match self {
             Self::Http(transport) => transport
-                .notify(method, Some(params))
+                .notify(method, Some(params), limit)
                 .await
                 .map_err(LinkError::from_transport),
             Self::Stdio(conn) => {
@@ -252,27 +265,145 @@ struct Live<H: Http, P: Process> {
     id: String,
     status: &'static str,
     error: Option<String>,
-    tools: Vec<Value>,
+    tools: Arc<Mutex<Vec<Value>>>,
     declares_env: bool,
     link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    /// The process behind a stdio server. A remote server has none and counts as alive.
+    health: Option<Health>,
+    /// Told when the listed tools may be out of date.
+    tools_changed: Arc<Notify>,
     stopped: tokio::sync::watch::Sender<bool>,
 }
 
 impl<H: Http, P: Process> Live<H, P> {
-    /// Reads liveness without waiting: a link held by a call counts as alive.
     fn alive(&self) -> bool {
-        match self.link.try_lock() {
-            Ok(link) => link.alive(),
-            Err(_) => true,
+        self.health.as_ref().is_none_or(Health::is_live)
+    }
+
+    /// The process error that left the server unusable, if there was one.
+    fn failure(&self) -> Option<String> {
+        self.health.as_ref()?.failure()
+    }
+}
+
+fn lock_tools(tools: &Mutex<Vec<Value>>) -> MutexGuard<'_, Vec<Value>> {
+    tools.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps one server's listed tools as the server has them now, until it stops.
+struct ToolWatch<H: Http, P: Process> {
+    id: String,
+    link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    tools: Arc<Mutex<Vec<Value>>>,
+    /// Told when the listed tools may be out of date.
+    stale: Arc<Notify>,
+    stopped: tokio::sync::watch::Receiver<bool>,
+    log: Arc<dyn Log>,
+    limit: Duration,
+    /// Told when the list is a new one, so the owner can report it.
+    changed: Arc<Notify>,
+    /// Set for a remote server that says it announces changes.
+    announcer: Option<H>,
+}
+
+impl<H: Http, P: Process> ToolWatch<H, P> {
+    async fn run(self) {
+        let mut stopped = self.stopped.clone();
+        tokio::select! {
+            // An error means the server table is gone, which ends the watch as a stop does.
+            _ = stopped.wait_for(|stop| *stop) => {}
+            _ = async { tokio::join!(self.follow(), self.listen()) } => {}
         }
     }
 
-    /// A process error, when the link can be read without waiting.
-    fn failure(&self) -> Option<String> {
-        match &*self.link.try_lock().ok()? {
-            Link::Stdio(conn) => conn.failure(),
-            _ => None,
+    /// Hears a remote server that announces a change on its own, for as long as it offers a stream for that.
+    async fn listen(&self) {
+        let Some(http) = &self.announcer else {
+            return;
+        };
+        let mut pause = LISTEN_PAUSE;
+        loop {
+            let request = match &*self.link.lock().await {
+                Link::Http(transport) => transport.listen_request(self.limit).await,
+                _ => return,
+            };
+            let lines = Mutex::new(LineBuffer::default());
+            let hear = |text: &str| {
+                let complete = lines
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(text);
+                let mut messages = complete.iter().filter_map(|line| message_of_line(line));
+                if messages.any(|message| announces_tools(&message)) {
+                    self.stale.notify_one();
+                }
+            };
+            let opened = tokio::time::Instant::now();
+            match http.listen(request, &hear).await {
+                Ok(answer) if answer.ok() => {
+                    if !is_event_stream(answer.header("content-type")) {
+                        return;
+                    }
+                    // Whatever changed until the next stream is open goes unheard, so the list is read again.
+                    self.stale.notify_one();
+                }
+                // The session or the token can be a new one next time, and a busy server can recover.
+                Ok(answer) if !matches!(answer.status, 401 | 404 | 408 | 429 | 500..) => return,
+                Ok(_) | Err(_) => {}
+            }
+            if opened.elapsed() >= MAX_LISTEN_PAUSE {
+                pause = LISTEN_PAUSE;
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(MAX_LISTEN_PAUSE);
         }
+    }
+
+    async fn follow(&self) {
+        let mut pause = REFRESH_PAUSE;
+        loop {
+            self.stale.notified().await;
+            let listed = list_tools(&mut *self.link.lock().await, self.limit).await;
+            pause = if self.adopt(listed) {
+                REFRESH_PAUSE
+            } else {
+                (pause * 2).min(MAX_REFRESH_PAUSE)
+            };
+            // A server that announces a change on every look would otherwise be asked without end.
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    /// Takes over a complete list that differs from the one held. An incomplete one never replaces it.
+    fn adopt(&self, listed: Result<Listed, LinkError>) -> bool {
+        let reason = match listed {
+            Ok(Listed { tools, cut: None }) => {
+                let mut held = lock_tools(&self.tools);
+                if *held == tools {
+                    return false;
+                }
+                *held = tools;
+                self.log.line(
+                    Level::Info,
+                    &scope_for(&self.id),
+                    "tools changed",
+                    json!({"server": self.id, "tools": held.len()}),
+                );
+                self.changed.notify_one();
+                return true;
+            }
+            Ok(Listed {
+                cut: Some(reason), ..
+            }) => reason,
+            Err(error) => error.message,
+        };
+        self.log.line(
+            Level::Warn,
+            &scope_for(&self.id),
+            "could not refresh tools",
+            json!({"server": self.id, "reason": loggable(&reason)}),
+        );
+        false
     }
 }
 
@@ -481,10 +612,10 @@ pub struct Servers<H: Http, L: Launcher> {
     ports: Ports,
     limits: Limits,
     live: Vec<Live<H, L::Process>>,
-    crashed: Arc<tokio::sync::Notify>,
+    changed: Arc<Notify>,
 }
 
-impl<H: Http + Clone, L: Launcher> Servers<H, L> {
+impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
     /// The vault, the provisioner and the clock come in through `ports`, so the host decides where secrets and packages live.
     pub fn new(http: H, launcher: L, log: Arc<dyn Log>, ports: Ports) -> Self {
         Self {
@@ -494,7 +625,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             ports,
             limits: Limits::default(),
             live: Vec::new(),
-            crashed: Arc::new(tokio::sync::Notify::new()),
+            changed: Arc::new(Notify::new()),
         }
     }
 
@@ -513,9 +644,9 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             .collect()
     }
 
-    /// Notified when a stdio server ends without a stop, so the owner can report the shorter list.
-    pub fn crashes(&self) -> Arc<tokio::sync::Notify> {
-        Arc::clone(&self.crashed)
+    /// Notified when the list changes without the owner asking: a stdio server ended, or a server offers other tools.
+    pub fn changes(&self) -> Arc<Notify> {
+        Arc::clone(&self.changed)
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -664,9 +795,11 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             id: id.to_owned(),
             status: "starting",
             error: None,
-            tools: Vec::new(),
+            tools: Arc::default(),
             declares_env: definition.declares_env(),
-            link: Arc::new(tokio::sync::Mutex::new(Link::Http(transport))),
+            health: None,
+            tools_changed: transport.tools_changed(),
+            link: Arc::new(tokio::sync::Mutex::new(Link::Http(Box::new(transport)))),
             stopped: tokio::sync::watch::channel(false).0,
         });
         let index = self.live.len() - 1;
@@ -674,13 +807,12 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
 
         let outcome = {
             let mut link = self.live[index].link.clone().lock_owned().await;
-            handshake(&mut *link, HTTP_CLIENT_VERSION, self.limits.handshake).await
+            self.handshake(id, &mut link, HTTP_CLIENT_VERSION).await
         };
         match outcome {
             Ok((hello, tools)) => {
-                self.mark_ready(index, tools);
-                let summary =
-                    handshake_summary("http", id, &hello, self.live[index].tools.len(), started);
+                let summary = handshake_summary("http", id, &hello, tools.len(), started);
+                self.mark_ready(index, &hello, tools);
                 self.log
                     .line(Level::Info, &scope_for(id), "connected", summary);
                 self.state_at(index)
@@ -792,18 +924,16 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         process: L::Process,
         declares_env: bool,
     ) -> ServerState {
+        let conn = Conn::spawn(id, process, self.log.clone(), Arc::clone(&self.changed));
         self.live.push(Live {
             id: id.to_owned(),
             status: "starting",
             error: None,
-            tools: Vec::new(),
+            tools: Arc::default(),
             declares_env,
-            link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(Conn::spawn(
-                id,
-                process,
-                self.log.clone(),
-                Arc::clone(&self.crashed),
-            )))),
+            health: Some(conn.health()),
+            tools_changed: conn.tools_changed(),
+            link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(conn))),
             stopped: tokio::sync::watch::channel(false).0,
         });
         let index = self.live.len() - 1;
@@ -811,13 +941,12 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
 
         let outcome = {
             let mut link = self.live[index].link.clone().lock_owned().await;
-            handshake(&mut *link, STDIO_CLIENT_VERSION, self.limits.handshake).await
+            self.handshake(id, &mut link, STDIO_CLIENT_VERSION).await
         };
         match outcome {
             Ok((hello, tools)) => {
-                self.mark_ready(index, tools);
-                let summary =
-                    handshake_summary("stdio", id, &hello, self.live[index].tools.len(), started);
+                let summary = handshake_summary("stdio", id, &hello, tools.len(), started);
+                self.mark_ready(index, &hello, tools);
                 self.log
                     .line(Level::Info, &scope_for(id), "started", summary);
                 self.state_at(index)
@@ -928,10 +1057,59 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         failed(id, message)
     }
 
-    fn mark_ready(&mut self, index: usize, tools: Vec<Value>) {
+    fn mark_ready(&mut self, index: usize, hello: &Value, tools: Vec<Value>) {
         let live = &mut self.live[index];
         live.status = "ready";
-        live.tools = tools;
+        *lock_tools(&live.tools) = tools;
+        let watch = ToolWatch {
+            id: live.id.clone(),
+            link: Arc::clone(&live.link),
+            tools: Arc::clone(&live.tools),
+            stale: Arc::clone(&live.tools_changed),
+            stopped: live.stopped.subscribe(),
+            log: Arc::clone(&self.log),
+            limit: self.limits.handshake,
+            changed: Arc::clone(&self.changed),
+            announcer: (live.health.is_none()
+                && field(hello, &["capabilities", "tools", "listChanged"]) == Value::Bool(true))
+            .then(|| self.http.clone()),
+        };
+        tokio::spawn(watch.run());
+    }
+
+    /// `initialize`, then the `initialized` notification, then `tools/list`. Any failure ends the handshake.
+    async fn handshake(
+        &self,
+        id: &str,
+        link: &mut Link<H, L::Process>,
+        client_version: &str,
+    ) -> Result<(Value, Vec<Value>), LinkError> {
+        let limit = self.limits.handshake;
+        let hello = link
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "Draggy", "version": client_version},
+                }),
+                limit,
+            )
+            .await?;
+
+        link.notify("notifications/initialized", json!({}), limit)
+            .await?;
+
+        let listed = list_tools(link, limit).await?;
+        if let Some(reason) = listed.cut {
+            self.log.line(
+                Level::Warn,
+                &scope_for(id),
+                "tool list is not complete",
+                json!({"server": id, "tools": listed.tools.len(), "reason": loggable(&reason)}),
+            );
+        }
+        Ok((hello, listed.tools))
     }
 
     /// Drops servers whose process has exited, so the next start of the same id is not refused.
@@ -950,34 +1128,67 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
     }
 }
 
-/// `initialize`, then the `initialized` notification, then `tools/list`. Any failure ends the handshake.
-async fn handshake<H: Http, P: Process>(
+/// The tools a server listed. `cut` says why the list ends before the server's last page.
+struct Listed {
+    tools: Vec<Value>,
+    cut: Option<String>,
+}
+
+/// Every page of `tools/list`, all within one `limit`. Trouble after the first page keeps what was listed, since a
+/// server that lists some of its tools is worth more than none.
+async fn list_tools<H: Http, P: Process>(
     link: &mut Link<H, P>,
-    client_version: &str,
     limit: Duration,
-) -> Result<(Value, Vec<Value>), LinkError> {
-    let hello = link
-        .request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "Draggy", "version": client_version},
-            }),
-            limit,
-        )
-        .await?;
+) -> Result<Listed, LinkError> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut page = link.request("tools/list", json!({}), limit).await?;
+    let mut tools = Vec::new();
+    let mut names: HashSet<String> = HashSet::new();
+    let mut cursors: HashSet<String> = HashSet::new();
 
-    link.notify("notifications/initialized", json!({})).await?;
+    loop {
+        // A page that repeats an earlier one adds nothing. Two tools of one page stay, as the server sent them.
+        let fresh: Vec<Value> = page
+            .get("tools")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|tool| !tool_name(tool).is_some_and(|name| names.contains(name)))
+            .cloned()
+            .collect();
+        names.extend(fresh.iter().filter_map(tool_name).map(str::to_owned));
+        tools.extend(fresh);
 
-    let listed = link.request("tools/list", json!({}), limit).await?;
-    let tools = listed
-        .get("tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        let Some(cursor) = page.get("nextCursor").and_then(Value::as_str) else {
+            return Ok(Listed { tools, cut: None });
+        };
+        let cursor = cursor.to_owned();
+        let cut = if !cursors.insert(cursor.clone()) {
+            "the server named the same page twice".to_owned()
+        } else if cursors.len() >= MAX_TOOL_PAGES {
+            format!("the server lists more than {MAX_TOOL_PAGES} pages")
+        } else {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match link
+                .request("tools/list", json!({"cursor": cursor}), left)
+                .await
+            {
+                Ok(next) => {
+                    page = next;
+                    continue;
+                }
+                Err(error) => error.message,
+            }
+        };
+        return Ok(Listed {
+            tools,
+            cut: Some(cut),
+        });
+    }
+}
 
-    Ok((hello, tools))
+fn tool_name(tool: &Value) -> Option<&str> {
+    tool.get("name").and_then(Value::as_str)
 }
 
 fn handshake_summary(
@@ -1024,8 +1235,7 @@ fn state_of<H: Http, P: Process>(live: &Live<H, P>) -> ServerState {
         id: live.id.clone(),
         status,
         error,
-        tools: live
-            .tools
+        tools: lock_tools(&live.tools)
             .iter()
             .map(|tool| tool_state(&live.id, tool))
             .collect(),
@@ -1220,8 +1430,10 @@ mod tests {
             id: "fake".to_owned(),
             status: "ready",
             error: None,
-            tools: vec![json!({"name": "slow"})],
+            tools: Arc::new(Mutex::new(vec![json!({"name": "slow"})])),
             declares_env: false,
+            health: None,
+            tools_changed: Arc::new(Notify::new()),
             link: Arc::new(tokio::sync::Mutex::new(Link::Gate(Arc::new(
                 tokio::sync::Notify::new(),
             )))),

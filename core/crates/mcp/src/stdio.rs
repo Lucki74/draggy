@@ -11,6 +11,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::http::announces_tools;
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
 use crate::lines::{LineBuffer, Parsed, parse_line};
 use crate::log::{Level, Log};
@@ -44,6 +45,7 @@ struct Shared {
     exited: AtomicBool,
     exit_logged: AtomicBool,
     failure: Mutex<Option<String>>,
+    tools_changed: Arc<Notify>,
     /// Told when the process ends without a stop, so the owner can drop it from what it reports.
     crashed: Arc<Notify>,
 }
@@ -75,6 +77,22 @@ impl Shared {
     }
 }
 
+/// How one process is doing, readable while a request holds its connection.
+#[derive(Clone)]
+pub struct Health(Arc<Shared>);
+
+impl Health {
+    /// Whether the process is still there to talk to.
+    pub fn is_live(&self) -> bool {
+        !self.0.stopping.load(Ordering::SeqCst) && !self.0.exited.load(Ordering::SeqCst)
+    }
+
+    /// The reason the process failed without ending, if it has.
+    pub fn failure(&self) -> Option<String> {
+        self.0.failure().clone()
+    }
+}
+
 /// The client's end of one process: requests go out, answers come back by id, and exits are logged once.
 pub struct Conn<P: Process> {
     shared: Arc<Shared>,
@@ -96,6 +114,7 @@ impl<P: Process> Conn<P> {
             exited: AtomicBool::new(false),
             exit_logged: AtomicBool::new(false),
             failure: Mutex::new(None),
+            tools_changed: Arc::new(Notify::new()),
             crashed,
         });
         let process = Arc::new(process);
@@ -109,14 +128,17 @@ impl<P: Process> Conn<P> {
         }
     }
 
-    /// Whether the process is still there to talk to.
-    pub fn is_live(&self) -> bool {
-        !self.shared.stopping.load(Ordering::SeqCst) && !self.shared.exited.load(Ordering::SeqCst)
+    pub fn health(&self) -> Health {
+        Health(Arc::clone(&self.shared))
     }
 
-    /// The reason the process failed without ending, if it has.
-    pub fn failure(&self) -> Option<String> {
-        self.shared.failure().clone()
+    fn is_live(&self) -> bool {
+        self.health().is_live()
+    }
+
+    /// Told when the server says that it offers other tools now.
+    pub fn tools_changed(&self) -> Arc<Notify> {
+        Arc::clone(&self.shared.tools_changed)
     }
 
     /// Whether a crash has already been logged, so a failed handshake does not log it a second time.
@@ -282,6 +304,9 @@ fn handle_line(shared: &Shared, raw: &str) {
 fn deliver(shared: &Shared, message: &Value) {
     // A message with a method is the server asking something of its own, not an answer to a call of ours.
     if message.get("method").is_some() {
+        if announces_tools(message) {
+            shared.tools_changed.notify_one();
+        }
         return;
     }
     let Some(id) = message
