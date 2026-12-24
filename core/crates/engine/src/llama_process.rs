@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use draggy_models::draft_model::Drafts;
-use draggy_models::gguf::read_header;
+use draggy_models::gguf::{GgufHeader, read_header};
 use draggy_models::mmproj::Projectors;
 use draggy_models::shards::{parse_shard, shard_names};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_server};
@@ -24,8 +24,9 @@ use crate::command::CommandRunner;
 use crate::cpu_topology::CpuTopology;
 use crate::failure::classify_failure;
 use crate::llama_args::{
-    DEFAULT_CONTEXT, DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, MoeStream, Speculation,
-    build_env, determine_kv_cache, plan_launch, ready_timeout_ms, requested_context, serves_window,
+    DEFAULT_CONTEXT, DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, Speculation, build_env,
+    determine_kv_cache, draft_spec_type, plan_launch, ready_timeout_ms, requested_context,
+    serves_window,
 };
 use crate::llama_draft_stats::{self, DraftSettings};
 use crate::llama_flags::{FlagCache, engine_flags};
@@ -86,7 +87,6 @@ pub struct StartRequest {
     pub threads: Option<i64>,
     pub speculative: bool,
     pub exact_context: bool,
-    pub moe_stream: Option<MoeStream>,
     /// Extra llama-server arguments as typed. Owned flags are dropped when the launch is built.
     pub extra_args: String,
 }
@@ -109,7 +109,6 @@ impl StartRequest {
             threads: None,
             speculative: true,
             exact_context: false,
-            moe_stream: None,
             extra_args: String::new(),
         }
     }
@@ -322,14 +321,17 @@ fn facts(model: &Path) -> (Option<u64>, ModelTraits) {
     let Ok(meta) = fs::metadata(model) else {
         return (None, ModelTraits::default());
     };
-    let header = File::open(model)
-        .ok()
-        .and_then(|mut file| read_header(&mut file).ok());
+    let header = header_of(model);
     let facts = header.as_ref().map(HeaderFacts::from);
     (
         Some(meta.len()),
         ModelTraits::from_facts(facts.as_ref(), &file_name(model)),
     )
+}
+
+/// The GGUF header of a model file, or None when it cannot be read.
+fn header_of(model: &Path) -> Option<GgufHeader> {
+    read_header(&mut File::open(model).ok()?).ok()
 }
 
 /// The parts of a split model the folder lacks, with the number of parts it has. None for a single file or a
@@ -780,10 +782,18 @@ where
     let projector_text = projector
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
+    // A draft whose header cannot be read is asked for as a plain one, and the engine reports what is wrong with it.
+    let draft_type = draft_path
+        .as_deref()
+        .and_then(header_of)
+        .map_or(Some("draft-simple"), |header| {
+            draft_spec_type(&header.architecture, header.mtp)
+        });
     let draft = draft_text.as_deref().map(|path| DraftCandidate {
         path,
         bytes: draft_path.as_deref().and_then(file_len),
         max: Some(tuning.max),
+        spec_type: draft_type,
     });
     let mut plan = plan_launch(
         &LaunchInput {
@@ -802,7 +812,6 @@ where
             total_ram_bytes: inner.host.total_ram_bytes,
             speculative: request.speculative,
             draft,
-            moe_stream: request.moe_stream.as_ref(),
             projector: projector_text.as_deref(),
         },
         &supports,
@@ -814,9 +823,6 @@ where
     plan.args.extend(extra.args);
     if plan.draft_dropped_for_fit {
         tracing::info!(target: "engine.llama", model = %base, "draft model off: it would push layers off the gpu");
-    }
-    if plan.stream_unsupported {
-        tracing::warn!(target: "engine.llama", "expert streaming planned but this build lacks --moe-stream-cache");
     }
     tracing::info!(
         target: "engine.llama",

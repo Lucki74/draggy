@@ -28,9 +28,8 @@ use draggy_engine::hardware_probe::{
     parse_smart_app_control, summarize,
 };
 use draggy_engine::llama_args::{
-    DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, MoeStream, batch_sizes,
-    determine_kv_cache, draft_fits, fit_target_mib, moe_stream_args, plan_launch, prompt_cache_mib,
-    requested_context,
+    DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, batch_sizes, determine_kv_cache,
+    draft_fits, fit_target_mib, plan_launch, prompt_cache_mib, requested_context,
 };
 use draggy_engine::llama_draft_stats::{draft_settings, record, record_refusal};
 use draggy_engine::llama_output::{Acceptance, failure_reason, parse_acceptance};
@@ -705,18 +704,6 @@ fn header_facts(value: &Value) -> Option<HeaderFacts> {
     })
 }
 
-fn moe_stream_of(value: &Value) -> Option<MoeStream> {
-    if value.is_null() {
-        return None;
-    }
-    Some(MoeStream {
-        cache_gb: float(&value["cacheGB"]),
-        io_threads: value["ioThreads"].as_i64(),
-        direct: value["direct"].as_bool().unwrap_or(false),
-        vram_slots: float(&value["vramSlots"]),
-    })
-}
-
 /// One launch's argument list, with the port the TS runner names by placeholder.
 fn run_llama_args(input: &Value) -> Value {
     let model = format!("{TEMP_DIR}/seer.gguf");
@@ -728,13 +715,13 @@ fn run_llama_args(input: &Value) -> Value {
                 path: &draft_path,
                 bytes: input["draft"]["bytes"].as_u64(),
                 max: Some(8),
+                spec_type: Some("draft-simple"),
             }
         });
     let projector_path = format!("{TEMP_DIR}/seer-mmproj.gguf");
     let projector = (input["projector"].as_bool().unwrap_or(false)
         && !input["skipProjector"].as_bool().unwrap_or(false))
     .then_some(projector_path.as_str());
-    let stream = moe_stream_of(&input["moeStream"]);
     let flags: BTreeSet<String> = input["flags"]
         .as_array()
         .map_or_else(BTreeSet::new, |items| {
@@ -767,7 +754,6 @@ fn run_llama_args(input: &Value) -> Value {
             total_ram_bytes: input["totalRamBytes"].as_u64().unwrap_or(0),
             speculative: input["speculative"].as_bool().unwrap_or(true),
             draft,
-            moe_stream: stream.as_ref(),
             projector,
         },
         &|flag: &str| flags.contains(flag),
@@ -831,19 +817,6 @@ fn run_llama_sizing(input: &Value) -> Value {
                 input["moe"].as_bool().unwrap_or(false),
             ),
         }),
-        "moeStream" => {
-            let flags: BTreeSet<String> =
-                input["flags"]
-                    .as_array()
-                    .map_or_else(BTreeSet::new, |items| {
-                        items
-                            .iter()
-                            .filter_map(|item| item.as_str().map(str::to_owned))
-                            .collect()
-                    });
-            let stream = moe_stream_of(&input["stream"]);
-            json!({"args": moe_stream_args(&|flag: &str| flags.contains(flag), stream.as_ref())})
-        }
         other => panic!("no sizing rule {other}"),
     }
 }

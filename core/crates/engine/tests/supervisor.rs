@@ -353,14 +353,8 @@ async fn a_draft_the_engine_refuses_is_dropped_and_recorded() {
     fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
     let binary = server(
         dir.path(),
-        &[
-            "--model-draft",
-            "--draft-max",
-            "--draft-min",
-            "--draft-p-min",
-            "-ngld",
-        ],
-        "for a in \"$@\"; do\n  if [ \"$a\" = \"--model-draft\" ]; then\n    echo \"failed to load draft model: vocab mismatch\" >&2\n    exit 1\n  fi\ndone\nprintf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\nsleep 30",
+        &DRAFT_FLAGS,
+        "for a in \"$@\"; do\n  if [ \"$a\" = \"--spec-draft-model\" ]; then\n    echo \"failed to load draft model: vocab mismatch\" >&2\n    exit 1\n  fi\ndone\nprintf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\nsleep 30",
     );
     let sup = supervisor(dir.path().join("up"), None);
 
@@ -370,12 +364,12 @@ async fn a_draft_the_engine_refuses_is_dropped_and_recorded() {
         .expect("the model starts without its draft");
     assert!(!started.projector_refused);
     let args = lines(&dir.path().join("args.txt"));
-    assert!(!args.contains(&"--model-draft".to_owned()));
+    assert!(!args.contains(&"--spec-draft-model".to_owned()));
     assert_eq!(sup.status().speculation, Speculation::Ngram);
 
     let stats =
         fs::read_to_string(dir.path().join("user").join("draft-stats.json")).expect("stats");
-    assert!(stats.contains("\"refused\":true"), "{stats}");
+    assert!(stats.contains("\"draftRefused\":true"), "{stats}");
     sup.stop().await;
 }
 
@@ -590,11 +584,11 @@ fn slow_flags_server(dir: &Path, delay: &str, body: &str) -> PathBuf {
 
 /// The flags a stand-in answers `--help` with, so the launch plans a draft.
 const DRAFT_FLAGS: [&str; 5] = [
-    "--model-draft",
-    "--draft-max",
-    "--draft-min",
-    "--draft-p-min",
-    "-ngld",
+    "--spec-draft-model",
+    "--spec-draft-n-max",
+    "--spec-draft-n-min",
+    "--spec-draft-p-min",
+    "--spec-draft-ngl",
 ];
 
 /// Writes the draft measurements a previous run left in the user-data folder.
@@ -641,14 +635,14 @@ async fn a_reply_that_reports_its_draft_acceptance_is_measured() {
     let binary = server(
         dir.path(),
         &DRAFT_FLAGS,
-        "printf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\necho \"draft acceptance rate = 0.62857 (   44 accepted /    70 generated)\" >&2\nsleep 30",
+        "printf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\necho \"draft acceptance = 0.62857 (   44 accepted /    70 generated), mean len =  2.10\" >&2\nsleep 30",
     );
     let sup = supervisor(dir.path().join("up"), None);
 
     sup.start(request(dir.path(), &binary, "seer.gguf"))
         .await
         .expect("the model starts with its draft");
-    assert!(lines(&dir.path().join("args.txt")).contains(&"--model-draft".to_owned()));
+    assert!(lines(&dir.path().join("args.txt")).contains(&"--spec-draft-model".to_owned()));
 
     let stats = dir.path().join("user").join("draft-stats.json");
     let text = eventually(|| {
@@ -661,6 +655,45 @@ async fn a_reply_that_reports_its_draft_acceptance_is_measured() {
     assert_eq!(saved["seer.gguf"]["samples"].as_f64(), Some(1.0));
     let rate = saved["seer.gguf"]["rate"].as_f64().expect("rate");
     assert!((rate - 44.0 / 70.0).abs() < 1e-9, "{rate}");
+    sup.stop().await;
+}
+
+/// Stands in for llama.cpp build 13648: it answers with that build's own help text, and like the real one it exits when
+/// it is passed an option that was removed.
+#[tokio::test]
+#[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
+async fn a_draft_starts_at_the_first_try_on_a_build_that_removed_the_old_flags() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
+    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    fs::write(
+        dir.path().join("help.txt"),
+        include_str!("help/llama-server-b13648.txt"),
+    )
+    .expect("help");
+    let binary = server(
+        dir.path(),
+        &[],
+        "echo start >> \"DIR/starts\"\nfor a in \"$@\"; do\n  case \"$a\" in --draft-max|--draft-min)\n    echo \"error while handling argument \\\"$a\\\": the argument has been removed.\" >&2\n    exit 1;;\n  esac\ndone\nprintf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\nsleep 30",
+    );
+    let script = fs::read_to_string(&binary).expect("script");
+    let help = format!(
+        "  cat \"{}\"\n  exit 0\nfi",
+        dir.path().join("help.txt").display()
+    );
+    write_program(&binary, &script.replacen("  exit 0\nfi", &help, 1));
+    let sup = supervisor(dir.path().join("up"), None);
+
+    sup.start(request(dir.path(), &binary, "seer.gguf"))
+        .await
+        .expect("the model starts with its draft");
+    assert_eq!(lines(&dir.path().join("starts")).len(), 1);
+    let args = lines(&dir.path().join("args.txt"));
+    assert_eq!(value_after(&args, "--spec-type"), Some("draft-simple"));
+    assert_eq!(value_after(&args, "--spec-draft-n-max"), Some("8"));
+    assert_eq!(value_after(&args, "--spec-draft-n-min"), Some("1"));
+    assert_eq!(value_after(&args, "--spec-draft-ngl"), Some("99"));
+    assert_eq!(sup.status().speculation, Speculation::Draft);
     sup.stop().await;
 }
 
@@ -682,7 +715,7 @@ async fn a_draft_measured_too_low_is_not_loaded() {
         .await
         .expect("the model starts without its draft");
     let args = lines(&dir.path().join("args.txt"));
-    assert!(!args.contains(&"--model-draft".to_owned()), "{args:?}");
+    assert!(!args.contains(&"--spec-draft-model".to_owned()), "{args:?}");
     sup.stop().await;
 }
 
@@ -704,8 +737,8 @@ async fn a_draft_measured_well_is_asked_for_its_measured_length() {
         .await
         .expect("the model starts with its draft");
     let args = lines(&dir.path().join("args.txt"));
-    assert!(args.contains(&"--model-draft".to_owned()));
-    assert_eq!(value_after(&args, "--draft-max"), Some("12"));
+    assert!(args.contains(&"--spec-draft-model".to_owned()));
+    assert_eq!(value_after(&args, "--spec-draft-n-max"), Some("12"));
     sup.stop().await;
 }
 
