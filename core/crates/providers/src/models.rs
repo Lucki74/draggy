@@ -281,6 +281,7 @@ impl<H: HttpClient> ModelLister<H> {
                 headers: conn.headers.clone(),
                 body: None,
                 timeout_ms: None,
+                silence_ms: None,
             };
             if let Some(data) = self
                 .request(request, now)

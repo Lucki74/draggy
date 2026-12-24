@@ -37,6 +37,12 @@ pub const TEMPLATE_PATH: &str = "/apply-template";
 const MAX_RETRIES: u64 = 2;
 // A provider asking for a longer wait than this has a turn fail now rather than sit silent for minutes.
 const MAX_WAIT_MS: f64 = 60_000.0;
+/// How long a cloud service may send nothing. A reasoning model can think for minutes without a word, so this is the ten
+/// minutes OpenAI's and Anthropic's own clients wait. Any byte starts it again, a keep-alive line included.
+const CLOUD_SILENCE_MS: u64 = 10 * 60_000;
+/// The same for a server at any other address. On the user's own hardware, a long conversation can take most of an hour
+/// to read before the first word.
+const OWN_SERVER_SILENCE_MS: u64 = 60 * 60_000;
 // Bodies are re-streamed, so the upstream's framing headers no longer describe what is sent.
 const DROPPED_HEADERS: [&str; 5] = [
     "content-length",
@@ -157,6 +163,18 @@ enum Adapter {
     Ollama,
     Anthropic,
     Gemini,
+}
+
+/// How long this instance may stay silent: a cloud service at its own address, or anything else.
+fn silence_limit(connection: &InstanceConnection) -> u64 {
+    let cloud = connection.entry.as_ref().is_some_and(|entry| {
+        entry.kind == "cloud" && connection.base_url == entry.base_url.trim_end_matches('/')
+    });
+    if cloud {
+        CLOUD_SILENCE_MS
+    } else {
+        OWN_SERVER_SILENCE_MS
+    }
 }
 
 fn adapter_of(protocol: &str) -> Option<Adapter> {
@@ -522,6 +540,8 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             headers,
             body: Some(request.body.clone()),
             timeout_ms: None,
+            // The built-in engine runs under Draggy's watch, and a large model may need hours for a long prompt.
+            silence_ms: None,
         })?;
         let mut out: BTreeMap<String, String> = head
             .headers
@@ -615,12 +635,13 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
         let connection_view = connection.adapter();
-        let request = match adapter {
+        let mut request = match adapter {
             Adapter::OpenAi => openai::build_request(&chat, &connection_view, model_id),
             Adapter::Ollama => ollama::build_request(&chat, &connection_view, model_id),
             Adapter::Anthropic => anthropic::build_request(&chat, &connection_view, model_id),
             Adapter::Gemini => gemini::build_request(&chat, &connection_view, model_id),
         };
+        request.silence_ms = Some(silence_limit(&connection));
         let allowed = self
             .registry
             .enabled_base_urls()
@@ -1420,6 +1441,11 @@ mod tests {
                 headers: None,
             })
             .expect("the catalog type adds");
+        if added.needs_key {
+            registry
+                .set_key(&added.id, "test-key")
+                .expect("the key is kept");
+        }
         registry
             .update(
                 &added.id,
@@ -1790,5 +1816,72 @@ mod tests {
         let reply = gateway.handle(&request("POST", "draggy-ai://chat:8080/", None, "{}"));
         assert_eq!(reply.map(|r| r.status), Ok(404));
         assert!(net.sent.borrow().is_empty());
+    }
+
+    /// A server that keeps its connection open and never sends a byte. It records how long each request would wait.
+    #[derive(Default)]
+    struct Silent(RefCell<Vec<Option<u64>>>);
+
+    impl HttpClient for Silent {
+        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.0.borrow_mut().push(request.silence_ms);
+            Err(TransportError::silent(request.silence_ms.unwrap_or(0)))
+        }
+    }
+
+    /// Sends one streaming message to `model` and returns the reply, with how long each request would have waited.
+    fn ask_a_silent_server(
+        registry: &Registry<Kv, Vault>,
+        model: &str,
+    ) -> (Result<GatewayReply, TransportError>, Vec<Option<u64>>) {
+        let server = Silent::default();
+        let gateway = Gateway {
+            registry,
+            http: &server,
+            sleeper: &Immediate,
+            accounts: &[],
+            allowed_origin: &|_| true,
+            engine_port: &|| 9,
+            clock: &|| 0,
+        };
+        let body = json!({ "model": model, "stream": true, "messages": [] }).to_string();
+        let reply = gateway.handle(&request("POST", "draggy-ai://chat", None, &body));
+        (reply, server.0.into_inner())
+    }
+
+    #[test]
+    fn a_silent_provider_ends_the_reply_with_an_error_the_chat_can_show() {
+        let (registry, id) = enabled("ollama");
+        let (reply, waits) = ask_a_silent_server(&registry, &format!("@{id}/qwen"));
+        let body = reply.expect("a reply").body;
+        assert!(body.contains("\"kind\":\"provider-silent\""), "{body}");
+        assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+        assert_eq!(waits.len(), 1, "a long wait is not repeated by itself");
+    }
+
+    #[test]
+    fn a_users_own_server_may_stay_silent_for_longer_than_a_cloud_service() {
+        let wait = |registry: &Registry<Kv, Vault>, id: &str| {
+            ask_a_silent_server(registry, &format!("@{id}/m")).1
+        };
+        let (registry, id) = enabled("ollama");
+        assert_eq!(wait(&registry, &id), [Some(OWN_SERVER_SILENCE_MS)]);
+
+        let (mut registry, id) = enabled("openai");
+        assert_eq!(wait(&registry, &id), [Some(CLOUD_SILENCE_MS)]);
+        let own_address = Patch {
+            base_url: Some("http://192.168.1.20:8000/v1".to_owned()),
+            ..Patch::default()
+        };
+        registry
+            .update(&id, own_address)
+            .expect("the address is kept");
+        assert_eq!(wait(&registry, &id), [Some(OWN_SERVER_SILENCE_MS)]);
+    }
+
+    #[test]
+    fn the_built_in_engine_may_stay_silent_for_as_long_as_it_needs() {
+        let (_, waits) = ask_a_silent_server(&registry(), "m.gguf");
+        assert_eq!(waits, [None]);
     }
 }

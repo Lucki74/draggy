@@ -27,6 +27,9 @@ pub struct HttpRequest {
     pub body: Option<String>,
     /// How long the call may take before it counts as unreachable; `None` waits as long as the client does.
     pub timeout_ms: Option<u64>,
+    /// How long the server may send nothing, before its answer or between two pieces of it, until the call fails.
+    /// `None` waits for as long as the connection holds.
+    pub silence_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +65,24 @@ pub struct TransportError {
     pub message: String,
     pub cause_message: Option<String>,
     pub code: Option<String>,
+}
+
+/// The `code` of a request given up because the server sent nothing for too long.
+const SILENT: &str = "silent";
+
+impl TransportError {
+    /// The server held the connection but sent nothing for `limit_ms`.
+    pub fn silent(limit_ms: u64) -> Self {
+        Self {
+            message: format!("Nothing arrived for {} seconds.", limit_ms / 1000),
+            cause_message: None,
+            code: Some(SILENT.to_owned()),
+        }
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.code.as_deref() == Some(SILENT)
+    }
 }
 
 /// An answer's status and headers, sent before any of its body is read.
