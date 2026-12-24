@@ -1561,7 +1561,7 @@ export default function AppShell({
           onSwitchMode={handleSwitchMode}
           onNewChat={handleNewChat}
           onNewProject={handleNewProject}
-          onSelectChat={selectChat}
+          onSelectChat={openChat}
           onDeleteChat={handleDeleteChat}
           onRenameChat={(id, newTitle) => {
             store.updateSession(id, (s) => ({ ...s, title: newTitle }));

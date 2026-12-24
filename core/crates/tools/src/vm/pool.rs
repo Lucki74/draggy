@@ -42,6 +42,23 @@ pub struct Pool<B: Sandbox> {
     config: Box<dyn Fn(VmConfig) -> B::Config + Send + Sync>,
     idle: Duration,
     slots: Mutex<HashMap<PathBuf, Arc<Slot<B>>>>,
+    leaving: Arc<AtomicUsize>,
+}
+
+/// Counts a VM that was let go until it has stopped.
+struct Leaving(Arc<AtomicUsize>);
+
+impl Leaving {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl<B> Pool<B>
@@ -58,6 +75,16 @@ where
             config: Box::new(config),
             idle,
             slots: Mutex::new(HashMap::new()),
+            leaving: Arc::default(),
+        })
+    }
+
+    /// Stops a VM no new run can reach, once the runs that hold it end.
+    fn let_go(&self, slot: Arc<Slot<B>>) -> tokio::task::JoinHandle<()> {
+        let leaving = Leaving::new(&self.leaving);
+        tokio::spawn(async move {
+            stop_when_free(slot).await;
+            drop(leaving);
         })
     }
 
@@ -85,7 +112,7 @@ where
             .is_some_and(|slot| slot.network != network)
             && let Some(old) = slots.remove(project)
         {
-            tokio::spawn(stop_when_free(old));
+            self.let_go(old);
         }
         let slot = slots
             .entry(project.to_path_buf())
@@ -187,7 +214,7 @@ where
             && let Some(old) = slots.remove(project)
         {
             tracing::warn!(target: "tools.vm", "vm unreachable, retired");
-            tokio::spawn(stop_when_free(old));
+            self.let_go(old);
         }
     }
 
@@ -229,13 +256,13 @@ where
         };
         for slot in idle {
             tracing::info!(target: "tools.vm", "vm stopped after idling");
-            stop_when_free(slot).await;
+            let _ = self.let_go(slot).await;
         }
     }
 
     /// Lets every VM go once its running commands end, as after the sandbox switched tiers, so the next command
-    /// boots from what the setup names now. Each handle ends once its VM has stopped.
-    pub fn retire_all(&self) -> Vec<tokio::task::JoinHandle<()>> {
+    /// boots from what the setup names now.
+    pub fn retire_all(&self) {
         let all: Vec<Arc<Slot<B>>> = {
             let mut slots = self
                 .slots
@@ -243,9 +270,24 @@ where
                 .unwrap_or_else(|poison| poison.into_inner());
             slots.drain().map(|(_, slot)| slot).collect()
         };
-        all.into_iter()
-            .map(|slot| tokio::spawn(stop_when_free(slot)))
-            .collect()
+        for slot in all {
+            self.let_go(slot);
+        }
+    }
+
+    /// Lets every VM go and waits until none is left, also those let go before this call. False when one still runs
+    /// after `wait`.
+    pub async fn stopped_within(&self, wait: Duration) -> bool {
+        let stopping = async {
+            loop {
+                self.retire_all();
+                if self.leaving.load(Ordering::SeqCst) == 0 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(wait, stopping).await.is_ok()
     }
 
     /// Stops every VM, for app exit. Gives up after STOP_ALL, since a hung backend or a boot in flight would hold
@@ -463,6 +505,33 @@ mod tests {
             1,
             "the old VM stops once free"
         );
+    }
+
+    #[tokio::test]
+    async fn a_vm_let_go_earlier_still_counts_until_its_command_ends() {
+        let (pool, log) = pool(IDLE_STOP);
+        let cancel = CancelToken::new();
+        let running = {
+            let (pool, cancel) = (Arc::clone(&pool), cancel.clone());
+            tokio::spawn(async move {
+                pool.exec(
+                    Path::new("/p"),
+                    false,
+                    &run("hang"),
+                    &cancel,
+                    CaptureLimits::unbounded(),
+                )
+                .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let wait = Duration::from_millis(200);
+        assert!(!pool.stopped_within(wait).await);
+        assert!(!pool.stopped_within(wait).await, "nor on a second try");
+        cancel.cancel();
+        assert!(pool.stopped_within(Duration::from_secs(5)).await);
+        assert_eq!(log.stops.load(Ordering::SeqCst), 1);
+        running.await.expect("joins").expect("ends");
     }
 
     #[tokio::test]

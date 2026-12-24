@@ -219,6 +219,9 @@ export function cancelSandboxDownload(): void {
   void window.draggy?.sandbox?.cancelInstall?.().catch((error: unknown) => logRendererError("sandbox", "cancel failed", error));
 }
 
+/** What a removal resolves to while a command still runs in the sandbox. */
+export const SANDBOX_BUSY = "sandboxRemoveBusy";
+
 /** Deletes the downloaded sandbox, only after the user confirmed. Resolves to why it failed, null when it worked. */
 export async function removeSandbox(): Promise<string | null> {
   const api = window.draggy?.sandbox;
@@ -226,7 +229,7 @@ export async function removeSandbox(): Promise<string | null> {
   let failure: string | null = null;
   try {
     const answer = await api.remove();
-    if (!answer.success) failure = answer.error ?? "";
+    if (!answer.success) failure = answer.busy ? SANDBOX_BUSY : (answer.error ?? "");
   } catch (error) {
     logRendererError("sandbox", "removal failed", error);
     failure = String(error);

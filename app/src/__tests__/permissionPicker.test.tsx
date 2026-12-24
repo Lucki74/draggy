@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PermissionPicker from "../chat/PermissionPicker";
 import { translations } from "../translations";
 import { Icon, type IconName } from "../ui";
@@ -11,6 +11,7 @@ afterEach(cleanup);
 
 function renderPicker(toolsUnavailable: boolean) {
   const onPick = vi.fn();
+  const onEnableTools = vi.fn<(carryOn: () => void) => void>();
   render(
     <PermissionPicker
       mode="plan"
@@ -18,10 +19,11 @@ function renderPicker(toolsUnavailable: boolean) {
       onOpenChange={vi.fn()}
       onPick={onPick}
       toolsUnavailable={toolsUnavailable}
+      onEnableTools={onEnableTools}
       t={t}
     />,
   );
-  return onPick;
+  return { onPick, onEnableTools };
 }
 
 describe("PermissionPicker for a model that cannot use tools", () => {
@@ -33,26 +35,43 @@ describe("PermissionPicker for a model that cannot use tools", () => {
     }
   });
 
-  it("grays out every mode but Plan only, and says why", () => {
+  it("keeps every mode open, and says which need tools", () => {
     renderPicker(true);
 
     const byName = (name: string) => screen.getByRole("menuitemradio", { name: new RegExp(name) }) as HTMLButtonElement;
 
-    expect(byName("Plan only").getAttribute("aria-disabled")).toBeNull();
+    expect(byName("Plan only").title).toBe("");
     for (const name of ["Ask first", "Accept edits", "YOLO"]) {
-      expect(byName(name).getAttribute("aria-disabled")).toBe("true");
+      expect(byName(name).getAttribute("aria-disabled")).toBeNull();
       expect(byName(name).title).toBe("Needs a model that supports tools");
     }
   });
 
-  it("does not pick a grayed-out mode, but still picks Plan only", () => {
-    const onPick = renderPicker(true);
+  it("asks for tools before picking a mode that needs them", () => {
+    const { onPick, onEnableTools } = renderPicker(true);
+
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Accept edits/ }));
+    expect(onPick).not.toHaveBeenCalled();
+    act(() => onEnableTools.mock.calls[0][0]());
+    expect(onPick).toHaveBeenCalledWith("acceptEdits");
+  });
+
+  it("still asks YOLO's own question after tools are turned on", () => {
+    const { onPick, onEnableTools } = renderPicker(true);
 
     fireEvent.click(screen.getByRole("menuitemradio", { name: /YOLO/ }));
+    act(() => onEnableTools.mock.calls[0][0]());
     expect(onPick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "YOLO" }));
+    expect(onPick).toHaveBeenCalledWith("auto");
+  });
+
+  it("picks Plan only without asking", () => {
+    const { onPick, onEnableTools } = renderPicker(true);
 
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Plan only/ }));
     expect(onPick).toHaveBeenCalledWith("plan");
+    expect(onEnableTools).not.toHaveBeenCalled();
   });
 });
 
@@ -65,6 +84,7 @@ describe("PermissionPicker warning", () => {
         onOpenChange={vi.fn()}
         onPick={vi.fn()}
         toolsUnavailable={toolsUnavailable}
+        onEnableTools={vi.fn()}
         t={t}
       />,
     );
@@ -103,7 +123,7 @@ describe("PermissionPicker warning", () => {
     const names: IconName[] = ["shield", "shield-check", "shield-warning", "lightbulb"];
     const shield = (mode: "ask" | "acceptEdits" | "turbo" | "plan") => {
       const drawn = names.map(glyph);
-      render(<PermissionPicker mode={mode} open={false} onOpenChange={vi.fn()} onPick={vi.fn()} toolsUnavailable={false} t={t} />);
+      render(<PermissionPicker mode={mode} open={false} onOpenChange={vi.fn()} onPick={vi.fn()} toolsUnavailable={false} onEnableTools={vi.fn()} t={t} />);
       const button = screen.getByRole("button", { name: /^Permissions/ });
       const name = names[drawn.indexOf(screen.getByTestId("permission-shield").innerHTML)];
       const warn = button.className.includes("!text-warn");

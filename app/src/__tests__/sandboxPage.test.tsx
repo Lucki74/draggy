@@ -23,7 +23,7 @@ const tiers = (["minimal", "standard", "full"] as const).map((id, index): Sandbo
 const missing: SandboxStatus = { state: "missing", bytes: 491_000_000, selectedTier: "standard", tier: null, tiers };
 const ready: SandboxStatus = { state: "ready", selectedTier: "standard", tier: "standard", tiers };
 
-type Answer = { success: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean };
+type Answer = { success: boolean; busy?: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean };
 
 function fakeApi(status: SandboxStatus) {
   let hear: (progress: SandboxProgress) => void = () => {};
@@ -309,6 +309,15 @@ describe("the disk space", () => {
     await click(en("sandboxRemove"));
     await confirm(en("sandboxRemove"));
     expect(text()).toContain("nothing was removed");
+    expect(button(en("sandboxRemove"))?.disabled).toBe(false);
+  });
+
+  it("says that a running command kept the sandbox from being removed", async () => {
+    const { api } = await open(ready);
+    api.remove.mockResolvedValue({ success: false, busy: true, error: "A command is still running." });
+    await click(en("sandboxRemove"));
+    await confirm(en("sandboxRemove"));
+    expect(text()).toContain(en("sandboxRemoveBusy"));
     expect(button(en("sandboxRemove"))?.disabled).toBe(false);
   });
 

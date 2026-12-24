@@ -102,7 +102,7 @@ mod host {
     const STALL: Duration = Duration::from_secs(30);
     /// How often a running download reports how far it is.
     const PROGRESS_EVERY: Duration = Duration::from_millis(250);
-    /// How long a removal waits for running commands before it deletes the image under them.
+    /// How long a removal waits for running commands before it gives up and leaves the files.
     const REMOVE_WAIT: Duration = Duration::from_secs(10);
     /// WSL's own install downloads its package, so it gets as long as the image import.
     #[cfg(windows)]
@@ -544,14 +544,27 @@ mod host {
     /// Deletes the downloaded sandbox. Its VMs stop first, each once its running commands end.
     pub async fn remove(data_dir: &Path, resource_dir: Option<&Path>) -> Value {
         let vms = vms(data_dir, resource_dir);
-        let stopping = vms.pool.retire_all();
-        let _ = tokio::time::timeout(REMOVE_WAIT, async {
-            for vm in stopping {
-                let _ = vm.await;
-            }
-        })
-        .await;
-        match vms.setup.remove().await {
+        remove_once_stopped(&vms.pool, REMOVE_WAIT, vms.setup.remove()).await
+    }
+
+    /// Runs `delete` only when every VM has stopped within `wait`.
+    async fn remove_once_stopped<B>(
+        pool: &Pool<B>,
+        wait: Duration,
+        delete: impl Future<Output = Result<(), SetupError>>,
+    ) -> Value
+    where
+        B: Sandbox + Send + Sync + 'static,
+        B::Config: Send,
+    {
+        if !pool.stopped_within(wait).await {
+            return json!({
+                "success": false,
+                "busy": true,
+                "error": "A command is still running in the sandbox, so nothing was removed.",
+            });
+        }
+        match delete.await {
             Ok(()) => json!({ "success": true }),
             Err(error) => failed(&error),
         }
@@ -932,6 +945,8 @@ mod host {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use draggy_tools::spawn::CaptureLimits;
+        use draggy_tools::vm::{ExecOutput, ExecRequest, SandboxError};
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::time::Instant;
@@ -982,6 +997,60 @@ mod host {
             let mut ready = serde_json::to_value(Status::Ready).expect("json");
             with_tiers(&mut ready, SandboxTier::Standard, tiers, true);
             assert_eq!(ready["tier"], "standard");
+        }
+
+        /// A sandbox whose command runs until it is cancelled.
+        struct Endless;
+
+        impl Sandbox for Endless {
+            type Config = ();
+
+            async fn start((): ()) -> Result<Self, SandboxError> {
+                Ok(Self)
+            }
+
+            async fn exec(
+                &self,
+                _: &ExecRequest,
+                cancel: &CancelToken,
+                _: CaptureLimits,
+            ) -> Result<ExecOutput, SandboxError> {
+                cancel.cancelled().await;
+                Err(SandboxError::Protocol("cancelled".into()))
+            }
+
+            async fn stop(self) {}
+        }
+
+        #[tokio::test]
+        async fn a_removal_deletes_nothing_while_a_command_runs() {
+            let pool = Pool::<Endless>::new(IDLE_STOP, |_| ());
+            let cancel = CancelToken::new();
+            let running = tokio::spawn({
+                let (pool, cancel) = (Arc::clone(&pool), cancel.clone());
+                async move {
+                    let request = ExecRequest::default();
+                    let limits = CaptureLimits::unbounded();
+                    pool.exec(Path::new("/p"), false, &request, &cancel, limits)
+                        .await
+                }
+            });
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let deleted = AtomicU64::new(0);
+            let remove = |wait| {
+                remove_once_stopped(&pool, Duration::from_millis(wait), async {
+                    deleted.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            };
+            for _ in 0..2 {
+                assert_eq!(remove(200).await["busy"], true);
+                assert_eq!(deleted.load(Ordering::SeqCst), 0);
+            }
+            cancel.cancel();
+            assert_eq!(remove(5_000).await["success"], true);
+            assert_eq!(deleted.load(Ordering::SeqCst), 1);
+            assert!(running.await.expect("joins").is_err());
         }
 
         #[tokio::test]

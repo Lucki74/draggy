@@ -1111,14 +1111,6 @@ export interface GitChange {
   unstaged: boolean;
 }
 
-export interface GithubDeviceCode {
-  deviceCode: string;
-  userCode: string;
-  verificationUri: string;
-  interval: number;
-  expiresIn: number;
-}
-
 export interface GithubCheck {
   id: number;
   name: string;
@@ -2691,14 +2683,6 @@ declare global {
       };
 
       github: {
-        /** Whether a token is kept and whose it is. The token itself never reaches the renderer. */
-        status: () => Promise<{ signedIn: boolean; login?: string | null; deviceFlow: boolean }>;
-        setToken: (token: string) => Promise<{ success: boolean; error?: string; login?: string }>;
-        signOut: () => Promise<{ success: boolean }>;
-        deviceStart: () => Promise<{ success: boolean; error?: string; code?: GithubDeviceCode }>;
-        devicePoll: (
-          deviceCode: string,
-        ) => Promise<{ status: "pending" | "slowDown" | "done" | "failed"; login?: string; error?: string }>;
         /** One GitHub tool for the web loop, run by the Rust tool group. */
         tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
         pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;
@@ -2915,7 +2899,7 @@ declare global {
         /** How far the running download is. */
         onProgress: (callback: (progress: SandboxProgress) => void) => Unsubscribe;
         /** Deletes the downloaded sandbox and keeps the chosen tier. Call it only after the user confirmed. */
-        remove: () => Promise<{ success: boolean; error?: string }>;
+        remove: () => Promise<{ success: boolean; busy?: boolean; error?: string }>;
         /** The disk space the sandbox takes and what is free beside it. */
         storage: () => Promise<SandboxStorage>;
         /** Picks the tier the next install downloads, without downloading. A tier not published yet is refused. */

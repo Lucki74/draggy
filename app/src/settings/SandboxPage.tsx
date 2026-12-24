@@ -6,6 +6,7 @@ import {
   ownSandbox,
   refreshSandbox,
   removeSandbox,
+  SANDBOX_BUSY,
   retryBoot,
   sandboxTiers,
   setUpSandbox,
@@ -278,7 +279,8 @@ function DiskGroup({ sandbox, language, t }: PartProps) {
   const remove = async () => {
     setConfirming(false);
     setRemoving(true);
-    setFailure(await removeSandbox());
+    const failed = await removeSandbox();
+    setFailure(failed === SANDBOX_BUSY ? t(SANDBOX_BUSY) : failed);
     setRemoving(false);
   };
   return (

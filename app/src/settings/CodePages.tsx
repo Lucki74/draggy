@@ -14,7 +14,6 @@ import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, W
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
 import SmartApprovalsGroup from "./SmartApprovalsGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
-import GithubGroup from "./GithubGroup";
 
 const NO_LIMIT = "none";
 
@@ -136,8 +135,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <LanguageServersGroup t={t} />
-
-      <GithubGroup t={t} />
 
       <Group title={t("defaultPermission")}>
         <Block>

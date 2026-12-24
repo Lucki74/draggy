@@ -247,7 +247,7 @@ Draggy uses the [Apache License 2.0](LICENSE). You can use it, change it, share 
 
 ## AI Disclaimer
 
-This app was coded almost entirely with the use of powerful AI models (Claude 5.5/Gemini 4), as well as it's documentation. 
+This app was coded almost entirely with the use of powerful AI models (Claude 5/Gemini 4), as well as it's documentation. 
 Even if this is the case, beware not to say that it is "ai slop".
 
 [AI slop](https://en.wikipedia.org/wiki/AI_slop): An internet slang term referring to digital content made with generative artificial intelligence that is perceived as lacking in effort, quality or meaning, and usually produced in high volume to gain advantage, to earn money, or to deceive people.
