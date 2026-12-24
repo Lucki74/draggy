@@ -557,6 +557,89 @@
       ]
     },
     {
+      "name": "a child that may edit runs on its own, so a later one cannot overtake it",
+      "input": {
+        "op": "groups",
+        "calls": [
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent",
+            "arguments": {
+              "allow_edits": true
+            }
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent",
+            "arguments": {}
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent",
+            "arguments": {
+              "allow_edits": false
+            }
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent",
+            "arguments": {
+              "allow_edits": "true"
+            }
+          },
+          {
+            "name": "run_subagent",
+            "annotations": {
+              "readOnly": false
+            },
+            "group": "agent",
+            "arguments": {
+              "allow_edits": "false"
+            }
+          }
+        ]
+      },
+      "expected": [
+        {
+          "parallel": false,
+          "calls": [
+            0
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            1,
+            2
+          ]
+        },
+        {
+          "parallel": false,
+          "calls": [
+            3
+          ]
+        },
+        {
+          "parallel": true,
+          "calls": [
+            4
+          ]
+        }
+      ]
+    },
+    {
       "name": "child agents in a row are one group, apart from reads and writes",
       "input": {
         "op": "groups",

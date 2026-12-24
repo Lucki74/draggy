@@ -390,13 +390,13 @@ function runPartialArgs(input: Fixture): unknown {
   return whole;
 }
 
-type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string };
+type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string; arguments?: unknown };
 
 /** The groups runCalls forms, read off which calls are in flight together. Every call of a group starts at once
  * when the limit is as wide as the reply. */
 async function callGroups(calls: FixtureCall[]): Promise<{ parallel: boolean; calls: number[] }[]> {
   const groups: { parallel: boolean; calls: number[] }[] = [];
-  const laneOf = (call: FixtureCall) => callLane(call.name, call.annotations ?? {}, call.group);
+  const laneOf = (call: FixtureCall) => callLane(call.name, call.annotations ?? {}, call.group, call.arguments);
   let running = 0;
   await runCalls(
     calls.map((call, index) => ({ ...call, index })),

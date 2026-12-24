@@ -21,10 +21,13 @@ export function runsInParallel(name: string, annotations: ToolAnnotations, group
 /** What a call may overlap: only neighbours in the same lane go out together. */
 export type Lane = "read" | "subagent";
 
-/** The lane a call runs in, or null for one that runs on its own. The slot queue decides which child agents really
- * overlap, so an editing one still runs alone. */
-export function callLane(name: string, annotations: ToolAnnotations, group?: string): Lane | null {
-  if (name === "run_subagent") return "subagent";
+/** The lane a call runs in, or null for one that runs on its own. A child that may edit is a write: with a lane,
+ * one written after it could overtake it while its hook or approval is pending. */
+export function callLane(name: string, annotations: ToolAnnotations, group?: string, args?: unknown): Lane | null {
+  if (name === "run_subagent") {
+    const flag = (args as { allow_edits?: unknown } | null | undefined)?.allow_edits;
+    return flag === true || flag === "true" ? null : "subagent";
+  }
   return runsInParallel(name, annotations, group) ? "read" : null;
 }
 

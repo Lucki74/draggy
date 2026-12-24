@@ -2517,7 +2517,7 @@ async function runTurn(
         const results = await runCalls(pendingCalls, {
           laneOf: (call) => {
             const callName = call.function?.name || "";
-            return callLane(callName, annotationsFor(callName), toolGroup(callName));
+            return callLane(callName, annotationsFor(callName), toolGroup(callName), call.function?.arguments);
           },
           run: (call) => runGuardedTool(call.function?.name || "", call.function?.arguments || {}),
           stopped: () => signal.aborted,

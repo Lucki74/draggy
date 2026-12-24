@@ -372,6 +372,7 @@ fn parallel_calls(input: &Value) -> Value {
                     call["name"].as_str().unwrap_or_default(),
                     annotations(&call["annotations"]),
                     call["group"].as_str(),
+                    &call["arguments"],
                 )
             });
             Value::Array(

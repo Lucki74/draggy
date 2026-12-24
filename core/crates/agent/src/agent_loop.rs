@@ -3198,6 +3198,7 @@ impl<'a> Turn<'a> {
                 &call.name,
                 self.ports.tools.annotations(&call.name),
                 self.ports.tools.group(&call.name),
+                &call.arguments,
             )
         });
         for group in groups {
