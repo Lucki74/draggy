@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -22,6 +21,7 @@ use super::cdp_ws::{WsConnection, WsSession};
 use super::chrome_install::{install_root, installed_binary, profile_dir};
 use super::chrome_sandbox;
 use super::dialogs::{self, DialogState};
+use super::guard::{HostCheck, guard_requests};
 use super::pane::Tabs;
 use super::trace::{self, Trace};
 use super::{pages, policy};
@@ -36,8 +36,6 @@ const EXIT_WAIT: Duration = Duration::from_secs(3);
 const IDLE: Duration = Duration::from_secs(5 * 60);
 const REAP_EVERY: Duration = Duration::from_secs(30);
 const STDERR_KEEP: usize = 2048;
-const DNS_WAIT: Duration = Duration::from_secs(5);
-const DNS_KEEP: Duration = Duration::from_secs(30);
 const SCOPE: &str = "browser.chrome";
 
 fn lock<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,105 +74,6 @@ pub fn launch_args(profile: &Path) -> Vec<OsString> {
     args
 }
 
-/// What a request paused by the guard needs before it may go on.
-#[derive(Debug, PartialEq, Eq)]
-enum Verdict {
-    Allow,
-    Block,
-    Resolve(String, u16),
-}
-
-/// The part of the guard that needs no network: schemes, the URL policy and literal addresses.
-fn first_look(url: &str, resource_type: &str) -> Verdict {
-    if matches!(url, "about:blank" | "about:srcdoc") {
-        return Verdict::Allow;
-    }
-    let lower = url.to_ascii_lowercase();
-    if lower.starts_with("data:") || lower.starts_with("blob:") {
-        return if resource_type == "Document" {
-            Verdict::Block
-        } else {
-            Verdict::Allow
-        };
-    }
-    let Ok(parsed) = policy::check(url) else {
-        return Verdict::Block;
-    };
-    let Some(host) = parsed.host_str() else {
-        return Verdict::Block;
-    };
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if bare.parse::<IpAddr>().is_ok() {
-        return Verdict::Allow;
-    }
-    Verdict::Resolve(
-        host.to_owned(),
-        parsed.port_or_known_default().unwrap_or(443),
-    )
-}
-
-/// A name whose DNS answer includes any private address is refused. Because Chrome resolves again when dialling,
-/// `guard_responses` also watches `Network.responseReceived` for a short-TTL rebinding answer that lands on a private IP.
-fn all_public(addresses: &[IpAddr]) -> bool {
-    !addresses.is_empty()
-        && !addresses
-            .iter()
-            .any(|address| policy::is_private_host(&address.to_string()))
-}
-
-/// Recent lookups, so a page's many requests to one host resolve once.
-#[derive(Default)]
-struct HostCheck {
-    seen: Mutex<HashMap<String, (Instant, bool)>>,
-}
-
-impl HostCheck {
-    async fn is_public(&self, host: &str, port: u16) -> bool {
-        if let Some((at, public)) = lock(&self.seen).get(host).copied()
-            && at.elapsed() < DNS_KEEP
-        {
-            return public;
-        }
-        let looked = tokio::time::timeout(DNS_WAIT, tokio::net::lookup_host((host, port))).await;
-        let addresses: Vec<IpAddr> = match looked {
-            Ok(Ok(found)) => found.map(|address| address.ip()).collect(),
-            _ => Vec::new(),
-        };
-        let public = all_public(&addresses);
-        lock(&self.seen).insert(host.to_owned(), (Instant::now(), public));
-        public
-    }
-}
-
-/// Whether the agent's page may make this request: public http and https, page-made data and blobs.
-async fn allow_agent_request(url: &str, resource_type: &str, hosts: &HostCheck) -> bool {
-    match first_look(url, resource_type) {
-        Verdict::Allow => true,
-        Verdict::Block => false,
-        Verdict::Resolve(host, port) => hosts.is_public(&host, port).await,
-    }
-}
-
-/// Answers every request the target pauses until the target goes away.
-fn guard_requests(page: WsSession, hosts: Arc<HostCheck>) {
-    let mut paused = page.subscribe("Fetch.requestPaused");
-    tokio::spawn(async move {
-        loop {
-            match paused.recv().await {
-                Ok(params) => {
-                    let page = page.clone();
-                    let hosts = hosts.clone();
-                    tokio::spawn(async move { answer_request(&page, &params, &hosts).await });
-                }
-                Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    tracing::warn!(target: SCOPE, skipped, "fetch request events lagged");
-                }
-                Err(broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-}
-
 /// Closes a page if a short-TTL DNS rebinding answer ever connects Chrome to a private or loopback IP.
 fn guard_responses(page: WsSession, conn: Arc<WsConnection>, target_id: String) {
     let mut responses = page.subscribe("Network.responseReceived");
@@ -203,27 +102,6 @@ fn guard_responses(page: WsSession, conn: Arc<WsConnection>, target_id: String) 
             }
         }
     });
-}
-
-async fn answer_request(page: &WsSession, params: &Value, hosts: &HostCheck) {
-    let Some(request_id) = params["requestId"].as_str() else {
-        return;
-    };
-    let url = params["request"]["url"].as_str().unwrap_or_default();
-    let resource_type = params["resourceType"].as_str().unwrap_or_default();
-    if allow_agent_request(url, resource_type, hosts).await {
-        let _ = page
-            .call("Fetch.continueRequest", json!({ "requestId": request_id }))
-            .await;
-    } else {
-        tracing::info!(target: SCOPE, resource_type, "request blocked");
-        let _ = page
-            .call(
-                "Fetch.failRequest",
-                json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
-            )
-            .await;
-    }
 }
 
 /// One page the agent can see and drive.
@@ -693,7 +571,7 @@ async fn attach_page(owner: &ChromeSession, conn: &Arc<WsConnection>, params: &V
 
 /// Turns the request guard on for a target and for the frames and workers it starts later.
 async fn guard_target(page: &WsSession, hosts: &Arc<HostCheck>) -> bool {
-    guard_requests(page.clone(), hosts.clone());
+    guard_requests(Arc::new(page.clone()), hosts.clone());
     follow_children(page.clone(), hosts.clone());
     let fetch = page
         .call(
@@ -945,67 +823,6 @@ mod tests {
             args.iter().any(|arg| arg == "--disable-dev-shm-usage"),
             cfg!(target_os = "linux")
         );
-    }
-
-    #[test]
-    fn the_guard_lets_public_pages_and_page_data_through_only() {
-        assert_eq!(first_look("about:blank", "Document"), Verdict::Allow);
-        assert_eq!(
-            first_look("https://example.com/a", "Document"),
-            Verdict::Resolve("example.com".to_owned(), 443)
-        );
-        assert_eq!(
-            first_look("http://example.com:8080/", "Script"),
-            Verdict::Resolve("example.com".to_owned(), 8080)
-        );
-        assert_eq!(
-            first_look("https://93.184.216.34/", "Document"),
-            Verdict::Allow
-        );
-        assert_eq!(
-            first_look("data:image/png;base64,AA", "Image"),
-            Verdict::Allow
-        );
-        assert_eq!(
-            first_look("blob:https://example.com/1", "Image"),
-            Verdict::Allow
-        );
-        for (url, kind) in [
-            ("data:text/html,<h1>x</h1>", "Document"),
-            ("blob:https://example.com/1", "Document"),
-            ("file:///etc/passwd", "Document"),
-            ("chrome://settings/", "Document"),
-            ("devtools://devtools/bundled/inspector.html", "Document"),
-            ("tauri://localhost/", "Document"),
-            ("javascript:alert(1)", "Document"),
-            ("http://localhost:1420/", "Document"),
-            ("http://127.0.0.1:18080/v1/models", "XHR"),
-            ("http://192.168.1.1/", "Document"),
-            ("http://[::1]/", "Fetch"),
-            ("http://169.254.169.254/latest/meta-data", "XHR"),
-            ("http://printer.local/", "Image"),
-        ] {
-            assert_eq!(first_look(url, kind), Verdict::Block, "{url}");
-        }
-    }
-
-    #[test]
-    fn a_name_with_any_private_answer_is_refused() {
-        let public: IpAddr = "93.184.216.34".parse().unwrap();
-        let private: IpAddr = "192.168.1.5".parse().unwrap();
-        let loopback: IpAddr = "::1".parse().unwrap();
-        assert!(all_public(&[public]));
-        assert!(!all_public(&[public, private]));
-        assert!(!all_public(&[loopback]));
-        assert!(!all_public(&[]));
-    }
-
-    #[tokio::test]
-    async fn an_unresolvable_name_is_refused() {
-        let hosts = HostCheck::default();
-        assert!(!allow_agent_request("https://name.invalid/", "Document", &hosts).await);
-        assert!(!allow_agent_request("http://10.0.0.1/", "Document", &hosts).await);
-        assert!(allow_agent_request("about:blank", "Document", &hosts).await);
     }
 
     #[test]
