@@ -493,9 +493,20 @@ impl Harness {
         mode: PermissionMode,
         children: BuildChild,
     ) {
+        self.start_parent_with_slots(1, number, gateway, mode, children);
+    }
+
+    fn start_parent_with_slots(
+        &self,
+        slots: usize,
+        number: u32,
+        gateway: &Gateway,
+        mode: PermissionMode,
+        children: BuildChild,
+    ) {
         let mut request = turn_request(self.folder.path(), mode);
         request.messages[0].content = format!("Parent {number}");
-        request.subagent.settings.concurrency = 1;
+        request.subagent.settings.concurrency = slots;
         request.subagent.open_groups = vec!["files".to_owned()];
         let parts = build_with(gateway, self.folder.path(), false, children);
         self.runs
@@ -873,12 +884,10 @@ fn readers_overlap_up_to_the_limit_and_an_editor_runs_alone() {
     ] {
         let (release_tx, release) = mpsc::channel::<()>();
         releases.insert(name, release_tx);
-        let shared = Arc::clone(&pool);
+        let slot = pool.enqueue(read_only, 2);
         let started_tx = started_tx.clone();
         threads.push(std::thread::spawn(move || {
-            let slot = shared
-                .acquire(read_only, 2, &CancelSignal::new())
-                .expect("slot");
+            assert!(slot.wait(&CancelSignal::new()));
             started_tx.send(name).expect("started");
             release.recv().expect("release");
             drop(slot);
@@ -959,6 +968,66 @@ fn stopping_a_queued_subagent_settles_it_at_once() {
 
     assert!(harness.runs.abort("chat-1"));
     assert!(harness.ended_run("run-1").expect("done").aborted);
+    harness.assert_settled();
+}
+
+/// A reply that starts one read-only child per task.
+fn spawn_calls(tasks: &[&str]) -> Answer {
+    let calls: Vec<Value> = tasks
+        .iter()
+        .enumerate()
+        .map(|(index, task)| {
+            let args = json!({"task": task, "label": task}).to_string();
+            json!({"index": index, "id": format!("p{index}"), "type": "function",
+                "function": {"name": "run_subagent", "arguments": args}})
+        })
+        .collect();
+    Answer::Stream(vec![
+        frame(&json!({"choices": [{"index": 0, "delta": {"tool_calls": calls}}]})),
+        frame(&json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})),
+        "data: [DONE]\n\n".to_owned(),
+    ])
+}
+
+#[test]
+fn readers_asked_for_in_one_reply_run_together_up_to_the_limit() {
+    let harness = Harness::new();
+    let answer = Arc::new(AtomicBool::new(false));
+    let held = |text: &str| {
+        vec![Answer::After(
+            Arc::clone(&answer),
+            Box::new(text_reply(text)),
+        )]
+    };
+    let gateway = Gateway::default()
+        .with_route(
+            "Parent 1",
+            vec![
+                spawn_calls(&["Task one", "Task two", "Task three"]),
+                text_reply("All done."),
+            ],
+        )
+        .with_route("Task one", held("First."))
+        .with_route("Task two", held("Second."))
+        .with_route("Task three", held("Third."));
+    let children = child_parts(&gateway, harness.folder.path());
+    harness.start_parent_with_slots(2, 1, &gateway, PermissionMode::Auto, children);
+    wait_until(|| harness.runs.slots.counts() == (2, 1));
+    wait_until(|| {
+        ["Task one", "Task two"]
+            .iter()
+            .all(|task| gateway.bodies_for(task).len() == 1)
+    });
+    assert!(gateway.bodies_for("Task three").is_empty());
+
+    answer.store(true, Ordering::SeqCst);
+    let result = harness.ended_run("run-1").expect("done");
+    assert_eq!(result.content.trim(), "All done.");
+    let told = tool_messages(&gateway.bodies_for("Parent 1")[1]);
+    assert_eq!(told.len(), 3, "{told:?}");
+    for (message, summary) in told.iter().zip(["First.", "Second.", "Third."]) {
+        assert!(message.contains(summary), "{told:?}");
+    }
     harness.assert_settled();
 }
 
@@ -1128,6 +1197,7 @@ fn only_the_parent_hears_where_the_browser_can_be_set_up() {
         .with_route("Task one", vec![text_reply("Found it.")]);
     let mut request = turn_request(harness.folder.path(), PermissionMode::Auto);
     request.messages[0].content = "Parent 1".to_owned();
+    request.subagent.open_groups = vec!["files".to_owned()];
     request.settings.web_mode = WebMode::On;
     request.environment.browser_absence = Some(BrowserAbsence::NotSetUp);
     let parts = build_with(
@@ -1609,7 +1679,7 @@ fn a_turn_s_file_tools_act_for_its_workspace_and_chat_and_tell_the_window() {
 #[test]
 fn a_parent_that_panics_stops_its_running_child() {
     use draggy_agent::agent_loop::Permission;
-    use draggy_agent::subagent::{ChildRunSpec, SubagentHost};
+    use draggy_agent::subagent::{ChildRunSpec, ParentSpend, SubagentHost};
 
     let harness = Harness::new();
     let gateway = Gateway::default().with_route("Task one", vec![Answer::Hang(Vec::new())]);
@@ -1654,11 +1724,11 @@ fn a_parent_that_panics_stops_its_running_child() {
             host_commands: false,
         },
         cancel: CancelSignal::new(),
-        parent_spent: None,
+        parent_spent: ParentSpend::default(),
         worktree: false,
     };
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        host.run(spec, &mut |_| panic!("a broken parent"))
+        host.run(vec![spec], &mut |_, _| panic!("a broken parent"));
     }));
     assert!(unwound.is_err());
     let cancel = child_cancel

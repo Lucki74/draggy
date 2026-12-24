@@ -44,9 +44,9 @@ A turn has no limit on tool calls. It runs until the model answers or you stop i
 
 ## Subagents {#subagents}
 
-The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files unless the model allows it, and it sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it. **Open conversation** on the card shows what the subagent is doing. While it runs you can type a message to it there, and it reads the message after its current step. Once it ends, its conversation is read only.
+The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files or run commands unless the model allows it, and never in plan mode. It sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it. **Open conversation** on the card shows what the subagent is doing. While it runs you can type a message to it there, and it reads the message after its current step. Once it ends, its conversation is read only.
 
-`Settings → Code → Preferences → Subagents` turns them off, and sets how many run at once and how many one reply may start, with no limit by default. With a model on this computer they run one at a time.
+`Settings → Code → Preferences → Subagents` turns them off, and sets how many run at once and how many one reply may start, with no limit by default. One that may edit files runs alone. With a model on this computer they run one at a time.
 
 Below it, **Subagent models** has three rows, **Weak**, **Medium** and **Strong**, each set to a provider model. The model picks a row for each subagent, a weak one for a simple lookup or a strong one for hard reasoning. A row left at **Same as active model** runs the chat's own model. Draggy runs one of its own models at a time, so only provider models are listed.
 

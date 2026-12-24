@@ -2,6 +2,7 @@
 //! that runs each child on its own thread while the parent turn waits and shows its progress.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -16,7 +17,7 @@ use draggy_agent::permissions::Grant;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::SkillReader;
 use draggy_agent::subagent::{
-    CancelOutcome, ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SlotScheduler,
+    CancelOutcome, ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, ParentSpend, SlotScheduler,
     SubagentHost, SubagentStatus, SubagentUpdate, run_child_loop,
 };
 use draggy_agent::task_manager::CancelSignal;
@@ -60,43 +61,16 @@ impl SlotPool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits for a slot. `None` when `cancel` stops the child first, which then holds no slot.
-    pub fn acquire(
-        self: &Arc<Self>,
-        read_only: bool,
-        limit: usize,
-        cancel: &CancelSignal,
-    ) -> Option<SlotGuard> {
+    /// Takes a place in the queue, in the order of the calls.
+    pub fn enqueue(self: &Arc<Self>, read_only: bool, limit: usize) -> SlotGuard {
         let mut state = self.state();
         let (id, started) = state.scheduler.enqueue(read_only, limit);
         if state.admit(started) {
             self.wake.notify_all();
         }
-        loop {
-            if cancel.is_aborted() {
-                let (outcome, started) = state.scheduler.cancel(id);
-                let mut woke = state.admit(started);
-                if outcome == CancelOutcome::Running {
-                    state.admitted.remove(&id);
-                    let started = state.scheduler.release(id);
-                    woke |= state.admit(started);
-                }
-                if woke {
-                    self.wake.notify_all();
-                }
-                return None;
-            }
-            if state.admitted.remove(&id) {
-                return Some(SlotGuard {
-                    pool: Arc::clone(self),
-                    id,
-                });
-            }
-            state = self
-                .wake
-                .wait_timeout(state, SLOT_POLL)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+        SlotGuard {
+            pool: Arc::clone(self),
+            id,
         }
     }
 
@@ -113,17 +87,41 @@ impl SlotPool {
     }
 }
 
-/// A slot a child holds. Dropping it, even while unwinding, hands the slot on.
+/// A child's place in the queue, then its slot. Dropping it, even while unwinding, hands either on.
 pub struct SlotGuard {
     pool: Arc<SlotPool>,
     id: u64,
+}
+
+impl SlotGuard {
+    /// Waits for the slot. False when `cancel` stops the child first.
+    pub fn wait(&self, cancel: &CancelSignal) -> bool {
+        let mut state = self.pool.state();
+        loop {
+            if cancel.is_aborted() {
+                return false;
+            }
+            if state.admitted.remove(&self.id) {
+                return true;
+            }
+            state = self
+                .pool
+                .wake
+                .wait_timeout(state, SLOT_POLL)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
 }
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
         let mut state = self.pool.state();
         state.admitted.remove(&self.id);
-        let started = state.scheduler.release(self.id);
+        let (outcome, mut started) = state.scheduler.cancel(self.id);
+        if outcome == CancelOutcome::Running {
+            started = state.scheduler.release(self.id);
+        }
         state.admit(started);
         self.pool.wake.notify_all();
     }
@@ -312,6 +310,8 @@ pub struct AppSubagentHost<'a> {
 
 /// What a child's thread sends the parent's, in the order the child did it.
 enum ChildMessage {
+    /// The child has its slot.
+    Running,
     Update(SubagentUpdate),
     /// The child took its messages, after the rows sent before.
     Taken,
@@ -322,87 +322,122 @@ enum ChildMessage {
 struct Registered<'a> {
     subagents: &'a SubagentRegistry,
     prompts: &'a PromptBroker,
-    step_id: &'a str,
+    step_id: String,
 }
 
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
-        self.subagents.finish(self.step_id, self.prompts);
+        self.subagents.finish(&self.step_id, self.prompts);
     }
+}
+
+/// A child whose end the parent still waits for.
+struct Waited<'a> {
+    registered: Registered<'a>,
+    model: String,
+    running: bool,
 }
 
 impl SubagentHost for AppSubagentHost<'_> {
-    fn run(
-        &mut self,
-        spec: ChildRunSpec,
-        on_update: &mut dyn FnMut(SubagentUpdate),
-    ) -> ChildRunResult {
-        let step_id = spec.step_id.clone();
-        let child_run_id = format!("{}:sub:{step_id}", self.run.run_id);
-        // Registered before it waits, so a queued child can be stopped or messaged.
-        self.subagents.register(
-            &self.run.run_id,
-            &step_id,
-            &child_run_id,
-            spec.cancel.clone(),
-            self.run.events.clone(),
-        );
-        let _registered = Registered {
-            subagents: &self.subagents,
-            prompts: &self.run.prompts,
-            step_id: &step_id,
-        };
-        let Some(_slot) = self.slots.acquire(spec.read_only, spec.slots, &spec.cancel) else {
-            return ChildRunResult::stopped_before_start();
-        };
-        let model = spec.model.clone();
-        self.run.events.emit(EventBody::ChildRun {
-            model: model.clone(),
-            active: true,
-        });
-        let child = ChildThread {
-            id_prefix: format!("{}-sub-{step_id}", self.run.run_id),
-            run: RunContext {
-                run_id: child_run_id,
-                cancel: spec.cancel.clone(),
-                ..self.run.clone()
-            },
-            subagents: Arc::clone(&self.subagents),
-            children: self.children.clone(),
-            request: self.request.clone(),
-        };
+    fn run(&mut self, specs: Vec<ChildRunSpec>, on_update: &mut dyn FnMut(usize, SubagentUpdate)) {
         let (sender, messages) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name(format!("agent-subagent-{step_id}"))
-            .spawn(move || child.run(&spec, &sender));
-        let ended = match spawned {
-            Ok(thread) => {
-                let mut ended = None;
-                for message in messages {
-                    match message {
-                        ChildMessage::Update(update) => on_update(update),
-                        ChildMessage::Taken => self.subagents.show_inbox(&step_id),
-                        ChildMessage::Finished(result) => ended = Some(result),
-                    }
+        let mut waited = Vec::with_capacity(specs.len());
+        let mut threads = Vec::with_capacity(specs.len());
+        for (index, spec) in specs.into_iter().enumerate() {
+            let step_id = spec.step_id.clone();
+            let child_run_id = format!("{}:sub:{step_id}", self.run.run_id);
+            // Registered before it waits, so a queued child can be stopped or messaged.
+            self.subagents.register(
+                &self.run.run_id,
+                &step_id,
+                &child_run_id,
+                spec.cancel.clone(),
+                self.run.events.clone(),
+            );
+            waited.push(Some(Waited {
+                registered: Registered {
+                    subagents: &self.subagents,
+                    prompts: &self.run.prompts,
+                    step_id: step_id.clone(),
+                },
+                model: spec.model.clone(),
+                running: false,
+            }));
+            let slot = self.slots.enqueue(spec.read_only, spec.slots);
+            let child = ChildThread {
+                id_prefix: format!("{}-sub-{step_id}", self.run.run_id),
+                run: RunContext {
+                    run_id: child_run_id,
+                    cancel: spec.cancel.clone(),
+                    ..self.run.clone()
+                },
+                subagents: Arc::clone(&self.subagents),
+                children: self.children.clone(),
+                request: self.request.clone(),
+            };
+            let outbox = Outbox {
+                index,
+                sender: sender.clone(),
+            };
+            let spawned = std::thread::Builder::new()
+                .name(format!("agent-subagent-{step_id}"))
+                .spawn(move || child.run_in_slot(&spec, slot, &outbox));
+            match spawned {
+                Ok(thread) => threads.push(thread),
+                Err(error) => {
+                    let failed = ChildRunResult {
+                        status: SubagentStatus::Failed,
+                        summary: format!("The subagent failed: it could not start: {error}"),
+                        ..ChildRunResult::default()
+                    };
+                    let _ = sender.send((index, ChildMessage::Finished(failed)));
                 }
-                let _ = thread.join();
-                ended.unwrap_or_else(|| failed("it stopped on an internal error."))
             }
-            Err(error) => failed(&format!("it could not start: {error}")),
-        };
-        self.run.events.emit(EventBody::ChildRun {
-            model,
-            active: false,
-        });
-        ended
+        }
+        drop(sender);
+        for (index, message) in messages {
+            let Some(child) = waited[index].as_mut() else {
+                continue;
+            };
+            match message {
+                ChildMessage::Running => {
+                    child.running = true;
+                    self.run.events.emit(EventBody::ChildRun {
+                        model: child.model.clone(),
+                        active: true,
+                    });
+                }
+                ChildMessage::Update(update) => on_update(index, update),
+                ChildMessage::Taken => self.subagents.show_inbox(&child.registered.step_id),
+                ChildMessage::Finished(result) => {
+                    if child.running {
+                        self.run.events.emit(EventBody::ChildRun {
+                            model: child.model.clone(),
+                            active: false,
+                        });
+                    }
+                    waited[index] = None;
+                    on_update(index, SubagentUpdate::Ended(Box::new(result)));
+                }
+            }
+        }
+        for thread in threads {
+            let _ = thread.join();
+        }
     }
 }
 
-fn failed(why: &str) -> ChildRunResult {
-    ChildRunResult {
-        status: SubagentStatus::Failed,
-        summary: format!("The subagent failed: {why}"),
-        ..ChildRunResult::default()
+/// Where one child's thread sends its messages.
+#[derive(Clone)]
+struct Outbox {
+    index: usize,
+    sender: mpsc::Sender<(usize, ChildMessage)>,
+}
+
+impl Outbox {
+    /// A parent that unwound no longer listens, which its children need not know.
+    fn send(&self, message: ChildMessage) {
+        let _ = self.sender.send((self.index, message));
     }
 }
 
@@ -418,8 +453,21 @@ struct ChildThread {
 }
 
 impl ChildThread {
-    /// Runs the child to its end. A panic drops `sender` unsent, which the parent reads as a failed child.
-    fn run(self, spec: &ChildRunSpec, sender: &mpsc::Sender<ChildMessage>) {
+    /// Waits for the slot, then runs the child and sends how it ended, a panic included.
+    fn run_in_slot(self, spec: &ChildRunSpec, slot: SlotGuard, outbox: &Outbox) {
+        let ended = if slot.wait(&spec.cancel) {
+            outbox.send(ChildMessage::Running);
+            catch_unwind(AssertUnwindSafe(|| self.run(spec, outbox)))
+                .unwrap_or_else(|_| ChildRunResult::broken())
+        } else {
+            ChildRunResult::stopped_before_start()
+        };
+        // Sent before the slot is handed on, so the next child's start shows after this one's end.
+        outbox.send(ChildMessage::Finished(ended));
+        drop(slot);
+    }
+
+    fn run(self, spec: &ChildRunSpec, outbox: &Outbox) -> ChildRunResult {
         let mut place = None;
         if spec.worktree {
             let made = match &self.children.place {
@@ -428,16 +476,12 @@ impl ChildThread {
             };
             match made {
                 Ok(made) => place = Some(made),
-                Err(reason) => {
-                    let _ =
-                        sender.send(ChildMessage::Finished(ChildRunResult::no_worktree(&reason)));
-                    return;
-                }
+                Err(reason) => return ChildRunResult::no_worktree(&reason),
             }
         }
-        let mut turns = self.turns(spec, place.as_ref(), sender.clone());
+        let mut turns = self.turns(spec, place.as_ref(), outbox.clone());
         let mut result = run_child_loop(spec, &mut turns, &mut |update| {
-            let _ = sender.send(ChildMessage::Update(update));
+            outbox.send(ChildMessage::Update(update));
         });
         drop(turns);
         if let Some(mut place) = place {
@@ -446,14 +490,14 @@ impl ChildThread {
                 release();
             }
         }
-        let _ = sender.send(ChildMessage::Finished(result));
+        result
     }
 
     fn turns(
         &self,
         spec: &ChildRunSpec,
         place: Option<&ChildPlace>,
-        sender: mpsc::Sender<ChildMessage>,
+        outbox: Outbox,
     ) -> AppChildTurns {
         let parts = (self.children.build)(&self.run, place);
         let tools = parts
@@ -487,11 +531,11 @@ impl ChildThread {
                 cancel: spec.cancel.clone(),
                 subagents: Arc::clone(&self.subagents),
                 step_id: spec.step_id.clone(),
-                sender,
+                outbox,
                 places: WindowPlaces::new(&self.run, &self.id_prefix, spec.cancel.clone()),
                 spend: self.children.spend.clone(),
                 model: spec.model.clone(),
-                parent_spent: None,
+                parent_spent: spec.parent_spent.clone(),
             },
             ids: AppIdSource {
                 prefix: self.id_prefix.clone(),
@@ -563,7 +607,6 @@ impl ChildTurns for AppChildTurns {
     ) -> Result<AgentResult, TurnError> {
         let mut request = self.request.clone();
         request.messages = turn.conversation.to_vec();
-        self.host.parent_spent = turn.parent_spent.cloned();
         let mut observer = ChildObserver { on_steps };
         let clock = AppClock(Instant::now());
         let ports = Ports {
@@ -623,21 +666,21 @@ struct ChildTurnHost {
     subagents: Arc<SubagentRegistry>,
     step_id: String,
     /// The parent's thread, which shows a taken message after the rows the child sent before it.
-    sender: mpsc::Sender<ChildMessage>,
+    outbox: Outbox,
     /// The parent's window, so a child's commands go where the parent's do.
     places: WindowPlaces,
     spend: Option<Arc<TurnSpend>>,
     /// The child's model, which its own passes are priced on.
     model: String,
-    /// What the parent had spent when this child turn began, its earlier same-model turns included.
-    parent_spent: Option<GenerationMetrics>,
+    /// What the parent has spent, with its children's finished same-model turns.
+    parent_spent: ParentSpend,
 }
 
 impl ChildTurnHost {
     fn take_messages(&self) -> Vec<String> {
         let messages = self.subagents.take_messages(&self.step_id);
         if !messages.is_empty() {
-            let _ = self.sender.send(ChildMessage::Taken);
+            self.outbox.send(ChildMessage::Taken);
         }
         messages
     }
@@ -683,7 +726,7 @@ impl TurnHost for ChildTurnHost {
             model: self.model.clone(),
             ..metrics.clone()
         });
-        let all: Vec<GenerationMetrics> = self.parent_spent.iter().cloned().chain(own).collect();
+        let all: Vec<GenerationMetrics> = self.parent_spent.get().into_iter().chain(own).collect();
         spend.pass(sending, &all)
     }
 }
