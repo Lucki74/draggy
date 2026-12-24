@@ -131,8 +131,7 @@ impl RepoIndex {
 
     /// Leaves `folder` and everything in it out of the index.
     pub fn without(mut self, folder: &Path) -> Self {
-        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-        self.kept_out = self.relative(&folder);
+        self.kept_out = self.relative(&crate::dunce_canonical(folder));
         self
     }
 
