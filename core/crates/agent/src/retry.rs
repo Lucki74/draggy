@@ -155,18 +155,15 @@ pub fn quiet_retry_delay_ms(attempt: u32) -> u64 {
 /// it twice even when it showed nothing.
 struct Watched<'o> {
     inner: &'o mut dyn TurnObserver,
-    patch: AgentPatch,
+    /// Whether the latest events show words, and whether they show a step.
+    text_written: bool,
+    step_written: bool,
     tool_ran: bool,
 }
 
 impl Watched<'_> {
     fn wrote(&self) -> bool {
-        self.tool_ran
-            || wrote_anything(
-                &self.patch.content,
-                &self.patch.text_content,
-                &self.patch.steps,
-            )
+        self.tool_ran || self.text_written || self.step_written
     }
 }
 
@@ -174,8 +171,11 @@ impl TurnObserver for Watched<'_> {
     fn on_events(&mut self, events: &[TurnEvent]) {
         for event in events {
             match event {
-                TurnEvent::Patch(patch) => self.patch = patch.clone(),
-                TurnEvent::Steps(steps) => self.patch.steps = steps.clone(),
+                TurnEvent::Patch(patch) => {
+                    self.text_written = wrote_anything(&patch.content, &patch.text_content, &[]);
+                    self.step_written = wrote_anything("", "", &patch.steps);
+                }
+                TurnEvent::Steps(steps) => self.step_written = wrote_anything("", "", steps),
                 _ => {}
             }
         }
@@ -216,7 +216,8 @@ pub fn run_turn_with_quiet_retry(
     for attempt in 1.. {
         let mut watched = Watched {
             inner: &mut *observer,
-            patch: AgentPatch::default(),
+            text_written: false,
+            step_written: false,
             tool_ran: false,
         };
         let ports = Ports {

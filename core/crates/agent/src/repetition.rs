@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use crate::js::{
     CaseFold, Flags, JsRegex, cached, is_js_space, trim_end_js, trim_js, trim_start_js, utf16_len,
+    utf16_suffix,
 };
 
 /// Text shorter than this, in UTF-16 units, is never a loop.
@@ -40,16 +41,15 @@ pub struct RepetitionResult {
 
 /// Scans the end of a stream for degenerate repetition and returns the text cut before it.
 pub fn detect_repetition(text: &str) -> RepetitionResult {
-    if text.is_empty() || utf16_len(text) < MIN_TEXT_UNITS {
-        return no_loop(text);
-    }
-    if let Some(result) = redacted_loop(text) {
-        return result;
-    }
-    if let Some(result) = line_loop(text) {
-        return result;
-    }
-    phrase_loop(text).unwrap_or_else(|| no_loop(text))
+    find_repetition(text).unwrap_or_else(|| no_loop(text))
+}
+
+/// `detect_repetition` for a caller that checks every chunk: nothing is copied while the text is healthy.
+pub(crate) fn find_repetition(text: &str) -> Option<RepetitionResult> {
+    text.encode_utf16().nth(MIN_TEXT_UNITS - 1)?;
+    redacted_loop(text)
+        .or_else(|| line_loop(text))
+        .or_else(|| phrase_loop(text))
 }
 
 fn no_loop(text: &str) -> RepetitionResult {
@@ -72,6 +72,9 @@ fn looped(pattern: String, repeat_count: Option<usize>, trimmed_text: String) ->
 
 /// Refusal loops that repeat the redaction marker. Two markers are enough.
 fn redacted_loop(text: &str) -> Option<RepetitionResult> {
+    // The pattern reads the whole text, so it only runs once a bracket follows a pair of equals signs.
+    text.match_indices('[')
+        .find(|&(at, _)| trim_end_js(&text[..at]).ends_with("=="))?;
     let marker = cached(
         &REDACTED_MARKER,
         REDACTED_MARKER_SOURCE,
@@ -99,85 +102,82 @@ fn redacted_loop(text: &str) -> Option<RepetitionResult> {
 
 /// A line, or a block of two or three lines, repeated at the end of the text.
 fn line_loop(text: &str) -> Option<RepetitionResult> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    if lines.len() < 3 {
-        return None;
-    }
-    let end = lines.iter().rposition(|line| !trim_js(line).is_empty())?;
-    if end < 2 {
-        return None;
-    }
-
-    let last_line = trim_js(lines[end]);
-    if utf16_len(last_line) >= 4 && !is_repeated_symbol_line(last_line) {
-        let mut count = 0;
-        let mut scan = isize::try_from(end).ok()?;
-        while scan >= 0 {
-            let current = trim_js(lines[usize::try_from(scan).ok()?]);
-            if current == last_line {
-                count += 1;
-            } else if !current.is_empty() {
-                break;
-            }
-            scan -= 1;
-        }
-        if count >= MIN_REPEATS {
-            let keep = usize::try_from(scan + 2).unwrap_or(0).min(lines.len());
-            return Some(looped(
-                last_line.to_string(),
-                Some(count),
-                trim_end_js(&lines[..keep].join("\n")).to_string(),
-            ));
-        }
-    }
-
-    for block_size in [2_usize, 3] {
-        if end + 1 < block_size * 3 {
-            continue;
-        }
-        let block = trimmed_lines(&lines[end + 1 - block_size..=end]);
-        if utf16_len(&block) < MIN_BLOCK_UNITS {
-            continue;
-        }
-        let mut block_count = 1;
-        let mut check = end - block_size;
-        while check + 1 >= block_size {
-            let start = check + 1 - block_size;
-            if trimmed_lines(&lines[start..=check]) != block {
-                break;
-            }
-            block_count += 1;
-            if check < block_size {
-                break;
-            }
-            check -= block_size;
-        }
-        if block_count >= MIN_REPEATS {
-            let first_end = end - (block_count - 1) * block_size;
-            return Some(looped(
-                block,
-                Some(block_count),
-                trim_end_js(&lines[..=first_end].join("\n")).to_string(),
-            ));
-        }
-    }
-    None
+    let body = trim_end_js(text);
+    body.rmatch_indices('\n').nth(1)?;
+    same_line_loop(body)
+        .or_else(|| block_loop(body, 2))
+        .or_else(|| block_loop(body, 3))
 }
 
-fn trimmed_lines(lines: &[&str]) -> String {
-    lines
-        .iter()
-        .map(|line| trim_js(line))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// The lines of `body` from the last to the first, trimmed, each with the byte its untrimmed text ends at.
+fn lines_from_end(body: &str) -> impl Iterator<Item = (&str, usize)> {
+    let mut next_end = body.len();
+    body.rsplit('\n').map(move |line| {
+        let end = next_end;
+        next_end = (end - line.len()).saturating_sub(1);
+        (trim_js(line), end)
+    })
+}
+
+/// The last line repeated, blank lines between the copies aside.
+fn same_line_loop(body: &str) -> Option<RepetitionResult> {
+    let (last_line, _) = lines_from_end(body).next()?;
+    if utf16_len(last_line) < 4 || is_repeated_symbol_line(last_line) {
+        return None;
+    }
+    let mut count = 0;
+    let mut keep = body.len();
+    for (line, end) in lines_from_end(body) {
+        if line == last_line {
+            count += 1;
+        } else if !line.is_empty() {
+            break;
+        }
+        keep = end;
+    }
+    (count >= MIN_REPEATS).then(|| {
+        looped(
+            last_line.to_string(),
+            Some(count),
+            trim_end_js(&body[..keep]).to_string(),
+        )
+    })
+}
+
+/// The last `size` lines repeated as a block.
+fn block_loop(body: &str, size: usize) -> Option<RepetitionResult> {
+    let mut lines = lines_from_end(body);
+    let block: Vec<&str> = lines.by_ref().take(size).map(|(line, _)| line).collect();
+    let mut count = 1;
+    let mut first_end = body.len();
+    loop {
+        let earlier: Vec<(&str, usize)> = lines.by_ref().take(size).collect();
+        if !earlier.iter().map(|(line, _)| line).eq(block.iter()) {
+            break;
+        }
+        count += 1;
+        first_end = earlier[0].1;
+    }
+    if count < MIN_REPEATS {
+        return None;
+    }
+    let pattern = block.into_iter().rev().collect::<Vec<_>>().join("\n");
+    (utf16_len(&pattern) >= MIN_BLOCK_UNITS).then(|| {
+        looped(
+            pattern,
+            Some(count),
+            trim_end_js(&body[..first_end]).to_string(),
+        )
+    })
 }
 
 /// A repeated phrase in the last window of text. The tail is scanned in UTF-16 units.
 fn phrase_loop(text: &str) -> Option<RepetitionResult> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let total = units.len();
-    let window = total.min(TAIL_WINDOW_UNITS);
-    let window_start = total - window;
+    // One unit more than the window, so a surrogate pair on its edge is cut in half as JavaScript cuts it.
+    let suffix = utf16_suffix(text, TAIL_WINDOW_UNITS + 1);
+    let before = &text[..text.len() - suffix.len()];
+    let units: Vec<u16> = suffix.encode_utf16().collect();
+    let window_start = units.len().saturating_sub(TAIL_WINDOW_UNITS);
     let tail = &units[window_start..];
 
     let last_line = &text[text.rfind('\n').map_or(0, |index| index + 1)..];
@@ -196,6 +196,9 @@ fn phrase_loop(text: &str) -> Option<RepetitionResult> {
         if trimmed.len() < MIN_PHRASE_UNITS || is_repeated_symbol_units(trimmed) {
             continue;
         }
+        if !has_earlier_copy(tail, len) {
+            continue;
+        }
         if let Some(start) = repeat_run_start(tail, candidate, min_repeats) {
             let mut joined = units[..window_start + start].to_vec();
             joined.extend_from_slice(candidate);
@@ -203,11 +206,26 @@ fn phrase_loop(text: &str) -> Option<RepetitionResult> {
                 String::from_utf16_lossy(trimmed),
                 // TS quirk: a phrase loop reports three repeats whatever its real count.
                 Some(MIN_REPEATS),
-                String::from_utf16_lossy(trim_end_units(&joined)),
+                before.to_string() + &String::from_utf16_lossy(trim_end_units(&joined)),
             ));
         }
     }
     None
+}
+
+/// Whether the last `len` units also stand just before themselves, whitespace aside. Every repeat needs that, and
+/// this check costs far less than counting the copies.
+fn has_earlier_copy(tail: &[u16], len: usize) -> bool {
+    let (mut earlier, candidate) = tail.split_at(tail.len() - len);
+    loop {
+        if earlier.ends_with(candidate) {
+            return true;
+        }
+        match earlier.split_last() {
+            Some((&unit, rest)) if is_unit_space(unit) => earlier = rest,
+            _ => return false,
+        }
+    }
 }
 
 /// The leftmost start where `candidate` repeats at least `min` times, each copy optionally followed by whitespace,

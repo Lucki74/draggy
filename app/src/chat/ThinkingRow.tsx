@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useNow } from "../clock";
 import { SettledMarkdown } from "./SettledMarkdown";
 import StreamingMarkdown from "./StreamingMarkdown";
 import { normalizeMath } from "../utils";
@@ -17,12 +18,7 @@ export interface ThinkingRowProps {
 
 /** Whole seconds since `from`, ticking once a second while `running`. */
 function useElapsed(from: number, running: boolean) {
-  const [now, setNow] = useState(from);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
+  const now = useNow(running, from);
   return Math.max(0, Math.floor((now - from) / 1000));
 }
 

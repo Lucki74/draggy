@@ -2,6 +2,7 @@
 //! what changed and tells the window, so Rust alone writes those chats' transcripts and queues.
 
 mod convert;
+mod delta;
 mod fold;
 mod protocol;
 mod window;
@@ -28,6 +29,7 @@ use convert::{
     turn_result,
 };
 
+pub use delta::{ReplyText, StepDelta};
 pub use protocol::{
     ChatStateEvent, CompactOutcome, FoldAsk, FoldDone, FoldStart, Launch, Outbox, SetupRequest,
     TaskCommand, TaskSnapshot, TasksEvent, TurnStart, TurnWindow,
@@ -50,6 +52,8 @@ struct Live {
     /// The run was told to stop once its turn was.
     stopping: bool,
     spend: Arc<TurnSpend>,
+    /// The reply as the window last heard it.
+    heard: delta::Heard,
 }
 
 /// A fold under way: the reply its marker sits under and whether the window has started the summary.
@@ -274,6 +278,10 @@ impl ChatTurns {
                     queues: manager.queues().clone(),
                     steers: manager.pending_steers().clone(),
                 })
+            }
+            TaskCommand::Resend { run_id } => {
+                self.resend(&mut state, &run_id);
+                Value::Null
             }
             TaskCommand::Configure { view } => {
                 state.configured = true;
@@ -1032,6 +1040,7 @@ impl ChatTurns {
             children: Vec::new(),
             stopping: false,
             spend,
+            heard: delta::Heard::default(),
         };
         state.live.insert(run_id.clone(), live);
         let started = self
@@ -1235,7 +1244,17 @@ impl ChatTurns {
         if writes && !current {
             return;
         }
-        let mut sent = event.clone();
+        let body = match state.live.get_mut(&event.run_id) {
+            Some(live) => live.heard.next(&event.body),
+            None => event.body.clone(),
+        };
+        let mut sent = AgentEvent {
+            run_id: event.run_id.clone(),
+            chat_id: event.chat_id.clone(),
+            body,
+            revision: event.revision,
+            message_id: event.message_id.clone(),
+        };
         if let Some(patch) = patch {
             state.manager.patch_turn(&turn, patch, now_ms());
             let at = self.timing.clock.now() + self.timing.save;
@@ -1245,6 +1264,27 @@ impl ChatTurns {
             self.changed.notify_all();
         }
         self.outbox.agent(&sent);
+    }
+
+    /// Sends the window a run's whole reply at once: a turn that waits on the user may send nothing more.
+    fn resend(&self, state: &mut State, run_id: &str) {
+        let Some(live) = state.live.get_mut(run_id) else {
+            return;
+        };
+        if !state.manager.is_latest(&live.turn) {
+            return;
+        }
+        let Some(body) = live.heard.whole() else {
+            return;
+        };
+        let turn = live.turn.clone();
+        self.outbox.agent(&AgentEvent {
+            run_id: run_id.to_owned(),
+            revision: Some(state.bump(&turn.chat_id)),
+            chat_id: turn.chat_id,
+            body,
+            message_id: turn.message_id,
+        });
     }
 
     /// Writes a running turn's notice into its chat, which sees it whole. A line shown once per chat is marked only

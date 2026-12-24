@@ -36,6 +36,7 @@ type Send = Chat & { content: string; attachments?: Attachment[]; typedText?: st
 /** `TaskCommand` of `src-tauri/src/agent/chats/protocol.rs`: one call of the task manager, as `agent:task` takes it. */
 export type CoreTaskCommand =
   | { type: "attach" }
+  | { type: "resend"; runId: string }
   | { type: "configure"; view: CoreHostView }
   | ({ type: "chatContext"; context: CoreChatContext | null } & Chat)
   | ({ type: "send" } & Send)

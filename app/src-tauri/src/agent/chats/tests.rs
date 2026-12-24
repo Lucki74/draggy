@@ -56,7 +56,9 @@ impl BrowserHooks for NoBrowser {
 struct Kept {
     states: Mutex<Vec<ChatStateEvent>>,
     tasks: Mutex<Vec<TasksEvent>>,
+    /// With each delta put back together, as the window does.
     agent: Mutex<Vec<AgentEvent>>,
+    windows: Mutex<HashMap<String, delta::tests::Window>>,
 }
 
 impl Outbox for Kept {
@@ -67,7 +69,15 @@ impl Outbox for Kept {
         self.tasks.lock().unwrap().push(event.clone());
     }
     fn agent(&self, event: &AgentEvent) {
-        self.agent.lock().unwrap().push(event.clone());
+        let mut windows = self.windows.lock().unwrap();
+        let body = windows
+            .entry(event.run_id.clone())
+            .or_default()
+            .read(&event.body);
+        self.agent.lock().unwrap().push(AgentEvent {
+            body,
+            ..event.clone()
+        });
     }
 }
 
@@ -1616,6 +1626,47 @@ fn a_parked_agent_message_is_refused_when_its_turn_comes() {
 }
 
 #[test]
+fn a_window_that_missed_a_part_hears_the_whole_reply_while_the_turn_waits() {
+    let go = Arc::new(AtomicBool::new(false));
+    let harness = Harness::new(vec![Answer::After(
+        Arc::clone(&go),
+        Box::new(text_reply("Done.")),
+    )]);
+    harness.send("Hello");
+    harness.running();
+    let run_id = harness.turns.lock().live.keys().next().cloned();
+    let run_id = run_id.expect("a run");
+    let reply = |content: &str| EventBody::Patch {
+        content: content.to_owned(),
+        text_content: content.to_owned(),
+        steps: Vec::new(),
+    };
+    for content in ["Half", "Half a reply"] {
+        harness.turns.run_event(&AgentEvent {
+            run_id: run_id.clone(),
+            chat_id: CHAT.to_owned(),
+            body: reply(content),
+            revision: None,
+            message_id: None,
+        });
+    }
+    let heard = || harness.kept.agent.lock().unwrap().clone();
+    let before = heard();
+    harness.run(TaskCommand::Resend { run_id });
+    let after = heard();
+    assert_eq!(after.len(), before.len() + 1);
+    let (last, resent) = (before.last().unwrap(), after.last().unwrap());
+    assert_eq!(resent.body, reply("Half a reply"));
+    assert!(
+        resent.revision > last.revision,
+        "an old revision is dropped"
+    );
+    assert_eq!(resent.message_id, last.message_id);
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+}
+
+#[test]
 fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
     let go = Arc::new(AtomicBool::new(false));
     let harness = Harness::new(vec![Answer::After(
@@ -1653,6 +1704,7 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
                 None,
                 Arc::new(budget::TestMoney::default()),
             )),
+            heard: delta::Heard::default(),
         },
     );
     harness.turns.run_event(&AgentEvent {

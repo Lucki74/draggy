@@ -1,5 +1,6 @@
 import type { AgentHost, OutOfContextInfo } from "./agentLoop";
 import type { LiveTurn } from "./liveTurn";
+import type { ReplyDelta } from "./replyDelta";
 import type { GenerationMetrics } from "../llama";
 import { editedPlan } from "../research/session";
 import { swallowed } from "../logger";
@@ -16,6 +17,7 @@ export type CoreAgentEvent = { runId: string; chatId: string; revision?: number;
 export type CoreEventBody =
   | { type: "patch"; content: string; textContent: string; steps: SearchStep[] }
   | { type: "steps"; steps: SearchStep[] }
+  | ReplyDelta
   | { type: "outOfContext"; value: boolean }
   | { type: "metrics"; metrics: GenerationMetrics }
   | { type: "live"; live: LiveTurn }

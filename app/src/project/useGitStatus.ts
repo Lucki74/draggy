@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { everyVisible } from "../clock";
 import type { GitStatus } from "../types";
 import { swallowed } from "../logger";
 
@@ -9,7 +10,7 @@ const REFRESH_MS = 30_000;
 const SETTLE_MS = 400;
 
 /** Git status kept current: on open, on any file change in the workspace, on window focus (a
- * terminal commit), and every half minute otherwise, inside a repository. */
+ * terminal commit), and every half minute while the window can be seen, inside a repository. */
 export function useGitStatus(workspaceId: string, root: string | null): GitStatus | null {
   const [state, setState] = useState<{ key: string; status: GitStatus } | null>(null);
   const key = `${workspaceId}:${root ?? ""}`;
@@ -20,7 +21,7 @@ export function useGitStatus(workspaceId: string, root: string | null): GitStatu
 
     let current = true;
     let pending: ReturnType<typeof setTimeout> | undefined;
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let stopPolling: (() => void) | undefined;
 
     const refresh = () => {
       api
@@ -30,10 +31,10 @@ export function useGitStatus(workspaceId: string, root: string | null): GitStatu
           setState({ key, status });
           // Outside a repository the timer only asks again for the same no; a file change or focus still checks.
           if (!status.isRepo) {
-            clearInterval(interval);
-            interval = undefined;
-          } else if (interval === undefined) {
-            interval = setInterval(refresh, REFRESH_MS);
+            stopPolling?.();
+            stopPolling = undefined;
+          } else {
+            stopPolling ??= everyVisible(soon, REFRESH_MS);
           }
         })
         .catch(swallowed("project", "the main process already logged this call"));
@@ -51,12 +52,12 @@ export function useGitStatus(workspaceId: string, root: string | null): GitStatu
     });
 
     window.addEventListener("focus", soon);
-    interval = setInterval(refresh, REFRESH_MS);
+    stopPolling = everyVisible(soon, REFRESH_MS);
 
     return () => {
       current = false;
       clearTimeout(pending);
-      clearInterval(interval);
+      stopPolling?.();
       window.removeEventListener("focus", soon);
       stopListening?.();
     };

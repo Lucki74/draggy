@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNow } from "../clock";
 import { Icon } from "../ui";
 import SiteBadge from "./SiteBadge";
 import { StepLine, linkClass } from "./StepLine";
@@ -209,15 +210,10 @@ function usePushedRun(run: ResearchRunView | undefined, open: boolean): Research
 /** A research run as one rail row: how far it got on the line, coverage under it, its questions and sources inside. */
 export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const run = usePushedRun(step.researchRun, !step.isComplete);
-  const [now, setNow] = useState(() => Date.now());
   const [clicked, setClicked] = useViewOverride();
   const live = Boolean(run) && !step.isComplete && run!.endedAt === undefined;
 
-  useEffect(() => {
-    if (!live) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [live]);
+  const now = useNow(live);
 
   if (!run) return null;
   const elapsed = (run.endedAt ?? now) - run.startedAt;

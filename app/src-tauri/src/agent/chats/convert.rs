@@ -30,6 +30,7 @@ pub(super) fn event_for<'a>(
 pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
     match command {
         TaskCommand::Attach
+        | TaskCommand::Resend { .. }
         | TaskCommand::Configure { .. }
         | TaskCommand::StopAll
         | TaskCommand::Forget { .. } => None,
