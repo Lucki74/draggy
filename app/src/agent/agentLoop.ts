@@ -1986,6 +1986,7 @@ async function runTurn(
       let textContent = "";
       let toolMatch: string | null = null;
       let maybeToolCall = false;
+      let writesFile = false;
       fileStepId = null;
       // One live row and one scanner per call index, so each chunk scans only the new text.
       const liveCalls = new Map<number, { stepId: string; scanner: PartialArgsScanner }>();
@@ -2089,15 +2090,18 @@ async function runTurn(
 
             const scanFrom = Math.max(0, rawChunk.length - TOOL_MARKER_OVERLAP);
             rawChunk += added;
+            // Only the new text is searched on each token. Earlier tokens already searched the rest.
+            const scanned = rawChunk.slice(scanFrom);
+            if (!writesFile && scanned.includes("create_file")) writesFile = true;
 
             if (!nativeThinking) {
-              if (thinkStartTime === null && /<\/?think>/i.test(rawChunk)) {
+              if (thinkStartTime === null && /<\/?think>/i.test(scanned)) {
                 thinkStartTime = performance.now();
               }
               if (
                 thoughtTime === null &&
                 thinkStartTime !== null &&
-                rawChunk.includes("</think>")
+                scanned.includes("</think>")
               ) {
                 thoughtTime = (performance.now() - thinkStartTime) / 1000;
               }
@@ -2106,13 +2110,13 @@ async function runTurn(
             if (
               !nativeTools &&
               !maybeToolCall &&
-              TOOL_MARKER_RE.test(rawChunk.slice(scanFrom))
+              TOOL_MARKER_RE.test(scanned)
             ) {
               maybeToolCall = true;
             }
 
             // Break degenerate model repetition loops before runaway output.
-            const loopCheck = detectRepetition(rawChunk);
+            const loopCheck = detectRepetition(rawChunk, added);
             if (loopCheck.hasLoop) {
               rawChunk = loopCheck.trimmedText;
               loopController.abort();
@@ -2125,7 +2129,7 @@ async function runTurn(
           if (parsed.message?.streaming_tool_calls) {
             const fileCall = parsed.message.streaming_tool_calls.find((t) => t.name === "create_file");
             if (fileCall?.argsString) streamingCallStr = fileCall.argsString;
-          } else if (rawChunk.includes("create_file")) {
+          } else if (writesFile) {
             streamingCallStr = rawChunk;
           }
 
