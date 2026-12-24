@@ -2,33 +2,45 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import InView from "../chat/InView";
+import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
 
 /** Off-screen rows unmount but keep their height, so the scrollbar does not jump. */
 
-type Callback = (entries: Array<{ isIntersecting: boolean }>) => void;
+interface Entry {
+  target: Element;
+  isIntersecting: boolean;
+  boundingClientRect: { top: number; bottom: number; height: number };
+  rootBounds: null;
+}
 
-let callback: Callback | null = null;
+let callback: ((entries: Entry[]) => void) | null = null;
+const watched: Element[] = [];
+let rowHeight = 0;
 const disconnect = vi.fn();
 
 class FakeObserver {
-  constructor(cb: Callback) {
-    callback = cb;
+  constructor(received: (entries: Entry[]) => void) {
+    callback = received;
   }
-  observe() {}
+  observe(node: Element) {
+    watched.push(node);
+  }
+  unobserve() {}
   disconnect = disconnect;
 }
 
-const intersect = (isIntersecting: boolean) => act(() => callback?.([{ isIntersecting }]));
-
-function stubHeight(height: number) {
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
-}
+const intersect = (isIntersecting: boolean, index = 0) =>
+  act(() =>
+    callback?.([{ target: watched[index], isIntersecting, boundingClientRect: { top: 0, bottom: rowHeight, height: rowHeight }, rootBounds: null }]),
+  );
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   callback = null;
+  watched.length = 0;
+  rowHeight = 0;
   disconnect.mockClear();
 });
 
@@ -54,13 +66,32 @@ describe("InView", () => {
 
   it("unmounts children when non-intersecting and keeps the measured height", () => {
     vi.stubGlobal("IntersectionObserver", FakeObserver);
-    stubHeight(150);
+    rowHeight = 150;
     const { container } = render(<InView estimatedHeight={72}>content</InView>);
     intersect(true);
     intersect(false);
 
     expect(screen.queryByText("content")).toBeNull();
     expect((container.firstChild as HTMLElement).style.minHeight).toBe("150px");
+  });
+
+  it("keeps the rows that left last mounted when a list shares its watcher", () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const watcher = createViewWatcher({ keep: 1 });
+    render(
+      <ViewWatcherContext.Provider value={watcher}>
+        <InView>first</InView>
+        <InView>second</InView>
+      </ViewWatcherContext.Provider>,
+    );
+    intersect(true, 0);
+    intersect(true, 1);
+    intersect(false, 0);
+    expect(screen.getByText("first")).toBeTruthy();
+
+    intersect(false, 1);
+    expect(screen.queryByText("first")).toBeNull();
+    expect(screen.getByText("second")).toBeTruthy();
   });
 
   it("falls back to the estimated height when nothing was ever measured", () => {

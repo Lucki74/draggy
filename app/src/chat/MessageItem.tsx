@@ -30,6 +30,8 @@ export interface MessageItemProps {
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
   chatId?: string;
+  /** False for a message that was already there when the chat opened. */
+  arrives?: boolean;
 }
 
 // Single conversation turn and attached steps. Memoization avoids re-rendering earlier turns.
@@ -52,6 +54,7 @@ const MessageItem = memo(
     onApproval,
     onRevert,
     chatId,
+    arrives = true,
   }: MessageItemProps) => {
     const t = (key: string) => {
       return (
@@ -75,7 +78,7 @@ const MessageItem = memo(
     return (
       <motion.div
         key={msg.id}
-        initial={{ opacity: 0, y: 10 }}
+        initial={arrives && { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         className={`message-container group/msg flex max-w-[var(--chat-column)] mx-auto w-full ${
           msg.role === "user" && !msg.notice ? "justify-end" : "justify-start"
