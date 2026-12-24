@@ -119,7 +119,7 @@ pub async fn free_vram_gb() -> Option<f64> {
 /// The first line of `memory.free` in MiB, as GB. Negative or unreadable values give None.
 pub fn parse_free_mib(text: &str) -> Option<f64> {
     let mib: i64 = text.lines().next()?.trim().parse().ok()?;
-    (mib >= 0).then(|| mib as f64 / 1024.0)
+    (mib >= 0).then_some(mib as f64 / 1024.0)
 }
 
 #[cfg(test)]
