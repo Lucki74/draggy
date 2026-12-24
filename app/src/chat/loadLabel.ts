@@ -10,12 +10,17 @@ const CAUSE_KEYS: Record<NonNullable<ModelLoad["cause"]>, string> = {
   "without-draft": "loadWithoutDraft",
 };
 
-const stageKey = ({ stage, cause }: ModelLoad): string => {
-  if (stage === "installing") return "engineDownloading";
-  if (stage === "starting") return "engineStarting";
-  if (stage === "readying") return "loadReadying";
-  return cause ? CAUSE_KEYS[cause] : "loadingModel";
+const STAGE_KEYS: Partial<Record<ModelLoad["stage"], string>> = {
+  preparing: "enginePreparing",
+  downloading: "engineDownloading",
+  verifying: "engineVerifying",
+  extracting: "engineUnpacking",
+  starting: "engineStarting",
+  readying: "loadReadying",
 };
+
+const stageKey = ({ stage, cause }: ModelLoad): string =>
+  STAGE_KEYS[stage] ?? (cause ? CAUSE_KEYS[cause] : "loadingModel");
 
 export interface WaitPhase {
   name: string;

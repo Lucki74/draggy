@@ -44,8 +44,14 @@ describe("the phase of a model load", () => {
   it("names each phase, with a percentage only where there is one", () => {
     const { container } = show(loading);
     expect(row(container)).toEqual({ phase: "Loading Qwen3-8B", figures: null });
-    push({ model: MODEL, stage: "installing", percent: 12 });
+    push({ model: MODEL, stage: "preparing" });
+    expect(row(container)).toEqual({ phase: "Preparing the engine download", figures: null });
+    push({ model: MODEL, stage: "downloading", percent: 12 });
     expect(row(container)).toEqual({ phase: "Downloading the engine", figures: "12%" });
+    push({ model: MODEL, stage: "verifying" });
+    expect(row(container)).toEqual({ phase: "Checking the engine download", figures: null });
+    push({ model: MODEL, stage: "extracting" });
+    expect(row(container)).toEqual({ phase: "Unpacking the engine", figures: null });
     push({ model: MODEL, stage: "starting" });
     expect(row(container)).toEqual({ phase: "Starting the engine", figures: null });
     push({ model: MODEL, stage: "loading", percent: 0 });

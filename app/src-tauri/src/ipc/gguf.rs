@@ -161,7 +161,7 @@ fn setup_progress_value(progress: &DownloadProgress) -> Value {
         "percent": progress.percent,
         "completed": progress.completed,
         "total": progress.total,
-        "phase": progress.phase,
+        "phase": progress.phase.name(),
         "label": progress.label,
     })
 }
@@ -242,7 +242,7 @@ async fn install_engine(app: &AppHandle, stages: Option<Arc<LoadStages>>) -> Set
     let sink = app.clone();
     let report = move |progress: DownloadProgress| {
         if let Some(stages) = &stages {
-            stages.installing((progress.phase == "downloading").then_some(progress.percent));
+            stages.installing(&progress);
         }
         let value = setup_progress_value(&progress);
         emit(&sink, "gguf:progress", value.clone());

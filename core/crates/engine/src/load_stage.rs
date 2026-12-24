@@ -6,6 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::binary_manager::{DownloadProgress, InstallPhase};
+
 static LOADING: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)srv\s+load_model: loading model").ok());
 static LOADED: LazyLock<Option<Regex>> =
@@ -133,14 +135,15 @@ impl LoadStages {
         (self.sink)(event);
     }
 
-    /// The engine itself is being downloaded or unpacked first; only the download has a percentage.
-    pub fn installing(&self, percent: Option<f64>) {
+    /// The engine itself is being installed first; only its download has a percentage.
+    pub fn installing(&self, progress: &DownloadProgress) {
         let mut state = self.state();
         if state.turn.is_none() {
             self.take_over(&mut state);
         }
-        let percent = percent.map(|value| (value.floor() as i64).clamp(0, 100));
-        self.show(&mut state, "installing", percent);
+        let percent = (progress.phase == InstallPhase::Downloading)
+            .then(|| (progress.percent.floor() as i64).clamp(0, 100));
+        self.show(&mut state, progress.phase.name(), percent);
     }
 
     /// The start is over, whether the model is up, failed or was given up. Nothing is shown after this.
@@ -219,6 +222,7 @@ pub fn read_feed_line(line: &str) -> Option<FeedLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binary_manager::ENGINE_LABEL;
 
     type Events = Arc<Mutex<Vec<Value>>>;
 
@@ -358,14 +362,28 @@ mod tests {
     fn the_engines_own_download_comes_before_the_start() {
         let (latest, events) = (Arc::default(), Events::default());
         let start = stages("a.gguf", &latest, &events);
-        start.installing(Some(41.7));
-        start.installing(None);
+        for phase in [
+            InstallPhase::Preparing,
+            InstallPhase::Downloading,
+            InstallPhase::Verifying,
+            InstallPhase::Extracting,
+        ] {
+            start.installing(&DownloadProgress {
+                percent: 41.7,
+                completed: 417,
+                total: 1000,
+                phase,
+                label: ENGINE_LABEL,
+            });
+        }
         start.starting(LoadCause::First);
         assert_eq!(
             taken(&events),
             [
-                json!({"model": "a.gguf", "stage": "installing", "percent": 41}),
-                json!({"model": "a.gguf", "stage": "installing"}),
+                json!({"model": "a.gguf", "stage": "preparing"}),
+                json!({"model": "a.gguf", "stage": "downloading", "percent": 41}),
+                json!({"model": "a.gguf", "stage": "verifying"}),
+                json!({"model": "a.gguf", "stage": "extracting"}),
                 json!({"model": "a.gguf", "stage": "starting"}),
             ]
         );

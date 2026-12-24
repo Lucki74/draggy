@@ -6,7 +6,16 @@ import { createTimeLeft, type TimeLeft } from "../timeLeft";
 export interface ModelLoadEvent {
   /** The file name of the model being started. */
   model: string;
-  stage: "installing" | "starting" | "loading" | "readying" | "ended";
+  stage:
+    /** The engine itself is installed first: these are `InstallPhase` in core/crates/engine. */
+    | "preparing"
+    | "downloading"
+    | "verifying"
+    | "extracting"
+    | "starting"
+    | "loading"
+    | "readying"
+    | "ended";
   /** How much of this stage is done, only when the engine or the download measured it. */
   percent?: number;
   /** Why a model that was running before is started again. */
