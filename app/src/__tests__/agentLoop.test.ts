@@ -3882,6 +3882,75 @@ describe("commands with and without a sandbox", () => {
   });
 });
 
+describe("typing into a background task", () => {
+  const PLACES = ["vm", "notSetUp", "failed", "unavailable", "mac"] as const;
+
+  // Every question is answered no, so `typed` holds only what went to the task without one.
+  async function type(place: CommandSandbox, mode: PermissionMode, args: Record<string, unknown>, rules: PermissionRule[] = []) {
+    registerCommandTools();
+    installFetch([{ toolCalls: [{ function: { name: "task_input", arguments: { task_id: "t1", ...args } } }] }, { content: ["Done."] }], ["tools"]);
+    const typed: string[] = [];
+    const task = { id: "t1", command: "make menu", shell: "bash", status: "running", startedAt: 0, exitCode: null };
+    const api = window.draggy as Record<string, unknown>;
+    api.commands = { run: vi.fn(), cancel: vi.fn(), onOutput: () => () => {} };
+    api.tasks = {
+      takeInbox: async () => ({ items: [] }),
+      write: async (_chat: string, _id: string, data: string) => {
+        typed.push(data);
+        return { success: true, task };
+      },
+    };
+    const asked: (string | null | undefined)[] = [];
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        chatId: "c1",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: place },
+        messages: [userMessage("go")],
+        permission: { mode, grants: [], rules },
+        signal: new AbortController().signal,
+      },
+      {
+        ...makeHost().host,
+        commandPlace: async () => place,
+        requestApproval: async (request) => {
+          asked.push(request.target);
+          return "no";
+        },
+      },
+    );
+    return { asked, typed };
+  }
+
+  it.each(PLACES.flatMap((place) => (["ask", "acceptEdits", "turbo"] as const).map((mode) => [place, mode] as const)))(
+    "with the sandbox %s in %s, asks about the text and lets a y or a key through",
+    async (place, mode) => {
+      for (const text of ["npm test", "echo hello"]) expect(await type(place, mode, { text })).toEqual({ asked: [text], typed: [] });
+      expect(await type(place, mode, { text: "y" })).toEqual({ asked: [], typed: ["y\r"] });
+      expect(await type(place, mode, { key: "enter" })).toEqual({ asked: [], typed: ["\r"] });
+    },
+  );
+
+  it("follows an Always allow rule only while a sandbox is ready, as a command outside it does", async () => {
+    const always: PermissionRule[] = [{ effect: "allow", kind: "tool", value: "task_input" }];
+    expect(await type("vm", "turbo", { text: "npm test" }, always)).toEqual({ asked: [], typed: ["npm test\r"] });
+    expect(await type("failed", "turbo", { text: "npm test" }, always)).toEqual({ asked: ["npm test"], typed: [] });
+  });
+
+  it("in YOLO types without asking", async () => {
+    expect(await type("host", "auto", { text: "npm test" })).toEqual({ asked: [], typed: ["npm test\r"] });
+  });
+
+  it.each([{ text: "npm test" }, { text: "y" }, { key: "enter" }])("types nothing in Plan only or under a Never allow rule: %o", async (args) => {
+    const never: PermissionRule[] = [{ effect: "deny", kind: "tool", value: "task_input" }];
+    expect(await type("vm", "plan", args)).toEqual({ asked: [], typed: [] });
+    expect(await type("vm", "turbo", args, never)).toEqual({ asked: [], typed: [] });
+    expect(await type("host", "auto", args, never)).toEqual({ asked: [], typed: [] });
+  });
+});
+
 describe("what the permission check reads of a command", () => {
   // The real command tools, and every question answered no, so `ran` holds only what ran without one.
   async function checked(

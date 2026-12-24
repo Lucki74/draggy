@@ -160,7 +160,8 @@
       "idempotent": false,
       "openWorld": true,
       "sandboxed": false,
-      "executes": true
+      "executes": true,
+      "outsideSandbox": true
     }
   }
 ]
