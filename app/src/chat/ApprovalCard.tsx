@@ -4,7 +4,6 @@ import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
-import type { Concern } from "../agent/smart";
 import { CONCERN_KEY } from "./concerns";
 
 export interface ApprovalCardProps {

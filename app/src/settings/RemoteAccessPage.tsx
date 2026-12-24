@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useShowWhenSought } from "./reveal";
-import { Block, Button, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
-import { workspaceLabel } from "../workspaces";
+import { Block, Button, FIELD, Group, Page, Row, Toggle } from "./Controls";
 import { swallowed } from "../logger";
 import type { RemoteStatus } from "../types";
 
