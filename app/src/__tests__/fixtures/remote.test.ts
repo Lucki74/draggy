@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error untyped browser module
 import { fromBase64, initiate, keyPair, toBase64 } from "../../../../shared/remote-client/noise.js";
 // @ts-expect-error untyped browser module
-import { deviceMessage, deviceUrl, readOffer } from "../../../../shared/remote-client/client.js";
+import { callMessage, deviceUrl, interfaceMessage, joiner, newDevice, piecesOf, readOffer } from "../../../../shared/remote-client/client.js";
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../../../shared/fixtures/remote", name), "utf8")) as {
@@ -41,6 +41,13 @@ describe("web client handshake", () => {
     });
   }
 
+  it("keeps the key it paired with, so a reload connects as the same device", async () => {
+    const { local, saved } = await newDevice({ relay: "wss://relay.example", room: "room", key: "key", secret: "once" });
+    const again = await keyPair(fromBase64(saved.private));
+    expect(toBase64(again.public)).toBe(toBase64(local.public));
+    expect(saved).not.toHaveProperty("secret");
+  });
+
   it("refuses an answer that was tampered with", async () => {
     const testCase = fixture("handshake.json").cases[0];
     const input = testCase.input as Record<string, string>;
@@ -61,23 +68,30 @@ describe("web client handshake", () => {
 
 describe("web client messages", () => {
   const build: Record<string, () => string> = {
-    prompt: () => deviceMessage("prompt", { text: "fix the failing test" }),
-    "new chat with a request": () => deviceMessage("new", { text: "summarise the diff" }),
-    "new chat alone": () => deviceMessage("new"),
-    stop: () => deviceMessage("stop"),
-    allow: () => deviceMessage("answer", { id: "a1", allow: true }),
-    deny: () => deviceMessage("answer", { id: "a1", allow: false }),
-    "code prompt": () => deviceMessage("prompt", { text: "fix the failing test", code: true }),
-    "chat prompt": () => deviceMessage("prompt", { text: "fix the failing test", code: false }),
-    "code new chat": () => deviceMessage("new", { code: true }),
-    rpc: () => deviceMessage("rpc", { id: "r1", channel: "fs:read", args: ["p", "a.txt"] }),
-    listen: () => deviceMessage("listen", { channel: "shell:data" }),
-    unlisten: () => deviceMessage("unlisten", { channel: "shell:data" }),
+    interface: () => interfaceMessage(""),
+    "interface it already has": () => interfaceMessage("a1b2c3"),
+    call: () => callMessage(1, "chats.open", { chatId: "a" }),
+    "call without arguments": () => callMessage(2, "chats.list"),
   };
   it("builds every message the app accepts, exactly as the fixture has it", () => {
     const ok = fixture("messages.json").cases.filter((one) => one.expected.ok);
     expect(ok.map((one) => one.name).sort()).toEqual(Object.keys(build).sort());
     for (const testCase of ok) expect(build[testCase.name](), testCase.name).toBe(testCase.input);
+  });
+
+  it("cuts and joins pieces as the Rust host does", () => {
+    for (const testCase of fixture("pieces.json").cases) {
+      const input = testCase.input as unknown as { binary: boolean; bytes: number };
+      const bytes = Uint8Array.from({ length: input.bytes }, (_, index) => index % 251);
+      const pieces: Uint8Array[] = piecesOf(bytes, input.binary);
+      expect(pieces.map((piece) => ({ flags: piece[0], bytes: piece.length - 1 })), testCase.name).toEqual(testCase.expected);
+      const incoming = joiner();
+      const whole = pieces.map((piece) => incoming.push(piece));
+      expect(whole.slice(0, -1).every((one) => one === null)).toBe(true);
+      const last = whole.at(-1);
+      expect(last.binary).toBe(input.binary);
+      expect(Buffer.compare(last.bytes, bytes)).toBe(0);
+    }
   });
 
   it("reads only a well-formed offer", () => {

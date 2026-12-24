@@ -122,9 +122,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       pairCancel: () => ipc.invoke("remote:pair-cancel"),
       revoke: (deviceId) => ipc.invoke("remote:revoke", deviceId),
       revokeAll: () => ipc.invoke("remote:revoke-all"),
-      assignWorkspace: (deviceId, workspaceId) => ipc.invoke("remote:assign-workspace", { deviceId, workspaceId }),
-      send: (deviceId, message) => ipc.invoke("remote:send", { deviceId, message }),
-      onMessage: (callback) => subscribe("remote-message", callback),
+      reply: (reply) => ipc.invoke("remote:reply", reply),
+      push: (push) => ipc.invoke("remote:push", push),
+      onCall: (callback) => subscribe("remote-call", callback),
       onStatus: (callback) => subscribe("remote-status", callback),
     },
     tier: {
@@ -513,7 +513,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
     mcp: {
       catalogue: () => ipc.invoke("mcp:catalogue"),
-      remote: () => ipc.invoke("mcp:remote"),
       config: () => ipc.invoke("mcp:config"),
       save: (id, entry) => ipc.invoke("mcp:save", id, entry),
       forget: (id) => ipc.invoke("mcp:forget", id),
@@ -566,6 +565,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       status: () => ipc.invoke("cli:status"),
       install: () => ipc.invoke("cli:install"),
       remove: () => ipc.invoke("cli:remove"),
+    },
+    modelLocation: {
+      state: () => ipc.invoke("models:location"),
+      set: (path) => ipc.invoke("models:set-location", path),
+      pick: () => ipc.invoke("models:pick-location"),
     },
     onboarding: {
       state: () => ipc.invoke("onboarding:state"),

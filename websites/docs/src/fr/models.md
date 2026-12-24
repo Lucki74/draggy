@@ -22,55 +22,37 @@ Draggy charge un modèle uniquement quand vous envoyez une invite. Pendant que l
 
 ## Windows et Linux
 
-Draggy choisit le meilleur palier qui tient. Un modèle dense doit tenir dans la mémoire vidéo, et jamais plus de 80 % de la mémoire du système, parce que le moteur lit d'abord tout le modèle en RAM. Une machine qui a moins de 2 Go de mémoire vidéo, comme une machine à graphisme intégré, est traitée comme si elle avait la moitié de sa mémoire système, dans la limite de 8 Go.
+Draggy choisit le meilleur modèle qui tient dans la mémoire vidéo et la RAM réunies et qui répond encore à une vitesse utilisable. Il laisse une partie de chacune libre : 2 Go ou plus de la carte sous Windows, 1 Go ou plus sous Linux, et au moins 3,5 Go ou un cinquième de la RAM, selon le plus grand des deux. Le contexte et la partie du modèle qui lit les images comptent aussi.
 
-| Mémoire vidéo | Modèle dense |
-| --- | --- |
-| À partir de 1 Go | Qwen 3.5 0.8B |
-| À partir de 2 Go | Qwen 3.5 2B |
-| À partir de 3,5 Go | Qwen 3.5 4B |
-| À partir de 6 Go | Gemma 4 E4B |
-| À partir de 7,5 Go | Qwen 3.5 9B |
-| À partir de 9,5 Go | Gemma 4 12B |
-| À partir de 11 Go | Ministral 3 14B |
-| À partir de 15,5 Go | Qwen 3.8 27B, Q3 |
-| À partir de 20 Go | Qwen 3.8 27B |
-| À partir de 23 Go | Qwen 3.8 27B, Q5 |
-| À partir de 32 Go | Qwen 3.8 27B, Q8 |
+Les poids qui ne tiennent pas sur la carte sont lus en RAM, ce qui est plusieurs fois plus lent. Un modèle dense les lit tous pour chaque jeton. Un modèle à mélange d'experts (MoE) ne lit que ses experts actifs, donc il peut rester en grande partie en RAM. Draggy estime la vitesse d'après l'emplacement des poids et écarte un modèle dense qu'il place sous 12 jetons par seconde, ou un MoE sous 8.
 
-Un modèle à mélange d'experts (MoE) garde sa partie active sur la carte et le reste en RAM, donc il compte la mémoire vidéo et la RAM ensemble : 90 % de la première plus 80 % de la seconde doivent contenir le fichier.
+Voici les choix sous Windows. Linux garde moins de mémoire libre sur la carte et obtient donc parfois la taille au-dessus. Moins de 2 Go de mémoire vidéo compte comme un graphisme intégré, qui utilise la RAM. Avec moins de 8 Go de RAM et sans carte, le choix est LFM3 1.7B.
 
-| Mémoire nécessaire | Modèle MoE |
-| --- | --- |
-| 14 Go | GPT-OSS 20B |
-| 19 Go | Gemma 4 26B |
-| 25 Go | Qwen 3.6 35B |
-| 40 Go | Qwen 3.6 35B, Q8 |
-| 61 Go | Qwen 3.5 122B, Q3 |
-| 82 Go | Qwen 3.5 122B |
-| 94 Go | Qwen 3.8 Flash-Next, Q3 |
-| 116 Go | Qwen 3.8 Flash-Next |
-| 135 Go | DeepSeek V4 Flash, Q3 |
-| 162 Go | DeepSeek V4 Flash |
-| 210 Go | GLM-5.3-Flash |
-| 250 Go | GLM-5.3-Flash, Q5 |
+| Mémoire vidéo | 8 Go de RAM | 16 Go de RAM | 32 Go de RAM | 64 Go de RAM |
+| --- | --- | --- | --- | --- |
+| Aucune ou intégrée | Qwen 3.5 4B | MiniCPM 5 15B | Qwen 4 35B | Qwen 4 35B |
+| 6 Go | Nemotron 3.5 Bolt E4B | MiniCPM 5 15B | Qwen 4 35B | NemoChonk Nano 95B |
+| 8 Go | MiniCPM 5 15B | MiniCPM 5 15B | Qwen 4 35B | NemoChonk Nano 95B |
+| 12 Go | MiniCPM 5 15B | Qwen 4 35B, IQ4 | Qwen 4 35B | NemoChonk Nano 95B |
+| 16 Go | MiniCPM 5 15B | Qwen 4 35B | Qwen 4 35B | NemoChonk Nano 95B |
+| 24 Go | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B |
 
-Les plus grands demandent aussi une carte d'au moins 8 Go (10 Go à partir de DeepSeek V4 Flash, 12 Go pour GLM-5.3-Flash).
+Chaque choix garde au moins 4 bits par poids, car les fichiers plus petits perdent le fil dans les longues conversations. IQ4 est un fichier 4 bits plus compact et Q6 a 6 bits ; sans indication, c'est Q4. Le téléchargement peut dépasser la mémoire nécessaire : environ un tiers d'un fichier Qwen 4 35B est une table de recherche qui reste sur le disque.
+
+La configuration affiche la taille du téléchargement et propose aussi un modèle plus léger, au plus deux fois plus petit. Les deux demandent 1,5 fois leur taille d'espace libre sur le disque.
 
 ## Apple silicon
 
-Un Mac n'a pas de mémoire vidéo séparée : Draggy utilise 75 % de sa mémoire unifiée et laisse le reste au système. Une puce de base ou Pro prend le modèle de la première colonne. Une Max ou une Ultra, avec beaucoup plus de bande passante mémoire, prend la taille au-dessus quand toute sa mémoire peut la contenir.
+Un Mac n'a pas de mémoire vidéo séparée. Draggy utilise 67 % de la mémoire unifiée jusqu'à 36 Go et 75 % au-delà, la compte une seule fois et laisse le reste au système. Une puce Pro, Max ou Ultra a plus de bande passante mémoire, donc elle peut faire tourner un modèle dense qui répondrait lentement sur une puce de base.
 
-| Mémoire unifiée | Base ou Pro | Max ou Ultra |
-| --- | --- | --- |
-| À partir de 8 Go | Gemma 4 E4B | Qwen 3.5 9B |
-| À partir de 16 Go | Ministral 3 14B | GPT-OSS 20B |
-| À partir de 24 Go | Qwen 3.8 27B, Q3 | Qwen 3.8 27B, Q3 |
-| À partir de 32 Go | Qwen 3.8 27B, Q5 | Qwen 3.8 27B, Q5 |
-| À partir de 48 Go | Qwen 3.8 27B, Q8 | Qwen 3.8 27B, Q8 |
-| À partir de 96 Go | Qwen 3.8 27B, Q8 | Qwen 3.8 Flash-Next, Q3 |
-| À partir de 128 Go | Qwen 3.8 Flash-Next, Q3 | Qwen 3.8 Flash-Next |
-| À partir de 192 Go | DeepSeek V4 Flash, Q3 | DeepSeek V4 Flash |
+| Mémoire unifiée | Base | Pro | Max ou Ultra |
+| --- | --- | --- | --- |
+| À partir de 8 Go | Qwen 3.5 4B, Q6 | Qwen 3.5 4B, Q6 | Qwen 3.5 4B, Q6 |
+| À partir de 16 Go | MiniCPM 5 15B | MiniCPM 5 15B | MiniCPM 5 15B |
+| À partir de 32 Go | Qwen 4 35B, IQ4 | Qwen 4 35B, IQ4 | Muse Glimmer 1.5 30B |
+| À partir de 36 Go | Qwen 4 35B | Qwen 4 35B | Muse Glimmer 1.5 30B |
+| À partir de 96 Go | NemoChonk Nano 95B | NemoChonk Nano 95B | Muse Glimmer 1.5 30B |
+| À partir de 512 Go | NemoChonk Nano 95B | DeepSeek V4.1 Flash | DeepSeek V4.1 Flash |
 
 Sur macOS, Draggy prend en charge Apple silicon uniquement. Les Mac à processeur Intel ne sont pas pris en charge.
 

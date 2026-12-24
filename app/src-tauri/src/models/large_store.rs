@@ -245,6 +245,29 @@ pub fn plan_target(repo: &str, files: &[RepoFile], drives: &[Drive]) -> Target {
     choose_volume(files, drives)
 }
 
+/// Like `plan_target`, but a new copy goes to the drive the user keeps models on when it fits there.
+pub fn plan_preferring(
+    repo: &str,
+    files: &[RepoFile],
+    drives: &[Drive],
+    preferred: &Path,
+) -> Target {
+    let started = locate(repo, drives.iter().map(|drive| drive.volume.as_path())).is_some();
+    // The deepest mount holding the folder: on Linux "/" holds every path.
+    let chosen: Vec<Drive> = drives
+        .iter()
+        .filter(|drive| preferred.starts_with(&drive.volume))
+        .max_by_key(|drive| drive.volume.as_os_str().len())
+        .filter(|_| !started)
+        .cloned()
+        .into_iter()
+        .collect();
+    match choose_volume(files, &chosen) {
+        found @ Target::Found { .. } => found,
+        Target::Refused { .. } => plan_target(repo, files, drives),
+    }
+}
+
 /// Bytes of these files already in `dir`, whole or partial, never more than each file's size.
 pub fn on_disk_bytes(dir: &Path, files: &[RepoFile]) -> u64 {
     let mut have = 0;

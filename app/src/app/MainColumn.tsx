@@ -5,7 +5,7 @@ import Explorer from "../files/Explorer";
 import { OpenFileContext, ProjectRootContext } from "../chat/openFileContext";
 import { OpenDiffContext } from "../chat/openDiffContext";
 import { relativePaths } from "../chat/mentions";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";

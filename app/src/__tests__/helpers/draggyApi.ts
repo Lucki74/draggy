@@ -391,6 +391,12 @@ export function installFakeDraggyApi(): FakeApi {
       cancel: async () => ({ success: true }),
       onProgress: () => () => {},
     },
+    remote: new Proxy({ onCall: () => () => {}, onStatus: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
+    shell: new Proxy({ onData: () => () => {}, onExit: () => () => {} } as Record<string, unknown>, {
+      get: (target, key: string) => target[key] ?? (async () => ({ success: true })),
+    }),
     browserBar: {
       action: async () => ({ success: true }),
       setMenuOpen: async () => ({ success: true }),
@@ -441,6 +447,11 @@ export function installFakeDraggyApi(): FakeApi {
       },
     },
     voice: fake.localVoice.api,
+    modelLocation: {
+      state: async () => ({ current: "/models", chosen: false, locked: false, candidates: [] }),
+      set: async () => ({ success: true }),
+      pick: async () => ({ success: false }),
+    },
     onboarding: {
       state: async () => ({ plan: "done", record: fake.onboardingRecord }),
       start: async () => {

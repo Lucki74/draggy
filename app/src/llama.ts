@@ -219,7 +219,8 @@ export async function forceCapability(model: string, capability: ForcedCapabilit
   await set(FORCED_KEY, JSON.stringify(record)).catch(swallowed("app", "the choice lasts until the app closes"));
 }
 
-async function missingForced(model: string, detected: string[]): Promise<ForcedCapability[]> {
+/** What was turned on by hand for a model that was detected without it. */
+export async function missingForced(model: string, detected: string[]): Promise<ForcedCapability[]> {
   return ((await forcedCapabilities())[model] ?? []).filter((entry) => !detected.includes(entry));
 }
 

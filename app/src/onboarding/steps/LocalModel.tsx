@@ -10,6 +10,7 @@ import { fill } from "../text";
 import { formatBytes } from "../../formatBytes";
 import { Choice, OfflineNotice } from "./Choice";
 import StepHeader from "./StepHeader";
+import StoreModels, { type StoreModelsProps } from "./StoreModels";
 
 export interface ModelChoice {
   reference: string;
@@ -33,6 +34,7 @@ export default function LocalModel({
   onRetryOnline,
   choice,
   onChoose,
+  store,
   language,
   t,
 }: {
@@ -42,6 +44,8 @@ export default function LocalModel({
   onRetryOnline: () => void;
   choice: ModelChoice | null;
   onChoose: (choice: ModelChoice) => void;
+  /** Absent when this build cannot say where models go. */
+  store: Omit<StoreModelsProps, "language" | "t"> | null;
   language: string;
   t: (key: string) => string;
 }) {
@@ -80,7 +84,6 @@ export default function LocalModel({
   const options: { option: DownloadOption; badge: string }[] = [
     { option: plan.recommended, badge: t("onbRecommended") },
     ...(plan.lighter ? [{ option: plan.lighter, badge: t("onbLighter") }] : []),
-    ...(plan.stronger ? [{ option: plan.stronger, badge: t("onbStronger") }] : []),
   ];
   const noneFits = options.every(({ option }) => !option.fitsOnDisk);
   const smallest = Math.min(...ggufLadder.map((rung) => rung.sizeGB * 1e9)) * 1.5;
@@ -164,6 +167,8 @@ export default function LocalModel({
           />
         )}
       </div>
+
+      {store && <StoreModels {...store} language={language} t={t} />}
     </div>
   );
 }

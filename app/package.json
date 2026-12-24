@@ -12,8 +12,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/main-licenses.mjs",
-    "build:remote": "tsc -p tsconfig.remote.json && vite build --config vite.remote.config.ts",
+    "build": "tsc -b && vite build && npm run build:remote && node scripts/main-licenses.mjs",
+    "build:remote": "vite build --config vite.remote.config.ts",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "preview": "vite preview",

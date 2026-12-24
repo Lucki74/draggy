@@ -4,9 +4,10 @@ import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
-import type { Concern } from "../agent/smart";
+import { CONCERN_KEY } from "./concerns";
+import { MANY_LINES, plainly } from "./approvalDisplay";
 
-interface ApprovalCardProps {
+export interface ApprovalCardProps {
   step: SearchStep;
   t: (key: string) => string;
   onAnswer?: (approvalId: string, answer: ApprovalAnswer) => void;
@@ -17,21 +18,6 @@ const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = 
   { answer: "task", label: "allowForTask" },
   { answer: "workspace", label: "allowAlways" },
 ];
-
-/** Characters that change how the rest reads, or that nobody sees: control codes, text direction, zero width, blanks. */
-// eslint-disable-next-line no-control-regex
-const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\xa0\u1680\u2000-\u200a\u2028-\u202f\u205f\u2800\u3000\ufff9-\ufffb]|(?!\ufe0f)\p{Default_Ignorable_Code_Point}|(?<!\p{Extended_Pictographic})\ufe0f/gu;
-const MANY_LINES = 7;
-
-/** The call as it will run, with nothing hidden: unseen characters by their code, and a run of blank lines as a count. */
-function plainly(text: string): string {
-  // A press of Tab on its own would leave the card empty.
-  if (/^\t+$/.test(text)) return "⟨U+0009⟩".repeat(text.length);
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(UNSEEN, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
-    .replace(/\n(?:[^\S\n]*\n){3,}/g, (blank) => `\n⟨⏎ × ${blank.split("\n").length - 2}⟩\n`);
-}
 
 const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 
@@ -77,18 +63,6 @@ const isTyping = (target: EventTarget | null) =>
 
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
-/** Why smart approvals asked about a command. */
-const CONCERN_KEY: Record<Concern, string> = {
-  deletesOutside: "riskDeletesOutside",
-  networkWrite: "riskNetworkWrite",
-  credentialPath: "riskCredentialPath",
-  packageInstall: "riskPackageInstall",
-  diskTool: "riskDiskTool",
-  systemTool: "riskSystemTool",
-  model: "riskFlagged",
-  unrated: "riskUnrated",
-};
-
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
@@ -113,7 +87,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   useEffect(() => {
     if (!pending || !approvalId) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      // A digit an open menu, a question or an earlier card took is not an answer here.
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
       const index = Number(event.key) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
       event.preventDefault();

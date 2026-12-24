@@ -9,6 +9,8 @@ use serde_json::{Map, Value, json};
 use crate::llama_output::Acceptance;
 
 const FILE: &str = "draft-stats.json";
+/// Entries under the older key `refused` are ignored: that version passed removed flags, so any draft was refused.
+const REFUSED: &str = "draftRefused";
 /// Weight of the newest reply in the running average.
 const SMOOTHING: f64 = 0.3;
 /// Replies measured before a verdict is trusted.
@@ -111,7 +113,7 @@ pub fn record_refusal(dir: &Path, model: &Path) {
             fresh.insert("samples".to_owned(), json!(0));
             fresh
         });
-    entry.insert("refused".to_owned(), Value::Bool(true));
+    entry.insert(REFUSED.to_owned(), Value::Bool(true));
     entries.insert(key, Value::Object(entry));
     save(dir, &entries);
 }
@@ -121,7 +123,7 @@ pub fn is_refused(dir: &Path, model: &Path) -> bool {
     load(dir)
         .get(&key_of(model))
         .and_then(Value::as_object)
-        .and_then(|entry| entry.get("refused"))
+        .and_then(|entry| entry.get(REFUSED))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
@@ -136,10 +138,7 @@ pub fn draft_settings(dir: Option<&Path>, model: &Path) -> DraftSettings {
     let Some(entry) = entry else {
         return default_settings();
     };
-    let refused = entry
-        .get("refused")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let refused = entry.get(REFUSED).and_then(Value::as_bool).unwrap_or(false);
     let rate = entry.get("rate").and_then(Value::as_f64);
     let samples = entry.get("samples").and_then(Value::as_f64);
     if samples.is_some_and(|count| count < MIN_SAMPLES) {
@@ -233,6 +232,17 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         record_refusal(dir.path(), model());
         assert!(!draft_settings(Some(dir.path()), model()).enabled);
+    }
+
+    #[test]
+    fn a_refusal_an_older_version_stored_is_tried_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        stored_with(
+            dir.path(),
+            r#"{"qwen-7b-q4.gguf":{"rate":0,"samples":0,"refused":true}}"#,
+        );
+        assert!(!is_refused(dir.path(), model()));
+        assert!(draft_settings(Some(dir.path()), model()).enabled);
     }
 
     fn stored_with(dir: &Path, text: &str) {

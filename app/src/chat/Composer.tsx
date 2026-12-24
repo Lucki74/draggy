@@ -1,5 +1,5 @@
 import { useProviderGroups } from "../providers/modelOptions";
-import React, { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { WorkTab } from "./WorkTab";
 import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
@@ -27,6 +27,7 @@ import { draftKeyFor } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
+import { ComposerQueueContext } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
@@ -40,7 +41,6 @@ import type {
     ChatSession,
     PermissionMode,
     ProviderInstance,
-    QueuedMessage,
 } from "../types";
 import { effectiveEffort, nextEffort } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
@@ -76,27 +76,6 @@ interface ForceRequest {
     capability: ForcedCapability;
     carryOn: () => void;
 }
-
-/** Queue of the chat on screen, bound to its id by the app so the composer never acts on another chat. */
-export interface ComposerQueue {
-    chatId: string;
-    queue: QueuedMessage[];
-    /** Notes the running turn has not read yet; the transcript shows them as sent. */
-    pendingSteers?: string[];
-    enqueue: (content: string, attachments?: Attachment[]) => void;
-    steer: (content: string) => void;
-    /** Takes back an unread note; false once the turn has read it. */
-    unsteer?: (index: number) => boolean;
-    sendNow: (content: string, attachments?: Attachment[]) => void;
-    editQueued: (id: string, content: string) => void;
-    removeQueued: (id: string) => void;
-    moveQueued: (id: string, offset: number) => void;
-    sendQueuedNow: (id: string) => void;
-}
-
-// Lives beside Composer so MainColumn can supply the queue without threading props through ChatScreen.
-// eslint-disable-next-line react-refresh/only-export-components
-export const ComposerQueueContext = createContext<ComposerQueue | null>(null);
 
 export interface ComposerProps {
     model: string;

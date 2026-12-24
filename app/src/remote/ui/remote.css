@@ -1,0 +1,1073 @@
+/* Draggy on a paired phone or laptop. Colours, fonts and radii come from index.css. */
+
+.r-app {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--remote-top, 0px);
+  height: var(--remote-height, 100dvh);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-size: 1rem;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+.r-app [hidden] {
+  display: none !important;
+}
+.r-app :is(button, a, input, textarea, label, [tabindex="0"]) {
+  touch-action: manipulation;
+}
+.r-app button {
+  text-align: start;
+}
+.r-app button:disabled {
+  opacity: 0.45;
+}
+.r-app :is(h1, h2, h3, p, ul) {
+  margin: 0;
+}
+.r-app :is(button, a, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.r-app ::selection {
+  background: var(--accent-soft);
+}
+
+.r-view,
+.r-session,
+.r-page,
+.r-thread,
+.r-side,
+.r-aside,
+.r-terminal {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.r-view,
+.r-session,
+.r-thread,
+.r-terminal {
+  flex: 1;
+}
+.r-session {
+  position: relative;
+}
+.r-scroll,
+.r-page {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.r-page {
+  display: block;
+  padding-block: 20px;
+}
+
+.r-start {
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  color: var(--text-secondary);
+  text-align: center;
+  padding-inline: 32px;
+}
+.r-dragon {
+  width: 58px;
+  height: 55px;
+  color: var(--accent-ink);
+}
+.r-dragon-small {
+  width: 18px;
+  height: 17px;
+  flex: none;
+  color: var(--accent-ink);
+}
+@keyframes r-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+.r-pulse {
+  animation: r-pulse 1.6s ease-in-out infinite;
+}
+.r-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+  overflow: hidden;
+}
+.r-empty p {
+  font-size: 1.25rem;
+  font-weight: 500;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* Bars and buttons */
+.r-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 2px 8px;
+  flex: none;
+}
+.r-bar-end {
+  justify-content: flex-end;
+}
+.r-ib {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 14px;
+  color: var(--text-secondary);
+}
+.r-ib:active {
+  background: var(--surface-raised);
+}
+.r-ib[data-unavailable] {
+  opacity: 0.45;
+}
+.r-ib[aria-pressed="true"] {
+  color: var(--accent-ink);
+}
+.r-title {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+.r-title h1 {
+  font-size: 1rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-title p {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+.r-title p span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-big {
+  padding: 6px 18px 10px;
+  font-size: 1.875rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.r-btn {
+  height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 14px;
+  text-align: center;
+  line-height: 1.15;
+  border-radius: 99px;
+  background: var(--surface-raised);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  transition: scale 0.12s ease-out;
+}
+.r-btn:active {
+  scale: 0.98;
+}
+.r-go {
+  background: var(--accent);
+  color: #000;
+}
+
+.r-sub {
+  flex: none;
+  padding: 2px 14px 8px;
+}
+.r-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 99px;
+  background: var(--surface-raised);
+}
+.r-seg button {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding-inline: 4px;
+  border-radius: 99px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-seg button[aria-pressed="true"] {
+  background: var(--surface-base);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+}
+
+/* Lists */
+.r-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 18px 6px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.r-row {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 18px;
+  color: var(--text-primary);
+}
+.r-row:active {
+  background: var(--surface-tint);
+}
+.r-row[aria-current] {
+  background: var(--surface-raised);
+}
+.r-row > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.r-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+.r-t b,
+.r-t small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-t b {
+  font-weight: 500;
+}
+.r-t small {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-t small[data-bad] {
+  color: var(--danger);
+}
+.r-end {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-app .r-lit,
+.r-lit {
+  color: var(--accent-ink);
+}
+.r-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--rule-control);
+}
+.r-dot[data-status="waiting"] {
+  background: var(--accent);
+}
+.r-dot[data-status="running"] {
+  background: var(--ok);
+}
+.r-dot[data-status="failed"] {
+  background: var(--danger);
+}
+.r-none {
+  padding: 14px 18px;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+}
+.r-none-row {
+  padding-block: 8px;
+}
+.r-middle {
+  margin: auto;
+  text-align: center;
+}
+.r-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin: 4px 18px 8px;
+  padding-inline: 14px;
+  border: 1px solid var(--rule-control);
+  border-radius: 99px;
+  color: var(--text-secondary);
+}
+.r-search:focus-within {
+  border-color: var(--accent-ink);
+}
+.r-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+.r-sw {
+  position: relative;
+  width: 50px;
+  height: 30px;
+  flex: none;
+  border-radius: 99px;
+  background: var(--rule-control);
+  transition: background 0.2s;
+}
+.r-sw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 0.2s;
+}
+[aria-checked="true"] > .r-sw {
+  background: var(--accent);
+}
+[aria-checked="true"] > .r-sw::after {
+  translate: 20px;
+}
+
+/* The conversation is the app's own, set for a narrower page. */
+.r-thread {
+  --chat-column: 100%;
+  --chat-font-size: 1rem;
+}
+.r-thread [data-region="transcript"] > .overflow-y-auto {
+  padding: 10px 18px 20px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.r-thread .group\/turn > .bg-surface-raised {
+  max-width: 86%;
+  padding: 11px 16px;
+  border-radius: 20px;
+}
+.r-ask {
+  display: grid;
+  gap: 12px;
+  margin-block: 8px 14px;
+  padding: 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 22px;
+  background: var(--surface-base);
+}
+.r-ask > * {
+  min-width: 0;
+}
+.r-ask h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.r-ask h3 svg {
+  flex: none;
+  color: var(--accent-ink);
+}
+.r-ask pre {
+  max-height: 40vh;
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-canvas);
+  font: 0.875rem/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.r-ask p {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.r-acts .r-go,
+.r-acts[data-once] .r-btn {
+  grid-column: 1 / -1;
+}
+
+/* Composer */
+.r-composer-wrap {
+  position: relative;
+  flex: none;
+  margin: 0 12px 10px;
+}
+.r-composer {
+  padding: 4px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 26px;
+  background: var(--surface-base);
+}
+.r-composer:focus-within {
+  border-color: var(--accent-ink);
+}
+.r-composer textarea {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-height: 160px;
+  display: block;
+  padding: 11px 6px;
+  background: none;
+  outline: none;
+  resize: none;
+  font-size: 1rem;
+  line-height: 1.375rem;
+}
+.r-composer textarea::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.r-line {
+  display: flex;
+  align-items: flex-end;
+}
+.r-tools {
+  display: flex;
+  align-items: center;
+}
+.r-send {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #000;
+}
+.r-app .r-send:disabled {
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.r-send[data-stop] {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+.r-permission button {
+  min-width: 44px;
+  height: 44px;
+}
+.r-permission [role="menu"] button {
+  min-width: 0;
+  height: auto;
+}
+/* On a phone the menu spans the composer, since the shield sits too far right for its usual width. */
+.r-phone .r-permission > .relative {
+  position: static;
+}
+.r-phone .r-permission [role="menu"] {
+  inset-inline: 12px;
+  width: auto;
+  max-height: 50dvh;
+}
+.r-model {
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-model > :last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A dialog centres in what the keyboard leaves visible. */
+:root[data-keyboard] .fixed:has(> [role="dialog"]) {
+  top: var(--remote-top);
+  bottom: auto;
+  height: var(--remote-height);
+}
+:root[data-keyboard] .fixed > [role="dialog"] {
+  max-height: 100%;
+}
+.r-model-dialog {
+  height: min(60vh, 560px);
+  margin-inline: -18px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.r-effort {
+  height: 17px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2.5px;
+}
+.r-effort i {
+  width: 3.5px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--rule-control);
+}
+.r-effort i:nth-child(2) {
+  height: 9px;
+}
+.r-effort i:nth-child(3) {
+  height: 12px;
+}
+.r-effort i:nth-child(4) {
+  height: 15px;
+}
+.r-effort i:nth-child(n + 5) {
+  height: 17px;
+}
+.r-effort i[data-lit] {
+  background: var(--accent-ink);
+}
+.r-photos {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  overflow-x: auto;
+}
+.r-photos > * {
+  position: relative;
+  flex: none;
+}
+.r-photos img {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  object-fit: cover;
+}
+.r-photos button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: start end;
+  padding: 8px;
+}
+.r-photos button svg {
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+.r-queue {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 6px !important;
+  padding: 0;
+  list-style: none;
+}
+.r-queue li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-start: 16px;
+  border-radius: 20px;
+  background: var(--surface-raised);
+  font-size: 0.9375rem;
+}
+.r-queue li > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-hits {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 6px);
+  z-index: 10;
+  max-height: 40vh;
+  padding-block: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--rule-strong);
+  border-radius: 20px;
+  background: var(--surface-base);
+  box-shadow: var(--elev-1);
+}
+.r-hits .r-row {
+  min-height: 44px;
+}
+.r-hits .r-row[aria-selected="true"] {
+  background: var(--rule);
+}
+
+/* The project: changes, files and terminal */
+.r-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  padding: 0 8px 0 10px;
+}
+.r-branch {
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 8px;
+  font-weight: 500;
+}
+.r-branch span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-branch svg,
+.r-file > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.r-file {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding-inline: 18px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9375rem;
+}
+.r-file span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-file em {
+  font: 500 0.8125rem var(--font-mono);
+}
+.r-file em[data-sign="add"] {
+  color: var(--ok);
+}
+.r-file em[data-sign="remove"] {
+  color: var(--danger);
+}
+.r-turn {
+  transition: rotate 0.15s ease-out;
+}
+[aria-expanded="true"] > .r-turn {
+  rotate: 180deg;
+}
+.r-entry {
+  min-height: 46px;
+}
+.r-entry .r-t {
+  white-space: nowrap;
+}
+.r-code {
+  padding-block: 8px;
+  overflow-x: auto;
+  background: var(--surface-base);
+  font: 0.8125rem/1.65 var(--font-mono);
+  -webkit-text-size-adjust: none;
+}
+.r-code div {
+  width: max-content;
+  min-width: 100%;
+  padding-inline: 12px 16px;
+  white-space: pre;
+}
+.r-code div[data-kind="added"] {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.r-code div[data-kind="removed"] {
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+}
+.r-code .r-hunk {
+  padding: 0;
+}
+.r-code .r-hunk + .r-hunk {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule-strong);
+}
+.r-code u {
+  display: inline-block;
+  width: 3em;
+  color: var(--text-secondary);
+  text-decoration: none;
+  user-select: none;
+}
+.r-image {
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 18px;
+}
+.r-foot {
+  flex: none;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--rule);
+}
+.r-foot .r-btn {
+  width: 100%;
+}
+.r-label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-label :is(input, textarea) {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--rule-control);
+  border-radius: 14px;
+  background: var(--surface-canvas);
+  outline: none;
+  color: var(--text-primary);
+  font-size: 1rem;
+}
+.r-label :is(input, textarea):focus {
+  border-color: var(--accent-ink);
+}
+.r-picks {
+  max-height: 34vh;
+  margin-top: 10px;
+  overflow-y: auto;
+}
+.r-picks label {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.r-picks input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.r-screen {
+  flex: 1;
+  min-height: 0;
+  margin: 4px 12px 10px;
+  padding: 10px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #000;
+}
+.r-terminal > .r-btn {
+  align-self: center;
+  margin: 8px;
+}
+.r-keys {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--rule);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.r-keys button {
+  flex: 1 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  font: 500 0.875rem var(--font-mono);
+}
+.r-keys button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #000;
+}
+.r-type {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 4px 18px 8px;
+  font: 0.875rem var(--font-mono);
+}
+.r-type input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  background: none;
+  outline: none;
+  font: 1rem var(--font-mono);
+}
+
+/* Messages over the page */
+.r-banner,
+.r-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+.r-banner span,
+.r-notice span {
+  flex: 1;
+}
+.r-banner svg,
+.r-notice > svg {
+  flex: none;
+  color: var(--accent-ink);
+}
+.r-banner {
+  min-height: 44px;
+  padding: 8px 18px;
+  background: var(--surface-raised);
+}
+.r-banner button {
+  min-height: 36px;
+  padding-inline: 14px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #000;
+  font-weight: 500;
+}
+.r-notice {
+  position: absolute;
+  z-index: 20;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 50%;
+  width: min(calc(100% - 24px), 460px);
+  padding: 4px 4px 4px 16px;
+  translate: -50%;
+  border: 1px solid var(--rule-strong);
+  border-radius: 20px;
+  background: var(--surface-base);
+  box-shadow: var(--elev-1);
+}
+
+/* Phone tabs */
+.r-tabs {
+  display: flex;
+  flex: none;
+  padding: 6px 6px max(4px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--rule);
+  background: var(--surface-base);
+}
+.r-tabs button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 50px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+  border-radius: 14px;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.r-tabs button[aria-current] {
+  color: var(--accent-ink);
+}
+.r-badge {
+  position: absolute;
+  top: 1px;
+  left: calc(50% + 7px);
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #000;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  text-align: center;
+}
+/* The keyboard covers the home indicator and leaves no room for the tabs. */
+[data-keyboard] .r-tabs {
+  display: none;
+}
+
+/* Laptop */
+.r-wide {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 250px minmax(0, 1fr) auto;
+}
+.r-wide > .r-banner {
+  grid-column: 1 / -1;
+}
+.r-wide > :is(.r-side, .r-session, .r-aside) {
+  grid-row: 2;
+}
+.r-side {
+  padding-bottom: env(safe-area-inset-bottom);
+  border-inline-end: 1px solid var(--rule);
+  background: var(--surface-base);
+}
+.r-aside {
+  width: 380px;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-inline-start: 1px solid var(--rule);
+}
+.r-aside > .r-sub {
+  padding-top: 10px;
+}
+.r-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  font-weight: 600;
+}
+.r-linked {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 8px !important;
+  padding: 11px 14px;
+  border-top: 1px solid var(--rule);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.r-wide .r-row {
+  min-height: 38px;
+  padding: 5px 14px;
+  font-size: 0.875rem;
+}
+.r-side .r-t small {
+  display: none;
+}
+.r-side .r-end {
+  font-size: 0.8125rem;
+}
+.r-wide .r-group {
+  padding: 14px 14px 4px;
+  font-size: 0.8125rem;
+}
+.r-side .r-sub,
+.r-aside .r-sub {
+  padding-inline: 12px;
+}
+.r-wide .r-seg button {
+  height: 32px;
+}
+.r-wide .r-none {
+  padding-inline: 14px;
+  font-size: 0.875rem;
+}
+.r-wide .r-menu-wide {
+  display: block;
+}
+.r-wide .r-bar {
+  padding-inline: 20px 8px;
+}
+.r-wide .r-big {
+  padding-inline: 14px;
+}
+.r-wide .r-page > * {
+  max-width: 660px;
+  margin-inline: auto;
+}
+.r-wide .r-thread {
+  --chat-column: 660px;
+  --chat-font-size: 0.9375rem;
+}
+.r-wide .r-thread [data-region="transcript"] > .overflow-y-auto {
+  padding-inline: 20px;
+}
+.r-wide .r-composer-wrap {
+  width: calc(100% - 40px);
+  max-width: 660px;
+  margin: 0 auto max(18px, env(safe-area-inset-bottom));
+}
+.r-composer[data-wide] textarea {
+  padding-inline: 14px;
+  font-size: 0.9375rem;
+}
+.r-wide .r-acts:not([data-once]) {
+  grid-template-columns: 1.3fr 1.4fr 1fr;
+}
+.r-wide .r-acts .r-btn {
+  height: 38px;
+  grid-column: auto;
+  font-size: 0.875rem;
+}
+
+@media (hover: hover) {
+  .r-row:hover,
+  .r-file:hover,
+  .r-ib:hover,
+  .r-branch:hover,
+  .r-model:hover {
+    background: var(--surface-tint);
+  }
+  .r-row[aria-current]:hover {
+    background: var(--surface-raised);
+  }
+  .r-btn:hover {
+    background: var(--rule-strong);
+  }
+  .r-go:hover {
+    background: #db7524;
+  }
+}
+/* Nothing hovers on a touch screen, so what waits for a pointer in the app shows at once. */
+@media (hover: none) {
+  .r-thread [class*="group-hover/"] {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-app * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

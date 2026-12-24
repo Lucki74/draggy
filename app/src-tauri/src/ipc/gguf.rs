@@ -9,7 +9,6 @@ use draggy_engine::binary_manager::{
 };
 use draggy_engine::command::ProcessRunner;
 use draggy_engine::engine_updater::{UpdateStatus, check_for_update};
-use draggy_engine::llama_args::MoeStream;
 use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
 use draggy_models::draft_pairing::plan_draft;
@@ -75,23 +74,6 @@ fn system_root() -> PathBuf {
 
 fn nvidia() -> bool {
     has_nvidia_driver(&host_platform(), &system_root())
-}
-
-/// A stream setting from the renderer is only used when its numbers make sense.
-pub fn sanitize_moe_stream(value: Option<&Value>) -> Option<MoeStream> {
-    let object = value?.as_object()?;
-    let number = |key: &str| object.get(key).and_then(Value::as_f64);
-    let cache_gb = number("cacheGB").filter(|n| n.is_finite() && *n > 0.0)?;
-    Some(MoeStream {
-        cache_gb: cache_gb.min(4096.0),
-        io_threads: number("ioThreads")
-            .filter(|n| n.is_finite() && *n > 0.0)
-            .map(|n| (n.floor() as i64).min(64)),
-        direct: object.get("direct").and_then(Value::as_bool) == Some(true),
-        vram_slots: number("vramSlots")
-            .filter(|n| n.is_finite() && *n > 0.0)
-            .map_or(0.0, |n| n.min(100_000.0)),
-    })
 }
 
 pub fn failure_value(failure: &StartFailure) -> Value {
@@ -193,7 +175,7 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
         "ready": ready,
         "runnerType": env.runner_type,
         "engineBuild": build,
-        "modelsDir": engines.models_dir.to_string_lossy(),
+        "modelsDir": engines.models_dir().to_string_lossy(),
     }))
 }
 
@@ -339,7 +321,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     state.diag.info(
         "gguf",
         &format!(
-            "gguf:start context={}",
+            "gguf:start model={model_arg} context={}",
             context.map_or_else(|| "undefined".to_owned(), |c| c.to_string())
         ),
         None,
@@ -397,7 +379,7 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         if given.is_absolute() {
             given
         } else {
-            engines.models_dir.join(given)
+            engines.models_dir().join(given)
         }
     };
     let llama = engines.llama().await;
@@ -424,7 +406,6 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         request.vram_gb = vram;
         request.engine = Some(environment);
         request.exact_context = options.get("exactContext").is_some_and(truthy);
-        request.moe_stream = sanitize_moe_stream(options.get("moeStream"));
         request.extra_args = super::api_server::extra_engine_args(&app);
         request
     };
@@ -467,7 +448,7 @@ async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let list = tauri::async_runtime::spawn_blocking(move || {
         let projectors = locked(&engines.projectors);
         let mut cache = locked(&engines.capabilities);
-        list_gguf_models(&engines.models_dir, &projectors, &mut cache)
+        list_gguf_models(&engines.models_dir(), &projectors, &mut cache)
     })
     .await
     .map_err(|error| IpcError::Failed(error.to_string()))?
@@ -479,7 +460,7 @@ async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
     state.diag.info("gguf", "gguf:delete requested", None);
-    let dir = state.engines.models_dir.clone();
+    let dir = state.engines.models_dir().clone();
     let removed =
         delete_gguf_model(&dir, &filename).map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(json!({ "success": removed }))
@@ -494,7 +475,8 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     let sink = app.clone();
     let label = filename.clone();
-    let mut request = DownloadRequest::new(url, &engines.models_dir, &filename);
+    crate::models::location::mark_downloaded(&engines.user_data);
+    let mut request = DownloadRequest::new(url, engines.models_dir(), &filename);
     request.cid = cid;
     let result = downloader
         .download(request, move |progress| {
@@ -527,12 +509,12 @@ async fn fetch_family_draft(app: &AppHandle, model_path: &std::path::Path) {
     let Some(plan) = plan_draft(model_path) else {
         return;
     };
-    if engines.models_dir.join(&plan.filename).exists() {
+    if engines.models_dir().join(&plan.filename).exists() {
         return;
     }
     let sink = app.clone();
     let label = plan.filename.clone();
-    let request = DownloadRequest::new(plan.url, &engines.models_dir, &plan.filename);
+    let request = DownloadRequest::new(plan.url, engines.models_dir(), &plan.filename);
     let outcome = downloader
         .download(request, move |progress| {
             let value = progress_value(&progress, &label);
@@ -550,11 +532,13 @@ async fn fetch_family_draft(app: &AppHandle, model_path: &std::path::Path) {
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     let filename = text_arg(&args, 0);
-    state
-        .diag
-        .info("gguf", "gguf:cancel-download requested", None);
+    state.diag.info(
+        "gguf",
+        &format!("gguf:cancel-download requested: {filename}"),
+        None,
+    );
     if let Some(downloader) = state.engines.models_dl.as_ref() {
-        downloader.cancel(&state.engines.models_dir, &filename, false);
+        downloader.cancel(&state.engines.models_dir(), &filename, false);
     }
     Ok(json!({ "success": true }))
 }
@@ -563,28 +547,6 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-
-    #[test]
-    fn moe_stream_needs_a_positive_cache() {
-        assert!(sanitize_moe_stream(None).is_none());
-        assert!(sanitize_moe_stream(Some(&json!({"cacheGB": 0}))).is_none());
-        assert!(sanitize_moe_stream(Some(&json!("x"))).is_none());
-    }
-
-    #[test]
-    fn moe_stream_caps_its_numbers() {
-        let moe = sanitize_moe_stream(Some(&json!({
-            "cacheGB": 9999, "ioThreads": 100.7, "direct": true, "vramSlots": 1e9
-        })))
-        .expect("valid");
-        assert_eq!(moe.cache_gb, 4096.0);
-        assert_eq!(moe.io_threads, Some(64));
-        assert!(moe.direct);
-        assert_eq!(moe.vram_slots, 100_000.0);
-        let plain = sanitize_moe_stream(Some(&json!({"cacheGB": 2, "direct": 1}))).expect("valid");
-        assert!(!plain.direct);
-        assert_eq!(plain.io_threads, None);
-    }
 
     #[test]
     fn started_value_lists_only_the_flags_that_are_set() {

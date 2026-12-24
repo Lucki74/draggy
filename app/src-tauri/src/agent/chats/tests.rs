@@ -1447,6 +1447,7 @@ fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
             permission_mode: Some(PermissionMode::Plan),
             unattended: true,
             ends_with_turn: true,
+            ..ChatContext::default()
         }),
     });
     harness.send("Compare this");

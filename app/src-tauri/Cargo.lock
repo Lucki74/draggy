@@ -1909,7 +1909,6 @@ dependencies = [
  "serde",
  "serde_json",
  "snow",
- "url",
 ]
 
 [[package]]

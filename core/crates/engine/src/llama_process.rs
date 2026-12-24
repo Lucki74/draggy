@@ -11,7 +11,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use draggy_models::draft_model::Drafts;
-use draggy_models::gguf::read_header;
+use draggy_models::draft_pairing::MIN_TARGET_BYTES;
+use draggy_models::gguf::{GgufHeader, read_header};
 use draggy_models::mmproj::Projectors;
 use draggy_models::shards::{parse_shard, shard_names};
 use draggy_tools::spawn::{kill_tree, spawn_hidden_server};
@@ -24,8 +25,9 @@ use crate::command::CommandRunner;
 use crate::cpu_topology::CpuTopology;
 use crate::failure::classify_failure;
 use crate::llama_args::{
-    DEFAULT_CONTEXT, DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, MoeStream, Speculation,
-    build_env, determine_kv_cache, plan_launch, ready_timeout_ms, requested_context, serves_window,
+    DEFAULT_CONTEXT, DraftCandidate, HeaderFacts, LaunchInput, ModelTraits, Speculation, build_env,
+    determine_kv_cache, draft_spec_type, plan_launch, ready_timeout_ms, requested_context,
+    serves_window,
 };
 use crate::llama_draft_stats::{self, DraftSettings};
 use crate::llama_flags::{FlagCache, engine_flags};
@@ -86,7 +88,6 @@ pub struct StartRequest {
     pub threads: Option<i64>,
     pub speculative: bool,
     pub exact_context: bool,
-    pub moe_stream: Option<MoeStream>,
     /// Extra llama-server arguments as typed. Owned flags are dropped when the launch is built.
     pub extra_args: String,
 }
@@ -109,7 +110,6 @@ impl StartRequest {
             threads: None,
             speculative: true,
             exact_context: false,
-            moe_stream: None,
             extra_args: String::new(),
         }
     }
@@ -322,14 +322,17 @@ fn facts(model: &Path) -> (Option<u64>, ModelTraits) {
     let Ok(meta) = fs::metadata(model) else {
         return (None, ModelTraits::default());
     };
-    let header = File::open(model)
-        .ok()
-        .and_then(|mut file| read_header(&mut file).ok());
+    let header = header_of(model);
     let facts = header.as_ref().map(HeaderFacts::from);
     (
         Some(meta.len()),
         ModelTraits::from_facts(facts.as_ref(), &file_name(model)),
     )
+}
+
+/// The GGUF header of a model file, or None when it cannot be read.
+fn header_of(model: &Path) -> Option<GgufHeader> {
+    read_header(&mut File::open(model).ok()?).ok()
 }
 
 /// The parts of a split model the folder lacks, with the number of parts it has. None for a single file or a
@@ -763,9 +766,23 @@ where
         lock(&inner.drafts).find_companion_draft(&dir, &base)
     };
     let tuning = llama_draft_stats::draft_settings(request.user_data.as_deref(), &model);
-    let draft_path = draft_companion.clone().filter(|_| tuning.enabled);
+    // A draft whose header cannot be read is asked for as a plain one, and the engine reports what is wrong with it.
+    let draft_type = draft_companion
+        .as_deref()
+        .and_then(header_of)
+        .map_or(Some("draft-simple"), |header| {
+            draft_spec_type(&header.architecture, header.mtp)
+        });
+    // Older versions downloaded plain drafts for smaller models too, so the size is checked here as well.
+    let too_small =
+        draft_type == Some("draft-simple") && bytes.is_some_and(|size| size < MIN_TARGET_BYTES);
+    let draft_path = draft_companion
+        .clone()
+        .filter(|_| tuning.enabled && !too_small);
     if draft_companion.is_some() && !tuning.enabled {
         log_draft_off(&base, &tuning);
+    } else if draft_companion.is_some() && too_small {
+        tracing::info!(target: "engine.llama", model = %base, "draft model off: the model is too small to gain from it");
     }
     let projector = if request.skip_projector {
         None
@@ -784,6 +801,7 @@ where
         path,
         bytes: draft_path.as_deref().and_then(file_len),
         max: Some(tuning.max),
+        spec_type: draft_type,
     });
     let mut plan = plan_launch(
         &LaunchInput {
@@ -802,7 +820,6 @@ where
             total_ram_bytes: inner.host.total_ram_bytes,
             speculative: request.speculative,
             draft,
-            moe_stream: request.moe_stream.as_ref(),
             projector: projector_text.as_deref(),
         },
         &supports,
@@ -814,9 +831,6 @@ where
     plan.args.extend(extra.args);
     if plan.draft_dropped_for_fit {
         tracing::info!(target: "engine.llama", model = %base, "draft model off: it would push layers off the gpu");
-    }
-    if plan.stream_unsupported {
-        tracing::warn!(target: "engine.llama", "expert streaming planned but this build lacks --moe-stream-cache");
     }
     tracing::info!(
         target: "engine.llama",

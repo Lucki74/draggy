@@ -46,6 +46,31 @@ pub fn public_of(private: &[u8; 32]) -> [u8; 32] {
     dh.pubkey().try_into().expect("32 bytes")
 }
 
+fn sha256(parts: &[&[u8]]) -> [u8; 32] {
+    use snow::resolvers::{CryptoResolver, DefaultResolver};
+    let mut hash = DefaultResolver
+        .resolve_hash(&snow::params::HashChoice::SHA256)
+        .expect("SHA-256");
+    for part in parts {
+        hash.input(part);
+    }
+    let mut out = [0u8; 32];
+    hash.result(&mut out);
+    out
+}
+
+/// What the app shows the relay to open its room. Only the holder of the app's private key can work it out.
+pub fn room_secret(private: &[u8; 32]) -> [u8; 32] {
+    sha256(&[b"draggy-remote-room-1", private])
+}
+
+/// The room a secret opens. A device knows the room but not the secret, so it cannot take the app's place.
+pub fn room_of(secret: &[u8; 32]) -> [u8; 16] {
+    let mut room = [0u8; 16];
+    room.copy_from_slice(&sha256(&[secret])[..16]);
+    room
+}
+
 pub struct Keys<'a> {
     pub private: &'a [u8; 32],
     pub room: &'a [u8],

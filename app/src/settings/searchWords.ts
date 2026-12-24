@@ -185,8 +185,6 @@ export const SEARCH_WORDS: Record<string, Words> = {
   toolSearchThreshold: ["too many tools, tool search, fewer tokens", "trop d'outils, moins de tokens", "demasiadas herramientas, menos tokens", "слишком много инструментов, меньше токенов"],
   remoteEnable: ["use from my phone, phone access, control from another device", "utiliser depuis mon téléphone, contrôler depuis un autre appareil", "usar desde mi móvil, controlar desde otro dispositivo", "с телефона, управлять с другого устройства"],
   remotePaired: ["my devices, unpair, revoke, disconnect phone", "mes appareils, dissocier, révoquer", "mis dispositivos, desvincular, revocar", "мои устройства, отвязать, отозвать"],
-  remoteProject: ["project for phone chats", "projet pour le téléphone", "proyecto para el móvil", "проект для телефона"],
-  remoteMode: ["chat or code on the phone", "chat ou code sur le téléphone", "chat o código en el móvil", "чат или код на телефоне"],
   remoteCustomRelay: ["relay server, self-hosted, WebSocket", "serveur relais, auto-hébergé", "servidor de retransmisión, autoalojado", "сервер-ретранслятор, свой сервер"],
 
   // Routines, hooks, projects, permissions

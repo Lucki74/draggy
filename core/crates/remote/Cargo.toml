@@ -15,7 +15,6 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-url = "2"
 snow = { version = "0.10", default-features = false, features = ["std", "use-aes-gcm", "use-sha2", "use-curve25519", "use-getrandom"] }
 
 [dev-dependencies]
