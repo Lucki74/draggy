@@ -44,7 +44,7 @@ The description is the only part the model sees when choosing, so make it say wh
 
 ## Remote access {#remote-access}
 
-A phone or another computer can chat with Draggy through a relay. In `Settings → Extensions → Devices`, enter the address of a relay: run your own with `draggy-relay`, or use one you trust, because the relay also serves the page your phone opens. **Pair a device** shows a QR code that works once and expires after a few minutes. The relay passes only encrypted messages, and approvals come back to the device that sent the prompt. **Revoke** removes a paired device, and leaving the address empty turns remote access off.
+A phone or another computer can chat with Draggy through a relay. In `Settings → Extensions → Devices`, enter the address of a relay: run your own with `draggy-relay`, or use one you trust, because the relay also serves the page your phone opens. **Pair a device** shows a QR code that works once and expires after a few minutes. The relay passes only encrypted messages, and any paired device can answer a pending approval. **Revoke** removes a paired device, and leaving the address empty turns remote access off.
 
 ## Recipes
 

@@ -50,7 +50,12 @@ export function useRemote(connection: RemoteConnection, chatId: string | null, o
   }, []);
 
   useEffect(() => {
-    const stops = [connection.on("state", setState), connection.on("chats", setChats), connection.on("chat", receive)];
+    const stops = [
+      connection.on("state", setState),
+      connection.on("chats", setChats),
+      connection.on("chat", receive),
+      connection.on("resync", () => setAttempt((last) => last + 1)),
+    ];
     return () => stops.forEach((stop) => stop());
   }, [connection, receive]);
 

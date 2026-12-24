@@ -87,7 +87,11 @@ describe("pairing link confirmation", () => {
     history.replaceState(null, "", `/${offerHash("wss://evil.example")}`);
     const root = makeRoot();
     await start(root);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(opened).toEqual([]);
+    expect(root.dataset.state).toBe("confirm");
     expect(root.querySelector("[data-hint]")?.textContent).toContain("home.example");
     expect(root.querySelector("[data-hint]")?.textContent).toContain("evil.example");
     (root.querySelector("[data-cancel]") as HTMLButtonElement).click();

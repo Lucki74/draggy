@@ -173,15 +173,39 @@ describe("requests from a paired device", () => {
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "once");
   });
 
-  it("keeps running chats when offline but stops and clears them when revoked", async () => {
+  it("keeps running chats when offline but stops only the revoked device's turn", async () => {
     const { call, host, runs, shell } = setup();
-    const { chatId } = (await call("chats.create", { workspaceId: "p1", text: "Hi", attachments: [] })).value as { chatId: string };
+    await call("chats.create", { workspaceId: "p1", text: "Hi", attachments: [] });
     await call("terminal.open", { workspaceId: "p1", cols: 80, rows: 24 });
     host.keep([], ["phone"]);
     expect(shell.close).toHaveBeenCalledWith("t1");
-    expect(runs.forget).not.toHaveBeenCalled();
+    expect(runs.stop).not.toHaveBeenCalled();
     host.keep([], []);
-    expect(runs.forget).toHaveBeenCalledWith(chatId);
+    expect(runs.stop).toHaveBeenCalledOnce();
+  });
+
+  it("reads updated permission mode and rules dynamically when getPermission is called", async () => {
+    const { call, runs, deps } = setup([chat({})], { permissionRules: [] });
+    await call("chats.send", { chatId: "c1", text: "Run it", attachments: [] });
+    const context = runs.setChatContext.mock.calls[0][1];
+    expect(context.getPermission()).toMatchObject({ mode: "ask", rules: [] });
+    (deps.workspaces[1] as unknown as { permissionMode: string }).permissionMode = "plan";
+    deps.settings = {
+      ...deps.settings,
+      permissionRules: [{ effect: "deny", kind: "command", value: "git push" }],
+    };
+    expect(context.getPermission()).toMatchObject({
+      mode: "plan",
+      rules: [{ value: "git push" }],
+    });
+  });
+
+  it("propagates projects.permission to runs.setProjectMode", async () => {
+    const { call, runs } = setup();
+    const setProjectMode = vi.fn();
+    Object.assign(runs, { setProjectMode });
+    await call("projects.permission", { workspaceId: "p1", mode: "ask" });
+    expect(setProjectMode).toHaveBeenCalledWith("p1", "ask");
   });
 
   it("tells the phone when a second start closes its terminals", async () => {

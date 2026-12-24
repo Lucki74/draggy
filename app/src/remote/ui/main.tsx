@@ -6,7 +6,7 @@ import "../../index.css";
 import "./remote.css";
 import { applyAccent, DEFAULT_ACCENT } from "../../app/accent";
 import type { RemoteConnection } from "./connection";
-import { setExternalLinkHandler } from "./links";
+import { openExternal, setExternalLinkHandler } from "./links";
 import { RemoteApp } from "./RemoteApp";
 import { DARK } from "./useScreen";
 
@@ -17,6 +17,14 @@ export function mount(root: HTMLElement, connection: RemoteConnection) {
   applyAccent(DEFAULT_ACCENT, dark.matches);
   dark.addEventListener("change", () => applyAccent(DEFAULT_ACCENT, dark.matches));
   setExternalLinkHandler(connection.openLink ?? null);
+  document.addEventListener("click", (event) => {
+    const link = (event.target as Element | null)?.closest("a[href]") as HTMLAnchorElement | null;
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const href = link.getAttribute("href");
+    if (!href || href.startsWith("#")) return;
+    event.preventDefault();
+    openExternal(link.href);
+  });
   root.replaceChildren();
   createRoot(root).render(<RemoteApp connection={connection} />);
 }

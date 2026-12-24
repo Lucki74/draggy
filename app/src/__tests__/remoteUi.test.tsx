@@ -88,6 +88,14 @@ describe("useRemote", () => {
     expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open"]);
   });
 
+  it("reopens state and the open chat when the host sends resync after a window reload", async () => {
+    const remote = link({ start: { state, chats: [] }, "chats.open": patch("c1", ["a"], ["a"]) });
+    await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+    remote.call.mockClear();
+    await act(async () => remote.emit("resync", null));
+    expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open"]);
+  });
+
   it("reports a deleted chat as missing instead of as an error", async () => {
     const onError = vi.fn();
     const remote = link({ start: { state, chats: [] }, "chats.open": new Error("not_found") });

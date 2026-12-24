@@ -71,6 +71,8 @@ export interface TaskHost {
   /** The resolved model for a background role, or null to use the active model. */
   getRoleModel?: (role: "plan" | "summary") => string | null;
   getPermission: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  /** Live mode of every project, so off-screen chats still hear of stricter modes. */
+  getProjectModes?: () => Record<string, PermissionMode>;
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
   /** A turn that ended on its own, for a conversation nobody may be watching. */
@@ -178,6 +180,8 @@ export interface TaskManager {
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
   setChatContext: (chatId: string, context: ChatContext | null) => void;
+  /** Updates one project's live mode without waiting for it to be shown on screen. */
+  setProjectMode?: (workspaceId: string, mode: PermissionMode) => void;
   /** The user's answer to a call that was waiting on them. */
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   /** The user's reply to a question the model asked, or null to dismiss it. */
@@ -1608,8 +1612,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   return {
     configure: (next: TaskHost) => {
       host = next;
+      const all = host.getProjectModes?.();
+      if (all) for (const [id, mode] of Object.entries(all)) projectModes.set(id, mode);
       projectModes.set(host.getWorkspaceId(), host.getPermission().mode);
       if (heldForProject.size > 0) resumeHeld();
+    },
+    setProjectMode: (workspaceId: string, mode: PermissionMode) => {
+      projectModes.set(workspaceId, mode);
     },
     run,
     send,

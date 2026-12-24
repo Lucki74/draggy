@@ -436,6 +436,7 @@ export default function AppShell({
     environment,
     workspaceId: active.id,
     permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
+    projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;

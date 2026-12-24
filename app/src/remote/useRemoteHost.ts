@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { commandsOnTheMac } from "../app/modes";
 import { useSandbox } from "../app/sandbox";
+import { swallowed } from "../logger";
 import { createRemoteHost, type HostDeps } from "./host";
 
 /** Connects paired devices to this window. Nothing is answered until the chats and projects have loaded. */
@@ -30,6 +31,8 @@ export function useRemoteHost(input: Omit<HostDeps, "commandsOutside"> & { ready
       api.shell.onData(({ id, data }) => current.terminalData(id, data)),
       api.shell.onExit(({ id, exitCode }) => current.terminalExit(id, exitCode)),
     ];
+    // Ask already-connected devices to reopen their state after a window reload.
+    void api.remote.push({ deviceId: "", name: "resync", value: null }).catch(swallowed("remote", "no paired device is connected yet"));
     return () => {
       host.current = null;
       current.closeAll();

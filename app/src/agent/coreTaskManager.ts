@@ -112,6 +112,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       planModel: next.getRoleModel?.("plan") || null,
       workspaceId: next.getWorkspaceId(),
       permissionMode: next.getPermission().mode,
+      projectModes: next.getProjectModes?.(),
       cloudModels: [...(next.listCloud?.() ?? [])],
       oneTurnAtATime: Boolean(next.oneTurnAtATime),
       fixedContext: next.getSettings().fixedContextSize != null,

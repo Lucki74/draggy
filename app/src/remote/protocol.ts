@@ -151,4 +151,5 @@ export interface RemoteEvents {
   chats: RemoteChatSummary[];
   chat: RemoteChatPatch;
   terminal: { terminalId: string; data: string } | { terminalId: string; exitCode: number };
+  resync: null;
 }

@@ -9,6 +9,7 @@ export interface CoreHostView {
   planModel: string | null;
   workspaceId: string;
   permissionMode: PermissionMode;
+  projectModes?: Record<string, PermissionMode>;
   cloudModels: string[];
   oneTurnAtATime: boolean;
   fixedContext: boolean;

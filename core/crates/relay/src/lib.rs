@@ -166,7 +166,7 @@ async fn page() -> Response {
 async fn frame() -> Response {
     let nonce = draggy_remote::encode(&draggy_remote::random::<16>());
     let policy = format!(
-        "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; \
+        "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; \
          default-src 'none'; script-src blob: 'nonce-{nonce}'; \
          style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; \
          font-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"

@@ -258,7 +258,7 @@ async fn serves_the_sandboxed_frame_with_unique_nonces() {
     for response in [&first, &second] {
         let lower = response.to_ascii_lowercase();
         assert!(lower.starts_with("http/1.1 200"));
-        assert!(lower.contains("sandbox allow-scripts"));
+        assert!(lower.contains("sandbox allow-scripts allow-forms"));
         assert!(!lower.contains("allow-same-origin"));
         assert!(lower.contains("connect-src 'none'"));
         assert!(lower.contains("frame-ancestors 'self'"));

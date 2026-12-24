@@ -372,6 +372,7 @@ async function start(root) {
   if (offer) history.replaceState(null, "", location.pathname);
   let saved = loadSaved();
   let pairing = null;
+  let awaitingConfirm = Boolean(offer);
   let local = null;
   let link = null;
   let mounted = null;
@@ -481,7 +482,7 @@ async function start(root) {
     const nextFrame = document.createElement("iframe");
     nextFrame.className = "remote-frame";
     nextFrame.src = "/frame";
-    nextFrame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    nextFrame.setAttribute("sandbox", "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
     nextFrame.title = "Draggy";
     nextFrame.hidden = true;
     frame = nextFrame;
@@ -634,7 +635,7 @@ async function start(root) {
     };
   }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || !saved || status === "elsewhere" || status === "refused") return;
+    if (document.visibilityState !== "visible" || awaitingConfirm || !saved || status === "elsewhere" || status === "refused") return;
     if (!link) {
       retry = 0;
       dial();
@@ -651,7 +652,7 @@ async function start(root) {
     }, WAKE_TIMEOUT);
   });
   window.addEventListener("online", () => {
-    if (saved && !link && status !== "elsewhere" && status !== "refused") connection.retry();
+    if (!awaitingConfirm && saved && !link && status !== "elsewhere" && status !== "refused") connection.retry();
   });
   window.addEventListener("hashchange", () => location.reload());
 
@@ -678,12 +679,16 @@ async function start(root) {
       body,
       action: replacing ? text.pairReplace : text.pairConnect,
       run: () => {
+        awaitingConfirm = false;
         pairing = offer;
         saved = null;
         void proceed();
       },
       cancel: replacing ? text.pairKeep : text.pairCancel,
-      onCancel: () => void proceed(),
+      onCancel: () => {
+        awaitingConfirm = false;
+        void proceed();
+      },
     });
     return;
   }
