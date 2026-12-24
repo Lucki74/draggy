@@ -948,8 +948,11 @@ mod tests {
         );
     }
 
-    /// A Qdrant that keeps the vector size it was made with, and how many points went in.
-    fn one_size_qdrant() -> (VectorStore, Arc<Mutex<(Option<usize>, usize)>>) {
+    /// The vector size a store was made with, and how many points went in.
+    type Kept = Arc<Mutex<(Option<usize>, usize)>>;
+
+    /// A Qdrant that takes only vectors of the size it was made with.
+    fn one_size_qdrant() -> (VectorStore, Kept) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
         let url = format!("http://{}", listener.local_addr().expect("address"));
