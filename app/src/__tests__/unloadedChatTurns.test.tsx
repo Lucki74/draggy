@@ -60,7 +60,8 @@ const { createRemoteHost } = await import("../remote/host");
 
 const environment = { webMode: "off", codeExecution: false, libraryReady: false } as unknown as ToolEnvironment;
 const settings = { customInstructions: [], routines: [], permissionRules: [] } as unknown as AppSettings;
-const workspaces = [{ id: "project", name: "Project", kind: "project", rootPath: "/project" }] as unknown as Workspace[];
+// The chat side, so a turn needs no project folder.
+const workspaces = [{ id: "project", name: "Chats", kind: "default", rootPath: null }] as unknown as Workspace[];
 const t = (key: string) => key;
 
 function useHarness() {
@@ -166,8 +167,7 @@ describe("a paired device writing to a chat still on disk", () => {
     const host = createRemoteHost(() => ({
       store: result.current.store,
       runs: result.current.runs,
-      // The chat side, so the turn needs no project folder.
-      workspaces: [{ id: "project", name: "Chats", kind: "default", rootPath: null }] as unknown as Workspace[],
+      workspaces,
       environment,
       indexedWorkspaces: [],
       settings,
