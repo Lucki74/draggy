@@ -6,7 +6,7 @@ type Theme = AppSettings["theme"];
 /** The chat screen in miniature, in one theme's own colours whatever the page is showing now. */
 function Miniature({ palette }: { palette: Palette }) {
   return (
-    <div aria-hidden="true" className="flex h-24 w-full overflow-hidden" style={{ backgroundColor: palette.canvas }}>
+    <div aria-hidden="true" className="flex h-[5.5rem] w-full overflow-hidden" style={{ backgroundColor: palette.canvas }}>
       <div className="flex h-full w-7 flex-col gap-1.5 px-1.5 pt-2.5" style={{ borderInlineEnd: `1px solid ${palette.rule}` }}>
         <div className="h-1.5 w-full rounded-pill" style={{ backgroundColor: palette.raised }} />
         <div className="h-1.5 w-3/4 rounded-pill" style={{ backgroundColor: palette.rule }} />
@@ -17,9 +17,11 @@ function Miniature({ palette }: { palette: Palette }) {
         <div className="h-1.5 w-4/5 rounded-pill" style={{ backgroundColor: palette.tertiary, opacity: 0.6 }} />
         <div className="h-1.5 w-3/5 rounded-pill" style={{ backgroundColor: palette.tertiary, opacity: 0.6 }} />
         <div
-          className="mt-1 h-4 w-full rounded-pill"
+          className="mt-1 flex h-4 w-full items-center justify-end rounded-pill px-0.5"
           style={{ backgroundColor: palette.base, border: `1px solid ${palette.ruleControl}` }}
-        />
+        >
+          <div className="h-2.5 w-2.5 rounded-full bg-accent" />
+        </div>
       </div>
     </div>
   );
@@ -28,7 +30,7 @@ function Miniature({ palette }: { palette: Palette }) {
 /** Match system shows both halves, since it becomes whichever the computer is set to. */
 function SystemMiniature() {
   return (
-    <div className="relative h-24 w-full">
+    <div className="relative h-[5.5rem] w-full">
       <div className="absolute inset-0" style={{ clipPath: "polygon(0 0, 100% 0, 0 100%)" }}>
         <Miniature palette={THEME_PALETTES.light} />
       </div>
@@ -39,11 +41,19 @@ function SystemMiniature() {
   );
 }
 
-/** Light, Dark and Match system as preview cards, shared by Setup and Settings. */
-export default function ThemeCards({ value, onChange, t }: { value: Theme; onChange: (theme: Theme) => void; t: (key: string) => string }) {
-  const cards: { id: Theme; label: string }[] = [
-    { id: "light", label: t("light") },
-    { id: "dark", label: t("dark") },
+/** The themes as small preview cards. Setup shows these three; Settings has the rest. */
+export default function ThemeCards({
+  value,
+  onChange,
+  t,
+}: {
+  value: Theme;
+  onChange: (theme: Theme) => void;
+  t: (key: string) => string;
+}) {
+  const cards: { id: Theme; label: string; palette?: Palette }[] = [
+    { id: "light", label: t("light"), palette: THEME_PALETTES.light },
+    { id: "dark", label: t("dark"), palette: THEME_PALETTES.dark },
     { id: "system", label: t("themeSystem") },
   ];
 
@@ -67,7 +77,7 @@ export default function ThemeCards({ value, onChange, t }: { value: Theme; onCha
                   : "shadow-[0_0_0_1px_var(--rule-strong)] group-hover:shadow-[0_0_0_1px_var(--rule-control)]"
               }`}
             >
-              {card.id === "system" ? <SystemMiniature /> : <Miniature palette={THEME_PALETTES[card.id]} />}
+              {card.palette ? <Miniature palette={card.palette} /> : <SystemMiniature />}
             </span>
             <span className={`text-[0.8125rem] ${selected ? "font-medium text-text-primary" : "text-text-secondary"}`}>
               {card.label}

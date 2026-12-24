@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useNow } from "../clock";
+import { onSecond, useNow } from "../clock";
 import { Icon, Spark } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
 import SiteBadge from "./SiteBadge";
@@ -8,7 +8,7 @@ import { SettledMarkdown } from "./SettledMarkdown";
 import { hostnameOf } from "../utils";
 import { INLINE_COMPONENTS } from "./markdown";
 import AppFrame from "./AppFrame";
-import { displayModelName } from "../llama";
+import { displayModelName, engineFileName } from "../llama";
 import UnifiedDiff from "./UnifiedDiff";
 import { diffStats } from "../project/gitView";
 import ApprovalCard from "./ApprovalCard";
@@ -16,6 +16,7 @@ import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
 import { useTranscriptView, useViewOverride } from "./transcriptView";
+import { ApprovalCardContext } from "./approvalCardContext";
 import { OpenFileContext, OpenOutsideContext, ProjectRootContext } from "./openFileContext";
 import { relativePath } from "../files/tree";
 import DiffBlock from "./DiffBlock";
@@ -24,7 +25,9 @@ import { FilePreview } from "./FilePreview";
 import ImageCard from "./ImageCard";
 import SubagentCard from "./SubagentCard";
 import { VideoStepFrames } from "./VideoAttachment";
-import { loadLabel, type LoadStage } from "./loadLabel";
+import { createTimeLeft, timeLeftText, type TimeLeft } from "../timeLeft";
+import { waitPhase } from "./loadLabel";
+import { useModelLoad } from "./modelLoad";
 import { stepTotals } from "./workSummary";
 import { stepView } from "./stepView";
 import { TailBox } from "./LiveArgs";
@@ -49,8 +52,8 @@ function PassageView({ id, t }: { id: number; t: (key: string) => string }) {
   const [passage, setPassage] = useState<CitedPassage | null>(null);
   useEffect(() => {
     let live = true;
-    window.draggy?.library
-      .passage(id)
+    // A paired device has no library of its own to read from.
+    Promise.resolve<CitedPassage>(window.draggy?.library.passage(id) ?? { success: false })
       .then((found) => live && setPassage(found))
       .catch(() => live && setPassage({ success: false }));
     return () => {
@@ -407,38 +410,78 @@ function FileCard({
   );
 }
 
-// Shows the steps of a wait as the engine reports them: nothing here is estimated.
+/** The seconds a phase still takes and the speed it runs at, read again each second and whenever `progress` moves on. */
+function useSecondsLeft(timeLeft: TimeLeft | undefined, progress: unknown): { seconds: number | null; speed: number | null } {
+  const [reading, setReading] = useState<{ seconds: number | null; speed: number | null }>({ seconds: null, speed: null });
+  useEffect(() => {
+    const read = () => setReading({ seconds: timeLeft?.secondsLeft() ?? null, speed: timeLeft?.speed() ?? null });
+    read();
+    return onSecond(read);
+  }, [timeLeft, progress]);
+  return reading;
+}
+
+function useReadingTime(prompt: SearchStep["prompt"]): TimeLeft {
+  const [timeLeft] = useState(createTimeLeft);
+  // On the numbers, not the object: a chat written again hands over equal progress in a new object.
+  const { total = 0, cache = 0, processed = 0, time_ms: elapsed = 0 } = prompt ?? {};
+  useEffect(() => {
+    if (total <= cache) return;
+    const now = Date.now();
+    // The engine says how long it has been reading, so a chat opened halfway can tell the speed.
+    if (processed > cache) timeLeft.sample(0, total - cache, now - elapsed);
+    timeLeft.sample(processed - cache, total - cache, now);
+  }, [timeLeft, total, cache, processed, elapsed]);
+  return timeLeft;
+}
+
 function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string }) {
+  const load = useModelLoad(step.model);
+  const reading = useReadingTime(step.prompt);
+  const phase = waitPhase(step, load, { t, displayName: (model) => displayModelName(engineFileName(model)) });
+  const { seconds, speed } = useSecondsLeft(step.prompt ? reading : load?.timeLeft, phase.percent);
+  // Only the prompt's speed is tokens a second; a load's would be bytes.
+  const rate = step.prompt && phase.percent && speed ? Math.round(speed) : 0;
+  const figures = [
+    phase.percent ? t("percentDone").replace("{percent}", String(phase.percent)) : "",
+    rate > 0 ? `${rate} ${t("tokensPerSecondShort")}` : "",
+    phase.percent ? timeLeftText(seconds, t) : "",
+  ].filter(Boolean);
+
+  return (
+    <div className="flex items-center gap-2 min-h-7 mb-2 text-[0.8125rem] text-text-secondary">
+      <Spark />
+      <div className="min-w-0 flex flex-wrap gap-x-2">
+        {/* Only a new phase is announced; the figures change too often to be read out. */}
+        <span role="status">{phase.name}</span>
+        {figures.length > 0 && (
+          <span aria-hidden="true" className="tabular-nums text-text-tertiary">
+            {figures.join(" · ")}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RetryStep({ retry, t }: { retry: NonNullable<SearchStep["retry"]>; t: (key: string) => string }) {
   const [now, setNow] = useState(() => Date.now());
-  const [stage, setStage] = useState<LoadStage | null>(null);
-
-  // The engine's own log says which part of the wait it is in.
-  useEffect(() => {
-    if (!step.model) return;
-    return window.draggy?.gguf?.onStage?.(setStage);
-  }, [step.model]);
-
   // On the time, not the object: a chat written again hands over an equal retry in a new object.
-  const until = step.retry?.until;
+  const { until } = retry;
   useEffect(() => {
-    if (until === undefined) return;
     const timer = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(timer);
   }, [until]);
 
-  const label = step.retry
-    ? t("providerRetrying")
-        .replace("{seconds}", String(Math.max(0, Math.ceil((step.retry.until - now) / 1000))))
-        .replace("{attempt}", String(step.retry.attempt))
-        .replace("{of}", String(step.retry.of))
-    : step.model
-      ? loadLabel(stage, { model: displayModelName(step.model), extending: step.extending, t })
-      : step.content;
-
   return (
     <div className="flex items-center gap-2 h-7 mb-2 text-[0.8125rem] text-text-secondary">
       <Spark />
-      <span className="tabular-nums">{label}</span>
+      <span className="tabular-nums">
+        {t("providerRetrying")
+          .replace("{seconds}", String(Math.max(0, Math.ceil((until - now) / 1000))))
+          .replace("{attempt}", String(retry.attempt))
+          .replace("{of}", String(retry.of))}
+      </span>
     </div>
   );
 }
@@ -467,6 +510,7 @@ export function WorkBlock({
   const openOutside = useContext(OpenOutsideContext);
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
+  const drawApproval = useContext(ApprovalCardContext);
   // null follows the step: details show while it runs and fold once it is done. A click overrides it until the view changes.
   const [clicked, setClicked] = useViewOverride();
   if (step.type === "results" && step.results && step.results.length > 0) {
@@ -529,6 +573,7 @@ export function WorkBlock({
   if (step.type === "approval") {
     // The call it allowed shows right after it, so only the verbose view repeats the yes.
     if (step.answer && step.answer !== "no" && !verbose) return null;
+    if (drawApproval) return drawApproval({ step, t, onAnswer: onApproval });
     return (
       <ApprovalCard
         key={step.id}
@@ -560,7 +605,8 @@ export function WorkBlock({
 
   if (step.type === "loading" && !step.isComplete) {
     // A new wait starts its count from now.
-    return <LoadingStep key={step.retry ? `${step.id}:${step.retry.until}` : step.id} step={step} t={t} />;
+    if (step.retry) return <RetryStep key={`${step.id}:${step.retry.until}`} retry={step.retry} t={t} />;
+    return <LoadingStep key={step.id} step={step} t={t} />;
   }
 
   if (step.type === "tool_call") {

@@ -5,6 +5,7 @@ import type { IconName } from "../ui/icons/Icon";
 
 export type SettingsTab =
   | "general"
+  | "appearance"
   | "updates"
   | "models"
   | "providers"
@@ -43,7 +44,8 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     id: "app",
     label: "settingsApp",
     pages: [
-      { id: "general", label: "settingsGeneral", icon: "palette" },
+      { id: "general", label: "settingsGeneral", icon: "gear-six" },
+      { id: "appearance", label: "appearance", icon: "palette" },
       { id: "updates", label: "settingsUpdates", icon: "arrow-clockwise" },
       { id: "models", label: "models", icon: "cpu" },
       { id: "providers", label: "providers", icon: "cloud" },

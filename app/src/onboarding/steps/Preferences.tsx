@@ -79,7 +79,7 @@ export default function Preferences({
     <div className="space-y-8">
       <StepHeader title={t("onbPrefsTitle")} />
 
-      <Group>
+      <Group boxed>
         <Row label={t("onbStartIn")}>
           <Segmented
             label={t("onbStartIn")}
@@ -121,7 +121,7 @@ export default function Preferences({
         </Row>
       </Group>
 
-      <Group title={t("onbExtrasTitle")}>
+      <Group boxed title={t("onbExtrasTitle")}>
         {extraRow("voice", "onbExtraVoice", "onbExtraVoiceHint")}
         {extraRow("library", "onbExtraLibrary", "onbExtraLibraryHint")}
         {extraRow("image", "onbExtraImage", "onbExtraImageHint")}
@@ -135,7 +135,7 @@ export default function Preferences({
         )}
       </Group>
 
-      <Group>
+      <Group boxed>
         <Row label={t("showMetrics")} description={t("showMetricsHint")}>
           <Toggle
             label={t("showMetrics")}

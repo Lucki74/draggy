@@ -303,7 +303,7 @@ function InstalledRow({
   const detailsId = `model-details-${entry.name.replace(/[^\w-]/g, "-")}`;
 
   return (
-    <div className="px-4 py-3">
+    <div className="px-[var(--row-inset,1rem)] py-3">
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -311,7 +311,7 @@ function InstalledRow({
           aria-expanded={open}
           aria-controls={detailsId}
           aria-label={fill(t("showModelDetails"), { model: name })}
-          className="-mx-1 min-w-0 flex-1 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="-mx-1 min-w-0 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
             <span className="truncate">{name}</span>

@@ -211,9 +211,9 @@ fn apply_theme(app: &AppHandle, raw: &str) {
     };
     let setting = crate::theme::theme_setting(Some(raw));
     let forced = match setting {
-        crate::theme::ThemeSetting::Light => Some(tauri::Theme::Light),
-        crate::theme::ThemeSetting::Dark => Some(tauri::Theme::Dark),
         crate::theme::ThemeSetting::System => None,
+        fixed if crate::theme::resolved_dark(fixed, false) => Some(tauri::Theme::Dark),
+        _ => Some(tauri::Theme::Light),
     };
     let _ = window.set_theme(forced);
     let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
@@ -562,6 +562,7 @@ fn disk_json(disk: &OnDisk) -> Value {
     }
 }
 
+/// The first folder of a workspace, for terminals and commands. None when the store is closed or there is none.
 pub(crate) async fn workspace_root(app: &AppHandle, workspace: &str) -> Option<PathBuf> {
     let db = Arc::clone(&app.state::<AppState>().storage);
     let storage = db.handle()?;

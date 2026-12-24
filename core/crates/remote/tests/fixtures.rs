@@ -1,7 +1,7 @@
 //! The handshake bytes the web client (`shared/remote-client/noise.js`) must reproduce, and the device messages it
 //! sends. Set `DRAGGY_WRITE_FIXTURES=1` to rewrite the expected bytes after a deliberate change.
 
-use draggy_remote::message::DeviceMessage;
+use draggy_remote::message::{Content, DeviceMessage, Joiner};
 use draggy_remote::noise::{self, CONNECT_TAG, Keys, PAIR_TAG};
 use draggy_remote::{decode, encode};
 use serde_json::{Value, json};
@@ -105,5 +105,30 @@ fn device_messages_match_the_fixture() {
             "{}: {parsed:?}",
             case["name"]
         );
+    }
+}
+
+#[test]
+fn pieces_match_the_fixture() {
+    for case in draggy_testkit::cases("remote", "pieces.json") {
+        let bytes = vec![7u8; case["input"]["bytes"].as_u64().unwrap() as usize];
+        let content = if case["input"]["binary"].as_bool().unwrap() {
+            Content::Binary(bytes)
+        } else {
+            Content::Json(bytes)
+        };
+        let pieces = content.pieces();
+        let shapes: Vec<Value> = pieces
+            .iter()
+            .map(|piece| json!({ "flags": piece[0], "bytes": piece.len() - 1 }))
+            .collect();
+        assert_eq!(json!(shapes), case["expected"], "{}", case["name"]);
+
+        let mut joiner = Joiner::default();
+        let joined = pieces
+            .iter()
+            .filter_map(|piece| joiner.push(piece, usize::MAX).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(joined, [content], "{}", case["name"]);
     }
 }

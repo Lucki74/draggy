@@ -1348,6 +1348,7 @@ dependencies = [
  "axum",
  "draggy-remote",
  "futures-util",
+ "serde_json",
  "tokio",
  "tokio-tungstenite 0.26.2",
 ]
@@ -1363,7 +1364,6 @@ dependencies = [
  "serde",
  "serde_json",
  "snow",
- "url",
 ]
 
 [[package]]

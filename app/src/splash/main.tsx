@@ -3,16 +3,15 @@ import { createRoot } from "react-dom/client";
 import "@fontsource-variable/geologica/full.css";
 import "../index.css";
 import { applyAccent } from "../app/accent";
-import { resolveTheme } from "../app/settings";
+import { applyTheme, colorTheme } from "../app/themes";
 import type { AppSettings } from "../types";
 import SplashScreen from "./SplashScreen";
 
 const boot = window.__DRAGGY_SPLASH__;
-const theme = (["light", "dark", "system"].includes(boot?.theme ?? "") ? boot?.theme : "system") as AppSettings["theme"];
+const saved = boot?.theme ?? "";
+const theme = (["light", "dark"].includes(saved) || colorTheme(saved) ? saved : "system") as AppSettings["theme"];
 const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-const dark = resolveTheme(theme, prefersDark) === "dark";
-document.body.classList.toggle("dark", dark);
-applyAccent(boot?.accent ?? undefined, dark);
+applyAccent(boot?.accent ?? undefined, applyTheme(theme, prefersDark), colorTheme(theme)?.raised);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

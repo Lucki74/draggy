@@ -884,9 +884,54 @@ export async function driveCase(area: string, input: Json): Promise<unknown> {
       return asJson(settleSession(input.session as ChatSession));
     case "agentLoop":
       return asJson(loopCase(input));
+    case "projectMode":
+      return asJson(await projectModeCase(input));
     default:
       return asJson(await driveMachine(area, input));
   }
+}
+
+/** Checks whether a running chat follows live project mode changes or keeps a fixed mode. */
+async function projectModeCase(input: Json): Promise<(PermissionMode | null)[]> {
+  const view: View = {
+    model: "qwen3:8b",
+    planModel: null,
+    summaryModel: null,
+    workspaceId: "default",
+    permissionMode: "auto",
+    cloud: [],
+    oneTurnAtATime: false,
+    fixedContext: false,
+    budget: null,
+  };
+  const projectModes = new Map<string, PermissionMode>();
+  const { host } = createHost(view, []);
+  localStorage.clear();
+  const manager = createTaskManager(host);
+  const queried: (PermissionMode | null)[] = [];
+  for (const op of input.ops as TaskOp[]) {
+    if (op.op === "configure") {
+      Object.assign(view, { workspaceId: op.workspaceId, permissionMode: op.permissionMode });
+      projectModes.set(view.workspaceId, view.permissionMode);
+      manager.configure(host);
+    } else if (op.op === "context") {
+      const context = op.context as Json;
+      const workspaceId = (context.workspaceId as string) ?? view.workspaceId;
+      manager.setChatContext(op.chatId as string, {
+        workspaceId,
+        ...(context.followsProjectMode
+          ? { getPermission: () => ({ mode: projectModes.get(workspaceId) ?? "auto", grants: [] }) }
+          : { permission: { mode: context.permissionMode as PermissionMode, grants: [] } }),
+      });
+    } else if (op.op === "send") {
+      manager.send(op.chatId as string, op.content as string);
+      await flush();
+    } else if (op.op === "query") {
+      const turn = pending.findLast((item) => item.request.chatId === op.chatId);
+      queried.push(turn?.host.permissionMode?.() ?? null);
+    }
+  }
+  return queried;
 }
 
 const areas = fs.existsSync(FIXTURE_DIR) ? fs.readdirSync(FIXTURE_DIR).filter((name) => name.endsWith(".json")) : [];

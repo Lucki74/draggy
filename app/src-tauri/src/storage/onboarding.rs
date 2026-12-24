@@ -17,7 +17,7 @@ fn counts_as_model(name: &str) -> bool {
 }
 
 fn model_count(data_dir: &Path) -> Reading<Option<f64>> {
-    match std::fs::read_dir(data_dir.join("models")) {
+    match std::fs::read_dir(crate::models::location::resolve(data_dir)) {
         Ok(entries) => Reading::Read(Some(
             entries
                 .flatten()

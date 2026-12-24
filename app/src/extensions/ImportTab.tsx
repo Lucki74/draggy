@@ -159,7 +159,7 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
             {members.map((item) => {
               const note = noteFor(item);
               return (
-                <div key={item.key} className="flex items-start gap-3 px-3 py-2.5">
+                <div key={item.key} className="flex items-start gap-3 py-2.5">
                   <Checkbox
                     className="mt-1"
                     checked={checked.has(item.key) && item.supported}

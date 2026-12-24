@@ -1,6 +1,6 @@
 use crate::client;
 use crate::host::{Event, Host, Identity, MAX_DEVICES};
-use crate::message::{AppMessage, DeviceMessage, MAX_PROMPT, REPLY_PIECE};
+use crate::message::{AppMessage, Content, DeviceMessage, Joiner, MAX_FROM_DEVICE};
 use crate::noise;
 use crate::pairing::{LIFETIME, Offer, page_of};
 use crate::wire::{Frame, Kind};
@@ -41,6 +41,47 @@ fn pair(host: &mut Host, conn: u32, now: u64) -> ([u8; 32], String, client::Sess
     (device, id, session)
 }
 
+fn call(name: &str, args: serde_json::Value) -> DeviceMessage {
+    DeviceMessage::Call {
+        id: 7,
+        name: name.into(),
+        args,
+    }
+}
+
+/// Feeds one message from the device to the host.
+fn deliver(
+    host: &mut Host,
+    conn: u32,
+    session: &mut client::Session,
+    message: &DeviceMessage,
+) -> Vec<Event> {
+    session
+        .seal(message)
+        .unwrap()
+        .into_iter()
+        .flat_map(|frame| host.handle(Frame::data(conn, frame), 0.0))
+        .collect()
+}
+
+/// The one message the device reads from what the host sent.
+fn read(session: &mut client::Session, events: &[Event]) -> Content {
+    let mut whole: Vec<Content> = sent(events)
+        .into_iter()
+        .filter_map(|frame| session.open(&frame.payload).unwrap())
+        .collect();
+    assert_eq!(whole.len(), 1);
+    whole.remove(0)
+}
+
+/// The first thing a device sends once connected, which proves it holds the keys.
+fn greet(host: &mut Host, conn: u32, session: &mut client::Session) -> Vec<Event> {
+    let hello = DeviceMessage::Ui {
+        have: String::new(),
+    };
+    deliver(host, conn, session, &hello)
+}
+
 fn connect(host: &mut Host, conn: u32, device: &[u8; 32]) -> (Vec<Event>, Option<client::Dialing>) {
     let identity = host.identity().clone();
     let (dialing, first) = client::connect(&identity.room, &identity.public(), device).unwrap();
@@ -55,27 +96,24 @@ fn pairs_then_reconnects_and_exchanges_messages() {
     assert_eq!(host.devices()[0].name, "Phone");
     assert!(!host.pairing_open(10), "the secret works once");
 
-    let sealed = session
-        .seal(&DeviceMessage::Prompt {
-            text: "fix the build".into(),
-            code: None,
-        })
-        .unwrap();
-    let events = host.handle(Frame::data(1, sealed), 11.0);
+    let ask = call("chats.send", serde_json::json!({ "text": "fix the build" }));
+    let events = deliver(&mut host, 1, &mut session, &ask);
     assert!(
-        matches!(&events[..], [Event::Message { device, conn: 1, message: DeviceMessage::Prompt { text, .. } }]
-        if *device == id && text == "fix the build")
+        matches!(&events[..], [Event::Message { device, message }] if *device == id && *message == ask)
     );
 
-    let events = host.send(&id, &AppMessage::Status { working: true });
-    let reply = session.open(&sent(&events)[0].payload).unwrap();
-    assert_eq!(reply, AppMessage::Status { working: true });
+    let answer = Content::json(&AppMessage::failed(7, "no such chat"));
+    let events = host.send(&id, &answer);
+    assert_eq!(read(&mut session, &events), answer);
+    assert!(host.send("someone else", &answer).is_empty());
 
     host.handle(Frame::close(1), 12.0);
     let (events, dialing) = connect(&mut host, 2, &device);
     assert!(!refused(&events), "{events:?}");
-    let (_, again) = dialing.unwrap().finish(&sent(&events)[0].payload).unwrap();
+    let (mut session, again) = dialing.unwrap().finish(&sent(&events)[0].payload).unwrap();
     assert_eq!(again, id);
+    assert!(host.connected().is_empty(), "nothing proves the keys yet");
+    greet(&mut host, 2, &mut session);
     assert_eq!(host.connected(), vec![id]);
 }
 
@@ -133,40 +171,89 @@ fn pairing_needs_the_right_secret_in_time() {
 }
 
 #[test]
-fn rate_limits_requests() {
+fn rate_limits_calls() {
     let mut host = Host::new(Identity::new(), Vec::new());
     let (_, _, mut session) = pair(&mut host, 1, 0);
-    let mut accepted = 0;
-    let mut notices = 0;
-    for _ in 0..20 {
-        let sealed = session
-            .seal(&DeviceMessage::Prompt {
-                text: "go".into(),
-                code: None,
-            })
-            .unwrap();
-        for event in host.handle(Frame::data(1, sealed), 0.0) {
-            match event {
-                Event::Message { .. } => accepted += 1,
-                Event::Send(frame) => {
-                    assert!(matches!(
-                        session.open(&frame.payload).unwrap(),
-                        AppMessage::Notice { .. }
-                    ));
-                    notices += 1;
+    let ask = call("chats.list", serde_json::Value::Null);
+    let (mut accepted, mut refused) = (0, 0);
+    for _ in 0..crate::limit::BURST as usize + 5 {
+        let events = deliver(&mut host, 1, &mut session, &ask);
+        if matches!(&events[..], [Event::Message { .. }]) {
+            accepted += 1;
+        } else {
+            let Content::Json(answer) = read(&mut session, &events) else {
+                panic!("{events:?}")
+            };
+            let answer: AppMessage = serde_json::from_slice(&answer).unwrap();
+            assert!(matches!(
+                answer,
+                AppMessage::Result {
+                    id: 7,
+                    error: Some(_),
+                    ..
                 }
-                other => panic!("{other:?}"),
-            }
+            ));
+            refused += 1;
         }
     }
-    assert_eq!(accepted, 10);
-    assert_eq!(notices, 10);
-    // Stop and answers are never limited.
-    let sealed = session.seal(&DeviceMessage::Stop {}).unwrap();
-    assert!(matches!(
-        &host.handle(Frame::data(1, sealed), 0.0)[..],
-        [Event::Message { .. }]
-    ));
+    assert_eq!((accepted, refused), (crate::limit::BURST as usize, 5));
+}
+
+#[test]
+fn a_new_connection_replaces_the_devices_old_one() {
+    let mut host = Host::new(Identity::new(), Vec::new());
+    let (device, id, _) = pair(&mut host, 1, 10);
+    let (events, dialing) = connect(&mut host, 2, &device);
+    let (mut session, _) = dialing.unwrap().finish(&sent(&events)[0].payload).unwrap();
+    let events = greet(&mut host, 2, &mut session);
+    assert!(
+        sent(&events)
+            .iter()
+            .any(|frame| frame.kind == Kind::Close && frame.conn == 1)
+    );
+    let order: Vec<bool> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Disconnected { .. } => Some(false),
+            Event::Connected { .. } => Some(true),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, [false, true], "it ends up connected");
+    let sent_to = host.send(&id, &Content::Binary(vec![1]));
+    assert!(sent(&sent_to).iter().all(|frame| frame.conn == 2));
+}
+
+#[test]
+fn a_replayed_first_message_disturbs_nothing() {
+    let mut host = Host::new(Identity::new(), Vec::new());
+    let (device, id, _) = pair(&mut host, 1, 10);
+    let identity = host.identity().clone();
+    let (dialing, first) = client::connect(&identity.room, &identity.public(), &device).unwrap();
+    let events = host.handle(Frame::data(2, first.clone()), 20.0);
+    let (mut session, _) = dialing.finish(&sent(&events)[0].payload).unwrap();
+    greet(&mut host, 2, &mut session);
+
+    for conn in 3..6 {
+        let events = host.handle(Frame::data(conn, first.clone()), 900.0);
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Connected { .. } | Event::Disconnected { .. })),
+            "{events:?}"
+        );
+    }
+    assert_eq!(host.connected(), vec![id.clone()]);
+    assert!(host.devices()[0].last_seen < Some(900));
+    let told = host.send(&id, &Content::Binary(vec![1]));
+    assert!(!told.is_empty() && sent(&told).iter().all(|frame| frame.conn == 2));
+}
+
+#[test]
+fn the_room_follows_from_the_key() {
+    let identity = Identity::new();
+    assert_eq!(Identity::from_private(identity.private).room, identity.room);
+    assert_eq!(noise::room_of(&identity.room_secret()), identity.room);
 }
 
 #[test]
@@ -189,112 +276,59 @@ fn caps_paired_devices() {
 
 #[test]
 fn messages_parse_strictly() {
-    assert!(DeviceMessage::parse(br#"{"t":"prompt","text":"hi"}"#).is_ok());
-    assert!(DeviceMessage::parse(br#"{"t":"new"}"#).is_ok());
-    assert!(DeviceMessage::parse(br#"{"t":"new","text":""}"#).is_ok());
-    assert!(DeviceMessage::parse(br#"{"t":"prompt","text":""}"#).is_err());
-    assert!(DeviceMessage::parse(br#"{"t":"new","text":"  "}"#).is_err());
-    assert!(DeviceMessage::parse(br#"{"t":"prompt","text":"hi","x":1}"#).is_err());
+    assert!(DeviceMessage::parse(br#"{"t":"call","id":1,"name":"chats.list"}"#).is_ok());
+    assert!(DeviceMessage::parse(br#"{"t":"call","id":1,"name":""}"#).is_err());
+    assert!(DeviceMessage::parse(br#"{"t":"call","id":1,"name":"a","x":1}"#).is_err());
     assert!(DeviceMessage::parse(br#"{"t":"shell","text":"rm"}"#).is_err());
-    assert!(
-        DeviceMessage::parse(br#"{"t":"rpc","id":"r1","channel":"fs:read","args":["p","a.txt"]}"#)
-            .is_ok()
-    );
-    assert!(DeviceMessage::parse(br#"{"t":"rpc","id":"","channel":"fs:read","args":[]}"#).is_err());
-    assert!(DeviceMessage::parse(br#"{"t":"listen","channel":"shell:data"}"#).is_ok());
-    assert!(DeviceMessage::parse(br#"{"t":"unlisten","channel":"shell:data"}"#).is_ok());
-    let long = format!(
-        r#"{{"t":"prompt","text":"{}"}}"#,
-        "a".repeat(MAX_PROMPT + 1)
-    );
+    let long = format!(r#"{{"t":"ui","have":"{}"}}"#, "a".repeat(65));
     assert!(DeviceMessage::parse(long.as_bytes()).is_err());
 }
 
 #[test]
-fn long_replies_split_on_char_boundaries() {
-    let text = "é".repeat(REPLY_PIECE);
-    let pieces = AppMessage::reply(&text);
-    assert!(pieces.len() > 1);
-    let mut joined = String::new();
-    for (index, piece) in pieces.iter().enumerate() {
-        let AppMessage::Reply { text, more } = piece else {
-            panic!()
-        };
-        assert_eq!(*more, index + 1 < pieces.len());
-        assert!(piece.to_bytes().len() <= noise::MAX_PAYLOAD);
-        joined.push_str(text);
-    }
-    assert_eq!(joined, text);
-}
-
-#[test]
-fn reply_snapshots_keep_reset_on_the_first_piece() {
-    let text = "é".repeat(REPLY_PIECE);
-    let pieces = AppMessage::reply_snapshot(&text, true);
-    assert!(pieces.len() > 1);
-    let mut joined = String::new();
-    for (index, piece) in pieces.iter().enumerate() {
-        let AppMessage::ReplySnapshot { text, reset, more } = piece else {
-            panic!("expected a snapshot")
-        };
-        assert_eq!(*reset, index == 0);
-        assert_eq!(*more, index + 1 < pieces.len());
-        joined.push_str(text);
-    }
-    assert_eq!(joined, text);
-}
-
-#[test]
-fn rpc_results_keep_their_correlation_id_when_chunked() {
-    let result = serde_json::json!({"text": "x".repeat(REPLY_PIECE * 2)});
-    let pieces = AppMessage::rpc_result("rpc-1", Ok(result.clone()));
-    assert!(pieces.len() > 1);
-    let mut encoded = String::new();
-    let count = pieces.len();
-    for (index, piece) in pieces.into_iter().enumerate() {
-        let AppMessage::Chunk {
-            id,
-            channel,
-            text,
-            more,
-        } = piece
-        else {
-            panic!("expected chunks")
-        };
-        assert_eq!(id, "rpc-1");
-        assert_eq!(channel, "result");
-        assert_eq!(more, index + 1 < count);
-        encoded.push_str(&text);
-    }
-    let complete: AppMessage = serde_json::from_str(&encoded).unwrap();
-    let AppMessage::RpcResult {
-        id,
-        result: found,
-        error,
-    } = complete
-    else {
-        panic!("expected an RPC result")
-    };
-    assert_eq!(id, "rpc-1");
-    assert_eq!(found, Some(result));
-    assert_eq!(error, None);
-}
-
-#[test]
-fn large_events_have_unique_chunk_ids() {
-    let first = AppMessage::event(
-        "shell:data",
-        serde_json::json!({"data": "x".repeat(REPLY_PIECE * 2)}),
+fn a_malformed_message_ends_the_session() {
+    let mut host = Host::new(Identity::new(), Vec::new());
+    let (_, _, mut session) = pair(&mut host, 1, 0);
+    let events = deliver(
+        &mut host,
+        1,
+        &mut session,
+        &call("", serde_json::Value::Null),
     );
-    let second = AppMessage::event(
-        "shell:data",
-        serde_json::json!({"data": "y".repeat(REPLY_PIECE * 2)}),
-    );
-    let id = |pieces: &[AppMessage]| match &pieces[0] {
-        AppMessage::Chunk { id, .. } => id.clone(),
-        other => panic!("{other:?}"),
-    };
-    assert_ne!(id(&first), id(&second));
+    assert!(refused(&events));
+    assert!(host.connected().is_empty());
+}
+
+#[test]
+fn long_messages_travel_in_pieces() {
+    let mut host = Host::new(Identity::new(), Vec::new());
+    let (_, id, mut session) = pair(&mut host, 1, 0);
+    let photo = call("chats.send", serde_json::json!("é".repeat(200_000)));
+    let events = deliver(&mut host, 1, &mut session, &photo);
+    assert!(matches!(&events[..], [Event::Message { message, .. }] if *message == photo));
+
+    for content in [
+        Content::Binary(vec![9; 300_000]),
+        Content::Binary(Vec::new()),
+        Content::Json(vec![b'1'; 300_000]),
+    ] {
+        let events = host.send(&id, &content);
+        assert!(
+            sent(&events)
+                .iter()
+                .all(|frame| frame.payload.len() <= noise::MAX_MESSAGE)
+        );
+        assert_eq!(read(&mut session, &events), content);
+    }
+}
+
+#[test]
+fn pieces_stop_at_the_limit() {
+    let mut joiner = Joiner::default();
+    assert_eq!(joiner.push(&[1, 1, 2], 4), Ok(None));
+    assert!(joiner.push(&[0, 3, 4, 5], 4).is_err());
+    assert!(joiner.push(&[8, 1], 4).is_err(), "an unknown flag");
+    assert!(joiner.push(&[], 4).is_err());
+    const { assert!(MAX_FROM_DEVICE > 20_000_000) };
 }
 
 #[test]

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { AgentHost, AgentRequest, AgentResult } from "../agent/agentLoop";
 import type { ToolEnvironment } from "../tools/registry";
-import type { AppSettings, ChatSession, RemoteAppMessage, RemoteDeviceMessage, Workspace } from "../types";
+import type { AppSettings, ChatSession, RemoteCall, Workspace } from "../types";
 
 /** A turn that starts in a chat still on disk reads it first, and gives way to whatever happens during the read. */
 
@@ -13,8 +13,7 @@ const disk = vi.hoisted(() => {
   const state = {
     hold: null as Promise<void> | null,
     fails: false,
-    sent: [] as RemoteAppMessage[],
-    fromDevice: (_event: { deviceId: string; message: RemoteDeviceMessage }) => {},
+    replies: [] as { id: number; value?: unknown; error?: string }[],
   };
   const stored = {
     id: "old",
@@ -40,13 +39,8 @@ const disk = vi.hoisted(() => {
       set: async () => ({ success: true }),
     },
     remote: {
-      send: async (_deviceId: string, message: RemoteAppMessage) => void state.sent.push(message),
-      status: async () => ({ devices: [{ id: "phone", workspaceId: "project" }] }),
-      onMessage: (callback: typeof state.fromDevice) => {
-        state.fromDevice = callback;
-        return () => {};
-      },
-      onStatus: () => () => {},
+      reply: async (reply: (typeof state.replies)[number]) => void state.replies.push(reply),
+      push: async () => {},
     },
   };
   return state;
@@ -62,11 +56,12 @@ vi.mock("../agent/agentLoop", () => ({
 
 const { useSessions } = await import("../app/useSessions");
 const { useAgentRuns } = await import("../app/useAgentRuns");
-const { useBackgroundChats } = await import("../app/useBackgroundChats");
+const { createRemoteHost } = await import("../remote/host");
 
 const environment = { webMode: "off", codeExecution: false, libraryReady: false } as unknown as ToolEnvironment;
-const settings = { customInstructions: [], routines: [], permissionRules: [], remoteMode: "chat", remoteWorkspaceId: "project" } as unknown as AppSettings;
-const workspaces = [{ id: "project", name: "Project", kind: "project", rootPath: "/project" }] as unknown as Workspace[];
+const settings = { customInstructions: [], routines: [], permissionRules: [] } as unknown as AppSettings;
+// The chat side, so a turn needs no project folder.
+const workspaces = [{ id: "project", name: "Chats", kind: "default", rootPath: null }] as unknown as Workspace[];
 const t = (key: string) => key;
 
 function useHarness() {
@@ -86,7 +81,6 @@ function useHarness() {
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
   });
-  useBackgroundChats({ store, runs, workspaces, environment, indexedWorkspaces: [], settings, updateSettings: () => {}, ready: store.hydrated, t });
   return { store, runs };
 }
 
@@ -108,15 +102,13 @@ const reply = (text: string) =>
 const asked = (turn: number) => pending[turn].request.messages.map((message) => message.content);
 const shown = (session: ChatSession | undefined) => session?.messages.map((message) => message.content);
 
-beforeEach(() => localStorage.setItem("draggy_remote_chats", JSON.stringify({ phone: "old" })));
-
 afterEach(() => {
   cleanup();
   localStorage.clear();
   pending.length = 0;
   disk.hold = null;
   disk.fails = false;
-  disk.sent = [];
+  disk.replies = [];
 });
 
 describe("a message sent to a chat still on disk", () => {
@@ -170,23 +162,40 @@ describe("a message sent to a chat still on disk", () => {
 });
 
 describe("a paired device writing to a chat still on disk", () => {
-  const states = () => disk.sent.flatMap((message) => (message.t === "status" ? [message.working] : []));
+  async function paired() {
+    const result = await opened();
+    const host = createRemoteHost(() => ({
+      store: result.current.store,
+      runs: result.current.runs,
+      workspaces,
+      environment,
+      indexedWorkspaces: [],
+      settings,
+      model: "qwen3:8b",
+      commandsOutside: false,
+      setPermissionMode: () => {},
+      updateSettings: () => {},
+      selectChatModel: () => {},
+    }));
+    let id = 0;
+    const send = () =>
+      act(async () => host.handle({ deviceId: "phone", id: ++id, name: "chats.send", args: { chatId: "old", text: "next", attachments: [] } } as RemoteCall));
+    return send;
+  }
 
-  it("continues the chat with its messages and its own context", async () => {
-    await opened();
-    await act(async () => disk.fromDevice({ deviceId: "phone", message: { t: "prompt", text: "next" } as RemoteDeviceMessage }));
+  it("continues the chat with its messages", async () => {
+    const send = await paired();
+    await send();
     await waitFor(() => expect(pending).toHaveLength(1));
     expect(asked(0)).toEqual(["question", "answer", "next"]);
-    expect(states()).toEqual([true]);
+    expect(disk.replies.at(-1)).toMatchObject({ value: null });
   });
 
   it("is told when the chat cannot be read, and can try again", async () => {
-    await opened();
+    const send = await paired();
     disk.fails = true;
-    const send = () => act(async () => disk.fromDevice({ deviceId: "phone", message: { t: "prompt", text: "next" } as RemoteDeviceMessage }));
     await send();
-    await waitFor(() => expect(states()).toEqual([true, false]));
-    expect(disk.sent).toContainEqual({ t: "notice", text: "remoteChatNotRead" });
+    expect(disk.replies.at(-1)).toMatchObject({ error: "not_read" });
     expect(pending).toHaveLength(0);
     disk.fails = false;
     await send();

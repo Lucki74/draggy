@@ -8,7 +8,7 @@ type Words = readonly [en: string, fr: string, es: string, ru: string];
 
 export const SEARCH_WORDS: Record<string, Words> = {
   // Pages
-  settingsGeneral: ["look, display, interface", "affichage, interface", "aspecto, pantalla, interfaz", "вид, экран, интерфейс"],
+  settingsGeneral: ["interface", "interface", "interfaz", "интерфейс"],
   settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   models: ["LLM, AI model, GGUF, local models", "LLM, modèle d'IA, GGUF, modèles locaux", "LLM, modelo de IA, GGUF, modelos locales", "LLM, модель ИИ, нейросеть, локальные модели"],
   providers: ["cloud models, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, LM Studio, account, subscription", "modèles cloud, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, compte, abonnement", "modelos en la nube, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, cuenta, suscripción", "облачные модели, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, аккаунт, подписка"],
@@ -36,7 +36,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   updateSandboxImage: ["VM image, Debian, sandbox version", "image de la VM, Debian", "imagen de la VM, Debian", "образ виртуальной машины, Debian"],
 
   // General
-  appearance: ["look and feel, style", "style, présentation", "estilo, aspecto", "внешний вид, стиль"],
+  appearance: ["look and feel, style, display", "style, présentation, affichage", "estilo, aspecto, pantalla", "внешний вид, стиль, экран"],
   theme: ["dark mode, light mode, night mode, dark theme, black background, match system", "mode sombre, mode clair, mode nuit, thème foncé, fond noir", "modo oscuro, modo claro, modo noche, tema negro, fondo negro", "тёмная тема, светлая тема, ночной режим, тёмный режим, чёрный фон"],
   accentColor: ["highlight color, colour, button color", "couleur des boutons, couleur principale", "color de los botones, color principal", "цвет кнопок, основной цвет"],
   textSize: ["font size, bigger text, larger, smaller, zoom, scale, readability", "taille de police, texte plus grand, agrandir, zoom, lisibilité", "tamaño de letra, tamaño de fuente, texto más grande, zoom, agrandar", "размер шрифта, крупный текст, увеличить, масштаб, буквы"],
@@ -185,8 +185,6 @@ export const SEARCH_WORDS: Record<string, Words> = {
   toolSearchThreshold: ["too many tools, tool search, fewer tokens", "trop d'outils, moins de tokens", "demasiadas herramientas, menos tokens", "слишком много инструментов, меньше токенов"],
   remoteEnable: ["use from my phone, phone access, control from another device", "utiliser depuis mon téléphone, contrôler depuis un autre appareil", "usar desde mi móvil, controlar desde otro dispositivo", "с телефона, управлять с другого устройства"],
   remotePaired: ["my devices, unpair, revoke, disconnect phone", "mes appareils, dissocier, révoquer", "mis dispositivos, desvincular, revocar", "мои устройства, отвязать, отозвать"],
-  remoteProject: ["project for phone chats", "projet pour le téléphone", "proyecto para el móvil", "проект для телефона"],
-  remoteMode: ["chat or code on the phone", "chat ou code sur le téléphone", "chat o código en el móvil", "чат или код на телефоне"],
   remoteCustomRelay: ["relay server, self-hosted, WebSocket", "serveur relais, auto-hébergé", "servidor de retransmisión, autoalojado", "сервер-ретранслятор, свой сервер"],
 
   // Routines, hooks, projects, permissions

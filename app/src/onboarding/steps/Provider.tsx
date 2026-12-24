@@ -68,7 +68,7 @@ export default function Provider({
     <div className="space-y-6">
       <StepHeader title={t("onbProviderTitle")} body={t("onbProviderBody")} />
 
-      <Group title={t("onThisComputer")}>
+      <Group boxed title={t("onThisComputer")}>
         {local.map((instance) => (
           <InstanceRow
             key={instance.id}
@@ -99,7 +99,7 @@ export default function Provider({
       </Group>
 
       {accounts.length > 0 && (
-        <Group title={t("accountsGroup")}>
+        <Group boxed title={t("accountsGroup")}>
           {accounts.map((entry) => (
             <AccountRow
               key={entry.id}
@@ -114,7 +114,7 @@ export default function Provider({
         </Group>
       )}
 
-      <Group description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
+      <Group boxed description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
         {keyed.map((instance) => (
           <InstanceRow
             key={instance.id}

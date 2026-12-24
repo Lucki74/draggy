@@ -111,7 +111,6 @@ fn refusal(reason: &str, suggestion: &str, base: &Value, warnings: &[String]) ->
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Availability {
     pub llamacpp: bool,
-    pub llamacpp_stream: bool,
     pub colibri: bool,
 }
 
@@ -396,7 +395,6 @@ mod availability_tests {
         let none = Availability::default();
         let all = Availability {
             llamacpp: true,
-            llamacpp_stream: true,
             colibri: true,
         };
         let big = Model {

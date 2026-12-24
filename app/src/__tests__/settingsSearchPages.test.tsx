@@ -91,7 +91,7 @@ describe("the search box", () => {
     type("text size");
     const list = screen.getByRole("listbox", { name: "Search settings" });
     const options = within(list).getAllByRole("option");
-    expect(options[0].textContent).toContain("App › General › Appearance");
+    expect(options[0].textContent).toContain("App › Appearance");
     expect(chosen()).toBe(options[0]);
     press("ArrowUp");
     expect(chosen()).toBe(options.at(-1));
@@ -99,7 +99,7 @@ describe("the search box", () => {
     press("Enter");
 
     await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Text size"));
-    expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Appearance" })).toBeTruthy();
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(scrolled).toContain(document.activeElement);
     expect(document.activeElement?.hasAttribute("data-sought")).toBe(true);

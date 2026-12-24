@@ -60,7 +60,7 @@ describe("what people type", () => {
 
 describe("matching", () => {
   it("takes words in any order, unfinished, misspelled, unaccented and in capitals", () => {
-    for (const query of ["text size", "size text", "tex siz", "TEXT SIZE", "txet size", "textsize"]) expect(first(query), query).toBe("general/textSize");
+    for (const query of ["text size", "size text", "tex siz", "TEXT SIZE", "txet size", "textsize"]) expect(first(query), query).toBe("appearance/textSize");
     expect(first("generation d'images", "fr")).toBe("models/capabilityImageGeneration");
   });
 
@@ -79,7 +79,7 @@ describe("matching", () => {
 
   it("says where a setting is and why it matched", () => {
     const [theme] = searchSettings("dark mode", "en");
-    expect(theme).toMatchObject({ name: "Theme", place: ["App", "General", "Appearance"] });
+    expect(theme).toMatchObject({ name: "Theme", place: ["App", "Appearance"] });
     expect(theme.note).toContain("dark mode");
   });
 

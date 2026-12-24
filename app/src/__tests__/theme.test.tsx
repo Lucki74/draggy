@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { defaultSettings, resolveTheme, useSettings } from "../app/settings";
+import { defaultSettings, useSettings } from "../app/settings";
+import { isDarkSetting } from "../app/themes";
 
 describe("resolving the theme", () => {
   it("covers every setting against either system preference", () => {
-    expect(resolveTheme("light", false)).toBe("light");
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
-    expect(resolveTheme("dark", true)).toBe("dark");
-    expect(resolveTheme("system", false)).toBe("light");
-    expect(resolveTheme("system", true)).toBe("dark");
+    expect(isDarkSetting("light", false)).toBe(false);
+    expect(isDarkSetting("light", true)).toBe(false);
+    expect(isDarkSetting("dark", false)).toBe(true);
+    expect(isDarkSetting("dark", true)).toBe(true);
+    expect(isDarkSetting("system", false)).toBe(false);
+    expect(isDarkSetting("system", true)).toBe(true);
   });
 
   it("starts a new install on the system's theme", () => {

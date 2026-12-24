@@ -1,6 +1,6 @@
 {
   "area": "engine",
-  "description": "The sizing rules of a launch, picked by `op`: batch sizes, the --fit reserve on Windows and elsewhere, the prompt RAM cache, whether a draft fits beside its model, and the expert streaming flags. Each `expected` is the reference's answer for that rule.",
+  "description": "The sizing rules of a launch, picked by `op`: batch sizes, the --fit reserve on Windows and elsewhere, the prompt RAM cache, and whether a draft fits beside its model. Each `expected` is the reference's answer for that rule.",
   "cases": [
     {
       "name": "CUDA with 10 GB or more gets a 2048 micro-batch",
@@ -231,112 +231,6 @@
       },
       "expected": {
         "fits": true
-      }
-    },
-    {
-      "name": "expert streaming sizes come from the plan",
-      "input": {
-        "op": "moeStream",
-        "flags": [
-          "--moe-stream-cache",
-          "--moe-stream-io-threads",
-          "--moe-stream-direct",
-          "--moe-expert-cache"
-        ],
-        "stream": {
-          "cacheGB": 38.6,
-          "ioThreads": 6,
-          "direct": true,
-          "vramSlots": 12.9
-        }
-      },
-      "expected": {
-        "args": [
-          "--moe-stream-cache",
-          "38G",
-          "--moe-stream-io-threads",
-          "6",
-          "--moe-stream-direct",
-          "--moe-expert-cache",
-          "12"
-        ]
-      }
-    },
-    {
-      "name": "direct I/O stays off unless asked, and so do flags the build lacks",
-      "input": {
-        "op": "moeStream",
-        "flags": [
-          "--moe-stream-cache",
-          "--moe-stream-direct"
-        ],
-        "stream": {
-          "cacheGB": 38.6,
-          "ioThreads": 6,
-          "direct": false,
-          "vramSlots": 0
-        }
-      },
-      "expected": {
-        "args": [
-          "--moe-stream-cache",
-          "38G"
-        ]
-      }
-    },
-    {
-      "name": "an old build gets no streaming flags",
-      "input": {
-        "op": "moeStream",
-        "flags": [
-          "--cache-ram"
-        ],
-        "stream": {
-          "cacheGB": 38.6,
-          "ioThreads": 6,
-          "direct": true,
-          "vramSlots": 12.9
-        }
-      },
-      "expected": {
-        "args": []
-      }
-    },
-    {
-      "name": "no stream plan gets no flags",
-      "input": {
-        "op": "moeStream",
-        "flags": [
-          "--moe-stream-cache"
-        ],
-        "stream": null
-      },
-      "expected": {
-        "args": []
-      }
-    },
-    {
-      "name": "io threads of zero fall back to four",
-      "input": {
-        "op": "moeStream",
-        "flags": [
-          "--moe-stream-cache",
-          "--moe-stream-io-threads"
-        ],
-        "stream": {
-          "cacheGB": 2,
-          "ioThreads": 0,
-          "direct": false,
-          "vramSlots": 0
-        }
-      },
-      "expected": {
-        "args": [
-          "--moe-stream-cache",
-          "2G",
-          "--moe-stream-io-threads",
-          "4"
-        ]
       }
     }
   ]

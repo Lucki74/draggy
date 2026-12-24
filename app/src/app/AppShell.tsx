@@ -21,7 +21,7 @@ import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
-import type { ComposerQueue } from "../chat/Composer";
+import type { ComposerQueue } from "../chat/composerQueue";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -43,6 +43,7 @@ import { storageProblemText, useSessions } from "./useSessions";
 import { useShownChats } from "./chatLoading";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
+import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
@@ -436,6 +437,7 @@ export default function AppShell({
     environment,
     workspaceId: active.id,
     permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
+    projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;
@@ -466,6 +468,19 @@ export default function AppShell({
     updateSettings,
     ready: store.hydrated && workspaces.workspaces.length > 0,
     t,
+  });
+  useRemoteHost({
+    store,
+    runs,
+    workspaces: runWorkspaces,
+    setPermissionMode: workspaces.setPermissionMode,
+    environment,
+    indexedWorkspaces,
+    settings,
+    updateSettings,
+    model,
+    selectChatModel: onSelectModel,
+    ready: store.hydrated && workspaces.workspaces.length > 0,
   });
   // Read again when a reply starts or ends, which is when a model gets loaded.
 
