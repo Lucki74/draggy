@@ -16,7 +16,7 @@ Chaque modèle installé porte des étiquettes : **Chat**, **Code**, **Embedding
 
 ## Chargement en mémoire
 
-Draggy charge un modèle uniquement quand vous envoyez une invite. Pendant que le moteur démarre, la ligne d'état affiche la progression : copie du modèle en mémoire vive ou vidéo, lecture du modèle sur le disque, lecture de l'invite et préparation du moteur.
+Draggy charge un modèle uniquement quand vous envoyez une invite. La ligne d'état nomme l'étape en cours : démarrage du moteur, chargement du modèle, lecture de l'invite. Quand un modèle doit être rechargé, elle dit pourquoi, par exemple pour un contexte plus grand. Le pourcentage et le temps restant n'apparaissent que si le moteur indique où il en est.
 
 ![Les paramètres Modèles de Draggy avec trois téléchargements en cours : deux actifs avec le temps restant et une barre de progression, un en file d'attente, et une pastille rouge indiquant 3 sur l'icône de téléchargement.](shot:app-settings-downloads)
 

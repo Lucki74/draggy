@@ -17,7 +17,6 @@ import {
   REPLY_HEADROOM_TOKENS,
   gpuShareFor,
   hasCapability,
-  isExtendingContext,
   isLoadedAt,
   mergeMetrics,
   tokenRate,
@@ -74,7 +73,7 @@ import { announcesAction } from "./announcement";
 import { ggufModelName } from "../ai/engineAdapter";
 import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf, readFailure, sseToLlamaChunks, toLlamaMessages } from "../ai/llamaStream";
-import type { GatewayError, GatewayRetry } from "../ai/llamaStream";
+import type { GatewayError, GatewayRetry, PromptProgress } from "../ai/llamaStream";
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
@@ -1819,39 +1818,53 @@ async function runTurn(
 
     // A load is the long silence before the first token, and all it used to
     // show was the typing dots: 15 to 26 s for a 20 GB model on an 8 GB card.
-    const loadStepId =
-      (await isLoadedAt(model, numCtx)) === false ? generateId() : null;
-    // With the window on automatic, a reload at a bigger one is an extension, not a first load.
-    const extending =
-      loadStepId !== null && settings.fixedContextSize == null && (await isExtendingContext(model, numCtx));
-    if (loadStepId !== null) {
+    // The same row goes on to say that the engine reads the prompt.
+    let waitStepId: string | null =
+      (await isLoadedAt(model, numCtx, typeof settings.fixedContextSize === "number")) === false ? generateId() : null;
+    if (waitStepId !== null) {
       pushStep({
-        id: loadStepId,
+        id: waitStepId,
         type: "loading",
-        content: host.t(extending ? "extendingContext" : "loadingModel").replace("{model}", model).replace("{percent}", "0"),
+        content: host.t("loadingModel").replace("{model}", model),
         isComplete: false,
-        extending,
         model,
         startedAt: Date.now(),
       });
     }
 
-    let loading = loadStepId !== null;
     // A provider's retry is a wait like a load, so it shows as one, counting down to the next attempt.
     let retryStepId: string | null = null;
+    const endRetry = () => {
+      if (retryStepId === null) return;
+      dropStep(retryStepId);
+      retryStepId = null;
+      syncSteps();
+    };
+    const endWait = () => {
+      if (waitStepId === null) return;
+      dropStep(waitStepId);
+      waitStepId = null;
+      syncSteps();
+    };
     const doneLoading = () => {
-      if (retryStepId !== null) {
-        dropStep(retryStepId);
-        retryStepId = null;
-        syncSteps();
+      endRetry();
+      endWait();
+    };
+    const showPrompt = (prompt: PromptProgress) => {
+      if (signal.aborted) return;
+      endRetry();
+      if (waitStepId !== null) {
+        patchStep(waitStepId, { prompt });
+      } else {
+        waitStepId = generateId();
+        pushStep({ id: waitStepId, type: "loading", content: host.t("readingPrompt"), isComplete: false, prompt });
       }
-      if (!loading) return;
-      loading = false;
-      dropStep(loadStepId as string);
       syncSteps();
     };
     const showRetry = ({ attempt, of, retryAfterMs }: GatewayRetry) => {
       const retry = { attempt, of, until: Date.now() + retryAfterMs };
+      // What the wait was for is gone.
+      endWait();
       if (retryStepId !== null) {
         patchStep(retryStepId, { retry });
       } else {
@@ -1889,6 +1902,10 @@ async function runTurn(
           limitContextSize(model, started.contextSize);
           throw new ContextOverflowError(uiFill("engineWindowServed", { n: started.contextSize }), null, true);
         }
+        if (waitStepId !== null) {
+          patchStep(waitStepId, { loaded: true });
+          syncSteps();
+        }
       }
 
       const thinkingBudget = localBudget(effort.sent, numCtx);
@@ -1913,7 +1930,7 @@ async function runTurn(
         stream_options: { include_usage: true },
         options: { num_ctx: numCtx, num_predict: -1 },
         messages: llamaMessages,
-        ...(!isRemote(model) ? { cache_prompt: true } : {}),
+        ...(!isRemote(model) ? { cache_prompt: true, return_progress: true } : {}),
 
         // llama-server ignores `think`; the template option is what switches the reasoning on or off.
         ...(hasThinkingCapability
@@ -1973,7 +1990,10 @@ async function runTurn(
           const body = attempt.body?.getReader();
           if (!body) throw new Error(uiText("engineNoResponse"));
           // The first chunk is read here so a reply that drops before saying anything is asked for again.
-          return openStream(sseToLlamaChunks(body));
+          return openStream(sseToLlamaChunks(body), ({ prompt_progress: progress }) => {
+            if (progress) showPrompt(progress);
+            return progress !== undefined;
+          });
         },
         {
           signal: loopController.signal,

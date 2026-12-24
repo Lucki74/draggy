@@ -1,39 +1,45 @@
-export type LoadStage = {
-  stage: "disk" | "loading" | "readying" | "reading";
-  percent?: number;
-  tokensPerSecond?: number;
+import type { SearchStep } from "../types";
+import type { ModelLoad } from "./modelLoad";
+
+const CAUSE_KEYS: Record<NonNullable<ModelLoad["cause"]>, string> = {
+  replaces: "loadReplacing",
+  "larger-context": "loadLargerContext",
+  "smaller-context": "loadSmallerContext",
+  "engine-stopped": "loadEngineStopped",
+  "without-projector": "loadWithoutProjector",
+  "without-draft": "loadWithoutDraft",
 };
 
-const STEP = 3;
+const stageKey = ({ stage, cause }: ModelLoad): string => {
+  if (stage === "installing") return "engineDownloading";
+  if (stage === "starting") return "engineStarting";
+  if (stage === "readying") return "loadReadying";
+  return cause ? CAUSE_KEYS[cause] : "loadingModel";
+};
 
-/** Where the wait stands across its steps, from the numbers the engine reported: loading the weights
- * takes the first half and reading the prompt the second. Steps of 3, never 100 before the first token. */
-export function overallPercent(stage: LoadStage | null): number {
-  let raw = 0;
-  if (stage?.stage === "loading") raw = (stage.percent ?? 0) / 2;
-  else if (stage?.stage === "readying") raw = 50;
-  else if (stage?.stage === "reading") raw = 50 + (stage.percent ?? 0) / 2;
-  return Math.max(0, Math.min(99, Math.floor(raw / STEP) * STEP));
+export interface WaitPhase {
+  name: string;
+  /** Left out when nothing measured it. */
+  percent?: number;
 }
 
-/** The line a wait shows. A reload for a bigger window shows one step, its overall percent. */
-export function loadLabel(
-  stage: LoadStage | null,
-  options: { model: string; extending?: boolean; t: (key: string) => string },
-): string {
-  const { model, extending, t } = options;
-  if (extending) return t("extendingContext").replace("{percent}", String(overallPercent(stage)));
-  const percent = String(stage?.percent ?? 0);
-  switch (stage?.stage) {
-    case "loading":
-      return t("loadingStageLoading").replace("{model}", model).replace("{percent}", percent);
-    case "readying":
-      return t("loadingStageReadying").replace("{model}", model);
-    case "reading":
-      return stage.tokensPerSecond === undefined
-        ? t("loadingStageReading").replace("{percent}", percent)
-        : t("loadingStageReadingSpeed").replace("{percent}", percent).replace("{speed}", String(stage.tokensPerSecond));
-    default:
-      return t("loadingStageDisk").replace("{model}", model);
+/** The phase a loading step is in. Tokens the engine still had cached were not read, so they count for nothing. */
+export function waitPhase(
+  step: SearchStep,
+  load: ModelLoad | null,
+  options: { t: (key: string) => string; displayName: (model: string) => string },
+): WaitPhase {
+  const { t, displayName } = options;
+  if (step.prompt) {
+    const { total, cache, processed } = step.prompt;
+    const toRead = total - cache;
+    return { name: t("readingPrompt"), percent: toRead > 0 ? Math.floor((100 * (processed - cache)) / toRead) : undefined };
   }
+  if (!step.model) return { name: step.content };
+  if (step.loaded) return { name: t("engineWaiting") };
+  const model = displayName(step.model);
+  const previous = displayName(load?.previous ?? "");
+  // Two files of one model share a name, and "X in place of X" says nothing.
+  const key = !load || (load.stage === "loading" && previous === model) ? "loadingModel" : stageKey(load);
+  return { name: t(key).replace("{model}", model).replace("{previous}", previous), percent: load?.percent };
 }

@@ -329,6 +329,7 @@ pub fn chat_body(request: &ChatRequest, sampling: &Map<String, Value>) -> Value 
     });
     if !remote {
         body["cache_prompt"] = json!(true);
+        body["return_progress"] = json!(true);
     }
     if let Some(think) = request.think {
         body["think"] = json!(think);
@@ -605,6 +606,12 @@ impl SseDecoder {
         if gateway {
             return vec![gateway_chunk(&payload, &self.errors)];
         }
+        if let Ok(progress) = serde_json::from_value(payload["prompt_progress"].clone()) {
+            return vec![ModelChunk {
+                prompt_progress: Some(progress),
+                ..ModelChunk::default()
+            }];
+        }
         vec![self.delta(&payload)]
     }
 
@@ -792,7 +799,7 @@ fn counts(usage: &Value, timings: &Value) -> FinalCounts {
 mod tests {
     use std::time::Instant;
 
-    use draggy_agent::agent_loop::DraggyRef;
+    use draggy_agent::agent_loop::{DraggyRef, PromptProgress};
     use draggy_agent::tool_channel::ToolDefinition;
 
     use super::*;
@@ -873,6 +880,7 @@ mod tests {
                     {"role": "assistant", "content": " "},
                 ],
                 "cache_prompt": true,
+                "return_progress": true,
                 "think": true,
                 "chat_template_kwargs": {"enable_thinking": true},
                 "tools": [],
@@ -887,6 +895,28 @@ mod tests {
         assert_eq!(body["model"], "@openai/gpt");
         assert_eq!(body["thinking_level"], "low");
         assert!(body.get("cache_prompt").is_none() && body.get("tools").is_none());
+        assert!(body.get("return_progress").is_none());
+    }
+
+    #[test]
+    fn the_engines_prompt_progress_is_a_chunk_of_its_own() {
+        let recorded = frame(&json!({
+            "choices": [{"finish_reason": null, "index": 0, "delta": {"role": "assistant", "content": null}}],
+            "prompt_progress": {"total": 5944, "cache": 4440, "processed": 4952, "time_ms": 3735},
+        }));
+        let chunks = SseDecoder::default().push(&recorded);
+        assert_eq!(
+            chunks,
+            [ModelChunk {
+                prompt_progress: Some(PromptProgress {
+                    total: 5944,
+                    cache: 4440,
+                    processed: 4952,
+                    time_ms: 3735,
+                }),
+                ..ModelChunk::default()
+            }]
+        );
     }
 
     #[test]

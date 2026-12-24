@@ -149,6 +149,19 @@ describe("readLlamaSseStream", () => {
     expect(chunks[2].prompt_eval_count).toBe(5);
   });
 
+  it("hands over the prompt's progress as a chunk of its own", async () => {
+    const reader = createMockReader([
+      'data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}],"prompt_progress":{"total":5944,"cache":4440,"processed":4952,"time_ms":3735}}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n',
+      "data: [DONE]\n\n",
+    ]);
+    const chunks = [];
+    for await (const chunk of sseToLlamaChunks(reader)) chunks.push(chunk);
+
+    expect(chunks[0]).toEqual({ prompt_progress: { total: 5944, cache: 4440, processed: 4952, time_ms: 3735 } });
+    expect(chunks[1].message?.content).toBe("Hi");
+  });
+
   it("yields done: true and captures metrics when finish_reason and usage are split across chunks (llama-server behavior)", async () => {
     const sseLines = [
       'data: {"choices":[{"index":0,"delta":{"content":"Hi "}}]}\n\n',

@@ -9,8 +9,8 @@ use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
     Engine, FinalCounts, FixedContext, IdSource, InvokedSkill, MessageRefs, ModelChunk,
     ModelClient, ModelProfile, Permission, PlanItem, PlanStatus, Ports, PreparedTurn,
-    ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess, ToolCall,
-    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
+    PromptProgress, ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess,
+    ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
     Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message, unsendable_notes,
 };
 use draggy_agent::compaction::CompactionState;
@@ -3073,6 +3073,76 @@ fn a_model_being_loaded_is_said_so_while_it_loads_and_not_once_the_reply_is_in()
             .is_some_and(|s| s.extra.get("startedAt").is_some_and(Value::is_number))
     );
     assert!(!result.steps.iter().any(|s| s.kind == "loading"));
+}
+
+fn progress(processed: u64) -> ModelChunk {
+    ModelChunk {
+        prompt_progress: Some(PromptProgress {
+            total: 1200,
+            cache: 200,
+            processed,
+            time_ms: processed,
+        }),
+        ..ModelChunk::default()
+    }
+}
+
+#[test]
+fn the_prompt_being_read_is_on_screen_until_the_first_word() {
+    let mut chunks = vec![progress(200), progress(700)];
+    chunks.extend(reply(&["Hi"]));
+    let mut h = Harness::new(FakeModel::with_passes(vec![chunks]));
+    let result = run_ok(&mut h, &request(vec![user("hi")]));
+
+    let mut read: Vec<Value> = loading_steps(&h)
+        .iter()
+        .filter_map(|step| step.extra.get("prompt"))
+        .map(|prompt| prompt["processed"].clone())
+        .collect();
+    read.dedup();
+    assert_eq!(read, vec![json!(200), json!(700)]);
+    assert!(!result.steps.iter().any(|step| step.kind == "loading"));
+}
+
+#[test]
+fn a_stop_while_the_prompt_is_read_leaves_no_wait_on_screen() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![vec![
+        progress(200),
+        progress(700),
+    ]]));
+    h.model.passes[0].stop = Some((2, h.cancel.clone()));
+    let result = run_ok(&mut h, &request(vec![user("hi")]));
+
+    assert!(result.aborted);
+    assert!(!loading_steps(&h).is_empty());
+    let last = h.observer.step_lists().pop().unwrap_or_default();
+    assert!(!last.iter().any(|step| step.kind == "loading"));
+    assert!(!result.steps.iter().any(|step| step.kind == "loading"));
+}
+
+#[test]
+fn a_retry_and_the_prompt_being_read_take_turns_in_one_row() {
+    let retry = ModelChunk {
+        retry: Some(Retry {
+            attempt: 1,
+            of: 5,
+            retry_after_ms: 500.0,
+        }),
+        ..ModelChunk::default()
+    };
+    let mut chunks = vec![progress(700), retry, progress(200)];
+    chunks.extend(reply(&["Hi"]));
+    let mut h = Harness::new(FakeModel::with_passes(vec![chunks]));
+    run_ok(&mut h, &request(vec![user("hi")]));
+
+    let rows = |steps: &Vec<SearchStep>| steps.iter().filter(|s| s.kind == "loading").count();
+    assert!(h.observer.step_lists().iter().all(|steps| rows(steps) <= 1));
+    let mut shown: Vec<bool> = loading_steps(&h)
+        .iter()
+        .map(|step| step.extra.contains_key("retry"))
+        .collect();
+    shown.dedup();
+    assert_eq!(shown, vec![false, true, false]);
 }
 
 #[test]

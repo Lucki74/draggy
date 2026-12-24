@@ -4,16 +4,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use draggy_engine::binary_manager::EngineEnvironment;
 use draggy_engine::command::ProcessRunner;
 use draggy_engine::cpu_topology::CpuTopology;
 use draggy_engine::llama_args::Speculation;
-use draggy_engine::llama_health::{Clock, HealthProbe};
+use draggy_engine::llama_health::{Clock, HealthProbe, HttpProbe};
 use draggy_engine::llama_process::{FailureKind, Host, LlamaSupervisor, StartRequest};
+use draggy_engine::load_stage::{LoadCause, LoadStep, LoadWatch};
 use draggy_engine::platform::Os;
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -782,4 +785,154 @@ async fn a_start_that_spawns_while_another_is_listing_flags_stops_that_server() 
     let proc_dir = PathBuf::from(format!("/proc/{}", pid.trim()));
     eventually(|| (!proc_dir.exists()).then_some(())).await;
     sup.stop().await;
+}
+
+/// Keeps every cause a start gave and every step the feed reported.
+#[derive(Debug, Default)]
+struct Heard {
+    causes: Mutex<Vec<LoadCause>>,
+    steps: Mutex<Vec<LoadStep>>,
+}
+
+impl LoadWatch for Heard {
+    fn starting(&self, cause: LoadCause) {
+        self.causes.lock().expect("causes").push(cause);
+    }
+
+    fn step(&self, step: LoadStep) {
+        self.steps.lock().expect("steps").push(step);
+    }
+
+    fn line(&self, _line: &str) {}
+}
+
+#[tokio::test]
+#[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
+async fn each_start_says_why_the_model_loads_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let up = dir.path().join("up");
+    // `crash` makes the server die once it is up, as an engine that runs out of memory does.
+    let binary = server(
+        dir.path(),
+        &[],
+        "touch \"DIR/up\"\nif [ -e \"DIR/crash\" ]; then sleep 1; exit 3; fi\nsleep 30",
+    );
+    let sup = supervisor(up.clone(), None);
+    let heard = Arc::new(Heard::default());
+    let start = async |model: &str, context: u64, exact: bool| {
+        let mut request = request(dir.path(), &binary, model);
+        request.context = Some(context);
+        request.exact_context = exact;
+        request.load_watch = Some(heard.clone());
+        sup.start(request).await.expect("starts")
+    };
+    // A stopped server frees the port, which the fake health check reads from the marker file.
+    let free_port = || fs::remove_file(&up).expect("port freed");
+
+    start("chat.gguf", 8192, false).await;
+    assert!(start("chat.gguf", 4096, false).await.already_running);
+    free_port();
+    start("chat.gguf", 16_384, false).await;
+    free_port();
+    start("chat.gguf", 4096, true).await;
+    free_port();
+    fs::write(dir.path().join("crash"), "").expect("crash");
+    start("other.gguf", 4096, true).await;
+    eventually(|| (!sup.status().running).then_some(())).await;
+    free_port();
+    fs::remove_file(dir.path().join("crash")).expect("no crash");
+    start("other.gguf", 4096, true).await;
+    sup.stop().await;
+    free_port();
+    start("other.gguf", 4096, true).await;
+    sup.stop().await;
+
+    // The second start found a bigger window running, so it loaded nothing and gave no cause.
+    assert_eq!(
+        *heard.causes.lock().expect("causes"),
+        [
+            LoadCause::First,
+            LoadCause::LargerContext,
+            LoadCause::SmallerContext,
+            LoadCause::Replaces("chat.gguf".to_owned()),
+            LoadCause::EngineStopped,
+            LoadCause::First,
+        ]
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
+async fn a_server_that_is_up_but_not_ready_counts_as_loading() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let binary = server(
+        dir.path(),
+        &[],
+        "while [ ! -e \"DIR/go\" ]; do sleep 0.01; done\ntouch \"DIR/up\"\nsleep 30",
+    );
+    let sup = supervisor(dir.path().join("up"), None);
+    let start = tokio::spawn({
+        let (sup, request) = (sup.clone(), request(dir.path(), &binary, "chat.gguf"));
+        async move { sup.start(request).await }
+    });
+    eventually(|| sup.status().running.then_some(())).await;
+    assert!(sup.status().loading);
+    fs::write(dir.path().join("go"), "").expect("go");
+    start.await.expect("joined").expect("starts");
+    assert!(sup.status().running && !sup.status().loading);
+    sup.stop().await;
+    assert!(!sup.status().loading);
+}
+
+/// Answers one request with `answer` and closes, and returns the port it listens on with what it was asked.
+async fn answer_once(answer: &'static str) -> (u16, tokio::task::JoinHandle<String>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("a free port");
+    let port = listener.local_addr().expect("address").port();
+    let asked = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("a client");
+        let mut request = vec![0; 1024];
+        let read = stream.read(&mut request).await.expect("a request");
+        stream.write_all(answer.as_bytes()).await.expect("answered");
+        String::from_utf8_lossy(&request[..read]).into_owned()
+    });
+    (port, asked)
+}
+
+#[tokio::test]
+async fn the_load_feed_is_followed_to_its_end() {
+    let (port, asked) = answer_once(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+         data: {\"event\":\"status_change\",\"data\":{\"progress\":{\"current\":\"text_model\",\"value\":0.25},\"status\":\"loading\"}}\n\n\
+         : ping\n\n\
+         data: {\"event\":\"status_change\",\"data\":{\"progress\":{\"current\":\"text_model\",\"value\":1.0},\"status\":\"loading\"}}\n\n\
+         data: {\"event\":\"status_change\",\"data\":{\"status\":\"loaded\"}}\n\n\
+         data: {\"event\":\"status_change\",\"data\":{\"progress\":{\"current\":\"text_model\",\"value\":0.5},\"status\":\"loading\"}}\n\n",
+    )
+    .await;
+    let heard = Heard::default();
+    HttpProbe.follow_load(port, &heard, || true).await;
+    assert!(
+        asked
+            .await
+            .expect("asked")
+            .starts_with("GET /models/sse HTTP/1.0\r\n")
+    );
+    assert_eq!(
+        *heard.steps.lock().expect("steps"),
+        [LoadStep::Weights(0.25), LoadStep::Readying]
+    );
+}
+
+#[tokio::test]
+async fn an_engine_without_the_feed_or_already_gone_reports_no_step() {
+    let (port, _asked) = answer_once(
+        "HTTP/1.1 404 Not Found\r\n\r\ndata: {\"data\":{\"progress\":{\"current\":\"text_model\",\"value\":0.5},\"status\":\"loading\"}}\n\n",
+    )
+    .await;
+    let heard = Heard::default();
+    HttpProbe.follow_load(port, &heard, || true).await;
+    HttpProbe.follow_load(port, &heard, || false).await;
+    assert!(heard.steps.lock().expect("steps").is_empty());
 }

@@ -19,6 +19,7 @@ pub mod llama_flags;
 pub mod llama_health;
 pub mod llama_output;
 pub mod llama_process;
+pub mod load_stage;
 pub mod mlx_runtime;
 pub mod platform;
 pub mod sd_runner;

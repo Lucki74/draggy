@@ -104,6 +104,16 @@ function gatewayError(error: string | GatewayError | undefined): GatewayError | 
   return typeof error === "string" ? { message: error } : error;
 }
 
+/** How far llama-server is with reading a prompt, sent when a request asks with `return_progress`. */
+export interface PromptProgress {
+  total: number;
+  /** Tokens still in the engine's cache from an earlier request, which `processed` counts too. */
+  cache: number;
+  processed: number;
+  /** Milliseconds since the engine began on this prompt. */
+  time_ms: number;
+}
+
 export interface PartialToolCall {
   id: string;
   name: string;
@@ -157,6 +167,8 @@ export interface AdaptedLlamaChunk {
   retry?: GatewayRetry;
   error?: GatewayError;
   provider_state?: ProviderState;
+  /** The engine is still reading the prompt; such a chunk carries nothing of the reply. */
+  prompt_progress?: PromptProgress;
 }
 
 /** Accumulates fragmented streaming arguments into a per-index tool call map. */
@@ -237,6 +249,7 @@ export interface SseRawPayload {
   draggy_retry?: GatewayRetry;
   error?: string | GatewayError;
   provider_state?: ProviderState;
+  prompt_progress?: PromptProgress;
 }
 
 const isGatewayEvent = (payload: SseRawPayload) =>
@@ -434,6 +447,10 @@ export async function* sseToLlamaChunks(
       if (!payload) continue;
       if (isGatewayEvent(payload)) {
         yield { retry: payload.draggy_retry, error: gatewayError(payload.error), provider_state: payload.provider_state };
+        continue;
+      }
+      if (payload.prompt_progress) {
+        yield { prompt_progress: payload.prompt_progress };
         continue;
       }
       if (payload.usage) lastUsage = payload.usage;

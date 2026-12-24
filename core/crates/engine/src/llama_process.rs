@@ -31,6 +31,7 @@ use crate::llama_draft_stats::{self, DraftSettings};
 use crate::llama_flags::{FlagCache, engine_flags};
 use crate::llama_health::{Clock, HealthProbe, same_model_file, wait_for_ready};
 use crate::llama_output::{Signal, failure_reason, read_line};
+use crate::load_stage::{LoadCause, LoadWatch};
 use crate::platform::Os;
 use crate::server_record;
 
@@ -57,12 +58,6 @@ pub struct Host {
     pub topology: CpuTopology,
     pub total_ram_bytes: u64,
     pub inherited_env: Vec<(String, String)>,
-}
-
-/// Hears a load as it happens: the process id once spawned, then every line the server prints.
-pub trait LoadWatch: Send + Sync + std::fmt::Debug {
-    fn spawned(&self, pid: u32);
-    fn line(&self, line: &str);
 }
 
 /// One request to start a model: where its engine and model are, and how the launch is to be sized.
@@ -171,6 +166,8 @@ pub struct Offload {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerStatus {
     pub running: bool,
+    /// The process is up and still loading its model, so it answers nothing yet.
+    pub loading: bool,
     pub port: u16,
     pub model: Option<PathBuf>,
     pub context_size: u64,
@@ -233,6 +230,8 @@ struct State {
     offload: Option<Offload>,
     speculation: Speculation,
     starting: Option<Starting>,
+    /// The model of a server that died after it had loaded, until the next start.
+    lost: Option<PathBuf>,
     next_id: u64,
 }
 
@@ -246,6 +245,7 @@ impl State {
             offload: None,
             speculation: Speculation::Off,
             starting: None,
+            lost: None,
             next_id: 0,
         }
     }
@@ -579,6 +579,9 @@ where
                 .process
                 .as_ref()
                 .is_some_and(|run| lock(&run.exit).is_none()),
+            loading: state.process.as_ref().is_some_and(|run| {
+                lock(&run.exit).is_none() && !run.healthy.load(Ordering::SeqCst)
+            }),
             port: state.port,
             model: state.model.clone(),
             context_size: state.context,
@@ -663,6 +666,28 @@ async fn stop_now<P, C, R>(inner: &Inner<P, C, R>) {
     tracing::info!(target: "engine.llama", "server process tree terminated");
 }
 
+/// Why this launch is needed, read before the server it replaces is stopped.
+fn load_cause(state: &mut State, request: &StartRequest, wanted: u64) -> LoadCause {
+    let lost = state.lost.take();
+    if request.skip_projector {
+        return LoadCause::WithoutProjector;
+    }
+    if request.skip_draft {
+        return LoadCause::WithoutDraft;
+    }
+    let held = state.model.as_ref().filter(|_| state.process.is_some());
+    match held {
+        Some(held) if *held != request.model => LoadCause::Replaces(file_name(held)),
+        Some(_) if serves_window(state.context, wanted, request.exact_context) => {
+            LoadCause::EngineStopped
+        }
+        Some(_) if state.context < wanted => LoadCause::LargerContext,
+        Some(_) => LoadCause::SmallerContext,
+        None if lost.as_ref() == Some(&request.model) => LoadCause::EngineStopped,
+        None => LoadCause::First,
+    }
+}
+
 /// One attempt at a launch. A refused projector or draft is retried without it, once.
 fn launch<P, C, R>(
     inner: Arc<Inner<P, C, R>>,
@@ -719,6 +744,10 @@ where
             already_running: true,
             projector_refused,
         });
+    }
+    let cause = load_cause(&mut lock(&inner.state), &request, kv.effective_context);
+    if let Some(load) = &request.load_watch {
+        load.starting(cause);
     }
     if lock(&inner.state).process.is_some() {
         tracing::info!(target: "engine.llama", "stopping previous instance before starting new model");
@@ -888,9 +917,6 @@ where
                 load: request.load_watch.clone(),
             },
         };
-        if let (Some(load), Some(pid)) = (&request.load_watch, run.pid) {
-            load.spawned(pid);
-        }
         state.process = Some(run.clone());
         state.model = Some(model.clone());
         state.port = port;
@@ -938,6 +964,13 @@ where
     let ready_start = inner.clock.elapsed_ms();
     let watched = Arc::clone(&inner);
     let run_id = run.id;
+    let feed = request.load_watch.clone().map(|load| {
+        let inner = Arc::clone(&inner);
+        tokio::spawn(async move {
+            let alive = || is_alive(&inner, run_id);
+            inner.probe.follow_load(port, load.as_ref(), alive).await;
+        })
+    });
     let ready = wait_for_ready(
         &inner.probe,
         &inner.clock,
@@ -946,6 +979,9 @@ where
         move || is_alive(&watched, run_id),
     )
     .await;
+    if let Some(feed) = feed {
+        feed.abort();
+    }
     let waited_ms = inner.clock.elapsed_ms().saturating_sub(ready_start);
 
     if !ready {
@@ -1161,7 +1197,10 @@ async fn watch_exit<P, C, R>(
         if current {
             *lock(&run.crashed) = Some(exit.clone());
             state.process = None;
-            state.model = None;
+            let model = state.model.take();
+            if run.healthy.load(Ordering::SeqCst) {
+                state.lost = model;
+            }
         }
         current
     };

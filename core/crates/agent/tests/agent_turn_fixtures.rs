@@ -150,6 +150,12 @@ fn streaming_call(call: &ToolCall) -> StreamingCall {
 /// The chunks of one pass, matching the events the TypeScript driver sends one for one.
 fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
     let mut chunks = Vec::new();
+    for progress in pass["promptProgress"].as_array().into_iter().flatten() {
+        chunks.push(Ok(ModelChunk {
+            prompt_progress: serde_json::from_value(progress.clone()).ok(),
+            ..ModelChunk::default()
+        }));
+    }
     for piece in strings(&pass["thinking"]) {
         chunks.push(Ok(ModelChunk {
             thinking: piece,
@@ -838,15 +844,40 @@ struct FakeObserver {
     record_steps: bool,
     /// The kinds of the steps last shown, by a patch or a sync.
     shown_kinds: Value,
+    /// Records what the row of a load or a prompt being read says, for a case that sets `recordWaits`.
+    record_waits: bool,
+    shown_wait: Value,
+}
+
+impl FakeObserver {
+    fn note_wait(&mut self, log: &mut EventLog, steps: &[SearchStep]) {
+        let wait = steps
+            .iter()
+            .find(|step| step.kind == "loading")
+            .map_or(Value::Null, |step| {
+                json!({
+                    "content": step.content,
+                    "loaded": step.extra.get("loaded").is_some_and(|loaded| loaded == true),
+                    "prompt": step.extra.get("prompt"),
+                    "retry": step.extra.contains_key("retry"),
+                })
+            });
+        if self.record_waits && wait != self.shown_wait {
+            self.shown_wait = wait.clone();
+            log.events.push(json!({"type": "modelWait", "shows": wait}));
+        }
+    }
 }
 
 impl TurnObserver for FakeObserver {
     fn on_events(&mut self, events: &[TurnEvent]) {
-        let mut log = self.log.borrow_mut();
+        let shared = self.log.clone();
+        let mut log = shared.borrow_mut();
         for event in events {
             match event {
                 TurnEvent::Patch(patch) => {
                     log.shown = patch.clone();
+                    self.note_wait(&mut log, &patch.steps);
                     // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
                     let streaming = patch.steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
@@ -883,6 +914,7 @@ impl TurnObserver for FakeObserver {
                 })),
                 TurnEvent::Steps(steps) => {
                     log.shown.steps = steps.clone();
+                    self.note_wait(&mut log, steps);
                     let streaming = steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
                             && step.is_complete != Some(true)
@@ -1494,6 +1526,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         log: log.clone(),
         record_steps: flag(input, "recordSteps"),
         shown_kinds: Value::Null,
+        record_waits: flag(input, "recordWaits"),
+        shown_wait: Value::Null,
     };
     if flag(input, "abortBeforeStart") {
         cancel.abort();

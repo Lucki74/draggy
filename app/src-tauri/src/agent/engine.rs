@@ -27,6 +27,8 @@ const TOKENIZE_URL: &str = "draggy-ai://tokenize";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Served {
     pub running: bool,
+    /// The model is still being loaded, by another chat's start.
+    pub loading: bool,
     /// The path of the model file, as the engine reports it.
     pub model: Option<String>,
     pub context_size: i64,
@@ -51,6 +53,7 @@ impl LocalEngine for AppLocalEngine {
         let status = tauri::async_runtime::block_on(async move { engines.llama().await.status() });
         Some(Served {
             running: status.running,
+            loading: status.loading,
             model: status.model.map(|path| path.to_string_lossy().into_owned()),
             context_size: i64::try_from(status.context_size).unwrap_or(i64::MAX),
         })
@@ -271,7 +274,10 @@ impl Engine for AppEngine {
         };
         let target = engine_model_name(model);
         let same = path == target || path == model || file_name(&path) == target;
-        Some(same && served.context_size >= num_ctx)
+        // A smaller window the user fixed reloads the model; the engine never runs below the smallest bucket.
+        let shrinks = matches!(self.windows().fixed, Some(FixedContext::Tokens(_)))
+            && served.context_size > num_ctx.max(CONTEXT_BUCKETS[0]);
+        Some(same && !served.loading && !shrinks && served.context_size >= num_ctx)
     }
 
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String> {
@@ -408,6 +414,7 @@ mod tests {
         fn served(&self) -> Option<Served> {
             Some(Served {
                 running: true,
+                loading: self.0["loading"] == true,
                 model: Some("/models/qwen.gguf".to_owned()),
                 context_size: 8192,
             })
@@ -426,6 +433,17 @@ mod tests {
             port: Arc::new(|_| Box::pin(async { crate::chat_gateway::EngineRoute::at(0) })),
             cancel: CancelSignal::new(),
         }
+    }
+
+    #[test]
+    fn a_model_still_loading_or_at_a_wider_window_than_the_fixed_one_is_not_loaded() {
+        let mut loading = engine(json!({"loading": true}));
+        assert_eq!(loading.is_loaded_at(LOCAL, 8192), Some(false));
+        let mut fixed = engine(json!({}));
+        fixed.context_size_for_tokens(LOCAL, 10, None, Some(FixedContext::Tokens(4096)));
+        assert_eq!(fixed.is_loaded_at(LOCAL, 4096), Some(false));
+        fixed.context_size_for_tokens(LOCAL, 10, None, None);
+        assert_eq!(fixed.is_loaded_at(LOCAL, 4096), Some(true));
     }
 
     #[test]

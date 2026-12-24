@@ -14,6 +14,7 @@ import { safeJsonParse } from "./utils";
 import { applyAccent } from "./app/accent";
 import { resolveTheme } from "./app/settings";
 import { ReadySignal } from "./app/ReadySignal";
+import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
 import { sendModifierClicksOut } from "./platform/externalLinks";
@@ -48,6 +49,8 @@ if (isBrowserBar) {
   // The toolbar never renders `App`, which is what normally applies these.
   document.body.classList.add("browser-bar");
 }
+
+if (!isBrowserBar) watchModelLoads();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
