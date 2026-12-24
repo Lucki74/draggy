@@ -51,7 +51,7 @@ function useNotice() {
 
 /** Draggy as a paired phone or laptop sees it. Everything shown lives in the app on the PC. */
 export function RemoteApp({ connection }: { connection: RemoteConnection }) {
-  const { route, go, leave } = useRoute();
+  const { route, go, leave } = useRoute(connection.route);
   const { notice, fail, clear } = useNotice();
   const chatId = route.open?.chatId ?? null;
   const { status, state, chats, chat, missing, startFailed, chatFailed, retry } = useRemote(connection, chatId, fail);
@@ -192,13 +192,14 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
   );
   const list = <ChatList mode={mode} chats={chats} openId={chatId} onOpen={openChat} />;
 
-  const banner = status !== "connected" && (
+  const failed = status === "connected" && (startFailed || chatFailed);
+  const banner = (status !== "connected" || failed) && (
     <div className="r-banner" role="status">
-      <Icon name={status === "connecting" ? "arrow-clockwise" : "wifi-slash"} size={18} />
-      <span>{t(BANNER[status])}</span>
-      {status === "elsewhere" && (
-        <button type="button" onClick={connection.retry}>
-          {t("remoteUseHere")}
+      <Icon name={status === "connecting" ? "arrow-clockwise" : failed ? "warning" : "wifi-slash"} size={18} />
+      <span>{t(status !== "connected" ? BANNER[status] : "remoteErrorFailed")}</span>
+      {(status === "elsewhere" || failed) && (
+        <button type="button" onClick={status === "elsewhere" ? connection.retry : retry}>
+          {t(status === "elsewhere" ? "remoteUseHere" : "retry")}
         </button>
       )}
     </div>
@@ -244,8 +245,8 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
               </button>
             ))}
             <p className="r-linked">
-              <span className="r-dot" data-status={status === "connected" ? "running" : undefined} />
-              {t(status === "connected" ? "remoteLinked" : BANNER[status])}
+              <span className="r-dot" data-status={status === "connected" && !failed ? "running" : undefined} />
+              {t(status !== "connected" ? BANNER[status] : failed ? "remoteErrorFailed" : "remoteLinked")}
             </p>
           </nav>
           {session ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}

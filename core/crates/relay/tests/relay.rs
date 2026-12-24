@@ -224,6 +224,47 @@ async fn serves_the_web_client_with_a_strict_policy() {
     let lower = response.to_ascii_lowercase();
     assert!(lower.starts_with("http/1.1 200"));
     assert!(lower.contains("content-security-policy: default-src 'none'"));
-    assert!(!lower.contains("script-src 'self' 'unsafe-inline'"));
+    assert!(lower.contains("script-src 'self';"));
+    assert!(!lower.contains("script-src 'self' blob:"));
+    assert!(lower.contains("frame-src 'self'"));
     assert!(response.contains("draggy-remote"));
+}
+
+#[tokio::test]
+async fn serves_the_sandboxed_frame_with_unique_nonces() {
+    let base = start(None).await.replace("ws://", "");
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let fetch = || async {
+        let mut stream = TcpStream::connect(&base).await.unwrap();
+        stream
+            .write_all(
+                format!("GET /frame HTTP/1.1\r\nHost: {base}\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    };
+    let first = fetch().await;
+    let second = fetch().await;
+    let nonce_of = |response: &str| {
+        let marker = "'nonce-";
+        let start = response.find(marker).expect("nonce in csp") + marker.len();
+        let end = response[start..].find('\'').expect("end of nonce") + start;
+        response[start..end].to_string()
+    };
+    for response in [&first, &second] {
+        let lower = response.to_ascii_lowercase();
+        assert!(lower.starts_with("http/1.1 200"));
+        assert!(lower.contains("sandbox allow-scripts"));
+        assert!(!lower.contains("allow-same-origin"));
+        assert!(lower.contains("connect-src 'none'"));
+        assert!(lower.contains("frame-ancestors 'self'"));
+        assert!(!response.contains("__NONCE__"));
+        let nonce = nonce_of(response);
+        assert!(response.contains(&format!("nonce=\"{nonce}\"")));
+    }
+    assert_ne!(nonce_of(&first), nonce_of(&second));
 }

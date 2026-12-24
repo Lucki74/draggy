@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Draggy</title>
+    <style>
+      html, body, #draggy-remote { margin: 0; min-height: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="draggy-remote"></div>
+    <script type="module" nonce="__NONCE__">
+      const root = document.getElementById("draggy-remote");
+      let parentOrigin = null;
+      let status = "connecting";
+      let route = { tab: "chat", open: null };
+      let inside = false;
+      let nextId = 0;
+      const calls = new Map();
+      const copies = new Map();
+      const listeners = new Map();
+      const statusListeners = new Set();
+      const routeListeners = new Set();
+
+      const post = (message) => {
+        if (parentOrigin !== null) window.parent.postMessage(message, parentOrigin);
+      };
+
+      const connection = {
+        get status() {
+          return status;
+        },
+        onStatus(listener) {
+          statusListeners.add(listener);
+          return () => statusListeners.delete(listener);
+        },
+        on(name, listener) {
+          const all = listeners.get(name) ?? new Set();
+          listeners.set(name, all.add(listener));
+          return () => all.delete(listener);
+        },
+        call(name, args) {
+          const id = (nextId += 1);
+          return new Promise((resolve, reject) => {
+            calls.set(id, { resolve, reject });
+            post({ t: "call", id, name, args });
+          });
+        },
+        retry() {
+          post({ t: "retry" });
+        },
+        openLink(url) {
+          post({ t: "openLink", url });
+        },
+        copyText(text) {
+          const id = (nextId += 1);
+          return new Promise((resolve, reject) => {
+            copies.set(id, { resolve, reject });
+            post({ t: "copyText", id, text });
+          });
+        },
+        route: {
+          current: () => route,
+          inside: () => inside,
+          subscribe(listener) {
+            routeListeners.add(listener);
+            return () => routeListeners.delete(listener);
+          },
+          go(next, how) {
+            route = next;
+            inside = how === "push" ? true : inside;
+            post({ t: "historyGo", route: next, how });
+            for (const listener of routeListeners) listener();
+          },
+          back() {
+            post({ t: "historyBack" });
+          },
+        },
+      };
+
+      async function load(bytes) {
+        const unpacked = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")));
+        const url = URL.createObjectURL(new Blob([await unpacked.arrayBuffer()], { type: "text/javascript" }));
+        try {
+          return await import(url);
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+
+      window.addEventListener("message", async (event) => {
+        if (event.source !== window.parent) return;
+        const message = event.data;
+        if (!message || typeof message !== "object") return;
+        if (parentOrigin === null) {
+          if (message.t !== "mount") return;
+          parentOrigin = event.origin;
+          status = message.status ?? "connecting";
+          if (message.route) route = message.route.route ?? route;
+          inside = Boolean(message.route?.inside);
+          try {
+            const module = await load(message.bytes);
+            module.mount(root, connection);
+            post({ t: "mounted" });
+          } catch {
+            post({ t: "mountError" });
+          }
+          return;
+        }
+        if (event.origin !== parentOrigin) return;
+        if (message.t === "status") {
+          status = message.status;
+          for (const listener of statusListeners) listener(status);
+        } else if (message.t === "event") {
+          for (const listener of listeners.get(message.name) ?? []) listener(message.value);
+        } else if (message.t === "result") {
+          const waiting = calls.get(message.id);
+          if (!waiting) return;
+          calls.delete(message.id);
+          if (message.error) waiting.reject(new Error(message.error));
+          else waiting.resolve(message.value ?? null);
+        } else if (message.t === "copied") {
+          const waiting = copies.get(message.id);
+          if (!waiting) return;
+          copies.delete(message.id);
+          if (message.error) waiting.reject(new Error(message.error));
+          else waiting.resolve();
+        } else if (message.t === "route") {
+          route = message.state?.route ?? route;
+          inside = Boolean(message.state?.inside);
+          for (const listener of routeListeners) listener();
+        }
+      });
+
+      // Tell the shell the frame is ready; the shell validates event.source before sending the bundle.
+      window.parent.postMessage({ t: "ready" }, "*");
+    </script>
+  </body>
+</html>

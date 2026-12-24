@@ -35,12 +35,14 @@ const SLOW: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(25);
 
 const PAGE: &str = include_str!("../../../../shared/remote-client/index.html");
+const FRAME: &str = include_str!("../../../../shared/remote-client/frame.html");
 const CLIENT: &str = include_str!("../../../../shared/remote-client/client.js");
 const ICON: &[u8] = include_bytes!("../../../../shared/remote-client/icon.png");
 const NOISE: &str = include_str!("../../../../shared/remote-client/noise.js");
-/// `blob:` scripts are the interface, which the app sends over the encrypted link.
-const CSP: &str = "default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
-                   connect-src 'self'; img-src 'self' blob: data:; media-src blob: data:; font-src blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// The outer shell never runs remote `blob:` code; the sandboxed `/frame` document does.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                   connect-src 'self'; img-src 'self' blob: data:; media-src blob: data:; font-src blob: data:; \
+                   frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// A message for one connection's socket, or the order to close it.
 #[derive(Debug)]
@@ -126,6 +128,7 @@ impl Relay {
 pub fn router(relay: Relay) -> Router {
     Router::new()
         .route("/", get(page))
+        .route("/frame", get(frame))
         .route("/client.js", get(|| script(CLIENT)))
         .route("/noise.js", get(|| script(NOISE)))
         .route(
@@ -157,6 +160,36 @@ fn secure(mut response: Response) -> Response {
 
 async fn page() -> Response {
     secure(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], PAGE).into_response())
+}
+
+/// Serves the opaque-origin frame that runs the app-sent interface away from stored keys.
+async fn frame() -> Response {
+    let nonce = draggy_remote::encode(&draggy_remote::random::<16>());
+    let policy = format!(
+        "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; \
+         default-src 'none'; script-src blob: 'nonce-{nonce}'; \
+         style-src 'unsafe-inline'; img-src blob: data:; media-src blob: data:; \
+         font-src blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    );
+    let mut response = (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        FRAME.replace("__NONCE__", &nonce),
+    )
+        .into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&policy) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
 }
 
 async fn script(body: &'static str) -> Response {

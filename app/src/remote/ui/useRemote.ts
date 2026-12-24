@@ -94,6 +94,7 @@ export function useRemote(connection: RemoteConnection, chatId: string | null, o
   const retry = useCallback(() => {
     setStartFailed(false);
     setFailedId(null);
+    setMissingId(null);
     setAttempt((last) => last + 1);
   }, []);
 
@@ -103,8 +104,8 @@ export function useRemote(connection: RemoteConnection, chatId: string | null, o
     chats,
     chat: chat?.id === chatId ? chat : null,
     missing: chatId !== null && missingId === chatId,
-    startFailed,
-    chatFailed: chatId !== null && failedId === chatId,
+    startFailed: connected && startFailed,
+    chatFailed: connected && chatId !== null && failedId === chatId,
     retry,
   };
 }

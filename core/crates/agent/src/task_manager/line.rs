@@ -75,6 +75,9 @@ pub struct ChatContext {
     pub workspace_id: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<PermissionMode>,
+    /// Follows live changes to its project's mode instead of locking `permission_mode`.
+    #[serde(default)]
+    pub follows_project_mode: bool,
     /// Nobody is there to answer: a call that needs approval is refused and a question is dismissed.
     #[serde(default)]
     pub unattended: bool,
@@ -169,10 +172,12 @@ impl TaskManager {
         &self.view
     }
 
-    /// The mode of the chat's project now. None for a chat with a mode of its own, as a routine's, which keeps it.
+    /// The mode of the chat's project now. None for a chat with a fixed mode of its own, as a routine's.
     pub fn project_mode(&self, chat_id: &str) -> Option<PermissionMode> {
         let context = self.line.contexts.get(chat_id);
-        if context.is_some_and(|context| context.permission_mode.is_some()) {
+        if context.is_some_and(|context| {
+            context.permission_mode.is_some() && !context.follows_project_mode
+        }) {
             return None;
         }
         let session = self.session(chat_id)?;

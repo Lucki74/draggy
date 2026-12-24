@@ -21,13 +21,18 @@ export function useRemoteHost(input: Omit<HostDeps, "commandsOutside"> & { ready
     host.current = current;
     const off = [
       api.remote.onCall((call) => void current.handle(call)),
-      api.remote.onStatus((status) => current.keep(status.devices.filter((one) => one.online).map((one) => one.id))),
+      api.remote.onStatus((status) =>
+        current.keep(
+          status.devices.filter((one) => one.online).map((one) => one.id),
+          status.devices.map((one) => one.id),
+        ),
+      ),
       api.shell.onData(({ id, data }) => current.terminalData(id, data)),
       api.shell.onExit(({ id, exitCode }) => current.terminalExit(id, exitCode)),
     ];
     return () => {
       host.current = null;
-      current.keep([]);
+      current.closeAll();
       for (const stop of off) stop();
     };
   }, [input.ready]);

@@ -23,6 +23,7 @@ export interface CoreChatContext {
   workspaceId?: string;
   model?: string | null;
   permissionMode?: PermissionMode;
+  followsProjectMode?: boolean;
   unattended: boolean;
   /** The context goes when the chat's turn ends, before its next turn is chosen. */
   endsWithTurn: boolean;

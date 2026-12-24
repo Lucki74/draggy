@@ -53,10 +53,12 @@ function setup(sessions: ChatSession[] = [], settings = {}) {
 
   const runs = {
     running: [] as string[],
-    queues: {},
+    queues: {} as Record<string, { id: string; content: string }[]>,
     send: vi.fn(),
     enqueue: vi.fn(),
+    removeQueued: vi.fn(),
     stop: vi.fn(),
+    forget: vi.fn(),
     answerApproval: vi.fn(),
     answerQuestion: vi.fn(),
     setChatContext: vi.fn(),
@@ -129,21 +131,67 @@ describe("requests from a paired device", () => {
     expect(shell.open).not.toHaveBeenCalled();
   });
 
-  it("runs a message with its own project's permission and model", async () => {
+  it("runs a message with its own project's live permission and model", async () => {
     const { call, runs } = setup([chat({})], { codeModel: "qwen" });
     await call("chats.send", { chatId: "c1", text: "Run it", attachments: [] });
     expect(runs.setChatContext).toHaveBeenCalledWith(
       "c1",
-      expect.objectContaining({ workspaceId: "p1", model: "qwen", permission: expect.objectContaining({ mode: "ask" }) }),
+      expect.objectContaining({ workspaceId: "p1", model: "qwen" }),
     );
+    const context = runs.setChatContext.mock.calls[0][1];
+    expect(context.permission).toBeUndefined();
+    expect(context.getPermission().mode).toBe("ask");
     expect(runs.send).toHaveBeenCalledWith("c1", "Run it", []);
   });
 
   it("caps a chat outside a project below full access", async () => {
     const { call, runs } = setup();
     await call("chats.create", { workspaceId: "default", text: "Hi", attachments: [] });
-    expect(runs.setChatContext.mock.calls[0][1].permission.mode).toBe("turbo");
+    expect(runs.setChatContext.mock.calls[0][1].getPermission().mode).toBe("turbo");
     expect((await call("projects.permission", { workspaceId: "default", mode: "auto" })).error).toBe("invalid");
+  });
+
+  it("clears context on unqueue when no phone turn is active, and skips placing on refused regenerate", async () => {
+    const { call, runs } = setup([chat({})], { codeModel: "qwen" });
+    runs.running = ["c1"];
+    runs.queues = { c1: [{ id: "q1", content: "queued" }] };
+    await call("chats.send", { chatId: "c1", text: "queued", attachments: [] });
+    runs.queues = {};
+    await call("chats.unqueue", { chatId: "c1", itemId: "q1" });
+    expect(runs.setChatContext).toHaveBeenLastCalledWith("c1", null);
+
+    runs.setChatContext.mockClear();
+    runs.running = [];
+    expect((await call("chats.regenerate", { chatId: "c1", messageId: "missing" })).error).toBe("not_found");
+    expect(runs.setChatContext).not.toHaveBeenCalled();
+  });
+
+  it("allows any paired device to answer a pending approval", async () => {
+    const { call, runs } = setup([chat({ messages: [waiting] })]);
+    const reply = await call("chats.approve", { approvalId: "a1", answer: "once" }, "second-device");
+    expect(reply.error).toBeUndefined();
+    expect(runs.answerApproval).toHaveBeenCalledWith("a1", "once");
+  });
+
+  it("keeps running chats when offline but stops and clears them when revoked", async () => {
+    const { call, host, runs, shell } = setup();
+    const { chatId } = (await call("chats.create", { workspaceId: "p1", text: "Hi", attachments: [] })).value as { chatId: string };
+    await call("terminal.open", { workspaceId: "p1", cols: 80, rows: 24 });
+    host.keep([], ["phone"]);
+    expect(shell.close).toHaveBeenCalledWith("t1");
+    expect(runs.forget).not.toHaveBeenCalled();
+    host.keep([], []);
+    expect(runs.forget).toHaveBeenCalledWith(chatId);
+  });
+
+  it("tells the phone when a second start closes its terminals", async () => {
+    const { call, host, pushes } = setup();
+    await call("terminal.open", { workspaceId: "p1", cols: 80, rows: 24 });
+    await call("start");
+    host.terminalExit("t1", 0);
+    expect(pushes.filter((one) => one.name === "terminal")).toEqual([
+      { deviceId: "phone", name: "terminal", value: { terminalId: "t1", exitCode: 0 } },
+    ]);
   });
 
   it("leaves a running routine the limits it started with", async () => {

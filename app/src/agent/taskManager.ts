@@ -119,6 +119,8 @@ export interface ChatContext {
   environment?: ToolEnvironment;
   /** How much a turn may do here. A chat with a context never reads the mode of the workspace on screen. */
   permission?: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  /** Reads permission when each turn starts and follows live mode switches, unlike a fixed `permission`. */
+  getPermission?: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
   /** The model for this chat, else the active one. */
   model?: string | null;
   /** The settings of its own project and mode, else those of the workspace on screen. */
@@ -376,12 +378,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const holdsEngine = (models: string[]) => models.some((model) => !host.isCloud?.(model));
   const engineBusy = () => [...runs.keys()].some((id) => holdsEngine(turnModels.get(id) ?? []));
 
+  const permissionOf = (chatId: string) => {
+    const context = chatContexts.get(chatId);
+    return context?.permission ?? context?.getPermission?.() ?? host.getPermission();
+  };
+
   /** The model a turn of this chat runs: its agent's, else the plan model in plan mode, else the chat's or the active one. */
   function turnModel(chatId: string, agent?: AgentTurn): string | null {
     const context = chatContexts.get(chatId);
     const active = context?.model || host.getModel();
     if (!active) return null;
-    const permission = context?.permission ?? host.getPermission();
+    const permission = permissionOf(chatId);
     // A plan turn runs on the plan model the host resolved, unless its chat names its own model.
     const planned = permission.mode === "plan" && !context?.model ? host.getRoleModel?.("plan") || active : active;
     return agent?.model ?? planned;
@@ -635,7 +642,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const context = chatContexts.get(chatId);
     const model = turnModel(chatId, options.agent);
     if (!model) return;
-    const permission = context?.permission ?? host.getPermission();
+    const permission = permissionOf(chatId);
 
     runs.get(chatId)?.abort();
     const unwinding = settling.get(chatId);
@@ -792,8 +799,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const callbacks: AgentHost = {
         t: host.t,
         commandPlace: readPlace && (() => readPlace(yolo)),
-        // A chat with a mode of its own, as a routine's, keeps it.
-        permissionMode: context?.permission ? undefined : () => projectModes.get(workspaceId),
+        // A chat with a fixed mode of its own, as a routine's, keeps it; a live context follows its project.
+        permissionMode: context?.permission
+          ? undefined
+          : () => context?.getPermission?.().mode ?? projectModes.get(workspaceId),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
         rateCommand: request.settings.smartApprovals ? rateCommand : undefined,

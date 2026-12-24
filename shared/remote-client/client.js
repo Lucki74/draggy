@@ -38,6 +38,14 @@ const TEXT = {
     here: "Use it here",
     broken: "The interface didn't load",
     reload: "Reload",
+    pairTitle: "Pair with a PC?",
+    pairHint: "This link connects this device to a PC through {relay}. Only continue if you just opened this code on your PC.",
+    pairReplaceTitle: "Replace the paired PC?",
+    pairReplaceHint: "This device is paired through {current}. Pairing through {relay} replaces that connection.",
+    pairConnect: "Connect",
+    pairReplace: "Replace",
+    pairCancel: "Cancel",
+    pairKeep: "Keep current",
   },
   fr: {
     connecting: "Connexion à votre PC",
@@ -59,6 +67,14 @@ const TEXT = {
     here: "Utiliser ici",
     broken: "L'interface ne s'est pas chargée",
     reload: "Recharger",
+    pairTitle: "Associer à un PC ?",
+    pairHint: "Ce lien connecte cet appareil à un PC via {relay}. Continuez seulement si vous venez d'ouvrir ce code sur votre PC.",
+    pairReplaceTitle: "Remplacer le PC associé ?",
+    pairReplaceHint: "Cet appareil est déjà associé via {current}. L'association via {relay} remplace cette connexion.",
+    pairConnect: "Connecter",
+    pairReplace: "Remplacer",
+    pairCancel: "Annuler",
+    pairKeep: "Garder l'actuel",
   },
   es: {
     connecting: "Conectando con tu PC",
@@ -80,6 +96,14 @@ const TEXT = {
     here: "Usar aquí",
     broken: "La interfaz no se ha cargado",
     reload: "Recargar",
+    pairTitle: "¿Vincular con un PC?",
+    pairHint: "Este enlace conecta este dispositivo con un PC a través de {relay}. Continúa solo si acabas de abrir este código en tu PC.",
+    pairReplaceTitle: "¿Reemplazar el PC vinculado?",
+    pairReplaceHint: "Este dispositivo ya está vinculado a través de {current}. Vincularlo a través de {relay} reemplaza esa conexión.",
+    pairConnect: "Conectar",
+    pairReplace: "Reemplazar",
+    pairCancel: "Cancelar",
+    pairKeep: "Mantener el actual",
   },
   ru: {
     connecting: "Подключение к компьютеру",
@@ -101,6 +125,14 @@ const TEXT = {
     here: "Использовать здесь",
     broken: "Интерфейс не загрузился",
     reload: "Перезагрузить",
+    pairTitle: "Привязать к компьютеру?",
+    pairHint: "Эта ссылка подключает устройство к компьютеру через {relay}. Продолжайте, только если вы сами открыли этот код на компьютере.",
+    pairReplaceTitle: "Заменить привязанный компьютер?",
+    pairReplaceHint: "Устройство уже привязано через {current}. Привязка через {relay} заменит это подключение.",
+    pairConnect: "Подключить",
+    pairReplace: "Заменить",
+    pairCancel: "Отмена",
+    pairKeep: "Оставить текущий",
   },
 };
 
@@ -157,6 +189,34 @@ export async function newDevice({ relay, room, key }) {
   return { local, saved: { relay, room, key, private: toBase64(local.raw) } };
 }
 
+/** Allows only http and https links to leave the sandboxed interface frame. */
+export function safeExternalUrl(raw) {
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Accepts postMessage events only from the active opaque-origin interface iframe. */
+export function isFrameMessage(event, frameWindow) {
+  return Boolean(frameWindow && event.source === frameWindow && event.origin === "null" && event.data && typeof event.data === "object");
+}
+
+const FRAME_TABS = new Set(["chat", "code", "models", "extensions"]);
+function cleanRoute(value) {
+  if (!value || typeof value !== "object" || !FRAME_TABS.has(value.tab)) return { tab: "chat", open: null };
+  const open = value.open;
+  if (!open || typeof open !== "object" || typeof open.workspaceId !== "string") return { tab: value.tab, open: null };
+  return { tab: value.tab, open: { chatId: typeof open.chatId === "string" ? open.chatId : null, workspaceId: open.workspaceId } };
+}
+
+function currentRouteState() {
+  return { route: cleanRoute(history.state?.draggy), inside: Boolean(history.state?.inside) };
+}
+
 /** Reads the offer after the # in the QR code's link, or null. */
 export function readOffer(hash) {
   const text = hash.replace(/^#/, "");
@@ -174,6 +234,15 @@ export function readOffer(hash) {
 /** The device socket's address for a relay and a room. */
 export function deviceUrl(relay, room) {
   return `${relay.replace(/\/+$/, "")}/device/${room}`;
+}
+
+/** Shows the host name from a relay address in the pairing prompt. */
+export function relayHost(relay) {
+  try {
+    return new URL(relay).host || relay;
+  } catch {
+    return relay;
+  }
 }
 
 function loadSaved() {
@@ -221,16 +290,6 @@ async function keepInterface(bytes) {
     await (await caches.open(CACHE)).put(cacheKey(), new Response(bytes));
   } catch {
     // The next visit downloads it again.
-  }
-}
-
-async function loadInterface(bytes) {
-  const unpacked = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")));
-  const url = URL.createObjectURL(new Blob([await unpacked.arrayBuffer()], { type: "text/javascript" }));
-  try {
-    return await import(url);
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
 
@@ -311,12 +370,16 @@ async function start(root) {
   const offer = readOffer(location.hash);
   // The offer works once and holds a secret, so it leaves the address bar and the history at once.
   if (offer) history.replaceState(null, "", location.pathname);
-  let saved = offer ? null : loadSaved();
-  let pairing = offer;
+  let saved = loadSaved();
+  let pairing = null;
   let local = null;
   let link = null;
   let mounted = null;
   let expected = null;
+  let frame = null;
+  let frameReady = false;
+  let frameListener = null;
+  let popListener = null;
   let lastFrame = 0;
   let retry = 0;
   let retryTimer = 0;
@@ -332,20 +395,30 @@ async function start(root) {
   const hint = root.querySelector("[data-hint]");
   const bar = root.querySelector("[data-bar]");
   const button = root.querySelector("[data-action]");
-  const splash = (name, { action, run, progress } = {}) => {
+  const cancelButton = root.querySelector("[data-cancel]");
+  const splash = (name, { action, run, cancel, onCancel, heading, body, progress } = {}) => {
     if (mounted) return;
     root.dataset.state = name;
-    title.textContent = text[name];
-    hint.textContent = text[`${name}Hint`] ?? "";
+    title.textContent = heading ?? text[name];
+    hint.textContent = body ?? text[`${name}Hint`] ?? "";
     button.hidden = !action;
     button.textContent = action ?? "";
     button.onclick = run ?? null;
+    if (cancelButton) {
+      cancelButton.hidden = !cancel;
+      cancelButton.textContent = cancel ?? "";
+      cancelButton.onclick = onCancel ?? null;
+    }
     bar.hidden = progress === undefined;
     bar.value = progress ?? 0;
+  };
+  const postFrame = (message, transfer) => {
+    if (frame?.contentWindow && frameReady) frame.contentWindow.postMessage(message, "*", transfer);
   };
   const setStatus = (next) => {
     status = next;
     for (const listener of statusListeners) listener(next);
+    postFrame({ t: "status", status: next });
   };
 
   const failCalls = () => {
@@ -370,7 +443,7 @@ async function start(root) {
       return () => all.delete(listener);
     },
     call(name, args) {
-      if (status !== "connected") return Promise.reject(new Error("offline"));
+      if (!link || status !== "connected") return Promise.reject(new Error("offline"));
       const id = (nextId += 1);
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -387,6 +460,16 @@ async function start(root) {
     },
   };
 
+  const teardownFrame = () => {
+    if (frameListener) window.removeEventListener("message", frameListener);
+    if (popListener) window.removeEventListener("popstate", popListener);
+    frameListener = null;
+    popListener = null;
+    frame?.remove();
+    frame = null;
+    frameReady = false;
+  };
+
   const mount = async (bytes, hash) => {
     if (mounted === hash) return;
     if (mounted) {
@@ -394,16 +477,65 @@ async function start(root) {
       location.reload();
       return;
     }
-    try {
-      const module = await loadInterface(bytes);
-      setStatus("connected");
-      module.mount(root, connection);
-      mounted = hash;
-      root.removeAttribute("data-state");
-    } catch (error) {
-      console.error(error);
-      splash("broken", { action: text.reload, run: () => location.reload() });
-    }
+    teardownFrame();
+    const nextFrame = document.createElement("iframe");
+    nextFrame.className = "remote-frame";
+    nextFrame.src = "/frame";
+    nextFrame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    nextFrame.title = "Draggy";
+    nextFrame.hidden = true;
+    frame = nextFrame;
+
+    frameListener = (event) => {
+      if (!isFrameMessage(event, nextFrame.contentWindow)) return;
+      const message = event.data;
+      if (message.t === "ready") {
+        frameReady = true;
+        const payload = bytes.slice();
+        const initialStatus = link && status !== "elsewhere" && status !== "refused" ? "connected" : status;
+        postFrame({ t: "mount", bytes: payload, status: initialStatus, route: currentRouteState() }, [payload.buffer]);
+      } else if (message.t === "mounted") {
+        mounted = hash;
+        if (link && status !== "elsewhere" && status !== "refused") setStatus("connected");
+        else postFrame({ t: "status", status });
+        root.querySelector(".splash")?.remove();
+        nextFrame.hidden = false;
+        root.removeAttribute("data-state");
+      } else if (message.t === "mountError") {
+        teardownFrame();
+        splash("broken", { action: text.reload, run: () => location.reload() });
+      } else if (message.t === "call" && Number.isInteger(message.id) && typeof message.name === "string") {
+        connection.call(message.name, message.args).then(
+          (value) => postFrame({ t: "result", id: message.id, value }),
+          (error) => postFrame({ t: "result", id: message.id, error: error instanceof Error ? error.message : "failed" }),
+        );
+      } else if (message.t === "retry") {
+        connection.retry();
+      } else if (message.t === "openLink") {
+        const safe = safeExternalUrl(message.url);
+        if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+      } else if (message.t === "copyText" && Number.isInteger(message.id)) {
+        if (typeof message.text !== "string" || message.text.length > 100_000) {
+          postFrame({ t: "copied", id: message.id, error: "invalid" });
+          return;
+        }
+        navigator.clipboard.writeText(message.text).then(
+          () => postFrame({ t: "copied", id: message.id }),
+          (error) => postFrame({ t: "copied", id: message.id, error: error instanceof Error ? error.message : "failed" }),
+        );
+      } else if (message.t === "historyGo" && (message.how === "push" || message.how === "replace")) {
+        const next = cleanRoute(message.route);
+        if (message.how === "push") history.pushState({ draggy: next, inside: true }, "");
+        else history.replaceState({ draggy: next, inside: currentRouteState().route.tab === next.tab && Boolean(history.state?.inside) }, "");
+        postFrame({ t: "route", state: currentRouteState() });
+      } else if (message.t === "historyBack") {
+        if (history.state?.inside) history.back();
+      }
+    };
+    popListener = () => postFrame({ t: "route", state: currentRouteState() });
+    window.addEventListener("message", frameListener);
+    window.addEventListener("popstate", popListener);
+    root.append(nextFrame);
   };
 
   const onMessage = async ({ bytes, binary }) => {
@@ -427,6 +559,7 @@ async function start(root) {
       else waiting.resolve(message.value ?? null);
     } else if (message.t === "event") {
       for (const listener of listeners.get(message.name) ?? []) listener(message.value);
+      postFrame({ t: "event", name: message.name, value: message.value });
     }
   };
 
@@ -510,7 +643,7 @@ async function start(root) {
     // A phone that slept can hold a dead socket that still looks open.
     const asked = Date.now();
     const current = link;
-    if (status === "connected") current.send(interfaceMessage(mounted ?? ""));
+    if (status === "connected" && link) current.send(interfaceMessage(mounted ?? ""));
     setTimeout(() => {
       if (link !== current || lastFrame >= asked) return;
       retry = 0;
@@ -522,16 +655,41 @@ async function start(root) {
   });
   window.addEventListener("hashchange", () => location.reload());
 
-  if (pairing) {
-    ({ local, saved } = await newDevice(pairing));
-  } else if (saved) {
-    local = await keyPair(fromBase64(saved.private));
-  } else {
-    splash("unpaired");
+  const proceed = async () => {
+    if (pairing) {
+      ({ local, saved } = await newDevice(pairing));
+    } else if (saved) {
+      local = await keyPair(fromBase64(saved.private));
+    } else {
+      splash("unpaired");
+      return;
+    }
+    dial();
+  };
+
+  if (offer) {
+    const replacing = Boolean(saved);
+    const body = (replacing ? text.pairReplaceHint : text.pairHint)
+      .replace("{relay}", relayHost(offer.relay))
+      .replace("{current}", saved ? relayHost(saved.relay) : "");
+    // Opening a link never pairs silently or overwrites a saved pairing.
+    splash("confirm", {
+      heading: replacing ? text.pairReplaceTitle : text.pairTitle,
+      body,
+      action: replacing ? text.pairReplace : text.pairConnect,
+      run: () => {
+        pairing = offer;
+        saved = null;
+        void proceed();
+      },
+      cancel: replacing ? text.pairKeep : text.pairCancel,
+      onCancel: () => void proceed(),
+    });
     return;
   }
-  dial();
+  await proceed();
 }
 
 const root = globalThis.document?.getElementById("draggy-remote");
 if (root) void start(root);
+export { start };

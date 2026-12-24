@@ -130,7 +130,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const context = contexts.get(chatId);
     // A reload lost the chat's own permission and environment; running on the screen's could widen what it may do.
     if (request.hasContext && !context) throw new Error(host.t("chatContextLost"));
-    const permission = context?.permission ?? host.getPermission();
+    const permission = context?.permission ?? context?.getPermission?.() ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
     const base = context?.environment ?? host.getEnvironment();
@@ -442,7 +442,8 @@ function serialContext(context: ChatContext): CoreChatContext {
   return {
     workspaceId: context.workspaceId,
     model: context.model,
-    permissionMode: context.permission?.mode,
+    permissionMode: context.permission?.mode ?? context.getPermission?.().mode,
+    ...(context.getPermission && !context.permission ? { followsProjectMode: true } : {}),
     unattended: Boolean(context.unattended),
     endsWithTurn: Boolean(context.endsWithTurn),
   };

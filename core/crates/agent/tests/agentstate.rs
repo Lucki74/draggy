@@ -79,6 +79,7 @@ fn drive(area: &str, input: &Value) -> Value {
         "turnQueue" => task_manager(input, true),
         "settle" => to_value(&settle_session(typed(&input["session"], "session"))),
         "agentLoop" => agent_loop(input),
+        "projectMode" => project_mode_case(input),
         other => machines::drive(other, input),
     }
 }
@@ -118,6 +119,48 @@ fn usize_field(value: &Value, field: &str) -> Option<usize> {
 
 fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or_else(|error| panic!("cannot serialise: {error}"))
+}
+
+fn project_mode_case(input: &Value) -> Value {
+    let mut view = HostView {
+        model: Some("qwen3:8b".to_string()),
+        ..HostView::default()
+    };
+    let mut manager = TaskManager::new(&view.workspace_id);
+    let mut next_id = 0;
+    let mut ids = move || {
+        next_id += 1;
+        format!("id-{next_id}")
+    };
+    let mut queried = Vec::new();
+    for op in input["ops"].as_array().into_iter().flatten() {
+        let chat = op["chatId"].as_str().unwrap_or_default();
+        match op["op"].as_str().unwrap_or_default() {
+            "configure" => {
+                if let Some(workspace) = op["workspaceId"].as_str() {
+                    view.workspace_id = workspace.to_string();
+                }
+                if op.get("permissionMode").is_some() {
+                    view.permission_mode = typed(&op["permissionMode"], "permissionMode");
+                }
+                manager.configure(view.clone(), 1000.0, &mut ids);
+            }
+            "context" => manager.set_chat_context(chat, optional(&op["context"])),
+            "send" => manager.send(chat, outgoing(op), 1000.0, &mut ids),
+            "query" => queried.push(manager.project_mode(chat).map_or(Value::Null, |mode| {
+                use draggy_agent::permissions::PermissionMode;
+                json!(match mode {
+                    PermissionMode::Plan => "plan",
+                    PermissionMode::Ask => "ask",
+                    PermissionMode::AcceptEdits => "acceptEdits",
+                    PermissionMode::Turbo => "turbo",
+                    PermissionMode::Auto => "auto",
+                })
+            })),
+            other => panic!("no projectMode op {other}"),
+        }
+    }
+    Value::Array(queried)
 }
 
 // ---------------------------------------------------------------------------------------------------------------

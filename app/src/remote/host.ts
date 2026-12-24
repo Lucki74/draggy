@@ -207,6 +207,11 @@ export function chatStatus(session: ChatSession, running: boolean): ChatStatus {
 export function createRemoteHost(deps: () => HostDeps) {
   const api = window.draggy;
   const devices = new Map<string, Device>();
+  /** Chats each device started or queued in, kept across brief offline drops so revoking stops them. */
+  const deviceChats = new Map<string, Set<string>>();
+  /** Chats whose context this host set, and those whose running turn was started under it. */
+  const placed = new Set<string>();
+  const activePhoneChats = new Set<string>();
   /** The changes last sent for each project. A diff needs them, and asking git again for each file is slow. */
   const changesOf = new Map<string, GitChange[]>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -309,28 +314,61 @@ export function createRemoteHost(deps: () => HostDeps) {
     return { chat, order, messages: changed.map(projectMessage) };
   }
 
-  /** Where a chat a device drives runs: its own project, permission and model, whatever this screen shows. */
-  function placeChat(chatId: string, workspace: Workspace) {
-    const { environment, indexedWorkspaces, runs, settings, workspaces } = deps();
+  function trackDeviceChat(deviceId: string, chatId: string) {
+    let chats = deviceChats.get(deviceId);
+    if (!chats) {
+      chats = new Set();
+      deviceChats.set(deviceId, chats);
+    }
+    chats.add(chatId);
+  }
+
+  function forgetChatFromDevices(chatId: string) {
+    for (const [deviceId, chats] of deviceChats) {
+      chats.delete(chatId);
+      if (!chats.size) deviceChats.delete(deviceId);
+    }
+  }
+
+  function clearChatContext(chatId: string) {
+    if (placed.delete(chatId)) deps().runs.setChatContext(chatId, null);
+    activePhoneChats.delete(chatId);
+  }
+
+  /** Where a chat a device drives runs: its own project, live permission and model, whatever this screen shows. */
+  function placeChat(chatId: string, workspace: Workspace, startingTurn: boolean): boolean {
+    const { environment, indexedWorkspaces, runs, settings } = deps();
     // A routine at work keeps the limits it was started with.
-    if (settings.routines.some((one) => one.lastChatId === chatId && one.lastStatus === "running")) return;
+    if (settings.routines.some((one) => one.lastChatId === chatId && one.lastStatus === "running")) return false;
     const code = isProject(workspace);
     const mode = modeOf(workspace);
     const own = resolveSettings(settingsForMode(settings, mode), workspace);
     runs.setChatContext(chatId, {
       workspaceId: workspace.id,
       environment: { ...environmentFor(environment, workspace, code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)), webMode: own.webMode },
-      permission: {
-        mode: code ? permissionModeOf(workspace) : narrowPermission("turbo", permissionModeOf(workspace)),
-        grants: workspace.grants,
-        rules: rulesFor(settings.permissionRules, workspace, workspaces),
+      getPermission: () => {
+        const currentDeps = deps();
+        const current = currentDeps.workspaces.find((one) => one.id === workspace.id) ?? workspace;
+        const currentMode = permissionModeOf(current);
+        return {
+          mode: code ? currentMode : narrowPermission("turbo", currentMode),
+          grants: current.grants,
+          rules: rulesFor(currentDeps.settings.permissionRules, current, currentDeps.workspaces),
+        };
       },
       model: composerOf(mode).model || null,
       settings: own,
       onEnded: (endedChat) => {
-        if (!deps().runs.queues[endedChat]?.length) deps().runs.setChatContext(endedChat, null);
+        activePhoneChats.delete(endedChat);
+        if (!deps().runs.queues[endedChat]?.length) {
+          clearChatContext(endedChat);
+          forgetChatFromDevices(endedChat);
+        }
       },
     });
+    placed.add(chatId);
+    if (startingTurn) activePhoneChats.add(chatId);
+    return true;
   }
 
   function needModel(workspace: Workspace) {
@@ -338,12 +376,13 @@ export function createRemoteHost(deps: () => HostDeps) {
   }
 
   /** A turn that rewrites the conversation cannot start while another one is writing it. */
-  function rerun(args: Arguments, start: (chatId: string, session: ChatSession) => void) {
+  function rerun(deviceId: string, args: Arguments, prepare: (session: ChatSession) => () => void) {
     const { chatId, session, workspace } = chatNamed(args);
     if (deps().runs.running.includes(chatId)) throw new RemoteRefusal("busy");
     needModel(workspace);
-    placeChat(chatId, workspace);
-    start(chatId, session);
+    const start = prepare(session);
+    if (placeChat(chatId, workspace, true)) trackDeviceChat(deviceId, chatId);
+    start();
   }
 
   function ownTerminal(device: Device, args: Arguments): string {
@@ -352,8 +391,11 @@ export function createRemoteHost(deps: () => HostDeps) {
     return id;
   }
 
-  function closeTerminals(device: Device) {
-    for (const id of device.terminals) void api?.shell.close(id).catch(swallowed("remote", "the shell had already ended"));
+  function closeTerminals(device: Device, deviceId?: string) {
+    for (const id of device.terminals) {
+      void api?.shell.close(id).catch(swallowed("remote", "the shell had already ended"));
+      if (deviceId) push(deviceId, "terminal", { terminalId: id, exitCode: 0 });
+    }
     device.terminals.clear();
   }
 
@@ -452,8 +494,8 @@ export function createRemoteHost(deps: () => HostDeps) {
   }
 
   const handlers: Handlers = {
-    start: async (device) => {
-      closeTerminals(device);
+    start: async (device, _args, deviceId) => {
+      closeTerminals(device, deviceId);
       device.chatId = null;
       return { state: stateNow(), chats: chatsNow() };
     },
@@ -469,43 +511,52 @@ export function createRemoteHost(deps: () => HostDeps) {
       device.chatId = null;
       return null;
     },
-    "chats.create": async (_device, args) => {
+    "chats.create": async (_device, args, deviceId) => {
       const workspace = workspaceNamed(args);
       const content = text(args, "text", 400_000);
       const attachments = attachmentsOf(args);
       if (!content.trim() && !attachments.length) throw new RemoteRefusal("invalid");
       needModel(workspace);
       const chatId = generateId();
-      placeChat(chatId, workspace);
+      if (placeChat(chatId, workspace, true)) trackDeviceChat(deviceId, chatId);
       deps().runs.send(chatId, content, attachments);
       return { chatId };
     },
-    "chats.send": async (_device, args) => {
+    "chats.send": async (_device, args, deviceId) => {
       const { chatId, workspace } = chatNamed(args);
       const content = text(args, "text", 400_000);
       const attachments = attachmentsOf(args);
       if (!content.trim() && !attachments.length) throw new RemoteRefusal("invalid");
       needModel(workspace);
-      placeChat(chatId, workspace);
       const { runs } = deps();
-      if (runs.running.includes(chatId)) runs.enqueue(chatId, content, attachments);
+      const busy = runs.running.includes(chatId);
+      if (placeChat(chatId, workspace, !busy)) trackDeviceChat(deviceId, chatId);
+      if (busy) runs.enqueue(chatId, content, attachments);
       else runs.send(chatId, content, attachments);
       return null;
     },
     "chats.unqueue": async (_device, args) => {
-      deps().runs.removeQueued(chatNamed(args).chatId, text(args, "itemId"));
+      const { chatId } = chatNamed(args);
+      deps().runs.removeQueued(chatId, text(args, "itemId"));
+      if (!deps().runs.queues[chatId]?.length && !activePhoneChats.has(chatId)) {
+        clearChatContext(chatId);
+        forgetChatFromDevices(chatId);
+      }
       return null;
     },
     "chats.stop": async (_device, args) => {
       deps().runs.stop(chatNamed(args).chatId);
       return null;
     },
-    "chats.regenerate": async (_device, args) => {
-      rerun(args, (chatId, session) => deps().runs.regenerate(chatId, positionIn(session, args)));
+    "chats.regenerate": async (_device, args, deviceId) => {
+      rerun(deviceId, args, (session) => {
+        const index = positionIn(session, args);
+        return () => deps().runs.regenerate(session.id, index);
+      });
       return null;
     },
-    "chats.continue": async (_device, args) => {
-      rerun(args, (chatId) => deps().runs.continueGeneration(chatId));
+    "chats.continue": async (_device, args, deviceId) => {
+      rerun(deviceId, args, (session) => () => deps().runs.continueGeneration(session.id));
       return null;
     },
     "chats.version": async (_device, args) => {
@@ -518,13 +569,13 @@ export function createRemoteHost(deps: () => HostDeps) {
       deps().runs.switchVersion(chatId, index, whole(args, "version", versions));
       return null;
     },
-    "chats.edit": async (_device, args) => {
+    "chats.edit": async (_device, args, deviceId) => {
       const content = text(args, "text", 400_000);
       if (!content.trim()) throw new RemoteRefusal("invalid");
-      rerun(args, (chatId, session) => {
+      rerun(deviceId, args, (session) => {
         const index = positionIn(session, args);
         if (session.messages[index].role !== "user") throw new RemoteRefusal("invalid");
-        deps().runs.editMessage(chatId, index, content);
+        return () => deps().runs.editMessage(session.id, index, content);
       });
       return null;
     },
@@ -541,6 +592,8 @@ export function createRemoteHost(deps: () => HostDeps) {
     },
     "chats.delete": async (_device, args) => {
       const { chatId } = chatNamed(args);
+      clearChatContext(chatId);
+      forgetChatFromDevices(chatId);
       deps().runs.forget(chatId);
       deps().store.deleteSession(chatId);
       return null;
@@ -739,13 +792,29 @@ export function createRemoteHost(deps: () => HostDeps) {
     sync() {
       if (devices.size && !timer) timer = setTimeout(flush, wait);
     },
-    /** Keeps only the devices still connected, closing the shells of the others. */
-    keep(connected: string[]) {
+    /** Keeps online devices connected and stops the running chats and queues of any removed device. */
+    keep(connected: string[], paired: string[] = connected) {
+      for (const [deviceId, chats] of [...deviceChats]) {
+        if (paired.includes(deviceId)) continue;
+        deviceChats.delete(deviceId);
+        for (const chatId of chats) {
+          deps().runs.forget(chatId);
+          clearChatContext(chatId);
+          forgetChatFromDevices(chatId);
+        }
+      }
       for (const [deviceId, device] of devices) {
         if (connected.includes(deviceId)) continue;
         closeTerminals(device);
         devices.delete(deviceId);
       }
+    },
+    /** Closes every open shell and cancels pending pushes without stopping running chats on unmount. */
+    closeAll() {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      for (const device of devices.values()) closeTerminals(device);
+      devices.clear();
     },
     terminalData(terminalId: string, data: string) {
       for (const [deviceId, device] of devices)

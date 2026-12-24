@@ -155,7 +155,8 @@ export function Session(props: SessionProps) {
   };
   const copy = async (text: string, index: number) => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (connection.copyText) await connection.copyText(text);
+      else await navigator.clipboard.writeText(text);
       setCopied(index);
       setTimeout(() => setCopied((now) => (now === index ? null : now)), 2000);
     } catch (error) {

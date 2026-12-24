@@ -82,12 +82,26 @@
         font: inherit;
         font-weight: 600;
       }
+      .splash button[data-cancel] {
+        margin-top: 12px;
+        background: light-dark(#e3e6ea, #2a2e32);
+        color: light-dark(#1a1e24, #e7eaed);
+      }
       .splash button:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: 3px;
       }
-      .splash [hidden] {
+      .splash [hidden],
+      .remote-frame[hidden] {
         display: none;
+      }
+      .remote-frame {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
       }
       @media (prefers-reduced-motion: no-preference) {
         [data-state="connecting"] img,
@@ -112,6 +126,7 @@
         </div>
         <progress data-bar max="1" hidden></progress>
         <button type="button" data-action hidden></button>
+        <button type="button" data-cancel hidden></button>
       </main>
     </div>
     <script type="module" src="/client.js"></script>

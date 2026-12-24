@@ -38,7 +38,7 @@ Les Préférences de Code contiennent aussi **Sous-agents** et **Modèles des so
 
 Ouvrez **Paramètres > Accès à distance**, cliquez sur **Associer un appareil**, puis scannez le code QR ou ouvrez le lien sur votre téléphone. **Tout révoquer** coupe l'accès à tous les appareils.
 
-Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**.
+Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**. N'importe quel appareil associé peut répondre à une autorisation en attente.
 
 ## L'API locale
 

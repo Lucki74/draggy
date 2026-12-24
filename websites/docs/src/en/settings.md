@@ -38,7 +38,7 @@ Code's Preferences also holds **Subagents** and **Subagent models**. [Subagents]
 
 Open **Settings > Remote access**, click **Pair a device**, then scan the QR code or open the link on your phone. **Revoke all** cuts off every device.
 
-Messages are end-to-end encrypted and the relay only sees ciphertext. Draggy uses `relay.draggy.org`, or a relay you host yourself, set under **Advanced**.
+Messages are end-to-end encrypted and the relay only sees ciphertext. Draggy uses `relay.draggy.org`, or a relay you host yourself, set under **Advanced**. Any paired device can answer a pending approval.
 
 ## The local API
 
