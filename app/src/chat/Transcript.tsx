@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
@@ -61,6 +61,7 @@ export function Transcript({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isAtBottom = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
@@ -133,13 +134,6 @@ export function Transcript({
     setScrolledAway(!value);
   };
 
-  /** Content that shrinks moves the box up by itself; its late scroll event must not read as the user scrolling up. */
-  const acceptShrink = () => {
-    const box = scrollContainerRef.current;
-    if (box) lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
-  };
-  useLayoutEffect(acceptShrink, [chat.messages]);
-
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
   // Scrolling up clears isAtBottom, which leaves the view where the user put it.
   useEffect(() => {
@@ -153,7 +147,8 @@ export function Transcript({
     box.scrollTop = box.scrollHeight;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      acceptShrink();
+      lastScrollHeight.current = box.scrollHeight;
+      lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
@@ -171,10 +166,13 @@ export function Transcript({
     const { scrollTop, scrollHeight, clientHeight } =
       scrollContainerRef.current;
     const distance = scrollHeight - scrollTop - clientHeight;
+    // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
+    const resized = scrollHeight !== lastScrollHeight.current;
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
-    if (scrollTop < lastScrollTop.current && distance > 1) setAtBottom(false);
+    if (scrollTop < lastScrollTop.current && distance > 1 && !resized) setAtBottom(false);
     else if (distance < 100) setAtBottom(true);
     lastScrollTop.current = scrollTop;
+    lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
   };
 
