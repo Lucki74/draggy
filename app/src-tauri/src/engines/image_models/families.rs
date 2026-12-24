@@ -704,16 +704,16 @@ mod tests {
         ),
         ("Bedovyy/Anima-GGUF", "anima-preview-Q8_0.gguf", "anima"),
         (
-            "unsloth/ERNIE-Image-Turbo-GGUF",
-            "ernie-image-turbo-Q4_K_M.gguf",
-            "ernie-image",
+            "unsloth/Qwen-Image-2.1-GGUF",
+            "qwen-image-2.1-Q8_0.gguf",
+            "qwen-image-2.1",
         ),
         ("realrebelai/KREA-2_GGUFs", "Krea-2-Raw-Q8_0.gguf", "krea-2"),
         // The setup's image ladder.
         (
-            "unsloth/Qwen-Image-2.1-GGUF",
-            "qwen-image-2.1-Q8_0.gguf",
-            "qwen-image-2.1",
+            "unsloth/ERNIE-Image-Turbo-GGUF",
+            "ernie-image-turbo-Q4_K_M.gguf",
+            "ernie-image",
         ),
         (
             "unsloth/Z-Image-Turbo-GGUF",

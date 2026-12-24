@@ -1,0 +1,33 @@
+[package]
+name = "draggy-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# The real engines. They build a C++ library, so core's own tests leave them out and run on fakes.
+native = ["dep:transcribe-cpp", "dep:ptts", "dep:xn"]
+
+[dependencies]
+draggy-models = { path = "../models" }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+url = "2"
+# `metal` does nothing off a Mac. ptts has no GPU feature, since the q8 voice runs on the processor only.
+# ptts without `hub` has no code that can reach the network.
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["metal"], optional = true }
+ptts = { version = "0.10.0", default-features = false, features = ["hf"], optional = true }
+xn = { version = "0.2.16", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "test-util", "time"] }

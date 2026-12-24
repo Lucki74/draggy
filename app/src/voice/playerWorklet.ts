@@ -18,23 +18,56 @@ interface PlayerMessage {
   type?: string;
   samples?: Float32Array;
   rate?: number;
+  turn?: number;
 }
+
+/** What the renderer hears about a turn it opened with `begin`. */
+export interface PlayerReport {
+  type: "progress" | "idle" | "cancelled";
+  turn: number | null;
+  /** Samples heard this turn, at the context's rate. */
+  played: number;
+  buffered: number;
+  /** PCM messages received this turn, so a reader can tell an idle that came before its latest write. */
+  writes: number;
+}
+
+/** How often a turn's position is reported while it sounds. */
+const REPORT_SECONDS = 0.05;
 
 class VoicePlayerProcessor extends AudioWorkletProcessor {
   private readonly ring: PlayerRing = createPlayerRing(sampleRate);
   private underruns = 0;
   private idle = true;
+  private turn: number | null = null;
+  private writes = 0;
+  private sinceReport = 0;
 
   constructor() {
     super();
     this.port.onmessage = (event: MessageEvent) => {
       const data = event.data as PlayerMessage;
+      if (data?.type === "begin" && data.turn !== undefined) {
+        this.turn = data.turn;
+        this.writes = 0;
+        this.ring.begin();
+      }
       if (data?.type === "pcm" && data.samples && data.rate) {
+        this.writes++;
         if (!this.ring.write(data.samples, data.rate)) this.port.postMessage({ type: "overflow" });
       }
       if (data?.type === "finish") this.ring.finish();
-      if (data?.type === "cancel") this.ring.cancel();
+      if (data?.type === "cancel") {
+        this.ring.cancel();
+        this.report("cancelled");
+      }
     };
+  }
+
+  private report(type: PlayerReport["type"]) {
+    const { played, buffered } = this.ring.stats();
+    this.sinceReport = 0;
+    this.port.postMessage({ type, turn: this.turn, played, buffered, writes: this.writes } satisfies PlayerReport);
   }
 
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
@@ -51,8 +84,10 @@ class VoicePlayerProcessor extends AudioWorkletProcessor {
     const idle = this.ring.idle();
     if (idle !== this.idle) {
       this.idle = idle;
-      if (idle) this.port.postMessage({ type: "idle" });
+      if (idle) this.report("idle");
     }
+    this.sinceReport += channel.length;
+    if (this.turn !== null && !idle && this.sinceReport >= REPORT_SECONDS * sampleRate) this.report("progress");
     return true;
   }
 }

@@ -12,11 +12,15 @@ const CANCEL_FADE_MS = 30;
 export interface PlayerStats {
   buffered: number;
   underruns: number;
+  /** Queued samples that reached the output since `begin`: never what is still buffered, nor silence. */
+  played: number;
 }
 
 export interface PlayerRing {
   /** Adds audio recorded at `sourceRate`. Returns false when it does not fit and was dropped. */
   write: (pcm: Float32Array, sourceRate: number) => boolean;
+  /** A new turn starts: what has been played is counted from here. */
+  begin: () => void;
   /** Fills one render quantum. */
   process: (out: Float32Array) => void;
   /** No more audio is coming for this turn, so what is left plays without waiting for the jitter
@@ -42,6 +46,7 @@ export function createPlayerRing(contextRate: number): PlayerRing {
   let playing = false;
   let finished = false;
   let underruns = 0;
+  let played = 0;
   /** Samples of fade-in left after (re)starting. */
   let fadeIn = 0;
   /** Samples of fade-out left, after an underrun or a cancel; 0 when none. */
@@ -89,6 +94,10 @@ export function createPlayerRing(contextRate: number): PlayerRing {
       return true;
     },
 
+    begin() {
+      played = 0;
+    },
+
     process(out) {
       for (let i = 0; i < out.length; i++) {
         if (!playing && size > 0 && (size >= prebuffer || finished)) {
@@ -124,6 +133,7 @@ export function createPlayerRing(contextRate: number): PlayerRing {
         let value = ring[head];
         head = (head + 1) % capacity;
         size--;
+        played++;
         if (fadeIn > 0) {
           value *= 1 - fadeIn / edge;
           fadeIn--;
@@ -151,6 +161,6 @@ export function createPlayerRing(contextRate: number): PlayerRing {
 
     idle: () => !playing && size === 0 && fadeOut === 0,
 
-    stats: () => ({ buffered: size, underruns }),
+    stats: () => ({ buffered: size, underruns, played }),
   };
 }

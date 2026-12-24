@@ -18,14 +18,14 @@ export interface ImageRecommendation {
   cpu: boolean;
 }
 
-/** Ascending by quality, so the best rung that fits is the last one that does. */
+/** Ascending by quality, so the best rung that fits is the last one that does. Every one may be used commercially:
+ * Qwen-Image 2.1 is left out because its licence covers research only. */
 export const imageLadder: ImageRecommendation[] = [
   { vram: 2.5, memory: 3, reference: "second-state/stable-diffusion-v1-5-GGUF:Q8_0", filename: "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf", label: "Stable Diffusion 1.5", params: "0.9B", sizeGB: 1.76, cpu: true },
   { vram: 3.5, memory: 7, reference: "unsloth/FLUX.2-klein-4B-GGUF:Q4_K_M", filename: "flux-2-klein-4b-Q4_K_M.gguf", label: "FLUX.2 klein 4B", params: "4B", sizeGB: 5.44, cpu: true },
   { vram: 6.5, memory: 9.5, reference: "unsloth/Z-Image-Turbo-GGUF:Q4_K_M", filename: "z-image-turbo-Q4_K_M.gguf", label: "Z-Image Turbo", params: "6B", sizeGB: 7.86, cpu: false },
-  { vram: 9, memory: 12, reference: "unsloth/Z-Image-Turbo-GGUF:Q8_0", filename: "z-image-turbo-Q8_0.gguf", label: "Z-Image Turbo Q8", params: "6B", sizeGB: 10.06, cpu: false },
-  { vram: 9.5, memory: 13.5, reference: "unsloth/Qwen-Image-2.1-GGUF:Q6_K", filename: "qwen-image-2.1-Q6_K.gguf", label: "Qwen-Image 2.1", params: "7B", sizeGB: 11.98, cpu: false },
-  { vram: 11, memory: 15, reference: "unsloth/Qwen-Image-2.1-GGUF:Q8_0", filename: "qwen-image-2.1-Q8_0.gguf", label: "Qwen-Image 2.1 Q8", params: "7B", sizeGB: 13.35, cpu: false },
+  { vram: 7.5, memory: 9.5, reference: "unsloth/ERNIE-Image-Turbo-GGUF:Q4_K_M", filename: "ernie-image-turbo-Q4_K_M.gguf", label: "ERNIE-Image Turbo", params: "8B", sizeGB: 7.5, cpu: false },
+  { vram: 11, memory: 13.5, reference: "unsloth/ERNIE-Image-Turbo-GGUF:Q8_0", filename: "ernie-image-turbo-Q8_0.gguf", label: "ERNIE-Image Turbo Q8", params: "8B", sizeGB: 11.18, cpu: false },
 ];
 
 /** Diffusion needs its weights on the card each step; the encoder and VAE can wait in RAM. */

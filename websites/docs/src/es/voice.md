@@ -15,17 +15,19 @@ Usa auriculares, para que el micrófono no capte su propia voz.
 | Tecla | Acción |
 | --- | --- |
 | `Esc` | Terminar la conversación |
-| `Espacio` | Silenciar o activar el micrófono |
+| `Espacio` | Silenciar o activar el micrófono. Con **Pulsar para hablar**, mantenla pulsada mientras hablas |
 
 Usa los botones de la pantalla Hablar para saltar la respuesta o mostrar la transcripción.
 
 ## Voces
 
-**Básica** usa las voces que proporciona tu sistema operativo. **Natural** es una voz neuronal que se ejecuta en tu equipo. Se descarga de Hugging Face la primera vez y habla inglés, francés y español. La velocidad tiene cuatro pasos: 0,9x, 1x, 1,1x y 1,25x. En ruso se usa la voz del sistema.
+**Básica** usa las voces que proporciona tu sistema operativo. **Natural** es una voz neuronal que se ejecuta en tu equipo. Se descarga de Hugging Face la primera vez y habla inglés, francés, español y ruso. La velocidad tiene cuatro pasos: 0,9x, 1x, 1,1x y 1,25x.
+
+En inglés, **Natural** usa un paquete de voz de unos 630 MB. Hablar te pregunta antes de descargarlo y comprueba cada archivo. Tienes siete voces y puedes cambiar de voz mientras hablas. El micrófono funciona en manos libres salvo que elijas **Pulsar para hablar**, en la pantalla Hablar o en los ajustes de Hablar.
 
 **Nube** envía el texto de la respuesta, y no tu voz, a OpenAI o Google Gemini, para que la voz de ese proveedor pueda leerla. Aceptas cada proveedor antes. Si una voz en la nube falla a mitad de respuesta, una voz local termina la respuesta. En los ajustes de Hablar eliges el modelo y el nombre de la voz en la nube.
 
-La escucha se ejecuta en tu equipo, con Whisper base, o con Moonshine base para inglés. Tu audio no se sube.
+La escucha se ejecuta en tu equipo. En inglés, el paquete de voz escucha con Cohere Transcribe Nano, y las demás voces usan Moonshine base. Los otros idiomas usan Whisper base. Tu audio no se sube.
 
 ## Cuando algo sale mal
 
