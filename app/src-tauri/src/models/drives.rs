@@ -136,7 +136,9 @@ pub fn drives_for(preferred: &Path) -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::large_store::{PARTIAL_MARKER, RepoFile, Target, default_dir, plan_preferring};
+    use crate::models::large_store::{
+        PARTIAL_MARKER, RepoFile, Target, default_dir, plan_preferring,
+    };
 
     fn repo_file(size: u64) -> RepoFile {
         RepoFile {
