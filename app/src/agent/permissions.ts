@@ -1,6 +1,6 @@
 import type { PermissionMode, PermissionRule } from "../types";
 import type { Concern } from "./smart";
-import { allowedCommands, allows, denies } from "./permissionRules";
+import { allowedCommands, allows, denies, inFolder, pathCovers } from "./permissionRules";
 import {
   commandCovered,
   commandGrantTargets,
@@ -299,10 +299,18 @@ export function decide(query: PermissionQuery): Verdict {
 
   // A "Never allow" rule wins over every mode and every earlier "Always".
   const call = { tool, annotations, target, shell };
-  const deniedPath = (rule: PermissionRule) =>
-    rule.kind === "path" && paths.some((path) => denies(rule, { ...call, target: path }));
-  if (rules.some((rule) => rule.effect === "deny" && (denies(rule, call) || deniedPath(rule)))) {
+  const denied = rules.filter((rule) => rule.effect === "deny");
+  const deniedPath = (rule: PermissionRule) => rule.kind === "path" && paths.some((path) => denies(rule, { tool, target: path }));
+  if (denied.some((rule) => denies(rule, call) || deniedPath(rule))) {
     return { decision: "deny", reason: "The user has blocked this in the Permissions settings. Do not try it another way." };
+  }
+  // Staging a folder takes everything in it, so a folder that holds a blocked path is refused too.
+  const held = annotations.executes && denied.find((rule) => rule.kind === "path" && paths.some((path) => pathCovers(path, rule.value)));
+  if (held) {
+    return {
+      decision: "deny",
+      reason: `A folder this names holds ${held.value}, which the user has blocked in the Permissions settings. Name the other files one by one instead.`,
+    };
   }
 
   // Reading is allowed everywhere, plan mode included: looking at the project
@@ -468,20 +476,21 @@ const PATH_KEYS = [
   "paths",
 ];
 
-/** Every path a call names, for "Never allow" path rules; "Always" still remembers only the first. */
-export function pathsFromArgs(args: Record<string, unknown>): string[] {
-  return PATH_KEYS.flatMap((key) => {
+/** Every path a call names, for "Never allow" path rules; "Always" still remembers only the first. With a folder,
+ * a relative path is read from it. */
+export function pathsFromArgs(args: Record<string, unknown>, folder?: string): string[] {
+  const named = PATH_KEYS.flatMap((key) => {
     const value = args[key];
-    return typeof value === "string" ? value.split(/\r?\n/).map((path) => path.trim()).filter(Boolean) : [];
+    const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/\r?\n/) : [];
+    return list.map((path) => String(path).trim()).filter(Boolean);
   });
+  return folder ? named.map((path) => inFolder(folder, path)) : named;
 }
 
 /** What the call is about. A command is judged by its command alone, whatever else the call carries. */
 export function targetFromArgs(args: Record<string, unknown>, executes = false): string | null {
-  if (executes) {
-    const command = args.command;
-    return typeof command === "string" && command.trim() ? command.trim() : null;
-  }
+  // The text the command tools run, whatever type the model sent.
+  if (executes) return args.command == null ? null : String(args.command).trim() || null;
   for (const key of TARGET_KEYS) {
     const value = args[key];
     if (typeof value === "string" && value.trim()) return value.trim();

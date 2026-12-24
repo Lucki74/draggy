@@ -26,6 +26,21 @@ function joinPath(root: string, relative: string): string {
   return `${root.replace(/[\\/]+$/, "")}/${relative.trim().replace(/^\.?[\\/]+/, "")}`;
 }
 
+/** A path as a full path: a relative one read from the folder, with "." and ".." worked out. */
+export function inFolder(folder: string, path: string): string {
+  const full = (isAbsolute(path) ? path : joinPath(folder, path)).replace(/\\/g, "/");
+  // A project on a network share keeps the two slashes its path starts with, as its rules do.
+  const share = /^[\\/]{2}/.test(folder) && full.startsWith("//") ? "/" : "";
+  const [first, ...rest] = full.split("/");
+  const parts = [first];
+  for (const part of rest) {
+    if (part === "..") {
+      if (parts.length > 1) parts.pop();
+    } else if (part && part !== ".") parts.push(part);
+  }
+  return share + (parts.join("/") || "/");
+}
+
 function normalisePath(value: string): string {
   return value
     .trim()
@@ -35,7 +50,7 @@ function normalisePath(value: string): string {
     .toLowerCase();
 }
 
-function pathCovers(rule: string, target: string): boolean {
+export function pathCovers(rule: string, target: string): boolean {
   const ruled = normalisePath(rule);
   const asked = normalisePath(target);
   return !!ruled && (asked === ruled || asked.startsWith(`${ruled}/`));
