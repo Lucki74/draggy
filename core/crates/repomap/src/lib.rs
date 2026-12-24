@@ -18,7 +18,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 /// it.
 static OPEN: LazyLock<Mutex<HashMap<PathBuf, Arc<RepoIndex>>>> = LazyLock::new(Mutex::default);
 
-/// The index of `root`, kept in a database under `cache_dir` named after the folder, opened once per process.
+/// The index of `root`, kept in a database under `cache_dir` named after the folder, opened once per process. The
+/// folder `cache_dir` is in, Draggy's data folder, stays out of it.
 pub fn shared(root: &Path, cache_dir: &Path) -> Result<Arc<RepoIndex>> {
     let root = dunce_canonical(root);
     let mut open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -29,7 +30,11 @@ pub fn shared(root: &Path, cache_dir: &Path) -> Result<Arc<RepoIndex>> {
         "{:016x}.db",
         fnv(root.to_string_lossy().as_bytes())
     ));
-    let index = Arc::new(RepoIndex::open(&root, &db)?);
+    let index = RepoIndex::open(&root, &db)?;
+    let index = Arc::new(match cache_dir.parent() {
+        Some(data) => index.without(data),
+        None => index,
+    });
     open.insert(root, Arc::clone(&index));
     Ok(index)
 }
