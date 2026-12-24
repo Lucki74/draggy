@@ -47,7 +47,7 @@ describe("what people type", () => {
     const { first: top, missed } = measure(SETTINGS_QUERIES);
     expect(SETTINGS_QUERIES.length).toBeGreaterThanOrEqual(60);
     expect(missed).toEqual([]);
-    expect(top).toBeGreaterThanOrEqual(108);
+    expect(top).toBeGreaterThanOrEqual(107);
   });
 
   it("does as well on queries written without seeing its words", () => {

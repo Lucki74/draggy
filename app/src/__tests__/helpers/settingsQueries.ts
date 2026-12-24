@@ -58,7 +58,6 @@ export const SETTINGS_QUERIES: SettingsQuery[] = [
     ["block command", "permissions", "neverAllow"],
     ["logs", "diagnostics", "openLogFolder"],
     ["temprature", "api", "apiTemperature"],
-    ["github login", "code", "githubDevice"],
   ]),
   ...table("fr", [
     ["yolo", "code", "defaultPermission"],

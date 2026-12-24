@@ -159,10 +159,6 @@ export const SEARCH_WORDS: Record<string, Words> = {
   sandboxNetwork: ["sandbox internet access, npm install, pip install, offline commands", "accès internet du bac à sable, npm install, pip install", "acceso a internet del entorno aislado, npm install, pip install", "интернет в песочнице, npm install, pip install"],
   lspTitle: ["LSP, code errors, linting, TypeScript, rust-analyzer, IntelliSense", "LSP, erreurs de code, lint, TypeScript", "LSP, errores de código, lint, TypeScript", "LSP, ошибки в коде, линтер, TypeScript"],
   lspWarnings: ["lint warnings, code warnings", "avertissements du code, lint", "avisos del código, lint", "предупреждения в коде, линтер"],
-  githubTitle: ["pull requests, issues, CI, repository", "pull requests, tickets, CI, dépôt", "pull requests, incidencias, CI, repositorio", "пул-реквесты, задачи, CI, репозиторий"],
-  githubSignedIn: ["GitHub sign out, log out, disconnect GitHub", "déconnexion GitHub, se déconnecter", "cerrar sesión de GitHub, desconectar GitHub", "выйти из GitHub, отключить GitHub"],
-  githubDevice: ["GitHub login, log in to GitHub, connect GitHub", "connexion GitHub, connecter GitHub", "conectar GitHub, entrar en GitHub", "вход в GitHub, подключить GitHub"],
-  githubAccessToken: ["GitHub token, PAT, personal access token", "jeton GitHub, PAT", "token de GitHub, PAT", "токен GitHub, PAT, персональный токен"],
   defaultPermission: ["default permission mode, ask before edits, auto accept, plan only, full access, YOLO mode", "mode d'autorisation par défaut, demander avant de modifier, accepter automatiquement, plan seul, mode YOLO", "modo de permisos predeterminado, preguntar antes de editar, aceptar automáticamente, solo plan, modo YOLO", "режим разрешений по умолчанию, спрашивать перед правками, принимать автоматически, только план, режим YOLO"],
 
   // Talk

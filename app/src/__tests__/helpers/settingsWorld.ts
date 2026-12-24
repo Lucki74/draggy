@@ -1,6 +1,6 @@
 import type { Workspace } from "../../types";
 
-/** A machine with everything a settings page can show: GitHub, a sandbox, a risk model, trusted sites. */
+/** A machine with everything a settings page can show: a sandbox, a risk model, trusted sites. */
 
 export const PROJECT: Workspace = {
   id: "weather",
@@ -37,7 +37,6 @@ export function fillSettingsWorld() {
   part("pricing", { status: answer({ success: false }), table: answer({ success: false }), onUpdated: () => () => {} });
   part("metrics", { summary: answer({ success: false }), onChanged: () => () => {} });
   part("lsp", { servers: answer([]), settings: answer({ warnings: true }) });
-  part("github", { status: answer({ signedIn: false, deviceFlow: true, login: null }) });
   part("risk", { status: answer({ supported: true, installed: true, model: "risk", size: 1 }) });
   part("browserAgent", { trustedSites: answer(["https://example.com"]) });
   part("browserDriver", { status: answer({ state: "missing", bytes: 1 }), onStatus: () => () => {}, onProgress: () => () => {} });
