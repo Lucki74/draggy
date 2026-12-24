@@ -13,6 +13,7 @@ export type SettingsTab =
   | "memory"
   | "data"
   | "diagnostics"
+  | "sandbox"
   | "api"
   | "chat"
   | "talk"
@@ -51,6 +52,7 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
       { id: "memory", label: "memoryPage", icon: "brain" },
       { id: "data", label: "data", icon: "database" },
       { id: "diagnostics", label: "diagnostics", icon: "terminal-window" },
+      { id: "sandbox", label: "sandboxTitle", icon: "shield" },
       { id: "extensions", label: "extensions", icon: "puzzle-piece" },
       { id: "remote", label: "remoteAccess", icon: "scan" },
       { id: "api", label: "apiServer", icon: "plug" },

@@ -149,9 +149,10 @@ impl Sandbox for VzSandbox {
             let proxy = PROXY_ENV.map(|(name, value)| (name.to_string(), value.to_string()));
             request.env.splice(0..0, proxy);
         }
+        // Nothing was sent yet, so a VM that died since its last run costs a boot instead of a failed command.
         let stream = UnixStream::connect(&self.socket)
             .await
-            .map_err(SandboxError::Agent)?;
+            .map_err(|error| SandboxError::Gone(error.to_string()))?;
         wire::run(stream, &request, output, cancel, limits).await
     }
 

@@ -7,9 +7,8 @@ import type { SandboxBackend, SandboxBackendChoice, SandboxBackendInfo } from ".
 type Translate = (key: string) => string;
 
 /** Where commands run: Draggy's own sandbox, a Docker container or a host from `~/.ssh/config`. The Docker image
- * downloads only after a yes, and a backend that cannot run a command falls back to Draggy's own sandbox. `group`
- * wraps the rows in a group of their own, for a machine with no sandbox where nothing else is shown. */
-export default function SandboxBackendRows({ t, group }: { t: Translate; group?: string }) {
+ * downloads only after a yes, and a backend that cannot run a command falls back to Draggy's own sandbox. */
+export default function SandboxBackendRows({ t }: { t: Translate }) {
   const [api] = useState(() => (typeof window === "undefined" ? undefined : window.draggy?.sandbox));
   const [info, setInfo] = useState<SandboxBackendInfo | null>(null);
   const [image, setImage] = useState("");
@@ -75,8 +74,8 @@ export default function SandboxBackendRows({ t, group }: { t: Translate; group?:
       : (info.docker.problem ?? "");
   const canPull = info.docker.installed && !info.docker.ready && !pulling;
 
-  const rows = (
-    <>
+  return (
+    <Group>
       <Row label={t("sandboxBackend")} description={failure || t("sandboxBackendHint")}>
         <Select
           value={backend}
@@ -133,7 +132,6 @@ export default function SandboxBackendRows({ t, group }: { t: Translate; group?:
           />
         </Row>
       )}
-    </>
+    </Group>
   );
-  return group ? <Group title={group}>{rows}</Group> : rows;
 }

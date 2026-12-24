@@ -17,6 +17,7 @@ import MemoryPage from "./MemoryPage";
 import RoutinesPage from "./RoutinesPage";
 import RemoteAccessPage from "./RemoteAccessPage";
 import ApiServerField from "./ApiServerField";
+import SandboxPage from "./SandboxPage";
 import StatisticsTab from "../stats/StatisticsTab";
 import BudgetsGroup from "./BudgetsGroup";
 import PricesGroup from "./PricesGroup";
@@ -220,6 +221,8 @@ export default function SettingsPage(props: SettingsPageProps) {
             )}
 
             {tab === "diagnostics" && <DiagnosticsPage t={t} />}
+
+            {tab === "sandbox" && <SandboxPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "api" && (
               <Page title={t("apiServer")}>

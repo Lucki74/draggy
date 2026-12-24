@@ -11,9 +11,13 @@ export interface Part {
   icon: IconName;
   state: PartState;
   percent?: number;
-  /** Shown under a failed part; a few words at most. */
+  /** What a working part does now, where a percentage would not say. */
+  note?: string;
+  /** Why a failed part failed, and what helps. */
   error?: string;
   onRetry?: () => void;
+  /** Another way to get a failed part, such as a smaller download. */
+  instead?: { label: string; onSelect: () => void };
 }
 
 /** The last step: every part with its state, and Open Draggy once each one passed or was skipped. */
@@ -38,8 +42,16 @@ export default function Install({
             <Icon name={part.icon} size={18} className="flex-shrink-0 text-text-secondary" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[0.875rem] leading-5 text-text-primary">{part.label}</p>
+              {part.state === "working" && part.note && (
+                <p className="text-[0.8125rem] leading-5 text-text-secondary">{part.note}</p>
+              )}
               {part.state === "failed" && part.error && (
-                <p className="truncate text-[0.8125rem] leading-5 text-danger">{part.error}</p>
+                <p className="text-[0.8125rem] leading-5 text-danger">{part.error}</p>
+              )}
+              {part.state === "failed" && part.instead && (
+                <Button size="dense" className="mt-2" onClick={part.instead.onSelect}>
+                  {part.instead.label}
+                </Button>
               )}
             </div>
             <PartStatus part={part} onSkip={() => onSkip(part.id)} t={t} />

@@ -12,15 +12,8 @@ import type { ModelManager } from "./useModelManager";
 import LibraryPanel from "./LibraryPanel";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
 import { RULE_KINDS, sameRule } from "../agent/permissionRules";
-import { chooseSandboxTier, sandboxTiers, switchSandboxTier, useSandbox } from "../app/sandbox";
-import SandboxTierRow from "./SandboxTierRow";
-import SandboxBackendRows from "./SandboxBackendRows";
 import SmartApprovalsGroup from "./SmartApprovalsGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
-import { sandboxTierName } from "./sandboxTierText";
-import { formatBytes } from "../formatBytes";
-import { fill } from "../onboarding/text";
-import type { SandboxTierInfo } from "../types";
 
 const NO_LIMIT = "none";
 
@@ -141,8 +134,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
         </Row>
       </Group>
 
-      <SandboxGroup settings={settings} onUpdate={onUpdate} t={t} />
-
       <LanguageServersGroup t={t} />
 
       <Group title={t("defaultPermission")}>
@@ -180,68 +171,6 @@ interface ProjectsPageProps {
   /** Present when the document library is on: each project keeps its own folders. */
   library?: { manager: ModelManager; embedModel: string; onChange?: () => void };
   t: Translate;
-}
-
-/** The sandbox's pre-loaded tools and whether its commands reach the public internet, through Draggy's proxy. Hidden
- * where no sandbox can run, as on an Intel Mac; an Apple silicon Mac has both. */
-export function SandboxGroup({ settings, onUpdate, t }: Pick<CodePreferencesProps, "settings" | "onUpdate" | "t">) {
-  const { status, installing, failure } = useSandbox();
-  const [switching, setSwitching] = useState<SandboxTierInfo | null>(null);
-  if (status.state === "loading") return null;
-  // No sandbox of Draggy's own here, but commands can still run in Docker or over SSH.
-  if (status.state === "macos" || status.state === "unavailable")
-    return <SandboxBackendRows t={t} group={t("sandboxTitle")} />;
-  const tiers = sandboxTiers(status);
-  const selected = status.selectedTier;
-  const language = settings.language;
-  // A set-up sandbox downloads the new tier only after a yes; one not set up yet only remembers the choice.
-  const pick = (tier: SandboxTierInfo) => {
-    if (status.state === "ready") setSwitching(tier);
-    else void chooseSandboxTier(tier.id);
-  };
-  const busy = installing ? t("sandboxSettingUp") : failure ? `${t("sandboxSetupFailed")} ${failure}` : undefined;
-  return (
-    <Group title={t("sandboxTitle")}>
-      <SandboxBackendRows t={t} />
-      {selected && tiers.length > 0 && (
-        <SandboxTierRow
-          tiers={tiers}
-          value={selected}
-          onChange={(id) => {
-            const tier = tiers.find((info) => info.id === id);
-            if (tier && !installing) pick(tier);
-          }}
-          note={busy}
-          language={language}
-          t={t}
-        />
-      )}
-      <Row label={t("sandboxNetwork")} description={t("sandboxNetworkHint")}>
-        <Toggle
-          checked={settings.sandboxNetwork === true}
-          onChange={(sandboxNetwork) => onUpdate({ sandboxNetwork })}
-          label={t("sandboxNetwork")}
-        />
-      </Row>
-      {switching && switching.downloadBytes !== null && (
-        <ConfirmDialog
-          title={fill(t("sandboxTierSwitchTitle"), { tier: sandboxTierName(switching.id, t) })}
-          body={fill(t("sandboxTierSwitchBody"), {
-            tier: sandboxTierName(switching.id, t),
-            size: formatBytes(switching.downloadBytes, language),
-          })}
-          confirmLabel={t("sandboxConfirmDownload")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onCancel={() => setSwitching(null)}
-          onConfirm={() => {
-            setSwitching(null);
-            void switchSandboxTier(switching.id);
-          }}
-        />
-      )}
-    </Group>
-  );
 }
 
 export function ProjectsPage({

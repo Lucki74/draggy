@@ -75,7 +75,17 @@ export function WorkTab({ work, percent, warnings, yolo, t }: WorkTabProps) {
                                     {reason}
                                 </p>
                             ))}
-                            <SandboxNotice t={t} yolo={yolo} />
+                            <SandboxNotice
+                                t={t}
+                                yolo={yolo}
+                                onOpenSettings={
+                                    work.onSandboxSettings &&
+                                    (() => {
+                                        close();
+                                        work.onSandboxSettings?.();
+                                    })
+                                }
+                            />
                             <SandboxGitNotice t={t} />
                         </div>
                     )}
