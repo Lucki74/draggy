@@ -71,7 +71,7 @@ export interface AgentRuns {
   setChatContext: TaskManager["setChatContext"];
   setProjectMode?: TaskManager["setProjectMode"];
   getQueues?: TaskManager["queues"];
-  revokeDevice?: TaskManager["revokeDevice"];
+  keepDevices?: TaskManager["keepDevices"];
   isRunning?: TaskManager["isRunning"];
   answerQuestion: (questionId: string, reply: UserReply | null) => void;
   /** Folds the older conversation into notes now. */
@@ -178,7 +178,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       setChatContext: manager.setChatContext,
       setProjectMode: manager.setProjectMode,
       getQueues: manager.queues,
-      revokeDevice: manager.revokeDevice,
+      keepDevices: manager.keepDevices,
       isRunning: manager.isRunning,
       answerQuestion: manager.answerQuestion,
       compact: manager.compact,

@@ -133,6 +133,8 @@ export interface ChatContext {
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
   /** The turn is over, stopped or not. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean; continuing?: boolean }) => void;
+  /** The chat's last queued message was taken back, and no paired device's turn runs or waits here. */
+  onQueueCleared?: (chatId: string) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
   endsWithTurn?: boolean;
 }
@@ -214,8 +216,8 @@ export interface TaskManager {
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
   sendQueuedNow: (chatId: string, id: string) => void;
-  /** Stops running/parked turns and drops queued messages started by a revoked device. */
-  revokeDevice?: (deviceId: string) => void;
+  /** Stops the turns and drops the queued messages of every device that is no longer paired, seen since the start or not. */
+  keepDevices?: (paired: string[]) => void;
   /** Hands a note to the running turn at its next step; sent as a message when nothing runs. */
   steer: (chatId: string, content: string) => void;
   /** Takes back a note the running turn has not read yet; false once it was read. */
@@ -1348,7 +1350,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   function clearIdleWait(chatId: string) {
     if (queueOf(chatId).length > 0 || parked.has(chatId)) return;
-    if (!turnOwner.has(chatId)) chatContexts.get(chatId)?.onEnded?.(chatId, { aborted: false, failed: false });
+    if (!turnOwner.has(chatId)) chatContexts.get(chatId)?.onQueueCleared?.(chatId);
     if (runs.has(chatId)) return;
     const place = waitingTurn.indexOf(chatId);
     if (place !== -1) waitingTurn.splice(place, 1);
@@ -1398,21 +1400,22 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     sendNow(chatId, item.content, item.attachments, item.typedText, item.agent, item.deviceId);
   }
 
-  function revokeDevice(deviceId: string) {
+  function keepDevices(paired: string[]) {
+    const revoked = (deviceId?: string) => deviceId !== undefined && !paired.includes(deviceId);
     for (const [chatId, queue] of [...queueMap]) {
-      const kept = queue.filter((item) => item.deviceId !== deviceId);
+      const kept = queue.filter((item) => !revoked(item.deviceId));
       if (kept.length === queue.length) continue;
       setQueue(chatId, kept);
       clearIdleWait(chatId);
     }
     for (const [chatId, held] of [...parked]) {
-      if (held.deviceId !== deviceId) continue;
+      if (!revoked(held.deviceId)) continue;
       stop(chatId);
       // Keep waiting turns for other devices queued in the same chat alive.
       if (queueOf(chatId).length > 0) waitForTurn(chatId);
     }
     for (const [chatId, owner] of [...turnOwner]) {
-      if (owner === deviceId && runs.has(chatId)) stop(chatId);
+      if (revoked(owner) && runs.has(chatId)) stop(chatId);
     }
   }
 
@@ -1687,7 +1690,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     removeQueued,
     moveQueued,
     sendQueuedNow,
-    revokeDevice,
+    keepDevices,
     steer,
     unsteer,
     sendNow,

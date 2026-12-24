@@ -225,7 +225,7 @@ it("stops a queued phone message after it starts behind a computer reply", async
   expect(world.runs().running).toEqual([]);
 });
 
-it("removes a delayed queued item when the runtime has no revokeDevice hook", async () => {
+it("removes a delayed queued item when the runtime has no keepDevices hook", async () => {
   const { createRemoteHost } = await import("../remote/host");
   const removeQueued = vi.fn();
   let queues: Record<string, { id: string; content: string }[]> = {};
