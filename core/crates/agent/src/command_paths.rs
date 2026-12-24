@@ -52,6 +52,8 @@ const FINDER_VALUES: &str = r"^(-[ABCmdDgtT]|--(i?glob|type|type-not|include|exc
 /// Flags whose value is the text of a message.
 const MESSAGE_FLAG: &str = r"^(-[a-z]*m|--message|--title|--body|-t|-b)$";
 const JOINED_MESSAGE: &str = r"^(-m|--(message|title|body)=)";
+/// Programs that take a file, or no text at all, where others take a message.
+const FILE_BODIES: &str = "aws curl ansible-playbook";
 /// Programs that print names they are given, or some of them, and ones that count them.
 const PASSERS: &str = "head tail sort grep egrep fgrep rg cut tr uniq sed tac rev awk gawk mawk sort-object where-object select-object";
 const COUNTERS: &str = "wc measure-object";
@@ -1043,16 +1045,20 @@ impl Line<'_> {
     fn own_words(&self, at: usize) -> Vec<&Word> {
         static MESSAGE: Pattern = OnceLock::new();
         static JOINED: Pattern = OnceLock::new();
+        static CODE: Pattern = OnceLock::new();
         let (start, name) = &self.programs[at];
         let words = self.commands[at].words.get(start + 1..).unwrap_or_default();
         let script = words
             .iter()
             .position(|word| !word.bash.starts_with('-'))
             .filter(|_| name.ends_with("awk"));
-        let given = |at: usize, word: &Word| {
-            script.is_some_and(|script| script == at || word.text.contains('{'))
-                || matches(&JOINED, JOINED_MESSAGE, &word.bash)
+        let message = |at: usize, word: &Word| {
+            matches(&JOINED, JOINED_MESSAGE, &word.bash)
                 || (at > 0 && matches(&MESSAGE, MESSAGE_FLAG, &words[at - 1].bash))
+        };
+        let given = |at: usize, word: &Word| {
+            script.is_some_and(|script| script == at || matches(&CODE, r"(^|[^$])\{", &word.text))
+                || (!one_of(FILE_BODIES, name) && message(at, word))
         };
         let own = words
             .iter()
@@ -1572,9 +1578,12 @@ impl Reader {
                 || ["-path", "-literalpath"]
                     .iter()
                     .any(|named| after.eq_ignore_ascii_case(named));
-            if pattern && !flag.starts_with('-') && !(is_file || flag.starts_with(',')) {
+            if pattern && !flag.starts_with('-') && !is_file {
                 pattern = false;
-                continue;
+                // "Select-String -Path a.ts ,b.ts KEY" goes on with its files.
+                if name != "select-string" || !flag.starts_with(',') {
+                    continue;
+                }
             }
             if name == "find" && matches(&FIND_VALUE, r"^-i?(name|path|wholename|regex)$", after) {
                 continue;

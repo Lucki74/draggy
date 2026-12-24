@@ -202,6 +202,8 @@ const FOLDER_FLAG = /^(-C|--cwd|--prefix|--directory)$/;
 const JOINED_FOLDER = /^(?:-C|--(?:cwd|prefix|directory)=)([\s\S]+)$/;
 /** Flags whose value is a message for people. */
 const MESSAGE_FLAG = /^(-[a-z]*m|--message|--title|--body|-t|-b)$/;
+/** Programs that take a file, or no text at all, where others take a message. */
+const FILE_BODIES = new Set("aws curl ansible-playbook".split(" "));
 const JOINED_MESSAGE = /^(-m|--(message|title|body)=)/;
 const CODE_FLAG = /^(-c|-e|-x|--call|--eval|--command)$/;
 
@@ -606,7 +608,8 @@ export function pathsInCommand(command: string, folder: string | undefined, last
     const own = (one: Command, start: number, name: string) => {
       const words = one.words.slice(start + 1);
       const script = /awk$/.test(name) ? words.find((word) => !word.bash.startsWith("-")) : undefined;
-      return words.filter((word, at) => word !== script && !(script && word.text.includes("{")) && !JOINED_MESSAGE.test(word.bash) && !MESSAGE_FLAG.test(words[at - 1]?.bash ?? ""));
+      const message = (word: Word, at: number) => !FILE_BODIES.has(name) && (JOINED_MESSAGE.test(word.bash) || MESSAGE_FLAG.test(words[at - 1]?.bash ?? ""));
+      return words.filter((word, at) => word !== script && !(script && /(^|[^$])\{/.test(word.text)) && !message(word, at));
     };
     const filled = (words: Word[]) => words.some((word) => /[$`]/.test(word.text) || word.bash.includes(UNKNOWN));
     // The names a loop goes over are only shown.
@@ -704,9 +707,10 @@ export function pathsInCommand(command: string, folder: string | undefined, last
         }
         if (finder && (FINDER_VALUES.test(before) || /^(-e|--regexp|-pattern)$/i.test(before))) return;
         if (finder && /^--(i?glob|include|exclude|exclude-dir|regexp)=/.test(flag)) return;
-        if (pattern && !/^[-,]/.test(flag) && !/^-(literal)?path$|,$/i.test(before) ) {
+        if (pattern && !flag.startsWith("-") && !/^-(literal)?path$|,$/i.test(before)) {
           pattern = false;
-          return;
+          // "Select-String -Path a.ts ,b.ts KEY" goes on with its files.
+          if (name !== "select-string" || !flag.startsWith(",")) return;
         }
         if (name === "find" && FIND_PATTERN.test(before)) return;
         if (/^--(message|title|body|grep)=/.test(flag)) return;

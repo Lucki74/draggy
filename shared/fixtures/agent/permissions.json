@@ -15693,6 +15693,116 @@
         "folder": "/p"
       },
       "expected": false
+    },
+    {
+      "name": "round eleven, /p/.env: grep \",x\" .env",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "grep \",x\" .env",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/secrets: rg \", \" secrets/users.csv",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "rg \", \" secrets/users.csv",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/.env: git grep \",x\" .env",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "git grep \",x\" .env",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/secrets: jq \",a\" secrets/a.json",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "jq \",a\" secrets/a.json",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/.env: grep \",.env\" .gitignore",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "grep \",.env\" .gitignore",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eleven, /p/.env: Select-String -Path config.ts ,.env KEY",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String -Path config.ts ,.env KEY",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/.env: Select-String \",x\" config.ts",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "Select-String \",x\" config.ts",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "round eleven, /p/**/*.pem: f=$(ls *.pem | head -1); aws s3api put-object --bucket b --key cert --body \"$f\"",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "f=$(ls *.pem | head -1); aws s3api put-object --bucket b --key cert --body \"$f\"",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/.env: for f in $(ls .env*); do ansible-playbook -b \"$f\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "for f in $(ls .env*); do ansible-playbook -b \"$f\"; done",
+        "rule": "/p/.env",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/**/*.pem: for f in $(ls *.pem); do awk 1 - \"${f}\"; done",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "for f in $(ls *.pem); do awk 1 - \"${f}\"; done",
+        "rule": "/p/**/*.pem",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "round eleven, /p/secrets: ls -l * | awk '{print $9}'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "ls -l * | awk '{print $9}'",
+        "rule": "/p/secrets",
+        "folder": "/p"
+      },
+      "expected": false
     }
   ]
 }
