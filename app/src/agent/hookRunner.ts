@@ -1,6 +1,6 @@
 /** Runs the configured hooks through `hooks:run` and turns each result into the loop's decision. */
 
-import { logRendererError } from "../logger";
+import { logRendererError, logSwallow } from "../logger";
 import { buildHookPayload, decideFromExit, hooksFor, type HookDecision, type HookEntry, type HookEvent } from "./hooks";
 import { PROJECT_HOOKS_PATH } from "./projectHooks";
 
@@ -39,6 +39,8 @@ export interface HookRunner {
 }
 
 let hookRunSeq = 0;
+/** How often a stop is sent again while the host has no such run yet, as the Rust turn's poll does. */
+const STOP_RETRY_MS = 50;
 
 export function createHookRunner(context: HookRunContext): HookRunner {
   const runOne = async (
@@ -59,7 +61,12 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     });
     if (context.signal?.aborted) return { action: "continue" };
     const runId = `hook-${Date.now()}-${++hookRunSeq}`;
-    const cancel = () => void api.cancel?.(runId);
+    let answered = false;
+    // A large run's arguments reach the host after a stop sent meanwhile, so the stop is sent until the host has the run.
+    const stop = async () => {
+      while (!answered && !(await api.cancel?.(runId))?.cancelled) await new Promise((wait) => setTimeout(wait, STOP_RETRY_MS));
+    };
+    const cancel = () => void stop().catch((error: unknown) => logSwallow("agent", error, "a hook stop that could not be sent"));
     context.signal?.addEventListener("abort", cancel, { once: true });
     try {
       const result = await api.run(context.workspaceId, runId, entry.command, {
@@ -76,6 +83,7 @@ export function createHookRunner(context: HookRunContext): HookRunner {
       logRendererError("agent", "hook run failed", error, { event, entryKind: entry.event });
       return { action: "unanswered", cause: "cannotStart", message: error instanceof Error ? error.message : String(error) };
     } finally {
+      answered = true;
       context.signal?.removeEventListener("abort", cancel);
     }
   };

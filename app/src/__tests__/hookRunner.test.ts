@@ -247,6 +247,56 @@ describe("hook runner", () => {
     expect(await pending).toEqual({ action: "continue" });
   });
 
+  it("sends the stop again until the host has the run, since a large run's arguments reach it after the stop", async () => {
+    vi.useFakeTimers();
+    let finish: (value: RunResult) => void = () => {};
+    const run = vi.fn((..._args: unknown[]) => new Promise<RunResult>((resolve) => (finish = resolve)));
+    const answers = [false, false, true];
+    const cancel = vi.fn(async () => ({ cancelled: answers.shift() ?? true }));
+    (window as unknown as { draggy: unknown }).draggy = { hooks: { run, cancel } };
+    const controller = new AbortController();
+    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "slow.sh")], onNotice: notify, signal: controller.signal });
+    const pending = runner.runHooks("PreToolUse", "write_file", {});
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(cancel.mock.calls.every((call: unknown[]) => call[0] === run.mock.calls[0][1])).toBe(true);
+    finish({ success: false, exitCode: null, stdout: "", stderr: "", timedOut: false });
+    expect(await pending).toEqual({ action: "continue" });
+    vi.useRealTimers();
+  });
+
+  it("stops sending the stop once the run has answered", async () => {
+    vi.useFakeTimers();
+    let finish: (value: RunResult) => void = () => {};
+    const run = vi.fn((..._args: unknown[]) => new Promise<RunResult>((resolve) => (finish = resolve)));
+    const cancel = vi.fn(async () => ({ cancelled: false }));
+    (window as unknown as { draggy: unknown }).draggy = { hooks: { run, cancel } };
+    const controller = new AbortController();
+    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "slow.sh")], onNotice: notify, signal: controller.signal });
+    const pending = runner.runHooks("PreToolUse", "write_file", {});
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(120);
+    finish({ success: true, exitCode: 0 });
+    expect(await pending).toEqual({ action: "continue" });
+    const sent = cancel.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(cancel).toHaveBeenCalledTimes(sent);
+    vi.useRealTimers();
+  });
+
+  it("sends no stop when the chat is not stopped", async () => {
+    const run = vi.fn(async (..._args: unknown[]) => ({ success: true, exitCode: 0, stdout: "", stderr: "" }));
+    const cancel = vi.fn(async () => ({ cancelled: false }));
+    (window as unknown as { draggy: unknown }).draggy = { hooks: { run, cancel } };
+    const controller = new AbortController();
+    const runner = createHookRunner({ ...base, entries: [entry("PreToolUse", "ok.sh")], signal: controller.signal });
+    expect(await runner.runHooks("PreToolUse", "write_file", {})).toEqual({ action: "continue" });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
   it("starts no Stop hook once the chat is stopped", async () => {
     const run = mockRun([]);
     const controller = new AbortController();
