@@ -74,7 +74,7 @@ struct CodeEmbedder {
 impl draggy_repomap::Embedder for CodeEmbedder {
     fn embed(&self, texts: &[String]) -> Option<Vec<Vec<f32>>> {
         let work = async {
-            let model = embed_server::best_present(&self.inner.engines.models_dir)
+            let model = embed_server::best_present(&self.inner.engines.models_dir())
                 .unwrap_or(DEFAULT_EMBED_MODEL);
             if !self.inner.available(model).await {
                 return None;
@@ -116,7 +116,7 @@ impl Embedder for EngineEmbedder {
     fn available<'a>(&'a self, model: &'a str) -> Pending<'a, bool> {
         Box::pin(async move {
             find_llama_binary(&host_platform(), &self.engines.user_data).is_some()
-                && embed_server::model_present(&self.engines.models_dir, model)
+                && embed_server::model_present(&self.engines.models_dir(), model)
         })
     }
 
@@ -134,7 +134,7 @@ impl Embedder for EngineEmbedder {
                 .embed
                 .embed(
                     binary,
-                    &self.engines.models_dir,
+                    &self.engines.models_dir(),
                     cores,
                     model,
                     &inputs,

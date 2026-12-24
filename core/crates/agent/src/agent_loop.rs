@@ -706,8 +706,21 @@ pub struct ModelChunk {
     pub done: Option<FinalCounts>,
     pub provider_state: Option<ProviderState>,
     pub retry: Option<Retry>,
+    /// The engine is still reading the prompt; such a chunk carries nothing of the reply.
+    pub prompt_progress: Option<PromptProgress>,
     /// A failure the provider reports after the stream has opened, already worded for the user.
     pub error: Option<String>,
+}
+
+/// How far the engine is with reading a prompt, as llama-server counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptProgress {
+    pub total: u64,
+    /// Tokens still in the engine's cache from an earlier request, which `processed` counts too.
+    pub cache: u64,
+    pub processed: u64,
+    /// Milliseconds since the engine began on this prompt.
+    pub time_ms: u64,
 }
 
 /// A stream of chunks. Dropping it stops the generation.
@@ -781,8 +794,9 @@ pub trait Engine {
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64;
-    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown.
-    fn is_loaded_at(&mut self, model: &str, num_ctx: i64) -> Option<bool>;
+    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown. `exact`
+    /// is set for a window the user fixed, which a bigger one does not serve.
+    fn is_loaded_at(&mut self, model: &str, num_ctx: i64, exact: bool) -> Option<bool>;
     /// Starts the engine for the model. `exact` is set when the user fixed the window.
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String>;
     /// How much of the model sits on the GPU, when the engine can say.
@@ -1748,8 +1762,8 @@ struct Pass {
     thought_time: Option<f64>,
     first_token_at: Option<f64>,
     text_step_id: Option<String>,
-    load_step_id: Option<String>,
-    loading: bool,
+    /// The row of a model load, which goes on to say that the engine reads the prompt.
+    wait_step_id: Option<String>,
     retry_step_id: Option<String>,
     file_step_id: Option<String>,
     /// One live row and one scanner per call index, so each chunk scans only the new text.
@@ -2366,15 +2380,18 @@ impl<'a> Turn<'a> {
 
             // The long silence before the first token is a load; it gets its own step so it is not mistaken for a stall.
             if !self.remote
-                && self.ports.engine.is_loaded_at(&self.model, self.num_ctx) == Some(false)
+                && self
+                    .ports
+                    .engine
+                    .is_loaded_at(&self.model, self.num_ctx, self.window_is_fixed())
+                    == Some(false)
             {
                 let load_id = self.next_id();
                 let content = self
                     .ports
                     .host
                     .text("loadingModel")
-                    .replace("{model}", &self.model)
-                    .replace("{seconds}", "0.0");
+                    .replace("{model}", &self.model);
                 let mut loading = step(&load_id, "loading", &content, false);
                 loading
                     .extra
@@ -2385,8 +2402,7 @@ impl<'a> Turn<'a> {
                 self.push_step(loading);
                 // The row has to be on screen before the load is awaited.
                 self.flush_events();
-                pass.load_step_id = Some(load_id);
-                pass.loading = true;
+                pass.wait_step_id = Some(load_id);
             }
 
             let result = self.pass(&mut pass, prior_ctx);
@@ -2494,7 +2510,7 @@ impl<'a> Turn<'a> {
     /// Starts the engine. On an automatic window, a bigger window that will not start falls back to the one that did,
     /// and an engine left running at a smaller one keeps it; either way the prompt is fitted again.
     fn start_engine(&mut self, prior_ctx: i64) -> Result<(), TurnError> {
-        let exact = matches!(self.fixed_context, Some(FixedContext::Tokens(_)));
+        let exact = self.window_is_fixed();
         let started = match self
             .ports
             .engine
@@ -2577,6 +2593,7 @@ impl<'a> Turn<'a> {
     fn pass(&mut self, pass: &mut Pass, prior_ctx: i64) -> Result<(), TurnError> {
         if !self.remote {
             self.start_engine(prior_ctx)?;
+            self.show_loaded(pass);
         }
 
         let mut messages = scope_to_target(&self.wire, &self.model);
@@ -2731,10 +2748,19 @@ impl<'a> Turn<'a> {
         pass: &mut Pass,
         stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
     ) -> Result<(), TurnError> {
-        for (read, item) in stream.enumerate() {
-            // The text throttle starts once the first chunk is in, as `agentLoop.ts` starts it. Words cut inside it
-            // were never shown, so the turn can still be retried quietly.
-            if read == 0 {
+        let mut opened = false;
+        for item in stream {
+            if let Ok(chunk) = &item
+                && let Some(progress) = chunk.prompt_progress
+                && !self.ports.cancel.is_aborted()
+            {
+                self.show_prompt(pass, progress);
+                continue;
+            }
+            // The text throttle starts once the reply's first chunk is in, as `agentLoop.ts` starts it. Words cut
+            // inside it were never shown, so the turn can still be retried quietly.
+            if !opened {
+                opened = true;
                 pass.last_update = self.ports.clock.now_ms();
             }
             if self.ports.cancel.is_aborted() {
@@ -4174,6 +4200,8 @@ impl<'a> Turn<'a> {
     fn show_retry(&mut self, pass: &mut Pass, retry: Retry) {
         let until = self.ports.clock.wall_ms() + retry.retry_after_ms;
         let info = json!({"attempt": retry.attempt, "of": retry.of, "until": until});
+        // What the wait was for is gone.
+        self.end_wait(pass);
         match pass.retry_step_id.clone() {
             Some(id) => {
                 self.patch_step(&id, "retry", |step| {
@@ -4192,20 +4220,62 @@ impl<'a> Turn<'a> {
         self.flush_events();
     }
 
+    /// The user fixed the window to a number of tokens, so the engine loads exactly that.
+    fn window_is_fixed(&self) -> bool {
+        matches!(self.fixed_context, Some(FixedContext::Tokens(_)))
+    }
+
+    /// The model is loaded, so the wait is no longer a load: the request waits for the engine to take it.
+    fn show_loaded(&mut self, pass: &Pass) {
+        let Some(id) = pass.wait_step_id.clone() else {
+            return;
+        };
+        self.patch_step(&id, "loaded", |step| {
+            step.extra.insert("loaded".into(), json!(true));
+        });
+        self.sync_steps();
+        self.flush_events();
+    }
+
+    /// The engine reads the prompt: the load's row goes on to say so, or a row of its own does.
+    fn show_prompt(&mut self, pass: &mut Pass, progress: PromptProgress) {
+        let info = json!(progress);
+        self.end_retry(pass);
+        match pass.wait_step_id.clone() {
+            Some(id) => self.patch_step(&id, "prompt", |step| {
+                step.extra.insert("prompt".into(), info.clone());
+            }),
+            None => {
+                let id = self.next_id();
+                let content = self.ports.host.text("readingPrompt");
+                let mut reading = step(&id, "loading", &content, false);
+                reading.extra.insert("prompt".into(), info);
+                pass.wait_step_id = Some(id);
+                self.push_step(reading);
+            }
+        }
+        self.sync_steps();
+        self.flush_events();
+    }
+
     /// Ends the load and retry waits, which last only until the first real output.
     fn done_loading(&mut self, pass: &mut Pass) {
+        self.end_retry(pass);
+        self.end_wait(pass);
+    }
+
+    fn end_retry(&mut self, pass: &mut Pass) {
         if let Some(id) = pass.retry_step_id.take() {
             self.drop_step(&id);
             self.sync_steps();
         }
-        if !pass.loading {
-            return;
-        }
-        pass.loading = false;
-        if let Some(id) = pass.load_step_id.take() {
+    }
+
+    fn end_wait(&mut self, pass: &mut Pass) {
+        if let Some(id) = pass.wait_step_id.take() {
             self.drop_step(&id);
+            self.sync_steps();
         }
-        self.sync_steps();
     }
 
     fn finish_thinking_step(&mut self, pass: &Pass) {

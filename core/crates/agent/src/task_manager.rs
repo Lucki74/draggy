@@ -1041,6 +1041,51 @@ mod tests {
     }
 
     #[test]
+    fn configure_updates_off_screen_project_modes_and_respects_fixed_context() {
+        let mut manager = manager_on(Some("m"));
+        let mut ids = counter();
+        let view = HostView {
+            workspace_id: "p1".to_string(),
+            permission_mode: PermissionMode::Auto,
+            project_modes: [("p1".to_string(), PermissionMode::Auto)].into(),
+            ..manager.view().clone()
+        };
+        manager.configure(view, 0.0, &mut counter());
+        say(&mut manager, "desk", "one", &mut ids);
+        manager.set_chat_context(
+            "phone",
+            Some(ChatContext {
+                workspace_id: Some("p1".to_string()),
+                permission_mode: Some(PermissionMode::Auto),
+                follows_project_mode: true,
+                ..ChatContext::default()
+            }),
+        );
+        say(&mut manager, "phone", "two", &mut ids);
+        manager.set_chat_context(
+            "routine",
+            Some(ChatContext {
+                workspace_id: Some("p1".to_string()),
+                permission_mode: Some(PermissionMode::Auto),
+                ..ChatContext::default()
+            }),
+        );
+        say(&mut manager, "routine", "three", &mut ids);
+
+        let tightened = HostView {
+            workspace_id: "p2".to_string(),
+            permission_mode: PermissionMode::Plan,
+            project_modes: [("p1".to_string(), PermissionMode::Ask)].into(),
+            ..manager.view().clone()
+        };
+        manager.configure(tightened, 0.0, &mut counter());
+
+        assert_eq!(manager.project_mode("desk"), Some(PermissionMode::Ask));
+        assert_eq!(manager.project_mode("phone"), Some(PermissionMode::Ask));
+        assert_eq!(manager.project_mode("routine"), None);
+    }
+
+    #[test]
     fn a_turn_without_a_model_starts_nothing() {
         let mut manager = manager_on(None);
         let mut ids = counter();

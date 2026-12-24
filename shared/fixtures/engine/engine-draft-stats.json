@@ -263,7 +263,7 @@
           "a.gguf": {
             "rate": 0,
             "samples": 0,
-            "refused": true
+            "draftRefused": true
           }
         }
       }
@@ -311,7 +311,7 @@
           "a.gguf": {
             "rate": 0.9,
             "samples": 3,
-            "refused": true
+            "draftRefused": true
           }
         }
       }
@@ -359,7 +359,7 @@
           "a.gguf": {
             "rate": 0.9,
             "samples": 3,
-            "refused": true
+            "draftRefused": true
           }
         }
       }
@@ -739,7 +739,7 @@
           "x.gguf": {
             "rate": 0.5,
             "samples": 4,
-            "refused": true
+            "draftRefused": true
           }
         },
         "ops": [],
@@ -755,7 +755,7 @@
           "x.gguf": {
             "rate": 0.5,
             "samples": 4,
-            "refused": true
+            "draftRefused": true
           }
         }
       }
@@ -796,6 +796,34 @@
           "b.gguf": {
             "rate": 0.1,
             "samples": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "a refusal an older version stored is ignored",
+      "input": {
+        "initial": {
+          "x.gguf": {
+            "rate": 0,
+            "samples": 0,
+            "refused": true
+          }
+        },
+        "ops": [],
+        "model": "/m/x.gguf"
+      },
+      "expected": {
+        "settings": {
+          "enabled": true,
+          "max": 8,
+          "rate": 0
+        },
+        "stored": {
+          "x.gguf": {
+            "rate": 0,
+            "samples": 0,
+            "refused": true
           }
         }
       }

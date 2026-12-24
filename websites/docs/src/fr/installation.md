@@ -9,9 +9,9 @@ section: start
 Un ordinateur capable d'exécuter des modèles de langage [quantifiés](doc:glossary#quantization). Une carte graphique est facultative. Elle rend en général les réponses plus rapides.
 
 - Windows 10 ou 11 (64 bits), macOS 14 Sonoma ou plus récent (Apple silicon uniquement), ou Linux 64 bits avec WebKitGTK 4.1, comme Ubuntu 24.04 ou Fedora 40.
-- Mémoire : au moins 4 Go (Qwen 3.5 2B). Recommandé : 16 Go (Qwen 3.5 9B).
-- Espace disque libre égal à 1,5 fois la taille du modèle : environ 0,8 Go pour le plus petit modèle, 9 Go pour Qwen 3.5 9B.
-- Carte graphique : facultative. Recommandé : 8 Go de mémoire vidéo avec au moins 10 Go de mémoire système.
+- Mémoire : au moins 4 Go (LFM3 1.7B). Recommandé : 16 Go (MiniCPM 5 15B) ou 32 Go (Qwen 4 35B).
+- Espace disque libre égal à 1,5 fois la taille du modèle : environ 1,7 Go pour le plus petit modèle, 14 Go pour MiniCPM 5 15B et 54 Go pour Qwen 4 35B.
+- Carte graphique : facultative. Recommandé : 8 Go de mémoire vidéo avec au moins 16 Go de mémoire système.
 
 ## Installer
 
@@ -26,7 +26,7 @@ Chaque version contient un fichier `SHA256SUMS.txt`, si vous préférez vérifie
 
 ## Le premier lancement
 
-La configuration choisit un modèle adapté à votre matériel et vous demande de le confirmer. Le téléchargement démarre quand vous passez l'étape du modèle, depuis Hugging Face. Le premier modèle pèse entre environ 0,5 Go et 240 Go, selon le matériel.
+La configuration choisit un modèle adapté à votre matériel et vous demande de le confirmer. Le téléchargement démarre quand vous passez l'étape du modèle, depuis Hugging Face. Le premier modèle pèse entre environ 1 Go et 57 Go sur la plupart des machines, selon le matériel.
 
 Quand vous envoyez votre premier message, Draggy charge le modèle en mémoire. Lors des lancements ultérieurs, le modèle reste sur le disque jusqu'à l'envoi d'une invite, donc l'ouverture de l'application est instantanée.
 

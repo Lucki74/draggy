@@ -39,6 +39,8 @@ interface FixtureCall {
 }
 
 interface FixturePass {
+  /** The engine reports these while it reads the prompt, each `{ total, cache, processed, time_ms }`. */
+  promptProgress?: Json[];
   thinking?: string[];
   content?: string[];
   toolCalls?: FixtureCall[];
@@ -69,7 +71,10 @@ interface FixtureEngine {
 
 /** The server-sent events of one pass, one adapted chunk each, so a chunk count means the same on both sides. */
 function passEvents(pass: FixturePass): unknown[] {
-  const events: unknown[] = [];
+  const events: unknown[] = (pass.promptProgress ?? []).map((progress) => ({
+    choices: [{ delta: { role: "assistant", content: null }, finish_reason: null }],
+    prompt_progress: progress,
+  }));
   for (const piece of pass.thinking ?? []) events.push({ choices: [{ delta: { reasoning_content: piece }, finish_reason: null }] });
   for (const piece of pass.content ?? []) events.push({ choices: [{ delta: { content: piece }, finish_reason: null }] });
   const calls = pass.toolCalls ?? [];
@@ -329,10 +334,20 @@ export async function driveTurn(input: Json): Promise<Json> {
   let shown: AgentPatch = { content: "", textContent: "", steps: [] };
   // The kinds of the steps last shown, by a patch or a sync, so a sync that changes nothing on screen is not kept.
   let shownKinds = "";
+  // A case that sets `recordWaits` keeps what the row of a load or a prompt being read says, and when it goes.
+  let shownWait: Json | null = null;
+  const noteWait = (steps: SearchStep[]) => {
+    const step = steps.find((candidate) => candidate.type === "loading");
+    const wait = step ? { content: step.content, loaded: step.loaded ?? false, prompt: step.prompt ?? null, retry: step.retry !== undefined } : null;
+    if (!input.recordWaits || JSON.stringify(wait) === JSON.stringify(shownWait)) return;
+    shownWait = wait;
+    events.push({ type: "modelWait", shows: wait });
+  };
   const host: AgentHost = {
     t: (key) => key,
     onPatch: (patch) => {
       shown = patch;
+      noteWait(patch.steps);
       // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
       if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       shownKinds = JSON.stringify(patch.steps.map((step) => step.type));
@@ -342,6 +357,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     },
     onSteps: (steps) => {
       shown = { ...shown, steps };
+      noteWait(steps);
       // A case that sets `recordSteps` also keeps each settled list a sync shows, as the patches are kept.
       if (!input.recordSteps || steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       const kinds = steps.map((step) => step.type);

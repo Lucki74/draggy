@@ -35,6 +35,7 @@ const DENIED: &[(&str, bool)] = &[
     ("--cache-type-v", true),
     ("-md", true),
     ("--model-draft", true),
+    ("--spec-draft-model", true),
     ("--mmproj", true),
     ("-mm", true),
     ("-hf", true),

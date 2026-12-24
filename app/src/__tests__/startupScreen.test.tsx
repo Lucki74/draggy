@@ -106,20 +106,20 @@ describe("StartupScreen first-run model", () => {
   it("downloads the model sized to the card by its repository, then opens it by its file", async () => {
     const { resolveModelUrl, downloadModel } = installFreshMachine({
       url: "https://huggingface.co/x/resolve/main/m.gguf",
-      filename: "gpt-oss-20b-MXFP4.gguf",
+      filename: "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL.gguf",
       size: 8_240_000_000,
     });
     const onReady = vi.fn();
     render(<StartupScreen modelName="" language="en" onReady={onReady} />);
 
     await waitFor(() => expect(onReady).toHaveBeenCalled(), { timeout: 6000 });
-    expect(resolveModelUrl).toHaveBeenCalledWith("ggml-org/gpt-oss-20b-GGUF:MXFP4");
+    expect(resolveModelUrl).toHaveBeenCalledWith("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL");
     expect(downloadModel).toHaveBeenCalledWith({
       url: "https://huggingface.co/x/resolve/main/m.gguf",
-      filename: "gpt-oss-20b-MXFP4.gguf",
+      filename: "NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL.gguf",
       cid: expect.any(String),
     });
-    expect(onReady).toHaveBeenCalledWith("gpt-oss-20b-MXFP4.gguf");
+    expect(onReady).toHaveBeenCalledWith("NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL.gguf");
   });
 
   it("says the download failed when the model cannot be found, and starts nothing", async () => {

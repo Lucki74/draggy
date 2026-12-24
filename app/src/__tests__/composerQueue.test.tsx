@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { ComposerQueueContext, type ComposerQueue } from "../chat/Composer";
+import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 
 afterEach(cleanup);

@@ -5,13 +5,17 @@ use std::time::{Duration, Instant};
 
 use draggy_models::shards::basename;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+
+use crate::load_stage::{FeedLine, LoadWatch, read_feed_line};
 
 /// Interval between readiness checks while the weights load.
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// A single readiness check gives up after this long.
 const CHECK_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How often a server that is not listening yet is asked for its load feed again.
+const FEED_RETRY: Duration = Duration::from_millis(100);
 
 /// The questions the supervisor asks a server on a loopback port.
 pub trait HealthProbe: Send + Sync + 'static {
@@ -30,6 +34,16 @@ pub trait HealthProbe: Send + Sync + 'static {
         _timeout: Duration,
     ) -> impl Future<Output = Option<u64>> + Send {
         async { None }
+    }
+    /// Tells `watch` each step of the load, as the server on `port` reports it, until the load is over or `is_alive`
+    /// says the process is gone. A server without such a feed reports nothing.
+    fn follow_load(
+        &self,
+        _port: u16,
+        _watch: &dyn LoadWatch,
+        _is_alive: impl Fn() -> bool + Send + Sync,
+    ) -> impl Future<Output = ()> + Send {
+        async {}
     }
 }
 
@@ -103,6 +117,40 @@ impl HealthProbe for HttpProbe {
     async fn served_context(&self, port: u16, timeout: Duration) -> Option<u64> {
         let (_, body) = get(port, "/props", timeout).await?;
         served_window(&body)
+    }
+
+    /// llama-server answers `/models/sse` before the model is loaded, from the build of 2026-11-22 on.
+    async fn follow_load(
+        &self,
+        port: u16,
+        watch: &dyn LoadWatch,
+        is_alive: impl Fn() -> bool + Send + Sync,
+    ) {
+        let mut stream = loop {
+            if !is_alive() {
+                return;
+            }
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(stream) => break stream,
+                Err(_) => tokio::time::sleep(FEED_RETRY).await,
+            }
+        };
+        let request = format!("GET /models/sse HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        if stream.write_all(request.as_bytes()).await.is_err() {
+            return;
+        }
+        let mut lines = BufReader::new(stream).lines();
+        let status = lines.next_line().await.ok().flatten().unwrap_or_default();
+        if status.split_whitespace().nth(1) != Some("200") {
+            return;
+        }
+        while let Ok(Some(line)) = lines.next_line().await {
+            match read_feed_line(&line) {
+                Some(FeedLine::Step(step)) => watch.step(step),
+                Some(FeedLine::Over) => return,
+                None => {}
+            }
+        }
     }
 }
 

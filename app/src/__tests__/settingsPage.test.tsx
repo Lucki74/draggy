@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import SettingsPage from "../settings/SettingsPage";
+import { Group } from "../settings/Controls";
 import { defaultSettings } from "../app/settings";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { SettingsTab } from "../settings/pages";
@@ -59,6 +60,28 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearFakeDraggyApi();
+});
+
+describe("the settings layout", () => {
+  it.each<SettingsTab>(["appearance", "models", "code", "permissions"])("lets %s fill the window without cards", (tab) => {
+    renderSettings(tab);
+
+    const sections = [...document.querySelectorAll("section[data-setting]")];
+    expect(sections.length).toBeGreaterThan(0);
+
+    for (const section of sections) {
+      const list = section.querySelector(":scope > .divide-y");
+      if (list) expect(list.className).not.toContain("bg-surface-base");
+      for (let node = section.parentElement; node && node !== document.body; node = node.parentElement) {
+        expect(node.className).not.toMatch(/(^| )max-w-/);
+      }
+    }
+  });
+
+  it("keeps the card where a group asks for one, as setup does", () => {
+    render(<Group title="Look" boxed>row</Group>);
+    expect(screen.getByText("row").className).toContain("bg-surface-base");
+  });
 });
 
 describe("the settings menu", () => {

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createTaskManager } from "../agent/taskManager";
 import { createCoreTaskManager, type CoreSessionWriter } from "../agent/coreTaskManager";
 import type { CompactOutcome, TaskHost, TaskManager } from "../agent/taskManager";
-import type { AgentTurn } from "../chat/agentPolicy";
 import type { ToolEnvironment } from "../tools/registry";
 import type { ModelRole } from "./modelRoles";
 import type { Grant } from "../agent/permissions";
@@ -10,7 +9,6 @@ import type {
   ApprovalAnswer,
   UserReply,
   AppSettings,
-  Attachment,
   ChatSession,
   MessageVersion,
   PermissionMode,
@@ -32,6 +30,7 @@ interface AgentRunsInput {
   environment: ToolEnvironment;
   workspaceId: string;
   permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  projectModes?: Record<string, PermissionMode>;
   /** Keeps a permission for the workspace, past the task that asked for it. */
   onGrant: (grant: Grant) => void;
   /** A turn that finished on its own, so the window can say so. */
@@ -58,8 +57,8 @@ interface AgentRunsInput {
 export interface AgentRuns {
   /** Ids of the conversations with a turn in flight right now. */
   running: string[];
-  send: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
-  regenerate: (chatId: string, index?: number) => void;
+  send: TaskManager["send"];
+  regenerate: TaskManager["regenerate"];
   editMessage: TaskManager["editMessage"];
   switchVersion: (
     chatId: string,
@@ -67,11 +66,15 @@ export interface AgentRuns {
     versionIndex: number,
   ) => void;
   rewindTo: TaskManager["rewindTo"];
-  continueGeneration: (chatId: string) => void;
+  continueGeneration: TaskManager["continueGeneration"];
   resumeResearch: TaskManager["resumeResearch"];
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   setChatContext: TaskManager["setChatContext"];
+  setProjectMode?: TaskManager["setProjectMode"];
+  getQueues?: TaskManager["queues"];
+  keepDevices?: TaskManager["keepDevices"];
+  isRunning?: TaskManager["isRunning"];
   answerQuestion: (questionId: string, reply: UserReply | null) => void;
   /** Folds the older conversation into notes now. */
   compact: (chatId: string) => Promise<CompactOutcome>;
@@ -99,7 +102,10 @@ export interface AgentRuns {
 function countStops() {
   const chats = new Map<string, number>();
   let every = 0;
+  let paired: string[] | null = null;
   return {
+    pair: (list: string[]) => void (paired = list),
+    paired: () => paired,
     of: (chatId: string) => every + (chats.get(chatId) ?? 0),
     add: (chatId: string) => void chats.set(chatId, (chats.get(chatId) ?? 0) + 1),
     addAll: () => void (every += 1),
@@ -134,6 +140,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getEnvironment: () => input.environment,
     getWorkspaceId: () => input.workspaceId,
     getPermission: () => input.permission,
+    getProjectModes: input.projectModes ? () => input.projectModes! : undefined,
     onGrant: (grant) => input.onGrant(grant),
     onFinished: (chatId) => input.onFinished(chatId),
     onTurnStart: recheckSandbox,
@@ -178,32 +185,56 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
   return useMemo(() => {
     /** A turn reads the whole chat, so one still on disk is read first. `unread` answers for one that cannot be. */
     const onceLoaded =
-      <Args extends [chatId: string, ...rest: unknown[]], Result>(call: (...args: Args) => Result, unread: NoInfer<Awaited<Result>>, afterRead?: (...args: Args) => Result) =>
+      <Args extends [chatId: string, ...rest: unknown[]], Result>(
+        call: (...args: Args) => Result,
+        unread: NoInfer<Awaited<Result>>,
+        afterRead?: (...args: Args) => Result,
+        /** Where the arguments name the paired device that asks. */
+        deviceAt?: number,
+      ) =>
       (...args: Args): Result => {
         if (!loadChat || !getSession(args[0])?.unloaded) return call(...args);
         const [chatId] = args;
         const before = stops.of(chatId);
-        return loadChat(chatId).then((chat) => (chat && stops.of(chatId) === before ? (afterRead ?? call)(...args) : unread)) as Result;
+        const pairedBefore = stops.paired();
+        return loadChat(chatId).then((chat) => {
+          // A device unpaired during the read starts nothing.
+          const paired = stops.paired();
+          const device = deviceAt === undefined ? undefined : args[deviceAt];
+          const revoked = typeof device === "string" && paired !== pairedBefore && !paired?.includes(device);
+          return chat && !revoked && stops.of(chatId) === before ? (afterRead ?? call)(...args) : unread;
+        }) as Result;
       };
     const stopping = (call: (chatId: string) => void) => (chatId: string) => {
       stops.add(chatId);
       call(chatId);
     };
     /** A second message sent while the chat was read finds the first one's turn running, and goes after it. */
-    const sendInOrder: TaskManager["send"] = (chatId, content, attachments, typedText, agent) =>
-      manager.isRunning(chatId) ? manager.enqueue(chatId, content, attachments, typedText, agent) : manager.send(chatId, content, attachments, typedText, agent);
+    const sendInOrder: TaskManager["send"] = (chatId, content, attachments, typedText, agent, deviceId) =>
+      manager.isRunning(chatId)
+        ? manager.enqueue(chatId, content, attachments, typedText, agent, deviceId)
+        : manager.send(chatId, content, attachments, typedText, agent, deviceId);
     return {
       running,
-      send: onceLoaded(manager.send, undefined, sendInOrder),
-      regenerate: onceLoaded(manager.regenerate, undefined),
-      editMessage: onceLoaded(manager.editMessage, false),
+      send: onceLoaded(manager.send, undefined, sendInOrder, 5),
+      regenerate: onceLoaded(manager.regenerate, undefined, undefined, 2),
+      editMessage: onceLoaded(manager.editMessage, false, undefined, 3),
       switchVersion: onceLoaded(manager.switchVersion, undefined),
       rewindTo: onceLoaded(manager.rewindTo, false),
-      continueGeneration: onceLoaded(manager.continueGeneration, undefined),
+      continueGeneration: onceLoaded(manager.continueGeneration, undefined, undefined, 1),
       resumeResearch: onceLoaded(manager.resumeResearch, undefined),
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
+      setProjectMode: manager.setProjectMode,
+      getQueues: manager.queues,
+      keepDevices:
+        manager.keepDevices &&
+        ((paired: string[]) => {
+          stops.pair(paired);
+          manager.keepDevices!(paired);
+        }),
+      isRunning: manager.isRunning,
       answerQuestion: manager.answerQuestion,
       compact: onceLoaded(manager.compact, "failed"),
       measure: onceLoaded(manager.measure, null),
@@ -215,7 +246,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       },
       queues,
       pendingSteers,
-      enqueue: onceLoaded(manager.enqueue, undefined),
+      enqueue: onceLoaded(manager.enqueue, undefined, undefined, 5),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
       moveQueued: manager.moveQueued,

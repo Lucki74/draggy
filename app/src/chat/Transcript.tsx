@@ -7,7 +7,7 @@ import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button, Icon } from "../ui";
-import { ComposerQueueContext } from "./Composer";
+import { ComposerQueueContext } from "./composerQueue";
 import { restoreToComposer } from "./mentions";
 import { ChatImagesContext } from "./AnswerImage";
 import { trackImages } from "../images/imageTracker";

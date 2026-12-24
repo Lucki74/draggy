@@ -1,0 +1,14 @@
+/** Characters that change how the rest reads, or that nobody sees: control codes, text direction, zero width, blanks. */
+// eslint-disable-next-line no-control-regex
+const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\xa0\u1680\u2000-\u200a\u2028-\u202f\u205f\u2800\u3000\ufff9-\ufffb]|(?!\ufe0f)\p{Default_Ignorable_Code_Point}|(?<!\p{Extended_Pictographic})\ufe0f/gu;
+export const MANY_LINES = 7;
+
+/** The call as it will run, with nothing hidden: unseen characters by their code, and a run of blank lines as a count. */
+export function plainly(text: string): string {
+  // A press of Tab on its own would leave the card empty.
+  if (/^\t+$/.test(text)) return "⟨U+0009⟩".repeat(text.length);
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(UNSEEN, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+    .replace(/\n(?:[^\S\n]*\n){3,}/g, (blank) => `\n⟨⏎ × ${blank.split("\n").length - 2}⟩\n`);
+}

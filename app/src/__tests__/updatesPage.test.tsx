@@ -111,7 +111,7 @@ describe("the Updates tab", () => {
     await show({ status: "current" });
     const toggle = screen.getByRole("switch", { name: "Auto-update at startup" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("Auto-update at startup").nextElementSibling).toBeNull();
+    expect(screen.getByText("Auto-update at startup").closest("[data-setting]")?.childElementCount).toBe(1);
     await act(async () => toggle.click());
     expect(onUpdate).toHaveBeenCalledWith({ autoUpdate: false });
   });
@@ -219,7 +219,7 @@ describe("the Updates tab", () => {
     expect(screen.getByText("Local engine b11203 is available")).toBeTruthy();
     expect(screen.getByText("b11146")).toBeTruthy();
     expect(screen.getByText("b11203")).toBeTruthy();
-    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
+    expect(screen.getByText("Local engine").closest("[data-setting]")?.lastElementChild?.textContent).toBe("llama.cpp, Vulkan build.");
     expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
     await act(async () => screen.getByRole("button", { name: "Install" }).click());
     expect(api.installEngine).toHaveBeenCalledOnce();
@@ -310,10 +310,10 @@ describe("the Updates tab", () => {
 
   it("describes only the engine's build and the image's Debian release", async () => {
     await show({ status: "current" });
-    expect(screen.getByText("Local engine").nextElementSibling?.textContent).toBe("llama.cpp, Vulkan build.");
-    expect(screen.getByText("Sandbox image").nextElementSibling?.textContent).toBe("Debian 13");
+    expect(screen.getByText("Local engine").closest("[data-setting]")?.lastElementChild?.textContent).toBe("llama.cpp, Vulkan build.");
+    expect(screen.getByText("Sandbox image").closest("[data-setting]")?.lastElementChild?.textContent).toBe("Debian 13");
     for (const label of ["Channel", "Auto-update at startup", "Draggy", "Core"]) {
-      expect(screen.getByText(label).nextElementSibling, label).toBeNull();
+      expect(screen.getByText(label).closest("[data-setting]")?.childElementCount, label).toBe(1);
     }
   });
 

@@ -10,7 +10,7 @@ static OFFLOAD: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)offloaded ([0-9]+)/([0-9]+) layers to GPU").ok());
 static ACCEPTANCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)draft acceptance rate\s*=\s*[0-9.]+\s*\(\s*([0-9]+)\s*accepted\s*/\s*([0-9]+)\s*generated",
+        r"(?i)draft acceptance(?: rate)?\s*=\s*[0-9.]+\s*\(\s*([0-9]+)\s*accepted\s*/\s*([0-9]+)\s*generated",
     )
     .ok()
 });
@@ -47,8 +47,8 @@ pub enum Signal {
     DraftAcceptance(Acceptance),
 }
 
-/// Reads the acceptance from llama-server's report, "draft acceptance rate = 0.62857 (   44 accepted /    70 generated)".
-/// A report with nothing generated carries no rate and reads as None.
+/// Reads the acceptance from llama-server's report, "draft acceptance = 0.62857 (   44 accepted /    70 generated)".
+/// Older builds say "draft acceptance rate". A report with nothing generated carries no rate and reads as None.
 pub fn parse_acceptance(line: &str) -> Option<Acceptance> {
     let captures = ACCEPTANCE.as_ref()?.captures(line)?;
     let accepted: u64 = captures.get(1)?.as_str().parse().ok()?;

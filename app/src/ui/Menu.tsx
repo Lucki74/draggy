@@ -97,10 +97,13 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         };
         measure();
         window.addEventListener("resize", measure);
+        // A phone's keyboard moves the trigger without resizing the window.
+        window.visualViewport?.addEventListener("resize", measure);
         window.addEventListener("scroll", measure, true);
         return () => {
             setPlace(null);
             window.removeEventListener("resize", measure);
+            window.visualViewport?.removeEventListener("resize", measure);
             window.removeEventListener("scroll", measure, true);
         };
     }, [open, fitWindow, align]);

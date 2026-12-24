@@ -25,6 +25,9 @@ pub struct HostView {
     pub plan_model: Option<String>,
     pub workspace_id: String,
     pub permission_mode: PermissionMode,
+    /// Live mode of every project, so off-screen chats still hear of stricter modes.
+    #[serde(default)]
+    pub project_modes: BTreeMap<String, PermissionMode>,
     /// Models that run in the cloud. Every other model waits its turn for the local engine.
     #[serde(default)]
     pub cloud_models: BTreeSet<String>,
@@ -48,6 +51,7 @@ impl Default for HostView {
             plan_model: None,
             workspace_id: DEFAULT_WORKSPACE_ID.to_string(),
             permission_mode: PermissionMode::Auto,
+            project_modes: BTreeMap::new(),
             cloud_models: BTreeSet::new(),
             one_turn_at_a_time: false,
             fixed_context: false,
@@ -75,6 +79,9 @@ pub struct ChatContext {
     pub workspace_id: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<PermissionMode>,
+    /// Follows live changes to its project's mode instead of locking `permission_mode`.
+    #[serde(default)]
+    pub follows_project_mode: bool,
     /// Nobody is there to answer: a call that needs approval is refused and a question is dismissed.
     #[serde(default)]
     pub unattended: bool,
@@ -158,6 +165,9 @@ impl TaskManager {
     /// Points the manager at the window as it is now, and starts what waited for the project now on screen.
     pub fn configure(&mut self, view: HostView, now: f64, ids: &mut dyn FnMut() -> String) {
         self.view = view;
+        for (project, mode) in &self.view.project_modes {
+            self.line.modes.insert(project.clone(), *mode);
+        }
         let project = self.view.workspace_id.clone();
         self.line.modes.insert(project, self.view.permission_mode);
         if !self.line.held.is_empty() {
@@ -169,10 +179,12 @@ impl TaskManager {
         &self.view
     }
 
-    /// The mode of the chat's project now. None for a chat with a mode of its own, as a routine's, which keeps it.
+    /// The mode of the chat's project now. None for a chat with a fixed mode of its own, as a routine's.
     pub fn project_mode(&self, chat_id: &str) -> Option<PermissionMode> {
         let context = self.line.contexts.get(chat_id);
-        if context.is_some_and(|context| context.permission_mode.is_some()) {
+        if context.is_some_and(|context| {
+            context.permission_mode.is_some() && !context.follows_project_mode
+        }) {
             return None;
         }
         let session = self.session(chat_id)?;

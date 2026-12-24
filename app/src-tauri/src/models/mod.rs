@@ -4,3 +4,4 @@ pub mod avatars;
 pub mod drives;
 pub mod hub;
 pub mod large_store;
+pub mod location;
