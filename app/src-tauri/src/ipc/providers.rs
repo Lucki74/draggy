@@ -18,6 +18,7 @@ use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
 };
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
+use draggy_providers::routing::RoutingRules;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, WindowEvent};
 
@@ -648,6 +649,11 @@ fn instances_of(
         .filter_map(|view| serde_json::to_value(view).ok())
         .filter_map(|view| serde_json::from_value(view).ok())
         .collect()
+}
+
+/// The host rules saved for a connected provider.
+pub(super) fn routing_of(app: &AppHandle, id: &str) -> Option<RoutingRules> {
+    store(app).get(id)?.routing
 }
 
 fn store(app: &AppHandle) -> Store {

@@ -175,6 +175,14 @@ impl RoutingRules {
         self.models.get(model).unwrap_or(&self.defaults)
     }
 
+    /// Only the privacy rules for `model`, for an API that takes no other routing.
+    pub fn privacy(&self, model: &str) -> Option<Value> {
+        let mut provider = self.apply(model).fields.remove("provider")?;
+        let fields = provider.as_object_mut()?;
+        fields.retain(|name, _| name == "zdr" || name == "data_collection");
+        (!fields.is_empty()).then_some(provider)
+    }
+
     /// The request's model id and fields under these rules.
     pub fn apply(&self, model: &str) -> Routed {
         self.for_model(model).apply(model)
@@ -325,5 +333,23 @@ impl Routing {
             },
             fields,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn privacy_keeps_only_the_privacy_rules() {
+        let rules = RoutingRules::checked(json!({
+            "defaults": { "zdr": true, "allowTraining": false, "allowFallbacks": false }
+        }))
+        .unwrap();
+        assert_eq!(
+            rules.privacy("m"),
+            Some(json!({ "zdr": true, "data_collection": "deny" }))
+        );
+        assert_eq!(RoutingRules::default().privacy("m"), None);
     }
 }

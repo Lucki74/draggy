@@ -117,9 +117,16 @@ pub fn parse(protocol: Protocol, body: &[u8]) -> Result<Vec<u8>, CloudError> {
     }
 }
 
-/// Sends one picture request and returns the picture bytes.
-pub async fn generate(protocol: Protocol, request: &Request<'_>) -> Result<Vec<u8>, CloudError> {
-    let built = build(protocol, request)?;
+/// Sends one picture request and returns the picture bytes. `privacy` is read by OpenRouter alone.
+pub async fn generate(
+    protocol: Protocol,
+    request: &Request<'_>,
+    privacy: Option<Value>,
+) -> Result<Vec<u8>, CloudError> {
+    let mut built = build(protocol, request)?;
+    if let Some(privacy) = privacy.filter(|_| protocol == Protocol::OpenRouterImages) {
+        openrouter::restrict(&mut built, privacy);
+    }
     let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
         .build()
         .map_err(|_| CloudError::Transport)?;
