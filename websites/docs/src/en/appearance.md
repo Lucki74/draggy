@@ -8,6 +8,8 @@ section: customize
 
 `Settings → Appearance` has light, dark and 15 color themes: nine dark ones and six light ones. Turn on Match system to follow your computer's light or dark setting. The drawing at the top of the page shows your choice right away.
 
+![Draggy's Appearance settings: a drawing of the app, Match system, accent color, text size and the dark themes.](shot:app-settings-appearance)
+
 ## Accent color
 
 The accent colors buttons, the progress bar, switches, links, selection and focus rings. There are seven: vermilion (the default), blue, orange, green, pink, sky blue and yellow.

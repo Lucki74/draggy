@@ -8,6 +8,8 @@ section: customize
 
 `Paramètres → Apparence` propose le clair, le sombre et 15 thèmes de couleur : neuf sombres et six clairs. Activez « Comme le système » pour suivre le réglage clair ou sombre de votre ordinateur. Le dessin en haut de la page montre votre choix tout de suite.
 
+![Les paramètres Apparence de Draggy : un dessin de l'application, « Comme le système », la couleur d'accent, la taille du texte et les thèmes sombres.](shot:app-settings-appearance)
+
 ## Couleur d'accent
 
 L'accent colore les boutons, la barre de progression, les interrupteurs, les liens, la sélection et les contours de focus. Il y en a sept : vermillon (par défaut), bleu, orange, vert, rose, bleu ciel et jaune.
