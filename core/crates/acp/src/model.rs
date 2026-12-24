@@ -12,6 +12,7 @@ use draggy_agent::agent_loop::{
     ToolCall, ToolCallDelta, TurnError, WireMessage,
 };
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_channel::read_arguments;
 use draggy_providers::adapters::common::{Connection, Stream};
 use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
 use draggy_providers::errors::from_response_text;
@@ -20,7 +21,6 @@ use draggy_providers::types::{
     self, ChatMessage, Content, ContentPart, ErrorKind, FinishReason, FunctionSpec, ImageUrl,
     ProviderError, StreamEvent, ToolCallFunction, ToolSpec,
 };
-use serde_json::{Value, json};
 
 use crate::host::STOP_POLL;
 use crate::stream::{Event, Sink};
@@ -344,15 +344,10 @@ struct PendingCall {
 impl PendingCall {
     /// Arguments that are not JSON stay a string, so the tool says what is wrong instead of acting on a guess.
     fn into_call(self) -> ToolCall {
-        let arguments = if self.arguments.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&self.arguments).unwrap_or(Value::String(self.arguments))
-        };
         ToolCall {
             id: self.id,
             name: self.name,
-            arguments,
+            arguments: read_arguments(&self.arguments),
         }
     }
 }
@@ -517,6 +512,7 @@ pub fn chain(error: &dyn std::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use draggy_providers::catalog::Catalog;
+    use serde_json::{Value, json};
 
     use super::*;
 

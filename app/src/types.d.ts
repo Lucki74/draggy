@@ -1236,11 +1236,16 @@ export interface MessageVersion {
   stopped?: boolean;
   /** The model's length limit ended this reply before it finished. */
   cut?: boolean;
+  ending?: ReplyEnding;
   /** On a user message's earlier wording. */
   attachments?: Attachment[];
   /** The conversation that followed this version, put back when it is shown again. */
   tail?: Message[];
 }
+
+/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
+ * nothing written. */
+export type ReplyEnding = "outputLimit" | "contextFull" | "nothing";
 
 /** Why a turn failed, which decides what the failure offers. */
 export type TurnErrorKind = "engine" | "memory" | "network" | "rate-limit" | "context" | "budget" | "unknown";
@@ -1284,6 +1289,8 @@ export interface Message {
   stopped?: boolean;
   /** The model's length limit ended this reply before it finished. */
   cut?: boolean;
+  /** Why the reply is short of an answer. Absent on a whole reply and on a cut one from an older version. */
+  ending?: ReplyEnding;
   /** The app closed while this reply was being written. */
   interrupted?: boolean;
   /** A note the app sent for the user, such as background tasks ending: shown as a quiet line, not a bubble. */

@@ -174,6 +174,7 @@ pub(super) fn turn_result(result: AgentResult) -> TurnResult {
         text_content: result.text_content,
         exhausted: result.exhausted,
         out_of_context: result.out_of_context,
+        ending: result.ending,
         aborted: result.aborted,
         metrics: result.metrics.map(turn_metrics),
         provider_state: result

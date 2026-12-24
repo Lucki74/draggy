@@ -128,6 +128,7 @@ pub enum TasksEvent {
         chat_id: String,
         aborted: bool,
         failed: bool,
+        continuing: bool,
         idle: bool,
     },
     SaveFailed {

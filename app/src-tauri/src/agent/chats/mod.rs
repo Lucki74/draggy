@@ -676,6 +676,7 @@ impl ChatTurns {
                 chat_id: ended.chat_id,
                 aborted: ended.aborted,
                 failed: ended.failed,
+                continuing: ended.continuing,
                 idle,
             });
         }

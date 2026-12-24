@@ -5,7 +5,7 @@ use super::{
     CompactGate, FoldRequest, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
     TurnMetrics, TurnOptions, TurnOutcome, TurnResult, reply_of,
 };
-use crate::agent_loop::is_remote;
+use crate::agent_loop::{ReplyEnding, is_remote};
 use crate::auto_continue::auto_continue_window;
 use crate::context_fit::keep_tool_results;
 use crate::retry::{TurnErrorKind, classify_turn_error};
@@ -52,24 +52,26 @@ impl TaskManager {
             session.is_generating = false;
         }
         let aborted = turn.signal.is_aborted();
-        self.end_turn(chat_id, aborted, failed);
+        // A reply the context cut resumes at the next window up, ahead of queued messages.
+        let cut = match self.sessions.get(chat_id) {
+            Some(session)
+                if !aborted
+                    && !failed
+                    && session.is_out_of_context
+                    && !self.in_other_project(session) =>
+            {
+                session.out_of_context_info
+            }
+            _ => None,
+        };
+        let grow = cut
+            .filter(|cut| auto_continue_window(Some(cut), next_window(&turn.model, cut)).is_some());
+        self.end_turn(chat_id, aborted, failed, grow.is_some());
 
         self.queue_unread_steers(chat_id, ids);
 
         let others_waiting = self.line.has_waiting();
         if !aborted {
-            // A reply the context cut resumes at the next window up, ahead of queued messages.
-            let cut = match self.sessions.get(chat_id) {
-                Some(session)
-                    if !failed && session.is_out_of_context && !self.in_other_project(session) =>
-                {
-                    session.out_of_context_info
-                }
-                _ => None,
-            };
-            let grow = cut.filter(|cut| {
-                auto_continue_window(Some(cut), next_window(&turn.model, cut)).is_some()
-            });
             if let Some(cut) = grow {
                 let messages = self.sessions[chat_id].messages.clone();
                 self.dismiss_out_of_context(chat_id);
@@ -125,9 +127,10 @@ impl TaskManager {
             if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
                 message.steps = Some(result.steps.clone());
                 message.text_content = Some(result.text_content.clone());
-                if result.out_of_context {
+                if result.out_of_context || result.ending == Some(ReplyEnding::OutputLimit) {
                     message.cut = Some(true);
                 }
+                message.ending = result.ending.map(|ending| ending.name().to_string());
                 if !result.aborted
                     && let Some(state) = result
                         .provider_state
