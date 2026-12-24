@@ -49,7 +49,8 @@ impl GitGroup {
     fn diff(&self, args: &Value) -> Result<String, String> {
         let target = text(args, "path").trim();
         let staged = flag(args, "staged");
-        let allow = |path: &Path| self.workspace.guard.is_readable(path);
+        let scope = self.workspace.guard.scope(&self.workspace.root);
+        let allow = |path: &Path| scope.allows(path);
         let read = self.git.diff(&self.workspace.root, target, staged, allow);
         let diff = match block_on(&self.workspace.runtime, read) {
             Ok(diff) => diff,

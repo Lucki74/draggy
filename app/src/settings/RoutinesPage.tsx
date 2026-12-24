@@ -177,9 +177,11 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
             <p className="text-[0.8125rem] leading-5 text-text-tertiary">{t("routinesNone")}</p>
             {!draft && (
               <div className="mt-3 flex gap-2">
-                <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
-                  {t("routineAdd")}
-                </Button>
+                <div data-setting={t("routineAdd")}>
+                  <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
+                    {t("routineAdd")}
+                  </Button>
+                </div>
                 {importButton}
               </div>
             )}
@@ -363,9 +365,11 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
       ) : (
         routines.length > 0 && (
           <div className="flex gap-2">
-            <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
-              {t("routineAdd")}
-            </Button>
+            <div data-setting={t("routineAdd")}>
+              <Button tone="primary" onClick={() => setDraft(blank(defaultWorkspace))}>
+                {t("routineAdd")}
+              </Button>
+            </div>
             {importButton}
           </div>
         )

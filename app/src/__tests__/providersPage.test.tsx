@@ -179,6 +179,22 @@ describe("the Providers page", () => {
     expect(api.update).toHaveBeenCalledTimes(2);
   });
 
+  it("drops a composer Yes when tools are turned off here", async () => {
+    const { forceCapability, recalledCapabilities } = await import("../llama");
+    await forceCapability("@ollama/m-1", "tools", true);
+    const api = stubMain({ instances: [instance("ollama", { kind: "local", needsKey: false, enabled: true })] });
+    api.models.mockResolvedValue({
+      success: true,
+      models: [{ id: "m-1", ref: "@ollama/m-1", capabilities: ["completion", "tools"], cloud: false, noise: false, pinned: false, override: null }],
+    });
+    page();
+    await expand("ollama");
+    fireEvent.click(await screen.findByRole("button", { name: en("capabilityTools") }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: en("capabilityTools") }));
+    await waitFor(async () => expect(await recalledCapabilities("@ollama/m-1")).toEqual([]));
+    expect(api.update).toHaveBeenLastCalledWith("ollama", { modelOverrides: { "m-1": { tools: false } } });
+  });
+
   it("names a local server's cloud model tick box with its Cloud badge", async () => {
     const api = stubMain({ instances: [instance("ollama", { kind: "local", needsKey: false, enabled: true })] });
     api.models.mockResolvedValue({

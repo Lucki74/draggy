@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 export default defineConfig({
+  plugins: [settingsRows()],
   test: {
     environment: "node",
     // Windows runners are slower at process starts and file I/O (the engine fixtures spawn a stub server per case).

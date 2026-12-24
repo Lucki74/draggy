@@ -12,8 +12,10 @@ interface PermissionPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (mode: PermissionMode) => void;
-  /** The model cannot use tools, so only Plan only means anything: the rest are shown but not offered. */
+  /** The model was detected without tools, so every mode but Plan only first asks to turn them on. */
   toolsUnavailable?: boolean;
+  /** Asks to turn tools on, then carries on with the pick after a yes. */
+  onEnableTools: (carryOn: () => void) => void;
   t: (key: string) => string;
 }
 
@@ -33,6 +35,7 @@ export default function PermissionPicker({
   onOpenChange,
   onPick,
   toolsUnavailable = false,
+  onEnableTools,
   t,
 }: PermissionPickerProps) {
   const [askYolo, setAskYolo] = useState(false);
@@ -43,22 +46,19 @@ export default function PermissionPicker({
   const warn = mode === "turbo" || mode === "auto";
 
   const items: MenuEntry[] = modes.map((option) => {
-    const disabled = toolsUnavailable && option.id !== "plan";
+    const needsTools = toolsUnavailable && option.id !== "plan";
+    const pick = () => {
+      // YOLO leaves the sandbox, so entering it takes one explicit yes.
+      if (option.id === "auto" && mode !== "auto") setAskYolo(true);
+      else onPick(option.id);
+    };
     return {
       id: option.id,
       label: t(option.label),
       description: t(option.hint),
       checked: option.id === mode,
-      disabled,
-      title: disabled ? t("needsToolModel") : undefined,
-      onSelect: () => {
-        // YOLO leaves the sandbox, so entering it takes one explicit yes.
-        if (option.id === "auto" && mode !== "auto") {
-          setAskYolo(true);
-          return;
-        }
-        onPick(option.id);
-      },
+      title: needsTools ? t("needsToolModel") : undefined,
+      onSelect: () => (needsTools ? onEnableTools(pick) : pick()),
     };
   });
 

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::CatalogEntry;
 use crate::js::{json_text, to_string, truthy};
+use crate::routing::RoutingRules;
 use crate::sse::LineSplitter;
 use crate::types::{
     ChatRequest, Content, ContentPart, ErrorKind, FunctionSpec, ProviderError, StreamEvent,
@@ -22,6 +23,8 @@ pub struct Connection {
     pub api_key: String,
     pub headers: BTreeMap<String, String>,
     pub entry: Option<CatalogEntry>,
+    /// The host rules an OpenRouter account was given.
+    pub routing: Option<RoutingRules>,
 }
 
 /// A catalog quirk by name, when the entry sets it.

@@ -200,6 +200,50 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # The dev release gets the pinned files as soon as they pass, before the installers: a platform build that fails or
+  # finds no runner would otherwise leave main with pins for files no release has. A stable build stays all or nothing.
+  sandbox-publish:
+    needs: [prepare, sandbox-pins]
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' && needs.prepare.outputs.channel == 'dev' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-sandbox
+          path: out
+
+      - name: Check the sandbox files against their pins
+        run: node app/scripts/sandbox-files.mjs out
+
+      # A file is compared by hash, not name: the macOS kernel keeps its name across pins. The previous pin's other files
+      # stay for the last dev build until the publish job replaces that build.
+      - name: Add the files the dev release lacks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          repo=(--repo "$GITHUB_REPOSITORY")
+          if ! gh release view "$TAG" "${repo[@]}" > /dev/null 2>&1; then
+            gh release create "$TAG" "${repo[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "$TAG" --notes "$NOTES"
+          fi
+          published="$(gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[] | "\(.digest) \(.name)"')"
+          upload=()
+          for file in $(node app/scripts/sandbox-files.mjs --names); do
+            hash="$(sha256sum "out/$file" | cut -d ' ' -f 1)"
+            grep -qxF "sha256:$hash $file" <<< "$published" || upload+=("out/$file")
+          done
+          if [ "${#upload[@]}" -gt 0 ]; then
+            gh release upload "$TAG" "${repo[@]}" --clobber "${upload[@]}"
+          fi
+
   windows:
     needs: prepare
     runs-on: windows-latest
@@ -756,7 +800,7 @@ jobs:
   # Drafting first and publishing last means a failed upload never leaves a half-empty Latest
   # release that installed apps would pick up.
   publish:
-    needs: [prepare, windows, macos, linux, sandbox-pins]
+    needs: [prepare, windows, macos, linux, sandbox-pins, sandbox-publish]
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -816,8 +860,8 @@ jobs:
 
       # The dev channel is one prerelease whose files are replaced in place: installers first and feeds last, so a feed
       # never names a file that is not there yet, then the previous build's files go. It never becomes Latest, so the
-      # stable feeds, the bridge feeds and the sandbox fallback keep reading build releases. Dev installs read their
-      # sandbox files here first, since a pin can change before the next build release; a file already here is kept.
+      # stable feeds, the bridge feeds and the sandbox fallback keep reading build releases. The sandbox files are here
+      # already, from the sandbox-publish job.
       - name: Replace the dev release files
         if: needs.prepare.outputs.channel == 'dev'
         env:
@@ -835,14 +879,9 @@ jobs:
           cd dev
           sha256sum -- * > SHA256SUMS.txt
           repo=(--repo "$GITHUB_REPOSITORY")
-          if ! gh release view "$TAG" "${repo[@]}" > /dev/null 2>&1; then
-            gh release create "$TAG" "${repo[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "$TAG" --notes "$NOTES"
-          fi
-          present="$(gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[].name')"
           upload=()
           for name in $(ls -1 | grep -v '^latest-.*\.json$'); do
-            grep -qxF "$name" <<< "$sandbox" && grep -qxF "$name" <<< "$present" || upload+=("$name")
+            grep -qxF "$name" <<< "$sandbox" || upload+=("$name")
           done
           gh release upload "$TAG" "${repo[@]}" --clobber "${upload[@]}"
           gh release upload "$TAG" "${repo[@]}" --clobber latest-*.json

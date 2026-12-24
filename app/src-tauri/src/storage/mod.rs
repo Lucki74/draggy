@@ -182,6 +182,42 @@ pub(crate) fn test_diag(dir: &Path) -> Diagnostics {
     )
 }
 
+/// Damages the database in `dir` and opens it again, which rebuilds it. `lost` names a table made unreadable;
+/// without one only the message search index breaks.
+#[cfg(test)]
+pub(crate) fn rebuilt(dir: &Path, lost: Option<&str>) -> Storage {
+    let file = dir.join("draggy.db");
+    let conn = rusqlite::Connection::open(&file).expect("open file");
+    let page = lost.map(|table| {
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .expect("checkpoint");
+        let root: i64 = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .expect("its first page");
+        let size: i64 = conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .expect("page size");
+        usize::try_from((root - 1) * size).expect("offset")
+    });
+    if page.is_none() {
+        conn.execute_batch("DROP TABLE message_search_data")
+            .expect("break the search index");
+    }
+    drop(conn);
+    if let Some(start) = page {
+        let mut bytes = std::fs::read(&file).expect("read file");
+        bytes[start..start + 100].fill(0xEE);
+        std::fs::write(&file, bytes).expect("scribble the table");
+    }
+    let storage = Storage::open(dir).expect("open rebuilds");
+    assert!(storage.set_aside().is_some(), "it was rebuilt");
+    storage
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

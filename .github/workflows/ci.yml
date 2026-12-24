@@ -222,3 +222,43 @@ jobs:
       - name: Rust tests
         working-directory: app/src-tauri
         run: cargo test -q
+
+  smoothness:
+    name: UI benchmark against the base branch
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: head/app
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: head/app/.nvmrc
+          cache: npm
+          cache-dependency-path: "*/app/package-lock.json"
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: base/app
+
+      # Both run on this machine with this branch's benchmark, so only the app differs.
+      - name: Measure the base branch
+        run: npm run bench:ui -- --app ../../base/app --speeds 50,200 --out "$RUNNER_TEMP/base.json"
+
+      - name: Compare this branch with it
+        run: npm run bench:ui -- --speeds 50,200 --compare "$RUNNER_TEMP/base.json"

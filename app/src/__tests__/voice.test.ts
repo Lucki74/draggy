@@ -93,7 +93,7 @@ describe("deciding when a turn is over", () => {
 
 describe("recognising acknowledgements that are not turns", () => {
   it("matches the usual noises", () => {
-    for (const text of ["mhm", "Mhm.", "yeah", "OK", "right", "got it", "uh huh"]) {
+    for (const text of ["mhm", "Mm-hmm.", "uh-huh", "Mhm.", "yeah", "OK", "right", "got it", "uh huh"]) {
       expect(isBackchannel(text, "en"), text).toBe(true);
     }
   });

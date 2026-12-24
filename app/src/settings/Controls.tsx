@@ -8,7 +8,7 @@ import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 
 /** The pieces every settings page is built from: a page, grouped cards of rows, and the controls
- * that sit in a row. One look, so no page invents its own. */
+ * that sit in a row. `data-setting` is the name search looks for when it takes someone to a setting. */
 
 export function Page({
   title,
@@ -43,7 +43,7 @@ export function Group({
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-2">
+    <section data-setting={title} className="space-y-2">
       {(title || description) && (
         <div>
           {title && (
@@ -89,7 +89,7 @@ export function Row({
   const labelId = useId();
   return (
     <RowLabelId.Provider value={labelId}>
-      <div className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
+      <div data-setting={label} className="flex flex-col gap-3 px-4 py-3 sm:min-h-14 sm:flex-row sm:items-center sm:gap-6">
         {icon && <div className={`-me-3 hidden sm:block ${description ? "self-start" : ""}`}>{icon}</div>}
         <div className="min-w-0 flex-1">
           <label htmlFor={labelId} className="block cursor-pointer select-none text-[0.875rem] leading-5 text-text-primary">

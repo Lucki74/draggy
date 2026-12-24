@@ -22,8 +22,12 @@ use crate::usage::from_openai;
 /// The request for one chat turn of the given model.
 pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> HttpRequest {
     let model = model_id.strip_suffix(":online").unwrap_or(model_id);
+    let routed = conn.routing.as_ref().map(|rules| rules.apply(model));
     let mut payload = Map::new();
-    payload.insert("model".to_owned(), json!(model));
+    payload.insert(
+        "model".to_owned(),
+        json!(routed.as_ref().map_or(model, |routed| &routed.model)),
+    );
     payload.insert(
         "messages".to_owned(),
         Value::Array(to_messages(&req.messages, conn)),
@@ -106,6 +110,10 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         if let Some(format) = &req.response_format {
             payload.insert("response_format".to_owned(), format.clone());
         }
+    }
+
+    if let Some(routed) = routed {
+        payload.extend(routed.fields);
     }
 
     let mut headers = conn.headers.clone();
@@ -359,6 +367,15 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
 
 /// The request that lists an instance's models.
 pub fn models_request(conn: &Connection) -> HttpRequest {
+    listing_request(conn, "models")
+}
+
+/// OpenRouter's own list of the hosts it can send a request to.
+pub fn hosts_request(conn: &Connection) -> HttpRequest {
+    listing_request(conn, "providers")
+}
+
+fn listing_request(conn: &Connection, path: &str) -> HttpRequest {
     let mut headers = conn.headers.clone();
     if !conn.api_key.is_empty() {
         headers.insert(
@@ -368,7 +385,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
     }
     HttpRequest {
         method: Method::Get,
-        url: format!("{}/models", conn.base_url),
+        url: format!("{}/{path}", conn.base_url),
         headers,
         body: None,
         timeout_ms: None,

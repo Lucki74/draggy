@@ -10,7 +10,7 @@ import { auxModelFor } from "../ai/auxEngine";
 const MAX_SUMMARY_CHARS = 4000;
 
 /** Groups a child may be given. Never agent (no nesting), plan, ask, browser or image. */
-export const SUBAGENT_GROUPS: ToolGroup[] = ["files", "code", "git", "shell", "library", "skill", "web", "external"];
+export const SUBAGENT_GROUPS: ToolGroup[] = ["files", "git", "shell", "library", "skill", "web", "external"];
 
 const DEFAULT_GROUPS: ToolGroup[] = ["files"];
 
@@ -23,7 +23,8 @@ export function parseSubagentGroups(raw: unknown): ToolGroup[] | null {
   const names = raw.split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
   const groups: ToolGroup[] = [];
   for (const name of names) {
-    const group = SUBAGENT_GROUPS.find((entry) => entry === name);
+    // Models often ask for "code", which no tool is in: reading and searching code is what files does.
+    const group = name === "code" ? "files" : SUBAGENT_GROUPS.find((entry) => entry === name);
     if (!group) return null;
     if (!groups.includes(group)) groups.push(group);
   }
@@ -93,6 +94,12 @@ export function runLabel(label: unknown, task: string): string {
   return flat(String(label ?? "")) || flat(task).slice(0, 60);
 }
 
+/** The child's first message: its task, then what it cannot know about its own place. */
+export function childTask(task: string, readOnlyTools: boolean): string {
+  const readOnly = readOnlyTools ? " You cannot change files or run commands." : "";
+  return `${task}\n\n(You are a subagent and cannot ask questions.${readOnly} The agent that started you reads only your last message, up to ${MAX_SUMMARY_CHARS} characters, so put your whole answer there.)`;
+}
+
 /** Trims a child's answer to the summary cap, keeping the start. */
 export function capSummary(text: string): string {
   const trimmed = text.trim();
@@ -116,16 +123,16 @@ const runSubagent: ToolSpec = {
     },
     tools: {
       type: "string",
-      description: "Comma list of tool groups the child may use: files, code, git, shell, library, skill, web, external. Default files.",
+      description: "Comma list of tool groups the child may use: files, git, shell, library, skill, web, external. Default files.",
     },
     allow_edits: {
       type: "boolean",
-      description: "Set true only when the child must change files. Default false.",
+      description: "Set true only when the child must change files or use shell. Default false.",
     },
   },
   required: ["task"],
   usage:
-    '{"task": "Find every place that reads the config file and list them with line numbers", "label": "Find config readers", "tools": "files,code"} → runs a read-only child and returns its summary',
+    '{"task": "Find every place that reads the config file and list them with line numbers", "label": "Find config readers", "tools": "files,git"} → runs a read-only child and returns its summary',
   annotations: { readOnly: false, destructive: false, idempotent: false },
   available,
   run: async (args, context) => {

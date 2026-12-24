@@ -5,6 +5,7 @@ import RemoteServers from "./RemoteServers";
 import SkillsTab from "./SkillsTab";
 import ImportTab from "./ImportTab";
 import { Group, Row, Select } from "../settings/Controls";
+import { useShowWhenSought } from "../settings/reveal";
 import type { AppSettings, McpServerConfig } from "../types";
 import { swallowed } from "../logger";
 
@@ -53,6 +54,10 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
     { id: "skills", label: t("extensionSkills") },
     { id: "import", label: t("importTab") },
   ];
+  useShowWhenSought(
+    TABS.map((one) => one.label),
+    (name) => setTab(TABS.find((one) => one.label === name)?.id ?? "servers"),
+  );
 
   return (
     <div className="space-y-4">
@@ -69,7 +74,11 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
         role="tabpanel"
         aria-label={TABS.find((one) => one.id === tab)?.label}
       >
-        {tab === "servers" && <McpPanel t={t} />}
+        {tab === "servers" && (
+          <div data-setting={t("extensionServers")}>
+            <McpPanel t={t} />
+          </div>
+        )}
 
         {tab === "servers" && settings && onUpdate && (
           <div className="mt-6">
@@ -87,17 +96,27 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
         )}
 
         {tab === "remote" && (
-          <RemoteServers
-            config={config}
-            enabled={enabled}
-            t={t}
-            onChanged={refresh}
-          />
+          <div data-setting={t("extensionRemote")}>
+            <RemoteServers
+              config={config}
+              enabled={enabled}
+              t={t}
+              onChanged={refresh}
+            />
+          </div>
         )}
 
-        {tab === "skills" && <SkillsTab t={t} onImport={() => setTab("import")} />}
+        {tab === "skills" && (
+          <div data-setting={t("extensionSkills")}>
+            <SkillsTab t={t} onImport={() => setTab("import")} />
+          </div>
+        )}
 
-        {tab === "import" && <ImportTab t={t} settings={settings} onUpdate={onUpdate} />}
+        {tab === "import" && (
+          <div data-setting={t("importTab")}>
+            <ImportTab t={t} settings={settings} onUpdate={onUpdate} />
+          </div>
+        )}
       </div>
     </div>
   );

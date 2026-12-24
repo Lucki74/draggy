@@ -240,6 +240,8 @@ const taskInput: ToolSpec = {
   usage: '{"task_id": "t2", "text": "y"} → answers the prompt the task is waiting on',
   annotations: {
     executes: true,
+    // A task in the sandbox takes no input, so the text goes to one on this computer.
+    outsideSandbox: true,
     readOnly: false,
     readOnlyHint: false,
     destructive: true,

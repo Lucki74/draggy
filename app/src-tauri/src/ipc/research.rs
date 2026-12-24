@@ -1075,6 +1075,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rebuild_that_keeps_the_runs_does_not_bring_back_a_deleted_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        legacy_library(dir.path());
+        let storage = Storage::open(dir.path()).expect("open");
+        assert_eq!(ensure_migrated(&storage, dir.path()), Ok(1));
+        storage.remove_research_run("e1").expect("remove");
+        drop(storage);
+
+        let storage = crate::storage::rebuilt(dir.path(), None);
+        assert_eq!(ensure_migrated(&storage, dir.path()), Ok(0));
+        assert!(storage.get_research_run("e1").expect("get").is_none());
+    }
+
+    #[test]
+    fn a_rebuild_that_loses_the_runs_copies_them_from_library_db_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        legacy_library(dir.path());
+        let storage = Storage::open(dir.path()).expect("open");
+        assert_eq!(ensure_migrated(&storage, dir.path()), Ok(1));
+        drop(storage);
+
+        let storage = crate::storage::rebuilt(dir.path(), Some("research_runs"));
+        assert_eq!(ensure_migrated(&storage, dir.path()), Ok(1));
+        assert!(storage.get_research_run("e1").expect("get").is_some());
+    }
+
+    #[test]
     fn a_renderer_record_round_trips_through_the_library() {
         let dir = tempfile::tempdir().expect("temp dir");
         let storage = Storage::open(dir.path()).expect("open");

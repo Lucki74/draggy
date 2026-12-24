@@ -220,7 +220,9 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .decorations(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(TRAFFIC_LIGHTS);
+            .traffic_light_position(TRAFFIC_LIGHTS)
+            // A page nobody sees is put to sleep otherwise, and with it a routine while the screen is locked.
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -520,6 +522,12 @@ pub fn run() {
                 // On macOS closing the window keeps the app running, as Mac apps do; Cmd-Q quits it.
                 if cfg!(target_os = "macos") {
                     let _ = window.hide();
+                    // Talk stops listening then.
+                    ipc::emit(
+                        window.app_handle(),
+                        "window-closed",
+                        serde_json::Value::Null,
+                    );
                     return;
                 }
                 begin_quit(window.app_handle());
@@ -630,6 +638,7 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     ipc::api_server::stop_all();
     tauri::async_runtime::block_on(state.engines.shutdown());
     terminals::stop_all();
+    tauri::async_runtime::block_on(ipc::hooks::stop_all());
     tauri::async_runtime::block_on(terminals::vm::stop_all());
     tauri::async_runtime::block_on(state.mcp.stop_all());
     ipc::lsp::stop_all();

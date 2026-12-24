@@ -29,8 +29,7 @@ const FAILING_JOBS: usize = 3;
 /// Where the token comes from, read at each call so signing in or out takes effect at once.
 pub type TokenSource = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-const NO_TOKEN: &str =
-    "Not signed in to GitHub. Sign in under Settings > Code > GitHub, or set GITHUB_TOKEN.";
+const NO_TOKEN: &str = "Not signed in to GitHub. Add the GitHub extension, or set GITHUB_TOKEN.";
 
 /// What GitHub answered: the status and the body text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,7 +238,7 @@ fn api_error(reply: &Reply) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     let lead = match reply.status {
-        401 => "GitHub refused the token. Sign in to GitHub again in Settings.".to_owned(),
+        401 => "GitHub refused the token. Update it in the GitHub extension.".to_owned(),
         403 => "GitHub refused this: the token lacks the permission, or the rate limit is reached."
             .to_owned(),
         404 => "GitHub found nothing there, or the token cannot see this repository.".to_owned(),

@@ -9,9 +9,10 @@ use tokio::time::sleep;
 use super::cdp::Cdp;
 use super::keys;
 use super::observe::{Fail, parse_int};
-use super::pages;
+use super::{pages, safety};
 
 const MAX_REPEAT: i64 = 20;
+const MAX_ASKS: usize = 3;
 const MAX_CLICKS: i64 = 3;
 const MAX_TYPED: usize = 5000;
 const POLL: Duration = Duration::from_millis(250);
@@ -26,6 +27,9 @@ const SELECT_ALL_FN: &str = "function() { if (typeof this.select === 'function')
 const READ_BACK_FN: &str = "function() { if (this.type === 'password') return { hidden: true }; return { value: this.value !== undefined ? this.value : (this.innerText || '') }; }";
 const CHOOSE_FN: &str = "function(want) { if (this.tagName !== 'SELECT') return { notSelect: true }; const options = Array.from(this.options); const index = options.findIndex((o) => (want.value !== undefined && o.value === want.value) || (want.label !== undefined && o.text.trim() === want.label)); if (index < 0) return { missing: true, options: options.map((o) => o.text.trim()).slice(0, 30) }; this.selectedIndex = index; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return { chosen: options[index].text.trim(), value: options[index].value }; }";
 const ATTRS_FN: &str = "function() { const label = this.labels && this.labels[0] ? this.labels[0].textContent : this.getAttribute('aria-label'); return { type: this.type || '', autocomplete: this.getAttribute('autocomplete') || '', name: this.name || '', id: this.id || '', placeholder: this.placeholder || '', label: label || '' }; }";
+/// What has the focus or lies under a point, looking inside open shadow roots and frames the page may read. Anything
+/// it cannot place is "unknown".
+const LOOK: &str = include_str!("focus.js");
 const POSITION: &str = "({ y: Math.round(scrollY), max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)) })";
 
 fn invalid(message: &str) -> Fail {
@@ -59,25 +63,97 @@ async fn evaluate_value(cdp: &impl Cdp, expression: &str) -> Value {
 pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Result<(), Fail> {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
     let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
-    let mods: Vec<&str> = key.modifiers.clone();
-    let mask = modifier_mask(&mods);
-    let command = mods.iter().any(|m| *m == "control" || *m == "meta");
-    let text = key.char.clone().filter(|_| !command);
+    let mask = modifier_mask(&key.modifiers);
+    let text = key.char.clone().filter(|_| !key.is_command());
+    let mut up = json!({ "type": "keyUp", "key": key.key, "modifiers": mask });
+    if let Some((code, windows)) = &key.code {
+        up["code"] = json!(code);
+        up["windowsVirtualKeyCode"] = json!(windows);
+    }
+    let mut down = up.clone();
+    down["type"] = json!("keyDown");
+    if let Some(text) = &text {
+        down["text"] = json!(text);
+    }
+    if let Some(edit) = key.edit_command().filter(|_| cfg!(target_os = "macos")) {
+        down["commands"] = json!([edit]);
+    }
     for _ in 0..times {
-        let mut down = json!({ "type": "keyDown", "key": key.key_code, "modifiers": mask });
-        if let Some(text) = &text {
-            down["text"] = json!(text);
-        }
-        cdp.call("Input.dispatchKeyEvent", down).await?;
+        cdp.call("Input.dispatchKeyEvent", down.clone()).await?;
         pause(40).await;
-        cdp.call(
-            "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": key.key_code, "modifiers": mask }),
-        )
-        .await?;
+        cdp.call("Input.dispatchKeyEvent", up.clone()).await?;
         pause(40).await;
     }
     Ok(())
+}
+
+/// Presses a key for the agent. Enter and Space can submit a form or press a button, so `ask` hears
+/// why such a press needs the user's word first. Each repeat is checked, as a press can move the focus, and so is the
+/// focus after an answer, since the page can move it while the question waits.
+/// Clipboard shortcuts are refused: they would read or replace what the user copied.
+pub async fn press_key_asking<F, Fut>(
+    cdp: &impl Cdp,
+    spec: &str,
+    repeat: Option<&Value>,
+    ask: F,
+) -> Result<(), Fail>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<(), Fail>>,
+{
+    let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
+    if key.uses_clipboard() {
+        return Err(Fail::new(
+            "invalid_key",
+            "The agent cannot copy, cut or paste, since that uses the user's own clipboard. Type the text with browser_type instead.",
+        ));
+    }
+    let Some(activation) = key.activation() else {
+        return press_key(cdp, spec, repeat).await;
+    };
+    let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
+    for _ in 0..times {
+        let mut agreed = None;
+        for asked in 0.. {
+            let focus = focused(cdp).await?;
+            let Some(why) = safety::risky_press(activation, &focus) else {
+                break;
+            };
+            if agreed.as_ref() == Some(&focus) {
+                break;
+            }
+            if asked == MAX_ASKS {
+                return Err(Fail::new(
+                    "focus_moved",
+                    "The page kept moving the focus, so the key was not pressed.",
+                ));
+            }
+            ask(why).await?;
+            agreed = Some(focus);
+        }
+        press_key(cdp, spec, None).await?;
+    }
+    Ok(())
+}
+
+/// What has the focus, for `safety::risky_press`.
+async fn focused(cdp: &impl Cdp) -> Result<Value, Fail> {
+    Ok(pages::evaluate(cdp, &format!("({LOOK})(null)")).await?)
+}
+
+/// Why a click at a point of the page needs the user's word, or None for an ordinary one.
+pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<String>, Fail> {
+    let point = json!({ "x": x, "y": y });
+    let pressed = pages::evaluate(cdp, &format!("({LOOK})({point})")).await?;
+    Ok(safety::risky_click(&pressed))
+}
+
+/// Why Enter in the field behind `object_id` needs the user's word. The field is given the focus first, as typing does.
+pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<String, Fail> {
+    call_on(cdp, object_id, "function() { this.focus(); }").await?;
+    let focus = focused(cdp).await?;
+    Ok(safety::risky_press(keys::Activation::Enter, &focus)
+        .unwrap_or_else(|| safety::ENTER_WHY.to_owned()))
 }
 
 /// Clicks a point on the page with a button, one to three times.
@@ -261,7 +337,8 @@ pub async fn select_option(
 }
 
 /// Types into the field behind `object_id`. The caller has already checked the field is not sensitive.
-/// Returns what the field now holds and whether the text landed in it.
+/// Returns what the field holds and whether the text landed in it, read before any Enter, since a
+/// submitted form can take the field away.
 pub async fn type_into(
     cdp: &impl Cdp,
     object_id: &str,
@@ -290,10 +367,10 @@ pub async fn type_into(
         cdp.call("Input.insertText", json!({ "text": body }))
             .await?;
     }
+    let read = call_on(cdp, object_id, READ_BACK_FN).await?;
     if submit {
         press_key(cdp, "Enter", None).await?;
     }
-    let read = call_on(cdp, object_id, READ_BACK_FN).await?;
     if read.get("hidden").is_some() {
         return Ok(("(hidden)".to_owned(), true));
     }
@@ -380,6 +457,91 @@ mod tests {
         assert!(cdp.methods().is_empty());
     }
 
+    fn focused(cdp: &FakeCdp, focus: Value) {
+        cdp.answer("Runtime.evaluate", json!({ "result": { "value": focus } }));
+    }
+
+    fn presses(cdp: &FakeCdp) -> usize {
+        cdp.params_of("Input.dispatchKeyEvent")
+            .iter()
+            .filter(|event| event["type"] == "keyDown")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_refused_press_never_reaches_the_page() {
+        for (spec, focus) in [
+            ("Enter", json!({ "kind": "field" })),
+            (
+                "space",
+                json!({ "kind": "control", "role": "button", "name": "Pay" }),
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            focused(&cdp, focus);
+            let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+            let err = press_key_asking(&cdp, spec, None, refuse)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "needs_confirmation");
+            assert_eq!(presses(&cdp), 0, "{spec}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_cannot_say_what_has_the_focus_gets_no_press() {
+        let cdp = FakeCdp::default();
+        cdp.fail("Runtime.evaluate", "gone");
+        let allow = |_| async { Ok(()) };
+        assert!(press_key_asking(&cdp, "Enter", None, allow).await.is_err());
+        assert_eq!(presses(&cdp), 0);
+    }
+
+    #[tokio::test]
+    async fn every_repeat_is_checked_as_the_focus_can_move() {
+        let cdp = FakeCdp::default();
+        let button = |name: &str| json!({ "kind": "control", "role": "button", "name": name });
+        focused(&cdp, button("Next"));
+        focused(&cdp, button("Pay"));
+        let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+        assert!(
+            press_key_asking(&cdp, "space", Some(&json!(3)), refuse)
+                .await
+                .is_err()
+        );
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn a_focus_that_moves_while_the_question_waits_is_asked_about_again() {
+        let cdp = FakeCdp::default();
+        let button = |name: &str| json!({ "kind": "control", "role": "button", "name": name });
+        for name in ["Send", "Pay", "Pay"] {
+            focused(&cdp, button(name));
+        }
+        let asked = std::sync::Mutex::new(Vec::new());
+        let allow = |why: String| {
+            asked.lock().unwrap().push(why);
+            async { Ok(()) }
+        };
+        press_key_asking(&cdp, "Enter", None, allow).await.unwrap();
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].contains("Pay"));
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_key_is_pressed_without_asking() {
+        let cdp = FakeCdp::default();
+        let refuse = |_| async { Err(Fail::new("needs_confirmation", "")) };
+        press_key_asking(&cdp, "Tab", Some(&json!(2)), refuse)
+            .await
+            .unwrap();
+        assert_eq!(presses(&cdp), 2);
+        assert!(cdp.params_of("Runtime.evaluate").is_empty());
+    }
+
     #[tokio::test]
     async fn an_unknown_mouse_button_is_refused_before_any_input() {
         let cdp = FakeCdp::default();
@@ -422,6 +584,78 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "not_editable");
         assert!(!cdp.methods().iter().any(|m| m == "Input.insertText"));
+    }
+
+    #[tokio::test]
+    async fn a_submitted_field_is_read_before_the_page_can_change() {
+        let cdp = FakeCdp::default();
+        for value in [json!(true), Value::Null, json!({ "value": "hi" })] {
+            cdp.answer(
+                "Runtime.callFunctionOn",
+                json!({ "result": { "value": value } }),
+            );
+        }
+        cdp.fail("Runtime.callFunctionOn", "Cannot find context");
+        let typed = type_into(&cdp, "obj", "hi", false, true).await.unwrap();
+        assert_eq!(typed, ("hi".to_owned(), true));
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_goes_out_as_chrome_expects_it() {
+        for (spec, down, up) in [
+            (
+                "Enter",
+                json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0, "text": "\r" }),
+                json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 0 }),
+            ),
+            (
+                "Control+Enter",
+                json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2 }),
+                json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2 }),
+            ),
+            (
+                "ArrowDown",
+                json!({ "type": "keyDown", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40, "modifiers": 0 }),
+                json!({ "type": "keyUp", "key": "ArrowDown", "code": "ArrowDown", "windowsVirtualKeyCode": 40, "modifiers": 0 }),
+            ),
+            (
+                "a",
+                json!({ "type": "keyDown", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 0, "text": "a" }),
+                json!({ "type": "keyUp", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 0 }),
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            press_key(&cdp, spec, None).await.unwrap();
+            assert_eq!(
+                cdp.params_of("Input.dispatchKeyEvent"),
+                [down, up],
+                "{spec}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn select_all_is_named_only_where_chrome_needs_it() {
+        let cdp = FakeCdp::default();
+        press_key(&cdp, "Control+A", None).await.unwrap();
+        let sent = cdp.params_of("Input.dispatchKeyEvent");
+        let named = cfg!(target_os = "macos").then(|| json!(["selectAll"]));
+        assert_eq!(sent[0].get("commands"), named.as_ref());
+        assert_eq!(sent[0]["key"], "a");
+        assert!(sent[0].get("text").is_none());
+        assert!(sent[1].get("commands").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_agent_never_reaches_the_users_clipboard() {
+        for spec in ["Control+V", "Meta+c", "Shift+Insert"] {
+            let cdp = FakeCdp::default();
+            let allow = |_| async { Ok(()) };
+            let err = press_key_asking(&cdp, spec, None, allow).await.unwrap_err();
+            assert_eq!(err.code, "invalid_key", "{spec}");
+            assert!(cdp.methods().is_empty(), "{spec}");
+        }
     }
 
     #[tokio::test]

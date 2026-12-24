@@ -8,10 +8,12 @@ import { failureOf } from "../ai/llamaStream";
 import { fill } from "../onboarding/text";
 import { VENDOR_NAMES } from "./vendors";
 import { ProviderIcon } from "./ProviderIcon";
+import { RoutingPanel } from "./RoutingPanel";
+import { ROUTED_PROVIDER } from "./routing";
 import Logo from "../Logo";
 import { accountSubtitle, windowLabel } from "./accountSubtitle";
 import { formatBytes } from "../formatBytes";
-import { installedModelDisplayNames, type InstalledModel } from "../llama";
+import { forceCapability, installedModelDisplayNames, type InstalledModel } from "../llama";
 import { modelVendor } from "./modelVendor";
 import type { Providers, ScanState } from "./useProviders";
 import type {
@@ -482,6 +484,8 @@ export function InstanceRow({
   const hasKeyField = instance.needsKey || entry?.id === "custom";
   const failureText = failure && engineFailure(failureOf({ ...failure, provider: instance.label }));
   const nameable = NAMEABLE.has(instance.type);
+  const routing = instance.type === ROUTED_PROVIDER && <RoutingPanel instance={instance} models={models ?? []} providers={providers} t={t} />;
+
   const body = (
     <>
       {nameable && <NameField instance={instance} providers={providers} onSaved={saved} t={t} />}
@@ -496,6 +500,8 @@ export function InstanceRow({
       {failureText && !message && <p className="text-xs font-medium text-danger">{failureText}</p>}
 
       <ModelList instance={instance} models={models} providers={providers} onModels={(change) => setModels((list) => (list ? change(list) : list))} t={t} />
+
+      {routing}
 
       <Advanced instance={instance} entry={entry} providers={providers} onSaved={saved} t={t} />
     </>
@@ -587,6 +593,7 @@ export function InstanceRow({
             </FieldRow>
           )}
           <ModelList instance={instance} models={models} providers={providers} onModels={(change) => setModels((list) => (list ? change(list) : list))} t={t} />
+          {routing}
           {advanced && <AdvancedFields instance={instance} entry={entry} providers={providers} onSaved={saved} t={t} />}
         </Detail>
       </>
@@ -1183,6 +1190,8 @@ function ModelList({
       ),
     );
     void providers.update(instance.id, { modelOverrides: saved.current.overrides });
+    // A "Yes" given in the composer would otherwise keep adding back what was just turned off here.
+    if (has && (flag === "tools" || flag === "thinking")) void forceCapability(model.ref, flag, false);
   };
 
   const on = models.filter((model) => model.pinned).length;

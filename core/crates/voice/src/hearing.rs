@@ -84,6 +84,13 @@ struct Question {
     answered: bool,
 }
 
+/// How long before now the voice of a turn began, pre-roll included, and stopped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spoken {
+    pub began_ms_ago: u64,
+    pub ended_ms_ago: u64,
+}
+
 /// Positions count samples since the last reset.
 #[derive(Clone, Copy, Debug)]
 struct Turn {
@@ -98,6 +105,7 @@ pub struct Hearing {
     ring: Vec<f32>,
     count: u64,
     turn: Option<Turn>,
+    last_spoken: Spoken,
     /// Where the last turn's sound ended; the next turn's pre-roll does not reach back past it.
     last_end: u64,
     speaking: bool,
@@ -113,6 +121,7 @@ impl Hearing {
             ring: vec![0.0; KEPT_SAMPLES],
             count: 0,
             turn: None,
+            last_spoken: Spoken::default(),
             last_end: 0,
             speaking: false,
             sustained_ms: 0,
@@ -123,6 +132,11 @@ impl Hearing {
 
     pub fn speaking(&self) -> bool {
         self.speaking
+    }
+
+    /// When the last turn was said, as seen from the moment it closed.
+    pub fn last_spoken(&self) -> Spoken {
+        self.last_spoken
     }
 
     pub fn phase(&self) -> Phase {
@@ -280,6 +294,11 @@ impl Hearing {
     fn close_at(&mut self, end: u64, ended: bool) -> Option<Action> {
         let turn = self.turn.take()?;
         self.last_end = end;
+        let ms_ago = |position: u64| (self.count - position) * 1000 / u64::from(HEARING_RATE);
+        self.last_spoken = Spoken {
+            began_ms_ago: ms_ago(turn.start),
+            ended_ms_ago: ms_ago(turn.voice_end),
+        };
         (turn.voiced_ms >= self.rules.min_speech_ms).then(|| Action::Transcribe {
             audio: self.audio(turn.start, end),
             ended,

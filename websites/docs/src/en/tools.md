@@ -26,7 +26,7 @@ The repo map knows the project's symbols and what calls them, and the agent can 
 
 ## GitHub
 
-`Settings → Code → Preferences` has **Sign in** for GitHub. It opens github.com, where you enter the code Draggy shows. The agent can then open pull requests and read review comments, issues and CI logs, and a pull request card has a **Fix CI** button.
+The **GitHub** extension takes a personal access token. With it the agent can also open pull requests and read review comments, issues and CI logs, and a pull request card has a **Fix CI** button.
 
 ## The chat folder
 

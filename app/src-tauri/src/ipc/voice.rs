@@ -55,12 +55,35 @@ struct Download {
     loaded: Arc<AtomicU64>,
 }
 
+/// Hands freed memory back when it goes, so it is declared to go after the models.
+struct ReturnsMemory;
+
+impl Drop for ReturnsMemory {
+    fn drop(&mut self) {
+        give_memory_back();
+    }
+}
+
+/// An open session. Whoever lets go of it last frees the models, then the memory they took.
+struct OpenSession {
+    session: VoiceSession,
+    _memory: ReturnsMemory,
+}
+
+impl std::ops::Deref for OpenSession {
+    type Target = VoiceSession;
+
+    fn deref(&self) -> &VoiceSession {
+        &self.session
+    }
+}
+
 /// The one voice session of the app, its files, and the download of them. Made empty: no model is loaded.
 pub struct VoiceManager {
     root: PathBuf,
     /// Held while models load or are freed, so an open, a close and a preview never overlap.
     lifecycle: tokio::sync::Mutex<()>,
-    session: Mutex<Option<Arc<VoiceSession>>>,
+    session: Mutex<Option<Arc<OpenSession>>>,
     active_voice: Mutex<String>,
     download: Mutex<Option<Download>>,
 }
@@ -80,7 +103,7 @@ impl VoiceManager {
         }
     }
 
-    fn session(&self) -> Option<Arc<VoiceSession>> {
+    fn session(&self) -> Option<Arc<OpenSession>> {
         lock(&self.session).clone()
     }
 
@@ -172,6 +195,24 @@ async fn close_session(app: &AppHandle) -> Result<(), IpcError> {
     Ok(())
 }
 
+/// The allocator keeps what the models freed, hundreds of megabytes, until it is asked for it. Windows gives it back
+/// by itself.
+fn give_memory_back() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone and a goal of 0 ask every zone for all the free memory it can spare.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes no pointer and only touches memory that is free.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// The main page is loading: the one before it is gone, and never said it was done with its session.
 pub fn page_started(app: &AppHandle) {
     let app = app.clone();
@@ -252,6 +293,7 @@ fn log_line(event: &VoiceEvent) -> Option<(&'static str, Value)> {
             transcribe_ms,
             turn_ms,
             ended,
+            ..
         } => Some((
             "utterance",
             json!({
@@ -360,7 +402,12 @@ async fn open(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .await
         .map_err(|error| IpcError::Failed(error.to_string()))?;
         match started {
-            Ok(session) => *lock(&manager.session) = Some(Arc::new(session)),
+            Ok(session) => {
+                *lock(&manager.session) = Some(Arc::new(OpenSession {
+                    session,
+                    _memory: ReturnsMemory,
+                }))
+            }
             Err(error) => {
                 diag.warn(SCOPE, "open failed", Some(json!({ "error": error.kind })));
                 return Ok(failed(error));
@@ -557,6 +604,7 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let made = tauri::async_runtime::spawn_blocking(move || match open_session {
         Some(session) => session.preview(&voice, &text),
         None => {
+            let _memory = ReturnsMemory;
             let mut synthesizer = native::load_synthesizer(&root)?;
             speak_whole(synthesizer.as_mut(), &text, &voice, &|| true)
         }
@@ -693,6 +741,8 @@ mod tests {
                 duration_s: 1.0,
                 transcribe_ms: 2,
                 turn_ms: 3,
+                began_ms_ago: 4,
+                ended_ms_ago: 5,
                 ended: true,
             },
             VoiceEvent::TtsDone {

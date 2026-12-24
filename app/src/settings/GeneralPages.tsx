@@ -151,7 +151,9 @@ function CommandLineToolRow({ t }: { t: Translate }) {
         ? t("cliMoveApp")
         : status.state === "linked" && !status.onPath
           ? t("cliNotOnPath").replace("{path}", folder)
-          : undefined;
+          : status.state === "linked"
+            ? t("cliInstalled").replace("{path}", status.link)
+            : t("cliToolHint");
   const byHand = failed && (
     <>
       {failed.error || t("cliByHand")}
@@ -291,7 +293,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
   return (
     <Page title={t("data")}>
       {stats && (
-        <section className="space-y-2">
+        <section data-setting={t("storedOnDisk")} className="space-y-2">
           <h3 className="text-[0.8125rem] font-medium leading-5 text-text-secondary">
             {t("storedOnDisk")}
           </h3>
