@@ -6,6 +6,9 @@ import { MODE_KEY } from "./app/modes";
 import { writeLocalStorage } from "./utils";
 import AppShell from "./app/AppShell";
 import { useSettings } from "./app/settings";
+import { markOpenNoticeSeen, storageProblemText, type ChatStorageProblem } from "./app/useSessions";
+import { Button, Dialog } from "./ui";
+import { translations } from "./translations";
 import { registerBuiltinTools } from "./tools/builtin";
 import { registerFileTools } from "./tools/files";
 import { registerPlanTools } from "./tools/plan";
@@ -42,6 +45,16 @@ export default function App() {
   // Main loads the page this way only for a new install; finishing drops it, so a reload opens the app.
   const [onboarding, setOnboarding] = useState(() => window.location.search.includes("onboarding=true"));
   const [settings, setSettings, settingsLoaded] = useSettings(isSplashMode, onboarding);
+
+  // A rebuilt database that came back empty opens the setup, so what happened to the chats is said before it.
+  const [setupNotice, setSetupNotice] = useState<ChatStorageProblem | null>(null);
+  useEffect(() => {
+    if (!onboarding) return;
+    Promise.resolve(window.draggy?.db?.openNotice?.())
+      .then((notice) => setSetupNotice(notice ?? null))
+      .catch(swallowed("storage", "the app asks for the notice again once setup is done"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window opens on the setup
+  }, []);
 
   // A cloud model opens the app as well: the Tauri app has no splash to hand it over.
   const [model, setModel] = useState<string | null>(isSplashMode ? null : settings.modelName);
@@ -151,14 +164,31 @@ export default function App() {
   );
 
   if (onboarding) {
+    const text = (key: string) => translations[settings.language]?.[key] || translations.en[key] || key;
+    const closeNotice = () => {
+      markOpenNoticeSeen();
+      setSetupNotice(null);
+    };
     return (
       <WindowFrame language={settings.language}>
-        <Onboarding
-          settings={settings}
-          onUpdateSettings={updateSettings}
-          download={firstDownload}
-          onFinish={handleOnboardingFinish}
-        />
+        {setupNotice ? (
+          <Dialog
+            open
+            onClose={closeNotice}
+            title={text("chatsSetAsideTitle")}
+            closeLabel={text("closeDialog")}
+            actions={<Button data-autofocus onClick={closeNotice}>{text("onbContinue")}</Button>}
+          >
+            <p className="text-[0.875rem] leading-5 wrap-anywhere text-text-secondary">{storageProblemText(setupNotice, text)}</p>
+          </Dialog>
+        ) : (
+          <Onboarding
+            settings={settings}
+            onUpdateSettings={updateSettings}
+            download={firstDownload}
+            onFinish={handleOnboardingFinish}
+          />
+        )}
       </WindowFrame>
     );
   }

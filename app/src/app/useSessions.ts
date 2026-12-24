@@ -20,9 +20,19 @@ import { onlyGrew, setLiveSession, settleLiveSessions } from "./liveSessions";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
   values: Record<string, string>;
 }
+
+export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+}
+
+/** The setup shows the database's notice before its first step, so the app does not say it again after. */
+let openNoticeSeen = false;
+export const markOpenNoticeSeen = () => {
+  openNoticeSeen = true;
+};
 
 /** The conversations and their persistence. Everything here is about state on disk; what a running
  * turn does to a conversation lives in the task manager. */
@@ -140,7 +150,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       if (merge.error) logRendererEvent("storage", "ERROR", "chats in localStorage not merged", { reason: merge.error });
       // The database's own account of a refused open or a damaged file comes before the generic one.
       const notice = await Promise.resolve()
-        .then(() => window.draggy?.db.openNotice())
+        .then(() => (openNoticeSeen ? null : window.draggy?.db.openNotice()))
         .catch(swallowed("storage", "the open notice only sharpens the message", null));
       if (notice) warnOnce(notice);
       let restored: ChatSession[] = [];

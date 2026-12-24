@@ -597,6 +597,10 @@ impl SseDecoder {
             return self.done();
         }
         let Ok(payload) = serde_json::from_str::<Value>(&data) else {
+            if !data.is_empty() {
+                let chars = data.chars().count();
+                tracing::warn!(target: "agent.model", chars, "skipped a broken piece of a reply");
+            }
             return Vec::new();
         };
         let gateway = ["draggy_retry", "error", "provider_state"]

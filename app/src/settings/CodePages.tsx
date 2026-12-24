@@ -394,7 +394,7 @@ function AddRule({
         className="h-8 min-w-[10rem] flex-1 rounded-sm bg-surface-base px-3 font-mono text-[0.75rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:font-sans placeholder:text-[0.8125rem] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
       />
       <Select
-        className="w-40 flex-shrink-0"
+        className="w-44 flex-shrink-0"
         label={t("ruleScope")}
         value={scope}
         options={[

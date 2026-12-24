@@ -537,7 +537,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
             {t("onbSkip")}
           </Button>
           {step !== "ready" && (
-            <Button onClick={next} disabled={!allowed} className="min-w-28">
+            // The next step's Continue sits in the same place, so the second click of a double click lands on it.
+            <Button onClick={(event) => event.detail < 2 && next()} disabled={!allowed} className="min-w-28">
               {t("onbContinue")}
             </Button>
           )}

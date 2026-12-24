@@ -78,7 +78,7 @@ function PartStatus({ part, onSkip, t }: { part: Part; onSkip: () => void; t: (k
           </Button>
         )}
         <Button variant="ghost" size="dense" onClick={onSkip}>
-          {t("onbSkip")}
+          {t("onbSkipPart")}
         </Button>
       </div>
     );

@@ -65,7 +65,7 @@ export function Group({
 
 /** The one look for a text field in a row, so every box is the same size. */
 export const FIELD =
-  "h-8 w-full sm:w-52 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+  "h-8 w-full sm:w-60 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
 /** Same, sized for a short number. */
 export const NUMBER_FIELD =
   "h-8 w-20 rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus tabular-nums";
@@ -209,7 +209,7 @@ export function Select({
   onChange,
   label,
   placeholder = "–",
-  className = "w-full sm:w-52",
+  className = "w-full sm:w-60",
 }: {
   value: string;
   options: SelectOption[];

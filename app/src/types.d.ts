@@ -1134,6 +1134,8 @@ export interface GitStatus {
   /** Whether a git is installed at all. */
   available: boolean;
   isRepo: boolean;
+  /** The project's folder is not where it was. */
+  folderMissing?: boolean;
   branch?: string | null;
   detached?: boolean;
   upstream?: string | null;
@@ -2555,7 +2557,7 @@ declare global {
 
       db: {
         loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
-        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
+        openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;

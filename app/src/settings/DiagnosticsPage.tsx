@@ -184,7 +184,7 @@ function LogViewer({ t }: { t: Translate }) {
         <div className="flex flex-wrap items-center gap-3">
           <Segmented value={level} options={levelOptions} onChange={setLevel} label={t("diagnostics")} />
           <input type="text" value={scope} onChange={(event) => setScope(event.target.value)} aria-label={t("diagFilterScope")} placeholder={t("diagFilterScope")} className={`${fieldClass} w-28`} />
-          <input type="text" value={cid} onChange={(event) => setCid(event.target.value)} aria-label={t("diagFilterCid")} placeholder={t("diagFilterCid")} className={`${fieldClass} w-36 font-mono`} />
+          <input type="text" value={cid} onChange={(event) => setCid(event.target.value)} aria-label={t("diagFilterCid")} placeholder={t("diagFilterCid")} className={`${fieldClass} w-48 font-mono`} />
           <label className="flex items-center gap-2 text-[0.8125rem] text-text-secondary">
             <Toggle checked={thisSession} onChange={setThisSession} label={t("diagThisSession")} />
             {t("diagThisSession")}

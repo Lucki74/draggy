@@ -57,7 +57,7 @@ export function SegmentedControl<T extends string | number>({
         <div
             role="radiogroup"
             aria-label={ariaLabel}
-            className={`${fill ? "flex w-full" : "inline-flex"} items-center rounded-pill bg-surface-raised border border-rule ${padClasses} ${className}`}
+            className={`${fill ? "flex w-full" : "inline-flex"} max-w-full flex-wrap items-center rounded-[1.25rem] bg-surface-raised border border-rule ${padClasses} ${className}`}
         >
             {options.map((option, idx) => {
                 const isSelected = option.value === value;

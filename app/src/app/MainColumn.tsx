@@ -88,6 +88,7 @@ export interface MainColumnProps {
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
     noLimits?: boolean;
+    imageReady?: boolean;
     onNoLimits?: (on: boolean) => void;
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
@@ -147,6 +148,7 @@ export function MainColumn({
     onSeedUsed,
     patchFromComposer,
     noLimits,
+    imageReady,
     onNoLimits,
     onPermissionMode,
     onOpenDiff,
@@ -242,6 +244,7 @@ export function MainColumn({
                             settings={effectiveSettings}
                             onPatchSettings={patchFromComposer}
                             noLimits={noLimits}
+                            imageReady={imageReady}
                             onNoLimits={onNoLimits}
                             permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
@@ -255,6 +258,7 @@ export function MainColumn({
                                                   ? t("gitDetached")
                                                   : gitStatus.branch
                                               : null,
+                                          missingFolder: gitStatus?.folderMissing ? active.rootPath : undefined,
                                           onShow: () => onSetTreeOpen(true),
                                           projects: projects.map((project) => ({
                                               id: project.id,

@@ -17,9 +17,9 @@ export function CrashNotice({ t, onExport }: { t: Translate; onExport: () => voi
 
   if (!visible) return null;
   return (
-    <div role="status" className="fixed bottom-4 start-4 z-40 flex max-w-sm flex-col gap-3 rounded-md bg-surface-base p-4 text-[0.8125rem] leading-5 text-text-primary shadow-[0_0_0_1px_var(--rule-strong)]">
-      <p>{t("diagCrashNotice")}</p>
-      <div className="flex justify-end gap-2">
+    <div role="status" className="flex flex-shrink-0 items-center gap-3 border-b border-rule bg-surface-base px-4 py-2 text-[0.8125rem] leading-5 text-text-primary">
+      <p className="min-w-0 flex-1">{t("diagCrashNotice")}</p>
+      <div className="flex flex-shrink-0 gap-2">
         <Button variant="ghost" size="dense" onClick={() => setVisible(false)}>
           {t("dismiss")}
         </Button>

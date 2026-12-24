@@ -298,7 +298,7 @@ export function Sidebar({
     const needsApproval = needsApprovalOf(session);
     const isUnread = Boolean(session.unread);
     const isEditing = editingChatId === session.id;
-    const status = isRunning ? t("working") : needsApproval ? t("approvalNeeded") : isUnread ? t("unread") : null;
+    const status = needsApproval ? t("approvalNeeded") : isRunning ? t("working") : isUnread ? t("unread") : null;
 
     const items: MenuEntry[] = [
       ...(onRenameChat
@@ -387,10 +387,10 @@ export function Sidebar({
               role={status ? "img" : undefined}
               aria-label={status ?? undefined}
             >
-              {isRunning ? (
-                <Spark />
-              ) : needsApproval ? (
+              {needsApproval ? (
                 <StatusDot status="warn" />
+              ) : isRunning ? (
+                <Spark />
               ) : isUnread ? (
                 <span className="w-2 h-2 rounded-full border border-text-secondary" />
               ) : null}

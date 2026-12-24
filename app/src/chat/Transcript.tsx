@@ -61,6 +61,7 @@ export function Transcript({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isAtBottom = useRef(true);
   const lastScrollTop = useRef(0);
+  const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
@@ -146,6 +147,8 @@ export function Transcript({
     box.scrollTop = box.scrollHeight;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      lastScrollHeight.current = box.scrollHeight;
+      lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
@@ -163,10 +166,13 @@ export function Transcript({
     const { scrollTop, scrollHeight, clientHeight } =
       scrollContainerRef.current;
     const distance = scrollHeight - scrollTop - clientHeight;
+    // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
+    const resized = scrollHeight !== lastScrollHeight.current;
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
-    if (scrollTop < lastScrollTop.current && distance > 1) setAtBottom(false);
+    if (scrollTop < lastScrollTop.current && distance > 1 && !resized) setAtBottom(false);
     else if (distance < 100) setAtBottom(true);
     lastScrollTop.current = scrollTop;
+    lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
   };
 
@@ -272,6 +278,8 @@ export function Transcript({
         onScroll={handleScroll}
         {...scrollInput}
         className="flex-1 overflow-y-auto p-6 pt-10"
+        // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
+        style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
         <div ref={contentRef} className="space-y-6">
         <ViewWatcherContext.Provider value={watcher}>{rows}</ViewWatcherContext.Provider>

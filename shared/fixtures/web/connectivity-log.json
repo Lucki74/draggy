@@ -1,6 +1,6 @@
 {
   "area": "web",
-  "description": "checkConnectivity over repeated checks, with the lines it logs. A check is online for 2xx and 3xx and offline for anything else, a request error or a timeout. The first check logs a warning when it is offline; after that only a change is logged, as 'went offline' or 'back online'. The CJS keeps its last answer for the whole process, so each case starts from a fresh module. Each step gives the answer and the net events of that check.",
+  "description": "checkConnectivity over repeated checks, with the lines it logs. A check is online for 2xx, 3xx and 429 and offline for anything else, a request error or a timeout. The first check logs a warning with the reason when it is offline; after that only a change is logged, as 'went offline' or 'back online'. The CJS keeps its last answer for the whole process, so each case starts from a fresh module. Each step gives the answer and the net events of that check.",
   "cases": [
     {
       "name": "an online first check logs nothing",
@@ -38,7 +38,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "no connection"
+                }
               }
             ]
           }
@@ -63,7 +65,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "timeout"
+                }
               }
             ]
           }
@@ -88,7 +92,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "status 404"
+                }
               }
             ]
           }
@@ -119,7 +125,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "no connection"
+                }
               }
             ]
           },
@@ -197,7 +205,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "no connection"
+                }
               }
             ]
           },
@@ -341,7 +351,9 @@
                 "level": "warn",
                 "scope": "net",
                 "message": "offline at first check",
-                "data": {}
+                "data": {
+                  "reason": "no connection"
+                }
               }
             ]
           },

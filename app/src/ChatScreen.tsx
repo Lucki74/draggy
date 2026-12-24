@@ -48,6 +48,7 @@ interface ChatScreenProps {
   settings: AppSettings;
   onPatchSettings: (patch: Partial<AppSettings>) => void;
   noLimits?: boolean;
+  imageReady?: boolean;
   onNoLimits?: (on: boolean) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
@@ -94,6 +95,7 @@ export default function ChatScreen({
   settings,
   onPatchSettings,
   noLimits,
+  imageReady,
   onNoLimits,
   permissionMode,
   planReturn,
@@ -282,6 +284,7 @@ export default function ChatScreen({
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}
       noLimits={noLimits}
+      imageReady={imageReady}
       onNoLimits={onNoLimits}
       onPermissionMode={onPermissionMode}
       workContext={workContext}
@@ -306,6 +309,7 @@ export default function ChatScreen({
   return (
     <div
       ref={toolbarRef}
+      data-chat-screen
       className="w-full h-full flex flex-col bg-surface-canvas relative"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -328,8 +332,8 @@ export default function ChatScreen({
       </AnimatePresence>
 
       {isHome ? (
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh]">
-          <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 font-semibold tracking-[-0.01em] text-text-primary text-balance">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2">
+          <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
             <TypedGreeting key={greeting} text={greeting} />
           </h1>
           {composer}

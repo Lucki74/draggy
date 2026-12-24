@@ -37,7 +37,18 @@ async fn status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(root) = folder(text_of(args.first())).await else {
         return Ok(json!({ "success": true, "available": false, "isRepo": false }));
     };
+    if let Some(gone) = folder_missing(&root) {
+        return Ok(gone);
+    }
     Ok(GIT.status(&diag, &root).await)
+}
+
+/// The status of a project whose folder was deleted, moved or is on a drive that is not connected.
+/// A folder that is there but cannot be read is not called missing.
+fn folder_missing(root: &Path) -> Option<Value> {
+    matches!(root.try_exists(), Ok(false)).then(
+        || json!({ "success": true, "available": false, "isRepo": false, "folderMissing": true }),
+    )
 }
 
 /// Args: workspace, target, staged, untracked, ignoreWhitespace.
@@ -280,5 +291,23 @@ fn js_number(value: Option<&Value>) -> Option<f64> {
             }
         }
         Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_folder_that_is_gone_is_said_to_be_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("notes");
+        std::fs::create_dir(&project).expect("folder");
+        assert_eq!(folder_missing(&project), None);
+
+        std::fs::remove_dir(&project).expect("removes");
+        let status = folder_missing(&project).expect("missing");
+        assert_eq!(status["folderMissing"], true);
+        assert_eq!(status["isRepo"], false);
     }
 }

@@ -66,6 +66,8 @@ export function ProcessFold({ steps, entries, live, durationMs, turnId, view, la
   const span = live ? runningFor : durationMs;
   const time = span !== undefined && span >= 1000 ? formatSpan(span) : "";
   const head = live ? t("working") : time ? t("workedFor").replace("{time}", time) : "";
+  // A turn stopped at once has no time and no finished work to name, and the row still needs a label.
+  const bare = steps.some((step) => step.answer === "no") ? t("approvalDeclined") : t("thoughtForAMoment");
   const dot = <span aria-hidden="true" className="text-text-tertiary">·</span>;
 
   return (
@@ -84,6 +86,7 @@ export function ProcessFold({ steps, entries, live, durationMs, turnId, view, la
             <span className="min-w-0 truncate">{summary}</span>
           </>
         )}
+        {!live && !head && !summary && !failedText && <span className="min-w-0 truncate">{bare}</span>}
         {!live && failedText && (
           <>
             {(head || summary) && dot}

@@ -33,6 +33,8 @@ describe("the Code tab on the composer", () => {
     const tab = screen.getByTestId("work-tab");
     expect(tab.className).toContain("text-warn");
     expect(tab.textContent).toContain("Needs a model that supports tools");
+    // The context share would read as the warning's progress.
+    expect(tab.textContent).not.toContain("%");
     expect(tab.textContent).not.toContain("ui-overhaul");
     expect(tab.title).toContain("draggy");
   });

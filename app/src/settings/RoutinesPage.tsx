@@ -286,20 +286,23 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
               className={FIELD}
             />
           </Row>
-          <Row label={t("routinePrompt")}>
+          <Block>
+            <label htmlFor="routine-prompt" className="mb-2 block text-[0.875rem] leading-5 text-text-primary">
+              {t("routinePrompt")}
+            </label>
             <textarea
-              aria-label={t("routinePrompt")}
+              id="routine-prompt"
               value={draft.prompt}
-              rows={2}
+              rows={5}
               ref={(el) => {
                 if (!el) return;
                 el.style.height = "auto";
                 el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
               }}
               onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-              className="max-h-48 w-full resize-none rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus sm:w-52"
+              className="max-h-48 w-full resize-none rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
             />
-          </Row>
+          </Block>
           <Row
             label={t("routineSchedule")}
             description={

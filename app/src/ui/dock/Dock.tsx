@@ -79,7 +79,16 @@ export function Dock({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [active, onClosePane, isMaximized, onToggleMaximize]);
 
-
+  // With more tabs than fit, the row scrolls; the chosen one never stays cut off at its edge.
+  useEffect(() => {
+    const tab = document.getElementById(`dock-tab-${active}`);
+    const row = tab?.parentElement;
+    if (!tab || !row) return;
+    const tabBox = tab.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    if (tabBox.right > rowBox.right) row.scrollLeft += tabBox.right - rowBox.right;
+    else if (tabBox.left < rowBox.left) row.scrollLeft -= rowBox.left - tabBox.left;
+  }, [active, panes.length, width]);
 
   if (panes.length === 0 || !active) return null;
 

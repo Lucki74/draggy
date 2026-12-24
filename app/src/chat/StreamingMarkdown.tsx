@@ -9,6 +9,12 @@ import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, re
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
 const QUIET_MS = 400;
 
+/** Every update parses the block being written again. One longer than this is shown in steps. */
+const LONG_BLOCK_CHARS = 20_000;
+
+/** The wait between two steps of a long block: longer as it grows, so parsing it never fills the whole time. */
+const stepMs = (chars: number) => Math.min(2000, chars / 500);
+
 /** The least time between two renders of the block being written. The word fade hides the steps. */
 const RENDER_GAP_MS = 50;
 
@@ -100,11 +106,38 @@ function liveFence(block: string) {
 /** Markdown that arrives in bursts. The reveal follows the pace, and only the block still being
  * written is rendered again. */
 export default function StreamingMarkdown({
-  source,
+  source: latest,
   streaming,
   animateOnMount,
   components,
 }: StreamingMarkdownProps) {
+  const [parsed, setParsed] = useState<Blocks>(() => ({ source: latest, starts: blockStarts(latest) }));
+  const tailStart = parsed.starts.at(-1) ?? 0;
+  const tail = latest.length - tailStart;
+  // Code still being written is not parsed as Markdown, so it needs no steps.
+  const long = tail > LONG_BLOCK_CHARS && !liveFence(latest.slice(tailStart));
+  const stepped = long && streaming;
+  const source = stepped ? parsed.source : latest;
+
+  const waiting = useRef({ latest, tail });
+  useEffect(() => {
+    waiting.current = { latest, tail };
+  }, [latest, tail]);
+
+  useEffect(() => {
+    if (!stepped) return;
+    let timer = 0;
+    const wait = () => {
+      timer = window.setTimeout(() => {
+        const next = waiting.current.latest;
+        setParsed((last) => (last.source === next ? last : { source: next, starts: blockStarts(next, last) }));
+        wait();
+      }, stepMs(waiting.current.tail));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [stepped]);
+
   const [shown, setShown] = useState<Shown>(() => {
     const start = animateOnMount && !prefersLessMotion() ? 0 : source.length;
     return { source, position: start };
@@ -121,8 +154,6 @@ export default function StreamingMarkdown({
   // Fading is for text that arrives live, not for a reply shown as it is.
   const [animate, setAnimate] = useState(() => !prefersLessMotion() && (animateOnMount || streaming));
   if (streaming && !animate && !prefersLessMotion()) setAnimate(true);
-
-  const [parsed, setParsed] = useState<Blocks>(() => ({ source, starts: blockStarts(source) }));
 
   // Parsed again from the last blocks only: the ones before them cannot change any more.
   let blocks = parsed;
@@ -177,7 +208,8 @@ export default function StreamingMarkdown({
       last = now;
 
       const flowing = streamingRef.current && now - changedAt < QUIET_MS;
-      const next = advanceReveal(source, timing, elapsed, flowing);
+      // A long block is on screen already, so the reveal keeps up with it and the next block starts from there.
+      const next = long ? { position: source.length, budget: 0 } : advanceReveal(source, timing, elapsed, flowing);
       timing.position = next.position;
       timing.budget = next.budget;
 
@@ -213,7 +245,7 @@ export default function StreamingMarkdown({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, streaming]);
 
-  const end = view.position;
+  const end = long ? source.length : view.position;
   const parts: { start: number; end: number }[] = [];
   for (let index = 0; index < blocks.starts.length && blocks.starts[index] < end; index++) {
     parts.push({

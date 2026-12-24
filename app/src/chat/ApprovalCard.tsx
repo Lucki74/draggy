@@ -112,6 +112,8 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
 
   if (!approval) return null;
 
+  const typing = approval.tool === "task_input";
+
   if (step.answer) {
     const allowed = step.answer !== "no";
 
@@ -120,7 +122,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
         {!onRail && <Icon name={allowed ? "check" : "x"} size={16} className="flex-shrink-0" />}
         <span className="flex-none">{allowed ? t("approvalAllowed") : t("approvalDeclined")}</span>
         <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
-          {command && approval.target ? approval.target : approval.tool}
+          {(command && approval.target) || (typing ? t("approvalTaskInput") : approval.tool)}
         </span>
       </div>
     );
@@ -145,10 +147,14 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
 
       {command ? (
         <>
-          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
-          <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
-            {approval.target}
-          </pre>
+          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t(typing ? "approvalTaskInput" : "approvalRunCommand")}</p>
+          {typing && approval.target == null ? (
+            <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>
+          ) : (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
+              {approval.target}
+            </pre>
+          )}
           {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}

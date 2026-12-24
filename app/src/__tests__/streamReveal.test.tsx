@@ -132,6 +132,40 @@ describe("a code fence nobody has closed yet", () => {
 });
 
 describe("the streaming component", () => {
+  it("shows one very long block in steps, without a span per word, and whole at the end", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+    const long = "word ".repeat(10_000);
+    const view = (source: string, streaming: boolean) => (
+      <StreamingMarkdown source={source} streaming={streaming} animateOnMount components={MARKDOWN_COMPONENTS} />
+    );
+    const { container, rerender } = render(view(long, true));
+    rerender(view(`${long}later`, true));
+    expect(container.textContent).not.toContain("later");
+    expect(container.querySelector(".stream-word")).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(200));
+    expect(container.textContent).toContain("later");
+
+    // A new block after it leaves the long one on screen.
+    const twoBlocks = `${long}later\n\nA short paragraph follows.`;
+    rerender(view(twoBlocks, true));
+    act(() => void vi.advanceTimersByTime(200));
+    expect(container.textContent).toContain("later");
+
+    rerender(view(`${twoBlocks} The end.`, false));
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(container.textContent).toContain("The end.");
+  });
+
+  it("keeps up with a very long code block while it is written", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+    const code = `\`\`\`text\n${"0123456789\n".repeat(20_000)}`;
+    const { container, rerender } = render(<StreamingMarkdown source={code} streaming animateOnMount={false} />);
+    rerender(<StreamingMarkdown source={`${code}later\n`} streaming animateOnMount={false} />);
+    act(() => void vi.advanceTimersByTime(300));
+    expect(container.textContent).toContain("later");
+  });
+
   const frames = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
   it("reveals a live reply a word at a time, then all of it once the reply ends", async () => {
