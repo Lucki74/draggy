@@ -15,47 +15,37 @@ import type { SystemSpecs } from "../types";
 const pc = (vram: number, ram: number): SystemSpecs => ({ cpu: "AMD", ram, vram, platform: "win32", arch: "x64" });
 
 describe("the first download's choices", () => {
-  it("offers the splash's own pick with the rung either side of it", () => {
-    const plan = planFromSpecs(pc(12, 64), 0);
-    // Capped for a first run: 57 GB of 122B would be a heavy first download on this machine.
-    expect(plan.recommended.reference).toBe("ggml-org/gpt-oss-20b-GGUF:MXFP4");
-    expect(plan.recommended.sizeBytes).toBeLessThan(25e9);
-    expect(plan.lighter?.label).toBe("Ministral 3 14B");
-    expect(plan.stronger?.label).toBe("Gemma 4 26B");
+  it("offers the best model and one that downloads in half the time or less", () => {
+    const plan = planFromSpecs(pc(8, 32), 0);
+    expect(plan.recommended.label).toBe("Qwen 4 35B");
+    expect(plan.recommended.sizeBytes).toBe(37.14e9);
+    expect(plan.lighter?.label).toBe("Qwen 3.5 9B");
+    expect(plan.lighter!.sizeBytes).toBeLessThanOrEqual(plan.recommended.sizeBytes / 2);
   });
 
   it("has nothing lighter at the bottom of the ladder", () => {
     const plan = planFromSpecs(pc(0, 2), 0);
-    expect(plan.recommended.label).toBe("Qwen 3.5 0.8B");
+    expect(plan.recommended.label).toBe("LFM3 1.7B");
     expect(plan.lighter).toBeUndefined();
-    expect(plan.stronger?.label).toBe("Qwen 3.5 2B");
-  });
-
-  it("has nothing stronger at the top", () => {
-    // The DeepSeek V4.1 rungs above wait on upstream llama.cpp, so they are never offered.
-    const plan = planFromSpecs(pc(128, 256), 0);
-    expect(plan.recommended.label).toBe("Qwen 3.8 Flash-Next Q3");
-    expect(plan.recommended.sizeBytes).toBeLessThanOrEqual(256 * 0.4 * 1e9);
-  });
-
-  it("leaves out a stronger model the memory cannot run", () => {
-    // The next rung is a 61 GB MoE, far past a 16 GB card and 32 GB of RAM together.
-    const plan = planFromSpecs(pc(16, 32), 0);
-    expect(plan.recommended.label).toBe("GPT-OSS 20B");
-    expect(plan.stronger?.label).not.toMatch(/122B/);
   });
 
   it("reads an MoE's fit from card and RAM together", () => {
     // Integrated graphics with 32 GB: the card alone would call this model red.
-    const plan = planFromSpecs(pc(0.5, 64), 0);
-    expect(plan.recommended.label).toBe("GPT-OSS 20B");
-    expect(plan.recommended.fit.tone).toBe("green");
+    const plan = planFromSpecs(pc(0.5, 32), 0);
+    expect(plan.recommended.label).toBe("Qwen 4 35B");
+    expect(plan.recommended.fit.tone).not.toBe("red");
+  });
+
+  it("measures the fit on what is loaded, not on the part that stays on disk", () => {
+    // 37 GB of download on 40 GB of memory would read as nearly full. 26 GB of it is loaded.
+    expect(planFromSpecs(pc(8, 32), 0).recommended.fit.tone).toBe("green");
   });
 
   it("marks an option that does not fit on disk, and never refuses when space is unknown", () => {
-    const plan = planFromSpecs(pc(12, 64), 10e9);
+    const plan = planFromSpecs(pc(8, 32), 20e9);
     expect(plan.recommended.fitsOnDisk).toBe(false);
-    expect(plan.lighter?.fitsOnDisk).toBe(false);
+    expect(plan.lighter?.fitsOnDisk).toBe(true);
+    expect(planFromSpecs(pc(8, 32), 10e9).lighter?.fitsOnDisk).toBe(false);
     expect(fitsOnDisk(0, 80e9)).toBe(true);
     expect(fitsOnDisk(12.36e9, 8.24e9)).toBe(true);
     expect(fitsOnDisk(12.35e9, 8.24e9)).toBe(false);
@@ -119,6 +109,19 @@ describe("the splash's sequence", () => {
       "installingService",
       "systemCheckComplete",
     ]);
+  });
+
+  it("takes the lighter model when the best one does not fit on the disk", async () => {
+    const { api, raw } = machine();
+    raw.checkDiskSpace = async () => 60;
+    await autoSetup(api, "", () => {}, () => {});
+    expect(raw.resolveModelUrl).toHaveBeenCalledWith("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS");
+  });
+
+  it("stops when the disk has no room for either", async () => {
+    const { api, raw } = machine();
+    raw.checkDiskSpace = async () => 5;
+    await expect(autoSetup(api, "", () => {}, () => {})).rejects.toMatchObject({ key: "notEnoughSpace", disk: true });
   });
 
   it("installs a missing engine, then opens the saved model", async () => {

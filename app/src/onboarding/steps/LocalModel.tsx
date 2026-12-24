@@ -80,7 +80,6 @@ export default function LocalModel({
   const options: { option: DownloadOption; badge: string }[] = [
     { option: plan.recommended, badge: t("onbRecommended") },
     ...(plan.lighter ? [{ option: plan.lighter, badge: t("onbLighter") }] : []),
-    ...(plan.stronger ? [{ option: plan.stronger, badge: t("onbStronger") }] : []),
   ];
   const noneFits = options.every(({ option }) => !option.fitsOnDisk);
   const smallest = Math.min(...ggufLadder.map((rung) => rung.sizeGB * 1e9)) * 1.5;

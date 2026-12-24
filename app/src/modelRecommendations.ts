@@ -1,18 +1,17 @@
-import { USABLE_VRAM_FRACTION } from "./vram";
-
 export interface ModelRecommendation {
-  /** Dense: the VRAM it needs to run fast. MoE: the smallest card that holds its active weights and context. */
-  vram: number;
   /** A Hugging Face repository and quantisation, which is also what the downloader resolves. */
   model: string;
   label: string;
   params: string;
-  /** The download, in gigabytes, checked against the repository when the rung was written. */
+  /** The whole download, projector included, in gigabytes, checked against the repository. */
   sizeGB: number;
-  /** A dense model lives on the card; an MoE keeps its experts in RAM and the rest on the card. */
+  /** The language weights held in memory. An n-gram table that llama.cpp leaves on disk is not in here. */
+  weightsGB: number;
+  /** The projector that reads images. It takes its place in memory, but no token reads it. */
+  projectorGB: number;
+  /** The share of the weights read for each token: all of a dense model, the active experts of an MoE. */
+  activeShare: number;
   kind: "dense" | "moe";
-  /** All the memory it needs, card and RAM together, in GB. */
-  memory: number;
   /** Needs a llama.cpp build upstream does not ship yet, so it is never picked. */
   pending: boolean;
 }
@@ -27,13 +26,21 @@ export interface RuntimeTarget {
   llamaVersion?: string | null;
 }
 
-/** The GGUF engine has to read the whole model into RAM before the GPU can use any of it, so a
- * machine short on system memory cannot run a model its VRAM alone would suggest. */
+/** The share of RAM a model may use. The rest stays with the system, other apps and Draggy itself. */
 export const USABLE_RAM_FRACTION = 0.8;
 
-/** No dedicated GPU still means a real machine with a real CPU: floor the choice on a slice of
- * RAM instead of leaving every integrated-graphics laptop on the smallest model there is. */
-export const CPU_ONLY_RAM_FRACTION = 0.5;
+/** The system needs about this much however little RAM there is, so small machines keep back more than a fifth. */
+export const MIN_SYSTEM_RAM_GB = 3.5;
+
+/** Below this the "card" is the slice an integrated GPU borrows, so the model is planned for RAM alone. */
+export const SMALLEST_CARD_GB = 2;
+
+/** Unified memory macOS lets the GPU wire, leaving the rest to the system. */
+export const USABLE_UNIFIED_RAM_FRACTION = 0.75;
+
+/** Macs up to 36 GB get a smaller share, as `apple_silicon_budget_gb` in the engine has it. */
+export const USABLE_SMALL_UNIFIED_FRACTION = 0.67;
+export const SMALL_UNIFIED_GB = 36;
 
 /** Apple Silicon chip classes, widest memory bandwidth last. A base or Pro die and a Max or Ultra
  * one sold with the same unified memory do not run the same size model at a usable speed. */
@@ -47,46 +54,53 @@ export function chipClassOf(cpuModel: string | null | undefined): ChipClass {
   return variant === "pro" || variant === "max" || variant === "ultra" ? variant : "base";
 }
 
-/** Dense rungs on a machine with no card stop here: past it the CPU answers too slowly, and an MoE does better. */
-export const CPU_ONLY_DENSE_CAP_GB = 8;
+/** Tokens a second a suggestion has to reach. People read about 238 words a minute (Brysbaert 2019), some
+ * 5 tokens a second; half as much again leaves room for the thinking that comes before an answer. */
+export const MIN_TOKENS_PER_SECOND = 8;
 
-/** Unified memory macOS lets the GPU wire, leaving the rest to the system. */
-export const USABLE_UNIFIED_RAM_FRACTION = 0.75;
+/** Gigabytes of weights read per second, from published llama.cpp runs. RAM: 13.5 tokens/s from a 2.5 GB
+ * model on a dual-channel DDR5 laptop. */
+export const RAM_GB_PER_SECOND = 34;
 
-const dense = (vram: number, model: string, label: string, params: string, sizeGB: number): ModelRecommendation =>
-  ({ vram, model, label, params, sizeGB, kind: "dense", memory: vram, pending: false });
-const moe = (vram: number, memory: number, model: string, label: string, params: string, sizeGB: number, pending = false): ModelRecommendation =>
-  ({ vram, model, label, params, sizeGB, kind: "moe", memory, pending });
+/** The slow end of tier_planner.rs's card range, just under the 215 measured on an RTX 4060 Laptop. */
+export const CARD_GB_PER_SECOND = 200;
 
-/** Ascending by quality, so the best rung that fits is the last one that does. */
+/** Cards of 20 GB or more have wider memory: two thirds of the planner's fast end, so slower ones still get there. */
+export const BIG_CARD_GB = 20;
+export const BIG_CARD_GB_PER_SECOND = 300;
+
+/** The slowest chip of each class in llama.cpp's own Apple Silicon table (discussion 4167). */
+export const UNIFIED_GB_PER_SECOND: Record<ChipClass, number> = { base: 54, pro: 117, max: 209, ultra: 286 };
+
+const dense = (model: string, label: string, params: string, weightsGB: number, projectorGB: number): ModelRecommendation =>
+  ({ model, label, params, sizeGB: weightsGB + projectorGB, weightsGB, projectorGB, activeShare: 1, kind: "dense", pending: false });
+const moe = (model: string, label: string, params: string, sizeGB: number, weightsGB: number, projectorGB: number, activeShare: number, pending = false): ModelRecommendation =>
+  ({ model, label, params, sizeGB, weightsGB, projectorGB, activeShare, kind: "moe", pending });
+
+const QWEN4_ACTIVE = 3 / 35;
+const NEMOCHONK_ACTIVE = 6.7 / 95.2;
+const DEEPSEEK_ACTIVE = 16 / 552;
+
+/** Ascending by quality, so the best rung that fits is the last one that does. The order follows the Artificial
+ * Analysis Progress Index of December 2026, then how closely each quantisation tracks the full weights. */
 export const ggufLadder: ModelRecommendation[] = [
-  dense(1,    "unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M",                    "Qwen 3.5 0.8B",     "0.8B", 0.53),
-  dense(2,    "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",                      "Qwen 3.5 2B",       "2B",   1.28),
-  dense(3.5,  "unsloth/Qwen3.5-4B-GGUF:Q4_K_M",                      "Qwen 3.5 4B",       "4B",   2.74),
-  dense(6,    "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M",                  "Gemma 4 E4B",       "4B",   4.98),
-  dense(7.5,  "unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL",                  "Qwen 3.5 9B",       "9B",   5.97),
-  dense(9.5,  "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL",              "Gemma 4 12B",       "12B",  7.37),
-  dense(11,   "mistralai/Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M", "Ministral 3 14B",   "14B",  8.24),
-  moe(0, 14,  "ggml-org/gpt-oss-20b-GGUF:MXFP4",                     "GPT-OSS 20B",       "20B MoE", 12.11),
-  moe(0, 19,  "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL",          "Gemma 4 26B",       "26B MoE", 17.01),
-  moe(0, 25,  "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL",             "Qwen 3.6 35B",      "35B MoE", 22.36),
-  moe(0, 30,  "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q5_K_XL",             "Qwen 3.6 35B Q5",   "35B MoE", 26.59),
-  moe(0, 33,  "unsloth/Qwen3.6-35B-A3B-GGUF:Q6_K",                   "Qwen 3.6 35B Q6",   "35B MoE", 29.31),
-  moe(0, 40,  "unsloth/Qwen3.6-35B-A3B-GGUF:Q8_0",                   "Qwen 3.6 35B Q8",   "35B MoE", 36.9),
-  dense(15.5, "unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL",                 "Qwen 3.8 27B Q3",   "27B",  13.15),
-  moe(8, 61,  "unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q3_K_XL",           "Qwen 3.5 122B Q3",  "122B MoE", 56.97),
-  moe(8, 82,  "unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL",           "Qwen 3.5 122B",     "122B MoE", 77.03),
-  dense(20,   "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL",                 "Qwen 3.8 27B",      "27B",  17.56),
-  dense(23,   "unsloth/Qwen3.8-27B-GGUF:UD-Q5_K_XL",                 "Qwen 3.8 27B Q5",   "27B",  20.88),
-  dense(32,   "unsloth/Qwen3.8-27B-GGUF:Q8_0",                       "Qwen 3.8 27B Q8",   "27B",  29.05),
-  moe(8, 94,  "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL",          "Qwen 3.8 Flash-Next Q3", "125B MoE", 89.99),
-  moe(8, 116, "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL",          "Qwen 3.8 Flash-Next",    "125B MoE", 111.33),
-  moe(10, 135, "unsloth/DeepSeek-V4-Flash-GGUF:UD-Q3_K_XL",          "DeepSeek V4 Flash Q3",   "284B MoE", 129.45),
-  moe(10, 162, "unsloth/DeepSeek-V4-Flash-GGUF:UD-Q4_K_XL",          "DeepSeek V4 Flash",      "284B MoE", 155.1),
-  moe(12, 210, "unsloth/GLM-5.3-Flash-GGUF:UD-Q4_K_XL",              "GLM-5.3-Flash",          "320B MoE", 199.71),
-  moe(12, 250, "unsloth/GLM-5.3-Flash-GGUF:UD-Q5_K_XL",              "GLM-5.3-Flash Q5",       "320B MoE", 240.31),
-  moe(16, 410, "unsloth/DeepSeek-V4.1-Flash-1017-GGUF:UD-IQ3_XXS",   "DeepSeek V4.1 Flash Q3", "552B MoE", 394.7, true),
-  moe(16, 520, "unsloth/DeepSeek-V4.1-Flash-1017-GGUF:UD-Q4_K_XL",   "DeepSeek V4.1 Flash",    "552B MoE", 500.7, true),
+  dense("LiquidAI/LFM3-1.7B-GGUF:Q4_K_M",                       "LFM3 1.7B",               "1.7B", 1.1, 0),
+  dense("unsloth/Qwen3.5-4B-GGUF:Q4_K_M",                       "Qwen 3.5 4B",             "4B", 2.74, 0.67),
+  dense("unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL",                   "Qwen 3.5 9B",             "9B", 5.97, 0.92),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_S",                    "Qwen 4 35B IQ1",          "35B MoE", 22.17, 9.75, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_M",                    "Qwen 4 35B Q1",           "35B MoE", 23.25, 10.83, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS",                   "Qwen 4 35B Q2",           "35B MoE", 25.37, 12.95, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ3_XXS",                  "Qwen 4 35B Q3",           "35B MoE", 29.64, 17.21, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS",                   "Qwen 4 35B IQ4",          "35B MoE", 32.94, 20.52, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",                  "Qwen 4 35B",              "35B MoE", 37.14, 24.72, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ3_XXS", "NemoChonk Nano 95B IQ3",  "95B MoE", 44.74, 41.4, 3.34, NEMOCHONK_ACTIVE),
+  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q3_K_XL",         "Muse Glimmer 1.5 30B Q3", "30B", 14.12, 3.85),
+  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL",         "Muse Glimmer 1.5 30B",    "30B", 15.69, 3.85),
+  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q5_K_XL",         "Muse Glimmer 1.5 30B Q5", "30B", 21.78, 3.85),
+  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q3_K_XL", "NemoChonk Nano 95B Q3",   "95B MoE", 53.25, 49.91, 3.34, NEMOCHONK_ACTIVE),
+  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL", "NemoChonk Nano 95B",      "95B MoE", 56.72, 53.38, 3.34, NEMOCHONK_ACTIVE),
+  moe("unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL",       "DeepSeek V4.1 Flash Q2",  "552B MoE", 335.76, 199.6, 0.97, DEEPSEEK_ACTIVE),
+  moe("unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q4_K_XL",       "DeepSeek V4.1 Flash",     "552B MoE", 507.82, 298, 0.97, DEEPSEEK_ACTIVE),
 ];
 
 /** Kept as the name the rest of the app knows: there is only the one ladder now, since the GGUF
@@ -102,36 +116,75 @@ export function ladderFor(_target?: RuntimeTarget): ModelRecommendation[] {
   return ggufLadder;
 }
 
-function isAppleSilicon(target: RuntimeTarget): boolean {
-  return target.platform === "darwin" && target.arch === "arm64";
+/** Model files are counted in billions of bytes, memory in units of 1024 cubed. */
+const GB_PER_MEMORY_GB = 1024 ** 3 / 1e9;
+
+/** Where a model can go: the card or a Mac's GPU share first, then RAM, each with the speed it is read at. */
+interface MemoryPools {
+  cardGB: number;
+  cardSpeed: number;
+  ramGB: number;
 }
 
-/** The whole unified pool on a Mac. Its real memory wins over the `vram` copy `getSystemSpecs` reports. */
-function unifiedMemory(vram: number, target: RuntimeTarget): number {
-  return target.ram && target.ram > 0 ? target.ram : vram;
+/** The card without what the engine keeps free on it: `fit_target_mib` holds back more on Windows, whose
+ * desktop shares the card. An unknown system counts as Windows. */
+function usableCardGB(card: number, platform: string | undefined): number {
+  if (card < SMALLEST_CARD_GB) return 0;
+  if (platform === "linux" || platform === "darwin") return card - Math.max(1, card * 0.1);
+  return card - Math.max(2, Math.min(card * 0.25, card * 0.15 + 0.8));
 }
 
-/** What a dense rung is held to: the card, floored on a slice of RAM when there is none, capped by RAM. */
-function denseBudget(vram: number, ram: number): number {
-  if (ram <= 0) return vram;
-  const floor = vram < 2 ? Math.min(ram * CPU_ONLY_RAM_FRACTION, CPU_ONLY_DENSE_CAP_GB) : 0;
-  return Math.min(Math.max(vram, floor), ram * USABLE_RAM_FRACTION);
-}
-
-/** Dense rungs need the card; an MoE needs card and RAM together, plus a card big enough for its active part. */
-export function rungFits(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): boolean {
-  const safeVram = Number.isFinite(vram) && vram > 0 ? vram : 0;
-  if (isAppleSilicon(target)) return rung.memory <= unifiedMemory(safeVram, target) * USABLE_UNIFIED_RAM_FRACTION;
+function memoryPools(vram: number, target: RuntimeTarget): MemoryPools {
+  const card = Number.isFinite(vram) && vram > 0 ? vram : 0;
   const ram = target.ram && target.ram > 0 ? target.ram : 0;
-  if (rung.kind === "dense") return rung.vram <= denseBudget(safeVram, ram);
-  return safeVram >= rung.vram && rung.memory <= safeVram * USABLE_VRAM_FRACTION + ram * USABLE_RAM_FRACTION;
+  if (target.platform === "darwin" && target.arch === "arm64") {
+    // One pool, counted once. The real memory wins over the `vram` copy `getSystemSpecs` reports.
+    const unified = ram || card;
+    const share = unified > SMALL_UNIFIED_GB ? USABLE_UNIFIED_RAM_FRACTION : USABLE_SMALL_UNIFIED_FRACTION;
+    return { cardGB: unified * share, cardSpeed: UNIFIED_GB_PER_SECOND[chipClassOf(target.cpuModel)], ramGB: 0 };
+  }
+  return {
+    cardGB: usableCardGB(card, target.platform),
+    cardSpeed: card < BIG_CARD_GB ? CARD_GB_PER_SECOND : BIG_CARD_GB_PER_SECOND,
+    ramGB: Math.max(0, Math.min(ram * USABLE_RAM_FRACTION, ram - MIN_SYSTEM_RAM_GB)),
+  };
+}
+
+/** Context and compute buffers at the window Draggy opens a model with. They grow with the model, then level off. */
+function contextGB(rung: ModelRecommendation): number {
+  return Math.min(1.5, 0.5 + (rung.weightsGB / GB_PER_MEMORY_GB) * 0.1);
+}
+
+/** All the memory a rung needs, card and RAM together. */
+export function memoryNeededGB(rung: ModelRecommendation): number {
+  return (rung.weightsGB + rung.projectorGB) / GB_PER_MEMORY_GB + contextGB(rung);
+}
+
+/** How much of the weights the card holds beside the context and the projector. The rest is read from RAM. */
+export function weightsOnCardGB(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): number {
+  const room = (memoryPools(vram, target).cardGB - contextGB(rung)) * GB_PER_MEMORY_GB - rung.projectorGB;
+  return Math.min(rung.weightsGB, Math.max(0, room));
+}
+
+/** Memory bandwidth is what limits an answer: each token reads the active weights once, wherever they are. */
+export function estimateTokensPerSecond(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): number {
+  const onCard = weightsOnCardGB(rung, vram, target);
+  const { cardSpeed } = memoryPools(vram, target);
+  return 1 / (rung.activeShare * (onCard / cardSpeed + (rung.weightsGB - onCard) / RAM_GB_PER_SECOND));
+}
+
+/** A rung has to fit card and RAM together, and answer at a usable speed from where its weights end up. */
+export function rungFits(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): boolean {
+  const { cardGB, ramGB } = memoryPools(vram, target);
+  return memoryNeededGB(rung) <= cardGB + ramGB && estimateTokensPerSecond(rung, vram, target) >= MIN_TOKENS_PER_SECOND;
+}
+
+function recommendedRung(vram: number, target: RuntimeTarget): ModelRecommendation {
+  return ggufLadder.findLast((rung) => !rung.pending && rungFits(rung, vram, target)) ?? ggufLadder[0];
 }
 
 export function getRecommendedModel(vram: number, target: RuntimeTarget = {}): string {
-  const index = ggufLadder.findLastIndex((rung) => !rung.pending && rungFits(rung, vram, target));
-  // No bump for a Max or Ultra die: macOS lets the GPU wire about three quarters of unified memory,
-  // the same share rungFits allows, so the rung above would page whatever the bandwidth.
-  return ggufLadder[index < 0 ? 0 : index].model;
+  return recommendedRung(vram, target).model;
 }
 
 export interface RecommendedDownload {
@@ -143,29 +196,12 @@ export interface RecommendedDownload {
   size: number;
 }
 
-/** The most a first-run download may weigh: what fits the card, or a modest slice of RAM when the card
- * is small, and never more than 40% of the RAM. A 57 GB first download is a bad welcome on any machine. */
-export const FIRST_RUN_RAM_FRACTION = 0.4;
-export const FIRST_RUN_SLICE_GB = 20;
-
-export function firstRunCapGB(vram: number, target: RuntimeTarget = {}): number {
-  const safeVram = Number.isFinite(vram) && vram > 0 ? vram : 0;
-  const ram = target.ram && target.ram > 0 ? target.ram : 0;
-  const pool = isAppleSilicon(target) ? unifiedMemory(safeVram, target) * 0.5 : safeVram * USABLE_VRAM_FRACTION;
-  const slice = ram ? Math.min(ram * 0.25, FIRST_RUN_SLICE_GB) : 0;
-  const cap = Math.max(pool, slice);
-  return ram ? Math.min(cap, ram * FIRST_RUN_RAM_FRACTION) : cap;
-}
-
 /** The rung the machine can carry, as something the downloader understands. */
 export function getRecommendedDownload(
   vram: number,
   target: RuntimeTarget = {},
 ): RecommendedDownload {
-  const cap = firstRunCapGB(vram, target);
-  const index = ggufLadder.findLastIndex((entry) => !entry.pending && entry.sizeGB <= cap && rungFits(entry, vram, target));
-  const rung = ggufLadder[index < 0 ? 0 : index];
-
+  const rung = recommendedRung(vram, target);
   return {
     model: rung.model,
     label: rung.label,

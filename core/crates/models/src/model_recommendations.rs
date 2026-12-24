@@ -2,17 +2,31 @@
 //! `modelRecommendations` name are aliases of this one ladder, so the port keeps only the ladder.
 
 use crate::js;
-use crate::vram::USABLE_VRAM_FRACTION;
 
-/// The GGUF engine has to read the whole model into RAM before the GPU can use any of it, so a machine short on
-/// system memory cannot run a model its VRAM alone would suggest.
+/// The share of RAM a model may use. The rest stays with the system, other apps and Draggy itself.
 pub const USABLE_RAM_FRACTION: f64 = 0.8;
-/// No dedicated GPU still means a real machine with a real CPU, so the choice floors on a slice of RAM.
-pub const CPU_ONLY_RAM_FRACTION: f64 = 0.5;
-/// Dense rungs on a machine with no card stop here: past it the CPU answers too slowly, and an MoE does better.
-pub const CPU_ONLY_DENSE_CAP_GB: f64 = 8.0;
+/// The system needs about this much however little RAM there is, so small machines keep back more than a fifth.
+pub const MIN_SYSTEM_RAM_GB: f64 = 3.5;
+/// Below this the "card" is the slice an integrated GPU borrows, so the model is planned for RAM alone.
+pub const SMALLEST_CARD_GB: f64 = 2.0;
 /// Unified memory macOS lets the GPU wire, leaving the rest to the system.
 pub const USABLE_UNIFIED_RAM_FRACTION: f64 = 0.75;
+/// Macs up to 36 GB get a smaller share, as `apple_silicon_budget_gb` in the engine has it.
+pub const USABLE_SMALL_UNIFIED_FRACTION: f64 = 0.67;
+pub const SMALL_UNIFIED_GB: f64 = 36.0;
+/// Tokens a second a suggestion has to reach: people read some 5 (Brysbaert 2019), and half as much again leaves
+/// room for the thinking that comes before an answer.
+pub const MIN_TOKENS_PER_SECOND: f64 = 8.0;
+/// Gigabytes of weights read per second, from published llama.cpp runs on a dual-channel DDR5 laptop.
+pub const RAM_GB_PER_SECOND: f64 = 34.0;
+/// The slow end of tier_planner.rs's card range, just under the 215 measured on an RTX 4060 Laptop.
+pub const CARD_GB_PER_SECOND: f64 = 200.0;
+/// Cards of 20 GB or more have wider memory: two thirds of the planner's fast end, so slower ones still get there.
+pub const BIG_CARD_GB: f64 = 20.0;
+pub const BIG_CARD_GB_PER_SECOND: f64 = 300.0;
+
+/// Model files are counted in billions of bytes, memory in units of 1024 cubed.
+const GB_PER_MEMORY_GB: f64 = 1_073_741_824.0 / 1e9;
 
 /// A dense model lives on the card; an MoE keeps its experts in RAM and the rest on the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,282 +44,214 @@ impl Kind {
     }
 }
 
-/// One rung. `vram` is what a dense model needs, or the smallest card an MoE takes; `memory` is card and RAM together.
+/// One rung, sizes in billions of bytes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rung {
-    pub vram: f64,
     pub model: &'static str,
     pub label: &'static str,
     pub params: &'static str,
+    /// The whole download, projector included.
     pub size_gb: f64,
+    /// The language weights held in memory. An n-gram table that llama.cpp leaves on disk is not in here.
+    pub weights_gb: f64,
+    /// The projector that reads images. It takes its place in memory, but no token reads it.
+    pub projector_gb: f64,
+    /// The share of the weights read for each token: all of a dense model, the active experts of an MoE.
+    pub active_share: f64,
     pub kind: Kind,
-    pub memory: f64,
     /// Needs a llama.cpp build upstream does not ship yet, so it is never picked.
     pub pending: bool,
 }
 
 const fn dense(
-    vram: f64,
     model: &'static str,
     label: &'static str,
     params: &'static str,
-    size_gb: f64,
+    weights_gb: f64,
+    projector_gb: f64,
 ) -> Rung {
     Rung {
-        vram,
         model,
         label,
         params,
-        size_gb,
+        size_gb: weights_gb + projector_gb,
+        weights_gb,
+        projector_gb,
+        active_share: 1.0,
         kind: Kind::Dense,
-        memory: vram,
         pending: false,
     }
 }
 
 const fn moe(
-    vram: f64,
-    memory: f64,
     model: &'static str,
     label: &'static str,
     params: &'static str,
     size_gb: f64,
-    pending: bool,
+    weights_gb: f64,
+    projector_gb: f64,
+    active_share: f64,
 ) -> Rung {
     Rung {
-        vram,
         model,
         label,
         params,
         size_gb,
+        weights_gb,
+        projector_gb,
+        active_share,
         kind: Kind::Moe,
-        memory,
-        pending,
+        pending: false,
     }
 }
 
-/// The ladder, ascending by quality, so the best rung that fits is the last one that does.
+const QWEN4_ACTIVE: f64 = 3.0 / 35.0;
+const NEMOCHONK_ACTIVE: f64 = 6.7 / 95.2;
+const DEEPSEEK_ACTIVE: f64 = 16.0 / 552.0;
+
+/// Ascending by quality, so the best rung that fits is the last one that does. The order follows the Artificial
+/// Analysis Progress Index of December 2026, then how closely each quantisation tracks the full weights.
 pub const GGUF_LADDER: &[Rung] = &[
     dense(
-        1.0,
-        "unsloth/Qwen3.5-0.8B-GGUF:Q4_K_M",
-        "Qwen 3.5 0.8B",
-        "0.8B",
-        0.53,
+        "LiquidAI/LFM3-1.7B-GGUF:Q4_K_M",
+        "LFM3 1.7B",
+        "1.7B",
+        1.1,
+        0.0,
     ),
     dense(
-        2.0,
-        "unsloth/Qwen3.5-2B-GGUF:Q4_K_M",
-        "Qwen 3.5 2B",
-        "2B",
-        1.28,
-    ),
-    dense(
-        3.5,
         "unsloth/Qwen3.5-4B-GGUF:Q4_K_M",
         "Qwen 3.5 4B",
         "4B",
         2.74,
+        0.67,
     ),
     dense(
-        6.0,
-        "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M",
-        "Gemma 4 E4B",
-        "4B",
-        4.98,
-    ),
-    dense(
-        7.5,
         "unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL",
         "Qwen 3.5 9B",
         "9B",
         5.97,
-    ),
-    dense(
-        9.5,
-        "unsloth/gemma-4-12b-it-GGUF:UD-Q4_K_XL",
-        "Gemma 4 12B",
-        "12B",
-        7.37,
-    ),
-    dense(
-        11.0,
-        "mistralai/Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M",
-        "Ministral 3 14B",
-        "14B",
-        8.24,
+        0.92,
     ),
     moe(
-        0.0,
-        14.0,
-        "ggml-org/gpt-oss-20b-GGUF:MXFP4",
-        "GPT-OSS 20B",
-        "20B MoE",
-        12.11,
-        false,
-    ),
-    moe(
-        0.0,
-        19.0,
-        "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL",
-        "Gemma 4 26B",
-        "26B MoE",
-        17.01,
-        false,
-    ),
-    moe(
-        0.0,
-        25.0,
-        "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_XL",
-        "Qwen 3.6 35B",
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_S",
+        "Qwen 4 35B IQ1",
         "35B MoE",
-        22.36,
-        false,
+        22.17,
+        9.75,
+        0.9,
+        QWEN4_ACTIVE,
     ),
     moe(
-        0.0,
-        30.0,
-        "unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q5_K_XL",
-        "Qwen 3.6 35B Q5",
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_M",
+        "Qwen 4 35B Q1",
         "35B MoE",
-        26.59,
-        false,
+        23.25,
+        10.83,
+        0.9,
+        QWEN4_ACTIVE,
     ),
     moe(
-        0.0,
-        33.0,
-        "unsloth/Qwen3.6-35B-A3B-GGUF:Q6_K",
-        "Qwen 3.6 35B Q6",
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS",
+        "Qwen 4 35B Q2",
         "35B MoE",
-        29.31,
-        false,
+        25.37,
+        12.95,
+        0.9,
+        QWEN4_ACTIVE,
     ),
     moe(
-        0.0,
-        40.0,
-        "unsloth/Qwen3.6-35B-A3B-GGUF:Q8_0",
-        "Qwen 3.6 35B Q8",
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ3_XXS",
+        "Qwen 4 35B Q3",
         "35B MoE",
-        36.9,
-        false,
+        29.64,
+        17.21,
+        0.9,
+        QWEN4_ACTIVE,
+    ),
+    moe(
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS",
+        "Qwen 4 35B IQ4",
+        "35B MoE",
+        32.94,
+        20.52,
+        0.9,
+        QWEN4_ACTIVE,
+    ),
+    moe(
+        "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
+        "Qwen 4 35B",
+        "35B MoE",
+        37.14,
+        24.72,
+        0.9,
+        QWEN4_ACTIVE,
+    ),
+    moe(
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ3_XXS",
+        "NemoChonk Nano 95B IQ3",
+        "95B MoE",
+        44.74,
+        41.4,
+        3.34,
+        NEMOCHONK_ACTIVE,
     ),
     dense(
-        15.5,
-        "unsloth/Qwen3.8-27B-GGUF:UD-Q3_K_XL",
-        "Qwen 3.8 27B Q3",
-        "27B",
-        13.15,
-    ),
-    moe(
-        8.0,
-        61.0,
-        "unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q3_K_XL",
-        "Qwen 3.5 122B Q3",
-        "122B MoE",
-        56.97,
-        false,
-    ),
-    moe(
-        8.0,
-        82.0,
-        "unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL",
-        "Qwen 3.5 122B",
-        "122B MoE",
-        77.03,
-        false,
+        "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q3_K_XL",
+        "Muse Glimmer 1.5 30B Q3",
+        "30B",
+        14.12,
+        3.85,
     ),
     dense(
-        20.0,
-        "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL",
-        "Qwen 3.8 27B",
-        "27B",
-        17.56,
+        "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL",
+        "Muse Glimmer 1.5 30B",
+        "30B",
+        15.69,
+        3.85,
     ),
     dense(
-        23.0,
-        "unsloth/Qwen3.8-27B-GGUF:UD-Q5_K_XL",
-        "Qwen 3.8 27B Q5",
-        "27B",
-        20.88,
-    ),
-    dense(
-        32.0,
-        "unsloth/Qwen3.8-27B-GGUF:Q8_0",
-        "Qwen 3.8 27B Q8",
-        "27B",
-        29.05,
+        "unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q5_K_XL",
+        "Muse Glimmer 1.5 30B Q5",
+        "30B",
+        21.78,
+        3.85,
     ),
     moe(
-        8.0,
-        94.0,
-        "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q3_K_XL",
-        "Qwen 3.8 Flash-Next Q3",
-        "125B MoE",
-        89.99,
-        false,
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q3_K_XL",
+        "NemoChonk Nano 95B Q3",
+        "95B MoE",
+        53.25,
+        49.91,
+        3.34,
+        NEMOCHONK_ACTIVE,
     ),
     moe(
-        8.0,
-        116.0,
-        "unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL",
-        "Qwen 3.8 Flash-Next",
-        "125B MoE",
-        111.33,
-        false,
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL",
+        "NemoChonk Nano 95B",
+        "95B MoE",
+        56.72,
+        53.38,
+        3.34,
+        NEMOCHONK_ACTIVE,
     ),
     moe(
-        10.0,
-        135.0,
-        "unsloth/DeepSeek-V4-Flash-GGUF:UD-Q3_K_XL",
-        "DeepSeek V4 Flash Q3",
-        "284B MoE",
-        129.45,
-        false,
-    ),
-    moe(
-        10.0,
-        162.0,
-        "unsloth/DeepSeek-V4-Flash-GGUF:UD-Q4_K_XL",
-        "DeepSeek V4 Flash",
-        "284B MoE",
-        155.1,
-        false,
-    ),
-    moe(
-        12.0,
-        210.0,
-        "unsloth/GLM-5.3-Flash-GGUF:UD-Q4_K_XL",
-        "GLM-5.3-Flash",
-        "320B MoE",
-        199.71,
-        false,
-    ),
-    moe(
-        12.0,
-        250.0,
-        "unsloth/GLM-5.3-Flash-GGUF:UD-Q5_K_XL",
-        "GLM-5.3-Flash Q5",
-        "320B MoE",
-        240.31,
-        false,
-    ),
-    moe(
-        16.0,
-        410.0,
-        "unsloth/DeepSeek-V4.1-Flash-1017-GGUF:UD-IQ3_XXS",
-        "DeepSeek V4.1 Flash Q3",
+        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL",
+        "DeepSeek V4.1 Flash Q2",
         "552B MoE",
-        394.7,
-        true,
+        335.76,
+        199.6,
+        0.97,
+        DEEPSEEK_ACTIVE,
     ),
     moe(
-        16.0,
-        520.0,
-        "unsloth/DeepSeek-V4.1-Flash-1017-GGUF:UD-Q4_K_XL",
+        "unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q4_K_XL",
         "DeepSeek V4.1 Flash",
         "552B MoE",
-        500.7,
-        true,
+        507.82,
+        298.0,
+        0.97,
+        DEEPSEEK_ACTIVE,
     ),
 ];
 
@@ -335,6 +281,16 @@ impl ChipClass {
             Self::Max => "max",
             Self::Ultra => "ultra",
         }
+    }
+}
+
+/// The slowest chip of each class in llama.cpp's own Apple Silicon table (discussion 4167), in GB per second.
+fn unified_gb_per_second(class: ChipClass) -> f64 {
+    match class {
+        ChipClass::Base => 54.0,
+        ChipClass::Pro => 117.0,
+        ChipClass::Max => 209.0,
+        ChipClass::Ultra => 286.0,
     }
 }
 
@@ -449,58 +405,98 @@ fn safe_vram(vram: f64) -> f64 {
     }
 }
 
-/// The whole unified pool on a Mac. Its real memory wins over the `vram` copy the specs report.
-fn unified_memory(vram: f64, target: &RuntimeTarget) -> f64 {
-    known_ram(target).unwrap_or(vram)
+/// Where a model can go: the card or a Mac's GPU share first, then RAM, each with the speed it is read at.
+struct MemoryPools {
+    card_gb: f64,
+    card_speed: f64,
+    ram_gb: f64,
 }
 
-/// What a dense rung is held to: the card, floored on a slice of RAM when there is none, capped by RAM.
-fn dense_budget(vram: f64, ram: f64) -> f64 {
-    if ram <= 0.0 {
-        return vram;
+/// The card without what the engine keeps free on it: `fit_target_mib` holds back more on Windows, whose desktop
+/// shares the card. An unknown system counts as Windows.
+fn usable_card_gb(card: f64, platform: Option<&str>) -> f64 {
+    if card < SMALLEST_CARD_GB {
+        return 0.0;
     }
-    let floor = if vram < 2.0 {
-        (ram * CPU_ONLY_RAM_FRACTION).min(CPU_ONLY_DENSE_CAP_GB)
-    } else {
-        0.0
-    };
-    vram.max(floor).min(ram * USABLE_RAM_FRACTION)
+    match platform {
+        Some("linux" | "darwin") => card - (card * 0.1).max(1.0),
+        _ => card - (card * 0.25).min(card * 0.15 + 0.8).max(2.0),
+    }
 }
 
-/// Dense rungs need the card; an MoE needs card and RAM together, plus a card big enough for its active part.
-pub fn rung_fits(rung: &Rung, vram: f64, target: &RuntimeTarget) -> bool {
-    let vram = safe_vram(vram);
+fn memory_pools(vram: f64, target: &RuntimeTarget) -> MemoryPools {
+    let card = safe_vram(vram);
+    let ram = known_ram(target);
     if is_apple_silicon(target) {
-        return rung.memory <= unified_memory(vram, target) * USABLE_UNIFIED_RAM_FRACTION;
+        // One pool, counted once. The real memory wins over the `vram` copy the specs report.
+        let unified = ram.unwrap_or(card);
+        let share = if unified > SMALL_UNIFIED_GB {
+            USABLE_UNIFIED_RAM_FRACTION
+        } else {
+            USABLE_SMALL_UNIFIED_FRACTION
+        };
+        return MemoryPools {
+            card_gb: unified * share,
+            card_speed: unified_gb_per_second(chip_class_of(target.cpu_model.as_deref())),
+            ram_gb: 0.0,
+        };
     }
-    let ram = known_ram(target).unwrap_or(0.0);
-    match rung.kind {
-        Kind::Dense => rung.vram <= dense_budget(vram, ram),
-        Kind::Moe => {
-            vram >= rung.vram
-                && rung.memory <= vram * USABLE_VRAM_FRACTION + ram * USABLE_RAM_FRACTION
-        }
+    let ram = ram.unwrap_or(0.0);
+    MemoryPools {
+        card_gb: usable_card_gb(card, target.platform.as_deref()),
+        card_speed: if card < BIG_CARD_GB {
+            CARD_GB_PER_SECOND
+        } else {
+            BIG_CARD_GB_PER_SECOND
+        },
+        ram_gb: (ram * USABLE_RAM_FRACTION)
+            .min(ram - MIN_SYSTEM_RAM_GB)
+            .max(0.0),
     }
 }
 
-/// The best rung that fits, or the one above it on a Max or Ultra chip when all its memory can hold that.
-pub fn get_recommended_model(vram: f64, target: &RuntimeTarget) -> &'static str {
-    let Some(index) = GGUF_LADDER
+/// Context and compute buffers at the window Draggy opens a model with. They grow with the model, then level off.
+fn context_gb(rung: &Rung) -> f64 {
+    (0.5 + (rung.weights_gb / GB_PER_MEMORY_GB) * 0.1).min(1.5)
+}
+
+/// All the memory a rung needs, card and RAM together.
+pub fn memory_needed_gb(rung: &Rung) -> f64 {
+    (rung.weights_gb + rung.projector_gb) / GB_PER_MEMORY_GB + context_gb(rung)
+}
+
+/// How much of the weights the card holds beside the context and the projector. The rest is read from RAM.
+pub fn weights_on_card_gb(rung: &Rung, vram: f64, target: &RuntimeTarget) -> f64 {
+    let room = (memory_pools(vram, target).card_gb - context_gb(rung)) * GB_PER_MEMORY_GB
+        - rung.projector_gb;
+    rung.weights_gb.min(room.max(0.0))
+}
+
+/// Memory bandwidth is what limits an answer: each token reads the active weights once, wherever they are.
+pub fn estimate_tokens_per_second(rung: &Rung, vram: f64, target: &RuntimeTarget) -> f64 {
+    let on_card = weights_on_card_gb(rung, vram, target);
+    let card_speed = memory_pools(vram, target).card_speed;
+    1.0 / (rung.active_share
+        * (on_card / card_speed + (rung.weights_gb - on_card) / RAM_GB_PER_SECOND))
+}
+
+/// A rung has to fit card and RAM together, and answer at a usable speed from where its weights end up.
+pub fn rung_fits(rung: &Rung, vram: f64, target: &RuntimeTarget) -> bool {
+    let pools = memory_pools(vram, target);
+    memory_needed_gb(rung) <= pools.card_gb + pools.ram_gb
+        && estimate_tokens_per_second(rung, vram, target) >= MIN_TOKENS_PER_SECOND
+}
+
+fn recommended_rung(vram: f64, target: &RuntimeTarget) -> &'static Rung {
+    GGUF_LADDER
         .iter()
-        .rposition(|rung| !rung.pending && rung_fits(rung, vram, target))
-    else {
-        return GGUF_LADDER[0].model;
-    };
-    let wide = is_apple_silicon(target)
-        && matches!(
-            chip_class_of(target.cpu_model.as_deref()),
-            ChipClass::Max | ChipClass::Ultra
-        );
-    let whole = unified_memory(safe_vram(vram), target);
-    match GGUF_LADDER.get(index + 1) {
-        Some(next) if wide && !next.pending && next.memory <= whole => next.model,
-        _ => GGUF_LADDER[index].model,
-    }
+        .rfind(|rung| !rung.pending && rung_fits(rung, vram, target))
+        .unwrap_or(&GGUF_LADDER[0])
+}
+
+/// The best rung that fits.
+pub fn get_recommended_model(vram: f64, target: &RuntimeTarget) -> &'static str {
+    recommended_rung(vram, target).model
 }
 
 /// The rung a machine can carry, as something the downloader understands.
@@ -515,11 +511,7 @@ pub struct RecommendedDownload {
 }
 
 pub fn get_recommended_download(vram: f64, target: &RuntimeTarget) -> RecommendedDownload {
-    let model = get_recommended_model(vram, target);
-    let rung = GGUF_LADDER
-        .iter()
-        .find(|entry| entry.model == model)
-        .unwrap_or(&GGUF_LADDER[0]);
+    let rung = recommended_rung(vram, target);
     RecommendedDownload {
         model: rung.model,
         label: rung.label,

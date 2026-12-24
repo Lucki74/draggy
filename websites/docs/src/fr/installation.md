@@ -9,9 +9,9 @@ section: start
 Un ordinateur capable d'exécuter des modèles de langage [quantifiés](doc:glossary#quantization). Une carte graphique est facultative. Elle rend en général les réponses plus rapides.
 
 - Windows 10 ou 11 (64 bits), macOS 14 Sonoma ou plus récent (Apple silicon uniquement), ou Linux 64 bits avec WebKitGTK 4.1, comme Ubuntu 24.04 ou Fedora 40.
-- Mémoire : au moins 4 Go (Qwen 3.5 2B). Recommandé : 16 Go (Qwen 3.5 9B).
-- Espace disque libre égal à 1,5 fois la taille du modèle : environ 0,8 Go pour le plus petit modèle, 9 Go pour Qwen 3.5 9B.
-- Carte graphique : facultative. Recommandé : 8 Go de mémoire vidéo avec au moins 10 Go de mémoire système.
+- Mémoire : au moins 4 Go (LFM3 1.7B). Recommandé : 16 Go (Qwen 4 35B).
+- Espace disque libre égal à 1,5 fois la taille du modèle : environ 1,7 Go pour le plus petit modèle, 35 Go pour Qwen 4 35B, Q1.
+- Carte graphique : facultative. Recommandé : 8 Go de mémoire vidéo avec au moins 16 Go de mémoire système.
 
 ## Installer
 

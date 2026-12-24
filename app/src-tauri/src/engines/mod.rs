@@ -123,6 +123,15 @@ pub fn host_platform() -> Platform {
     Platform::new(os, arch, Env::new(crate::env_vars()))
 }
 
+/// Node's name for the system, which the app reads to pick a model.
+fn node_platform(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "win32",
+        Os::MacOs => "darwin",
+        Os::Linux => "linux",
+    }
+}
+
 /// Milliseconds since the epoch, as the benchmark cache and engine metadata count them.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -227,20 +236,23 @@ impl Engines {
                 } else {
                     "x64"
                 };
+                // One pool on Apple Silicon: `vram` above is a share of `ram`, not memory beside it.
+                let unified = platform.os == Os::MacOs && platform.arch == Arch::Arm64;
                 Specs {
                     value: json!({
                         "cpu": cpu,
                         "ram": ram,
                         "vram": vram,
                         "gpu": gpu,
-                        "platform": "win32",
+                        "platform": node_platform(platform.os),
                         "arch": arch,
+                        "unifiedMemory": unified,
                     }),
                     typed: HardwareSpecs {
                         cpu: Some(cpu),
                         gpu,
                         vram_gb: vram,
-                        unified_memory: false,
+                        unified_memory: unified,
                     },
                 }
             })

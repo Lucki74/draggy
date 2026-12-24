@@ -17,9 +17,11 @@ use draggy_models::model_kinds::{
     Capabilities, cannot_generate, is_embedding_model, is_image_model, selectable_models,
 };
 use draggy_models::model_recommendations::{
-    CPU_ONLY_DENSE_CAP_GB, CPU_ONLY_RAM_FRACTION, GGUF_LADDER, RuntimeTarget, USABLE_RAM_FRACTION,
-    USABLE_UNIFIED_RAM_FRACTION, chip_class_of, get_recommended_download, get_recommended_model,
-    ladder_for, supports_mlx,
+    BIG_CARD_GB, BIG_CARD_GB_PER_SECOND, CARD_GB_PER_SECOND, GGUF_LADDER, MIN_SYSTEM_RAM_GB,
+    MIN_TOKENS_PER_SECOND, RAM_GB_PER_SECOND, RuntimeTarget, SMALL_UNIFIED_GB, SMALLEST_CARD_GB,
+    USABLE_RAM_FRACTION, USABLE_SMALL_UNIFIED_FRACTION, USABLE_UNIFIED_RAM_FRACTION, chip_class_of,
+    estimate_tokens_per_second, get_recommended_download, get_recommended_model, ladder_for,
+    memory_needed_gb, supports_mlx, weights_on_card_gb,
 };
 use draggy_models::shards::{parse_shard, shard_names};
 use draggy_models::vram::{
@@ -357,6 +359,22 @@ fn target_of(value: &Value) -> RuntimeTarget {
     }
 }
 
+/// What the pull request's table shows for one machine: the pick, its download, where it sits and its speed.
+fn machine_case(vram: f64, target: &RuntimeTarget) -> Value {
+    let model = get_recommended_model(vram, target);
+    let rung = GGUF_LADDER.iter().find(|rung| rung.model == model).unwrap();
+    let on_card = weights_on_card_gb(rung, vram, target);
+    let tenths = |value: f64| canon((value * 10.0).round() / 10.0);
+    json!({
+        "model": model,
+        "downloadGB": tenths(rung.size_gb),
+        "memoryGB": tenths(memory_needed_gb(rung)),
+        "weightsOnCardGB": tenths(on_card),
+        "weightsInRamGB": tenths(rung.weights_gb - on_card),
+        "tokensPerSecond": tenths(estimate_tokens_per_second(rung, vram, target)),
+    })
+}
+
 fn run_recommendations(input: &Value) -> Value {
     let target = target_of(&input["target"]);
     match str_of(&input["op"]) {
@@ -365,13 +383,14 @@ fn run_recommendations(input: &Value) -> Value {
                 .iter()
                 .map(|rung| {
                     json!({
-                        "vram": canon(rung.vram),
                         "model": rung.model,
                         "label": rung.label,
                         "params": rung.params,
                         "sizeGB": canon(rung.size_gb),
+                        "weightsGB": canon(rung.weights_gb),
+                        "projectorGB": canon(rung.projector_gb),
+                        "activeShare": canon(rung.active_share),
                         "kind": rung.kind.as_str(),
-                        "memory": canon(rung.memory),
                         "pending": rung.pending,
                     })
                 })
@@ -385,10 +404,18 @@ fn run_recommendations(input: &Value) -> Value {
         ),
         "constants" => json!({
             "USABLE_RAM_FRACTION": canon(USABLE_RAM_FRACTION),
-            "CPU_ONLY_RAM_FRACTION": canon(CPU_ONLY_RAM_FRACTION),
-            "CPU_ONLY_DENSE_CAP_GB": canon(CPU_ONLY_DENSE_CAP_GB),
+            "MIN_SYSTEM_RAM_GB": canon(MIN_SYSTEM_RAM_GB),
+            "SMALLEST_CARD_GB": canon(SMALLEST_CARD_GB),
             "USABLE_UNIFIED_RAM_FRACTION": canon(USABLE_UNIFIED_RAM_FRACTION),
+            "USABLE_SMALL_UNIFIED_FRACTION": canon(USABLE_SMALL_UNIFIED_FRACTION),
+            "SMALL_UNIFIED_GB": canon(SMALL_UNIFIED_GB),
+            "MIN_TOKENS_PER_SECOND": canon(MIN_TOKENS_PER_SECOND),
+            "RAM_GB_PER_SECOND": canon(RAM_GB_PER_SECOND),
+            "CARD_GB_PER_SECOND": canon(CARD_GB_PER_SECOND),
+            "BIG_CARD_GB": canon(BIG_CARD_GB),
+            "BIG_CARD_GB_PER_SECOND": canon(BIG_CARD_GB_PER_SECOND),
         }),
+        "machine" => machine_case(num(&input["vram"]), &target),
         "getRecommendedModel" => json!(get_recommended_model(num(&input["vram"]), &target)),
         "getRecommendedDownload" => {
             let download = get_recommended_download(num(&input["vram"]), &target);
