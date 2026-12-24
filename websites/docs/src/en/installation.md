@@ -9,8 +9,8 @@ section: start
 A computer that can run [quantized](doc:glossary#quantization) language models. A graphics card is optional. It usually makes answers faster.
 
 - Windows 10 or 11 (64-bit), macOS 14 Sonoma or newer (Apple silicon only), or 64-bit Linux with WebKitGTK 4.1, such as Ubuntu 24.04 or Fedora 40.
-- Memory: at least 4 GB for LFM3 1.7B. Recommended: 16 GB for Qwen 4 35B.
-- Free disk space of 1.5 times the model's size: about 1.7 GB for the smallest model, 35 GB for Qwen 4 35B, Q1.
+- Memory: at least 4 GB for LFM3 1.7B. Recommended: 16 GB for MiniCPM 5 15B, 32 GB for Qwen 4 35B.
+- Free disk space of 1.5 times the model's size: about 1.7 GB for the smallest model, 14 GB for MiniCPM 5 15B and 54 GB for Qwen 4 35B.
 - Graphics card: optional. Recommended: 8 GB of video memory with at least 16 GB of system memory. On macOS, unified memory is used automatically.
 
 ## Installing
@@ -26,7 +26,7 @@ Each release carries a `SHA256SUMS.txt` file, if you would rather check than tru
 
 ## The first launch
 
-Setup picks a model that fits your hardware and asks you to confirm it. The download starts when you continue past the model step, and it comes from Hugging Face. The first model is between about 0.5 GB and 240 GB, depending on the hardware.
+Setup picks a model that fits your hardware and asks you to confirm it. The download starts when you continue past the model step, and it comes from Hugging Face. The first model is between about 1 GB and 57 GB on most machines, depending on the hardware.
 
 When you send your first message, Draggy loads the model into memory. On later launches the model stays on disk until a prompt is sent, so opening the app is instant.
 

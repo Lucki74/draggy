@@ -17,9 +17,10 @@ use draggy_models::model_kinds::{
     Capabilities, cannot_generate, is_embedding_model, is_image_model, selectable_models,
 };
 use draggy_models::model_recommendations::{
-    BIG_CARD_GB, BIG_CARD_GB_PER_SECOND, CARD_GB_PER_SECOND, GGUF_LADDER, MIN_SYSTEM_RAM_GB,
-    MIN_TOKENS_PER_SECOND, RAM_GB_PER_SECOND, RuntimeTarget, SMALL_UNIFIED_GB, SMALLEST_CARD_GB,
-    USABLE_RAM_FRACTION, USABLE_SMALL_UNIFIED_FRACTION, USABLE_UNIFIED_RAM_FRACTION, chip_class_of,
+    BIG_CARD_GB, BIG_CARD_GB_PER_SECOND, CARD_CONTEXT_GB, CARD_GB_PER_SECOND, GGUF_LADDER,
+    MIN_DENSE_TOKENS_PER_SECOND, MIN_MOE_TOKENS_PER_SECOND, MIN_SYSTEM_RAM_GB, RAM_CONTEXT_GB,
+    RAM_GB_PER_SECOND, RuntimeTarget, SMALL_UNIFIED_GB, SMALLEST_CARD_GB, USABLE_RAM_FRACTION,
+    USABLE_SMALL_UNIFIED_FRACTION, USABLE_UNIFIED_RAM_FRACTION, chip_class_of,
     estimate_tokens_per_second, get_recommended_download, get_recommended_model, ladder_for,
     memory_needed_gb, supports_mlx, weights_on_card_gb,
 };
@@ -368,7 +369,7 @@ fn machine_case(vram: f64, target: &RuntimeTarget) -> Value {
     json!({
         "model": model,
         "downloadGB": tenths(rung.size_gb),
-        "memoryGB": tenths(memory_needed_gb(rung)),
+        "memoryGB": tenths(memory_needed_gb(rung, vram, target)),
         "weightsOnCardGB": tenths(on_card),
         "weightsInRamGB": tenths(rung.weights_gb - on_card),
         "tokensPerSecond": tenths(estimate_tokens_per_second(rung, vram, target)),
@@ -409,7 +410,10 @@ fn run_recommendations(input: &Value) -> Value {
             "USABLE_UNIFIED_RAM_FRACTION": canon(USABLE_UNIFIED_RAM_FRACTION),
             "USABLE_SMALL_UNIFIED_FRACTION": canon(USABLE_SMALL_UNIFIED_FRACTION),
             "SMALL_UNIFIED_GB": canon(SMALL_UNIFIED_GB),
-            "MIN_TOKENS_PER_SECOND": canon(MIN_TOKENS_PER_SECOND),
+            "MIN_DENSE_TOKENS_PER_SECOND": canon(MIN_DENSE_TOKENS_PER_SECOND),
+            "MIN_MOE_TOKENS_PER_SECOND": canon(MIN_MOE_TOKENS_PER_SECOND),
+            "CARD_CONTEXT_GB": canon(CARD_CONTEXT_GB),
+            "RAM_CONTEXT_GB": canon(RAM_CONTEXT_GB),
             "RAM_GB_PER_SECOND": canon(RAM_GB_PER_SECOND),
             "CARD_GB_PER_SECOND": canon(CARD_GB_PER_SECOND),
             "BIG_CARD_GB": canon(BIG_CARD_GB),

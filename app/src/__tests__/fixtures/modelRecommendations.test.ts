@@ -11,7 +11,6 @@ import {
   ggufLadder,
   ladderFor,
   memoryNeededGB,
-  MIN_TOKENS_PER_SECOND,
   rungFits,
   supportsMlx,
   weightsOnCardGB,
@@ -68,7 +67,7 @@ function machineCase(machine: Machine) {
   return {
     model: rung.model,
     downloadGB: tenths(rung.sizeGB),
-    memoryGB: tenths(memoryNeededGB(rung)),
+    memoryGB: tenths(memoryNeededGB(rung, machine.vram, machine.target)),
     weightsOnCardGB: tenths(onCard),
     weightsInRamGB: tenths(rung.weightsGB - onCard),
     tokensPerSecond: tenths(estimateTokensPerSecond(rung, machine.vram, machine.target)),
@@ -150,7 +149,7 @@ describe("the model ladder across machines", () => {
       const { vram, target } = machine;
       const physical = target.platform === "darwin" ? target.ram! : vram + target.ram!;
       expect((rung.weightsGB + rung.projectorGB) * 1e9, machine.name).toBeLessThan((physical - 2) * 1024 ** 3);
-      expect(estimateTokensPerSecond(rung, vram, target), machine.name).toBeGreaterThanOrEqual(MIN_TOKENS_PER_SECOND);
+      expect(estimateTokensPerSecond(rung, vram, target), machine.name).toBeGreaterThanOrEqual(rung.kind === "dense" ? 12 : 8);
     }
   });
 

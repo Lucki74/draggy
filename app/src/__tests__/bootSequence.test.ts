@@ -18,8 +18,8 @@ describe("the first download's choices", () => {
   it("offers the best model and one that downloads in half the time or less", () => {
     const plan = planFromSpecs(pc(8, 32), 0);
     expect(plan.recommended.label).toBe("Qwen 4 35B");
-    expect(plan.recommended.sizeBytes).toBe(37.14e9);
-    expect(plan.lighter?.label).toBe("Qwen 3.5 9B");
+    expect(plan.recommended.sizeBytes).toBe(36.08e9);
+    expect(plan.lighter?.label).toBe("MiniCPM 5 15B");
     expect(plan.lighter!.sizeBytes).toBeLessThanOrEqual(plan.recommended.sizeBytes / 2);
   });
 
@@ -37,7 +37,7 @@ describe("the first download's choices", () => {
   });
 
   it("measures the fit on what is loaded, not on the part that stays on disk", () => {
-    // 37 GB of download on 40 GB of memory would read as nearly full. 26 GB of it is loaded.
+    // 36 GB of download on 40 GB of memory would read as nearly full. 25 GB of it is loaded.
     expect(planFromSpecs(pc(8, 32), 0).recommended.fit.tone).toBe("green");
   });
 
@@ -115,7 +115,7 @@ describe("the splash's sequence", () => {
     const { api, raw } = machine();
     raw.checkDiskSpace = async () => 60;
     await autoSetup(api, "", () => {}, () => {});
-    expect(raw.resolveModelUrl).toHaveBeenCalledWith("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS");
+    expect(raw.resolveModelUrl).toHaveBeenCalledWith("openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M");
   });
 
   it("stops when the disk has no room for either", async () => {

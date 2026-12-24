@@ -9,7 +9,7 @@ export interface ModelRecommendation {
   weightsGB: number;
   /** The projector that reads images. It takes its place in memory, but no token reads it. */
   projectorGB: number;
-  /** The share of the weights read for each token: all of a dense model, the active experts of an MoE. */
+  /** The share of the weights read for each token: all of a dense model but its lookup tables, the active experts of an MoE. */
   activeShare: number;
   kind: "dense" | "moe";
   /** Needs a llama.cpp build upstream does not ship yet, so it is never picked. */
@@ -54,9 +54,10 @@ export function chipClassOf(cpuModel: string | null | undefined): ChipClass {
   return variant === "pro" || variant === "max" || variant === "ultra" ? variant : "base";
 }
 
-/** Tokens a second a suggestion has to reach. People read about 238 words a minute (Brysbaert 2019), some
- * 5 tokens a second; half as much again leaves room for the thinking that comes before an answer. */
-export const MIN_TOKENS_PER_SECOND = 8;
+/** Estimated tokens a second a suggestion has to reach. People read some 5 (Brysbaert 2019), and the thinking comes
+ * first. An MoE may estimate lower: the engine keeps its busiest layers on the card, so it runs well above this. */
+export const MIN_DENSE_TOKENS_PER_SECOND = 12;
+export const MIN_MOE_TOKENS_PER_SECOND = 8;
 
 /** Gigabytes of weights read per second, from published llama.cpp runs. RAM: 13.5 tokens/s from a 2.5 GB
  * model on a dual-channel DDR5 laptop. */
@@ -72,35 +73,31 @@ export const BIG_CARD_GB_PER_SECOND = 300;
 /** The slowest chip of each class in llama.cpp's own Apple Silicon table (discussion 4167). */
 export const UNIFIED_GB_PER_SECOND: Record<ChipClass, number> = { base: 54, pro: 117, max: 209, ultra: 286 };
 
-const dense = (model: string, label: string, params: string, weightsGB: number, projectorGB: number): ModelRecommendation =>
-  ({ model, label, params, sizeGB: weightsGB + projectorGB, weightsGB, projectorGB, activeShare: 1, kind: "dense", pending: false });
+const dense = (model: string, label: string, params: string, weightsGB: number, projectorGB: number, activeShare = 1): ModelRecommendation =>
+  ({ model, label, params, sizeGB: weightsGB + projectorGB, weightsGB, projectorGB, activeShare, kind: "dense", pending: false });
 const moe = (model: string, label: string, params: string, sizeGB: number, weightsGB: number, projectorGB: number, activeShare: number, pending = false): ModelRecommendation =>
   ({ model, label, params, sizeGB, weightsGB, projectorGB, activeShare, kind: "moe", pending });
 
+/** Bolt's per-layer embeddings, 1.59 of its 5.06 GB, are looked up rather than read through. */
+const BOLT_ACTIVE = 3.47 / 5.06;
+const MINICPM5_ACTIVE = 2.5 / 15;
 const QWEN4_ACTIVE = 3 / 35;
 const NEMOCHONK_ACTIVE = 6.7 / 95.2;
 const DEEPSEEK_ACTIVE = 16 / 552;
 
-/** Ascending by quality, so the best rung that fits is the last one that does. The order follows the Artificial
- * Analysis Progress Index of December 2026, then how closely each quantisation tracks the full weights. */
+/** Ascending by quality, so the best rung that fits is the last one that does. Ordered by independent tests of
+ * December 2026. Nothing goes below 4 bits, where long conversations fall apart; more bits only where tests gain. */
 export const ggufLadder: ModelRecommendation[] = [
-  dense("LiquidAI/LFM3-1.7B-GGUF:Q4_K_M",                       "LFM3 1.7B",               "1.7B", 1.1, 0),
-  dense("unsloth/Qwen3.5-4B-GGUF:Q4_K_M",                       "Qwen 3.5 4B",             "4B", 2.74, 0.67),
-  dense("unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL",                   "Qwen 3.5 9B",             "9B", 5.97, 0.92),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_S",                    "Qwen 4 35B IQ1",          "35B MoE", 22.17, 9.75, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ1_M",                    "Qwen 4 35B Q1",           "35B MoE", 23.25, 10.83, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ2_XS",                   "Qwen 4 35B Q2",           "35B MoE", 25.37, 12.95, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ3_XXS",                  "Qwen 4 35B Q3",           "35B MoE", 29.64, 17.21, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS",                   "Qwen 4 35B IQ4",          "35B MoE", 32.94, 20.52, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",                  "Qwen 4 35B",              "35B MoE", 37.14, 24.72, 0.9, QWEN4_ACTIVE),
-  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-IQ3_XXS", "NemoChonk Nano 95B IQ3",  "95B MoE", 44.74, 41.4, 3.34, NEMOCHONK_ACTIVE),
-  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q3_K_XL",         "Muse Glimmer 1.5 30B Q3", "30B", 14.12, 3.85),
-  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL",         "Muse Glimmer 1.5 30B",    "30B", 15.69, 3.85),
-  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q5_K_XL",         "Muse Glimmer 1.5 30B Q5", "30B", 21.78, 3.85),
-  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q3_K_XL", "NemoChonk Nano 95B Q3",   "95B MoE", 53.25, 49.91, 3.34, NEMOCHONK_ACTIVE),
-  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL", "NemoChonk Nano 95B",      "95B MoE", 56.72, 53.38, 3.34, NEMOCHONK_ACTIVE),
-  moe("unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q2_K_XL",       "DeepSeek V4.1 Flash Q2",  "552B MoE", 335.76, 199.6, 0.97, DEEPSEEK_ACTIVE),
-  moe("unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q4_K_XL",       "DeepSeek V4.1 Flash",     "552B MoE", 507.82, 298, 0.97, DEEPSEEK_ACTIVE),
+  dense("LiquidAI/LFM3-1.7B-GGUF:Q4_K_M",                          "LFM3 1.7B",             "1.7B", 1.1, 0),
+  dense("unsloth/Qwen3.5-4B-GGUF:Q4_K_M",                          "Qwen 3.5 4B",           "4B", 2.74, 0.67),
+  dense("unsloth/Qwen3.5-4B-GGUF:Q6_K",                            "Qwen 3.5 4B Q6",        "4B", 3.53, 0.67),
+  dense("unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL",    "Nemotron 3.5 Bolt E4B", "8B", 5.06, 0.99, BOLT_ACTIVE),
+  moe("openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M",                    "MiniCPM 5 15B",         "15B MoE", 9.12, 9.12, 0, MINICPM5_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS",                      "Qwen 4 35B IQ4",        "35B MoE", 32.94, 20.52, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",                      "Qwen 4 35B",            "35B MoE", 36.08, 23.66, 0.9, QWEN4_ACTIVE),
+  moe("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL",    "NemoChonk Nano 95B",    "95B MoE", 56.72, 53.38, 3.34, NEMOCHONK_ACTIVE),
+  dense("unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-Q4_K_XL",            "Muse Glimmer 1.5 30B",  "30B", 15.69, 3.85),
+  moe("unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q4_K_XL",          "DeepSeek V4.1 Flash",   "552B MoE", 507.82, 298, 0.97, DEEPSEEK_ACTIVE),
 ];
 
 /** Kept as the name the rest of the app knows: there is only the one ladder now, since the GGUF
@@ -119,11 +116,18 @@ export function ladderFor(_target?: RuntimeTarget): ModelRecommendation[] {
 /** Model files are counted in billions of bytes, memory in units of 1024 cubed. */
 const GB_PER_MEMORY_GB = 1024 ** 3 / 1e9;
 
+/** The cache of the window Draggy opens, 16K tokens for an MoE and 8K otherwise, is about 0.3 GB for every rung. The
+ * compute buffer is the rest: 1.4 GB measured with the 2048 batch a CUDA card gets, 0.5 with the 512 of RAM and Macs. */
+export const CARD_CONTEXT_GB = 1.7;
+export const RAM_CONTEXT_GB = 0.8;
+
 /** Where a model can go: the card or a Mac's GPU share first, then RAM, each with the speed it is read at. */
 interface MemoryPools {
   cardGB: number;
   cardSpeed: number;
   ramGB: number;
+  /** The cache and compute buffers a model needs beside its weights. */
+  contextGB: number;
 }
 
 /** The card without what the engine keeps free on it: `fit_target_mib` holds back more on Windows, whose
@@ -141,28 +145,26 @@ function memoryPools(vram: number, target: RuntimeTarget): MemoryPools {
     // One pool, counted once. The real memory wins over the `vram` copy `getSystemSpecs` reports.
     const unified = ram || card;
     const share = unified > SMALL_UNIFIED_GB ? USABLE_UNIFIED_RAM_FRACTION : USABLE_SMALL_UNIFIED_FRACTION;
-    return { cardGB: unified * share, cardSpeed: UNIFIED_GB_PER_SECOND[chipClassOf(target.cpuModel)], ramGB: 0 };
+    return { cardGB: unified * share, cardSpeed: UNIFIED_GB_PER_SECOND[chipClassOf(target.cpuModel)], ramGB: 0, contextGB: RAM_CONTEXT_GB };
   }
+  const cardGB = usableCardGB(card, target.platform);
   return {
-    cardGB: usableCardGB(card, target.platform),
+    cardGB,
     cardSpeed: card < BIG_CARD_GB ? CARD_GB_PER_SECOND : BIG_CARD_GB_PER_SECOND,
     ramGB: Math.max(0, Math.min(ram * USABLE_RAM_FRACTION, ram - MIN_SYSTEM_RAM_GB)),
+    contextGB: cardGB > 0 ? CARD_CONTEXT_GB : RAM_CONTEXT_GB,
   };
 }
 
-/** Context and compute buffers at the window Draggy opens a model with. They grow with the model, then level off. */
-function contextGB(rung: ModelRecommendation): number {
-  return Math.min(1.5, 0.5 + (rung.weightsGB / GB_PER_MEMORY_GB) * 0.1);
-}
-
-/** All the memory a rung needs, card and RAM together. */
-export function memoryNeededGB(rung: ModelRecommendation): number {
-  return (rung.weightsGB + rung.projectorGB) / GB_PER_MEMORY_GB + contextGB(rung);
+/** All the memory a rung needs on this machine, card and RAM together. */
+export function memoryNeededGB(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): number {
+  return (rung.weightsGB + rung.projectorGB) / GB_PER_MEMORY_GB + memoryPools(vram, target).contextGB;
 }
 
 /** How much of the weights the card holds beside the context and the projector. The rest is read from RAM. */
 export function weightsOnCardGB(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): number {
-  const room = (memoryPools(vram, target).cardGB - contextGB(rung)) * GB_PER_MEMORY_GB - rung.projectorGB;
+  const { cardGB, contextGB } = memoryPools(vram, target);
+  const room = (cardGB - contextGB) * GB_PER_MEMORY_GB - rung.projectorGB;
   return Math.min(rung.weightsGB, Math.max(0, room));
 }
 
@@ -176,7 +178,8 @@ export function estimateTokensPerSecond(rung: ModelRecommendation, vram: number,
 /** A rung has to fit card and RAM together, and answer at a usable speed from where its weights end up. */
 export function rungFits(rung: ModelRecommendation, vram: number, target: RuntimeTarget = {}): boolean {
   const { cardGB, ramGB } = memoryPools(vram, target);
-  return memoryNeededGB(rung) <= cardGB + ramGB && estimateTokensPerSecond(rung, vram, target) >= MIN_TOKENS_PER_SECOND;
+  const floor = rung.kind === "dense" ? MIN_DENSE_TOKENS_PER_SECOND : MIN_MOE_TOKENS_PER_SECOND;
+  return memoryNeededGB(rung, vram, target) <= cardGB + ramGB && estimateTokensPerSecond(rung, vram, target) >= floor;
 }
 
 function recommendedRung(vram: number, target: RuntimeTarget): ModelRecommendation {

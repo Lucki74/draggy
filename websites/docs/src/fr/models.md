@@ -24,19 +24,20 @@ Draggy charge un modèle uniquement quand vous envoyez une invite. Pendant que l
 
 Draggy choisit le meilleur modèle qui tient dans la mémoire vidéo et la RAM réunies et qui répond encore à une vitesse utilisable. Il laisse une partie de chacune libre : 2 Go ou plus de la carte sous Windows, 1 Go ou plus sous Linux, et au moins 3,5 Go ou un cinquième de la RAM, selon le plus grand des deux. Le contexte et la partie du modèle qui lit les images comptent aussi.
 
-Les poids qui ne tiennent pas sur la carte sont lus en RAM, ce qui est plusieurs fois plus lent. Un modèle dense les lit tous pour chaque jeton. Un modèle à mélange d'experts (MoE) ne lit que ses experts actifs, donc il peut rester en grande partie en RAM. Draggy estime la vitesse d'après l'emplacement des poids et écarte un modèle qu'il place sous 8 jetons par seconde.
+Les poids qui ne tiennent pas sur la carte sont lus en RAM, ce qui est plusieurs fois plus lent. Un modèle dense les lit tous pour chaque jeton. Un modèle à mélange d'experts (MoE) ne lit que ses experts actifs, donc il peut rester en grande partie en RAM. Draggy estime la vitesse d'après l'emplacement des poids et écarte un modèle dense qu'il place sous 12 jetons par seconde, ou un MoE sous 8.
 
 Voici les choix sous Windows. Linux garde moins de mémoire libre sur la carte et obtient donc parfois la taille au-dessus. Moins de 2 Go de mémoire vidéo compte comme un graphisme intégré, qui utilise la RAM. Avec moins de 8 Go de RAM et sans carte, le choix est LFM3 1.7B.
 
 | Mémoire vidéo | 8 Go de RAM | 16 Go de RAM | 32 Go de RAM | 64 Go de RAM |
 | --- | --- | --- | --- | --- |
-| Aucune ou intégrée | Qwen 3.5 4B | Qwen 4 35B, Q1 | Qwen 4 35B | NemoChonk Nano 95B, Q3 |
-| 8 Go | Qwen 3.5 9B | Qwen 4 35B, Q3 | Qwen 4 35B | NemoChonk Nano 95B |
-| 12 Go | Qwen 4 35B, Q1 | Qwen 4 35B, IQ4 | Qwen 4 35B | NemoChonk Nano 95B |
-| 16 Go | Qwen 4 35B, Q2 | Qwen 4 35B, IQ4 | Qwen 4 35B | NemoChonk Nano 95B |
-| 24 Go | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | NemoChonk Nano 95B |
+| Aucune ou intégrée | Qwen 3.5 4B | MiniCPM 5 15B | Qwen 4 35B | Qwen 4 35B |
+| 6 Go | Nemotron 3.5 Bolt E4B | MiniCPM 5 15B | Qwen 4 35B | NemoChonk Nano 95B |
+| 8 Go | MiniCPM 5 15B | MiniCPM 5 15B | Qwen 4 35B | NemoChonk Nano 95B |
+| 12 Go | MiniCPM 5 15B | Qwen 4 35B, IQ4 | Qwen 4 35B | NemoChonk Nano 95B |
+| 16 Go | MiniCPM 5 15B | Qwen 4 35B | Qwen 4 35B | NemoChonk Nano 95B |
+| 24 Go | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B | Muse Glimmer 1.5 30B |
 
-Q1 à Q5 désigne la quantification : un chiffre plus petit donne un fichier plus petit, qui suit moins fidèlement le modèle d'origine. Sans indication, c'est Q4. Le téléchargement peut dépasser la mémoire nécessaire : entre un tiers et la moitié d'un fichier Qwen 4 35B est une table de recherche qui reste sur le disque.
+Chaque choix garde au moins 4 bits par poids, car les fichiers plus petits perdent le fil dans les longues conversations. IQ4 est un fichier 4 bits plus compact et Q6 a 6 bits ; sans indication, c'est Q4. Le téléchargement peut dépasser la mémoire nécessaire : environ un tiers d'un fichier Qwen 4 35B est une table de recherche qui reste sur le disque.
 
 La configuration affiche la taille du téléchargement et propose aussi un modèle plus léger, au plus deux fois plus petit. Les deux demandent 1,5 fois leur taille d'espace libre sur le disque.
 
@@ -46,14 +47,12 @@ Un Mac n'a pas de mémoire vidéo séparée. Draggy utilise 67 % de la mémoire 
 
 | Mémoire unifiée | Base | Pro | Max ou Ultra |
 | --- | --- | --- | --- |
-| À partir de 8 Go | Qwen 3.5 4B | Qwen 3.5 4B | Qwen 3.5 4B |
-| À partir de 16 Go | Qwen 3.5 9B | Qwen 3.5 9B | Qwen 3.5 9B |
-| À partir de 24 Go | Qwen 4 35B, Q2 | Qwen 4 35B, Q2 | Qwen 4 35B, Q2 |
-| À partir de 32 Go | Qwen 4 35B, Q3 | Muse Glimmer 1.5 30B, Q3 | Muse Glimmer 1.5 30B |
-| À partir de 48 Go | Qwen 4 35B | Muse Glimmer 1.5 30B, Q3 | Muse Glimmer 1.5 30B, Q5 |
-| À partir de 64 Go | NemoChonk Nano 95B, IQ3 | Muse Glimmer 1.5 30B, Q3 | Muse Glimmer 1.5 30B, Q5 |
-| À partir de 96 Go | NemoChonk Nano 95B | NemoChonk Nano 95B | NemoChonk Nano 95B |
-| À partir de 256 Go | DeepSeek V4.1 Flash, Q2 | DeepSeek V4.1 Flash, Q2 | DeepSeek V4.1 Flash, Q2 |
+| À partir de 8 Go | Qwen 3.5 4B, Q6 | Qwen 3.5 4B, Q6 | Qwen 3.5 4B, Q6 |
+| À partir de 16 Go | MiniCPM 5 15B | MiniCPM 5 15B | MiniCPM 5 15B |
+| À partir de 32 Go | Qwen 4 35B, IQ4 | Qwen 4 35B, IQ4 | Muse Glimmer 1.5 30B |
+| À partir de 36 Go | Qwen 4 35B | Qwen 4 35B | Muse Glimmer 1.5 30B |
+| À partir de 96 Go | NemoChonk Nano 95B | NemoChonk Nano 95B | Muse Glimmer 1.5 30B |
+| À partir de 512 Go | NemoChonk Nano 95B | DeepSeek V4.1 Flash | DeepSeek V4.1 Flash |
 
 Sur macOS, Draggy prend en charge Apple silicon uniquement. Les Mac à processeur Intel ne sont pas pris en charge.
 
