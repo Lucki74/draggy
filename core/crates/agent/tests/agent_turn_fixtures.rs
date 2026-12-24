@@ -1672,7 +1672,15 @@ fn a_command_never_runs_on_this_computer_on_a_guess_when_the_window_does_not_ans
 }
 
 #[test]
-fn typing_into_a_task_keeps_the_earlier_behaviour() {
+fn typing_into_a_task_asks_in_every_mode_but_yolo() {
+    let specs: Value = serde_json::from_str(include_str!("../../../../shared/tools/tasks.json"))
+        .expect("the shared task tools");
+    let spec = specs
+        .as_array()
+        .expect("tools")
+        .iter()
+        .find(|spec| spec["function"]["name"] == "task_input")
+        .expect("task_input");
     let typed = |sandbox: &str, mode: &str| {
         let mut input =
             command_case("a project whose sandbox failed asks before every command even in Turbo");
@@ -1683,7 +1691,7 @@ fn typing_into_a_task_keeps_the_earlier_behaviour() {
             "description": "Type into a background task.",
             "parameters": {"task_id": {"type": "string"}, "text": {"type": "string"}},
             "required": ["task_id"],
-            "annotations": {"executes": true, "destructive": true, "openWorld": true},
+            "annotations": spec["annotations"],
             "outputs": ["TOOL RESULT (task_input): Sent.", "TOOL RESULT (task_input): Sent."]
         }]);
         input["passes"][0]["toolCalls"] = json!([
@@ -1703,13 +1711,13 @@ fn typing_into_a_task_keeps_the_earlier_behaviour() {
         targets
     };
     let both = vec![json!("y"), json!("rm -rf build")];
-    // Without a sandbox each text is asked about, even in Turbo, and shown on the card.
-    assert_eq!(typed("failed", "turbo"), both);
-    assert_eq!(typed("mac", "acceptEdits"), both);
-    // Outside Turbo a y is asked about like any other text.
-    assert_eq!(typed("vm", "ask"), both);
-    assert_eq!(typed("vm", "turbo"), Vec::<Value>::new());
-    assert_eq!(typed("notSetUp", "auto"), Vec::<Value>::new());
+    // Each text is asked about and shown on the card, a y included, with a sandbox or without one.
+    for sandbox in ["vm", "failed", "notSetUp", "unavailable", "mac"] {
+        for mode in ["ask", "acceptEdits", "turbo"] {
+            assert_eq!(typed(sandbox, mode), both, "{sandbox} {mode}");
+        }
+        assert_eq!(typed(sandbox, "auto"), Vec::<Value>::new(), "{sandbox}");
+    }
 }
 
 #[test]
