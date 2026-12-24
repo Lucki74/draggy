@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useShowWhenSought } from "./reveal";
 import { Block, Button, FIELD, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
 import { workspaceLabel } from "../workspaces";
 import { swallowed } from "../logger";
@@ -26,6 +27,7 @@ export default function RemoteAccessPage({ settings, onUpdate, workspaces, t }: 
   const [status, setStatus] = useState<RemoteStatus | null>(null);
   const [relay, setRelay] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
+  useShowWhenSought([t("remoteCustomRelay")], () => setAdvanced(true));
   const [copied, setCopied] = useState("");
   const [failure, setFailure] = useState("");
   const [now, setNow] = useState(() => Date.now());

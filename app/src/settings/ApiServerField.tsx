@@ -94,7 +94,7 @@ function TextArea({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <label className="block">
+    <label data-setting={label} className="block">
       <span className="text-[0.875rem] leading-5 text-text-primary">{label}</span>
       <textarea
         value={draft ?? value}
@@ -145,7 +145,7 @@ function Aliases({
 
   return (
     <Block>
-      <div className="space-y-2">
+      <div data-setting={t("apiAliases")} className="space-y-2">
         <span className="block text-[0.875rem] leading-5 text-text-primary">{t("apiAliases")}</span>
         {rows.map((row, index) => (
           <div key={index} className="flex items-center gap-2">
