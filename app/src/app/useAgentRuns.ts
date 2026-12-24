@@ -37,6 +37,8 @@ interface AgentRunsInput {
   onFinished: (chatId: string) => void;
   t: (key: string) => string;
   getSession: (chatId: string) => ChatSession | undefined;
+  /** Reads a chat's messages when they are still on disk. */
+  loadChat?: (chatId: string) => Promise<ChatSession | undefined>;
   addSession: (session: ChatSession) => void;
   updateSession: (
     chatId: string,
@@ -96,6 +98,20 @@ export interface AgentRuns {
   appendMessage: TaskManager["appendMessage"];
 }
 
+/** Counts how often each chat was stopped, so a call still waiting for its chat to load is stopped with it. */
+function countStops() {
+  const chats = new Map<string, number>();
+  let every = 0;
+  let paired: string[] | null = null;
+  return {
+    pair: (list: string[]) => void (paired = list),
+    paired: () => paired,
+    of: (chatId: string) => every + (chats.get(chatId) ?? 0),
+    add: (chatId: string) => void chats.set(chatId, (chats.get(chatId) ?? 0) + 1),
+    addAll: () => void (every += 1),
+  };
+}
+
 /** The task manager wired to React: created once and re-pointed each render, so its handlers keep
  * one identity yet never read a stale model. */
 export function useAgentRuns(input: AgentRunsInput): AgentRuns {
@@ -135,6 +151,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     isCloud: (model) => cloud.has(model),
     listCloud: () => [...cloud],
     getSession: input.getSession,
+    loadChat: input.loadChat,
     addSession: input.addSession,
     updateSession: input.updateSession,
     patchActiveMessage: input.patchActiveMessage,
@@ -163,41 +180,81 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
   const queues = useSyncExternalStore(manager.subscribeQueues, manager.queues);
   const pendingSteers = useSyncExternalStore(manager.subscribeSteers, manager.pendingSteers);
 
-  return useMemo(
-    () => ({
+  const [stops] = useState(countStops);
+  const { getSession, loadChat } = input;
+  return useMemo(() => {
+    /** A turn reads the whole chat, so one still on disk is read first. `unread` answers for one that cannot be. */
+    const onceLoaded =
+      <Args extends [chatId: string, ...rest: unknown[]], Result>(
+        call: (...args: Args) => Result,
+        unread: NoInfer<Awaited<Result>>,
+        afterRead?: (...args: Args) => Result,
+        /** Where the arguments name the paired device that asks. */
+        deviceAt?: number,
+      ) =>
+      (...args: Args): Result => {
+        if (!loadChat || !getSession(args[0])?.unloaded) return call(...args);
+        const [chatId] = args;
+        const before = stops.of(chatId);
+        const pairedBefore = stops.paired();
+        return loadChat(chatId).then((chat) => {
+          // A device unpaired during the read starts nothing.
+          const paired = stops.paired();
+          const device = deviceAt === undefined ? undefined : args[deviceAt];
+          const revoked = typeof device === "string" && paired !== pairedBefore && !paired?.includes(device);
+          return chat && !revoked && stops.of(chatId) === before ? (afterRead ?? call)(...args) : unread;
+        }) as Result;
+      };
+    const stopping = (call: (chatId: string) => void) => (chatId: string) => {
+      stops.add(chatId);
+      call(chatId);
+    };
+    /** A second message sent while the chat was read finds the first one's turn running, and goes after it. */
+    const sendInOrder: TaskManager["send"] = (chatId, content, attachments, typedText, agent, deviceId) =>
+      manager.isRunning(chatId)
+        ? manager.enqueue(chatId, content, attachments, typedText, agent, deviceId)
+        : manager.send(chatId, content, attachments, typedText, agent, deviceId);
+    return {
       running,
-      send: manager.send,
-      regenerate: manager.regenerate,
-      editMessage: manager.editMessage,
-      switchVersion: manager.switchVersion,
-      rewindTo: manager.rewindTo,
-      continueGeneration: manager.continueGeneration,
-      resumeResearch: manager.resumeResearch,
+      send: onceLoaded(manager.send, undefined, sendInOrder, 5),
+      regenerate: onceLoaded(manager.regenerate, undefined, undefined, 2),
+      editMessage: onceLoaded(manager.editMessage, false, undefined, 3),
+      switchVersion: onceLoaded(manager.switchVersion, undefined),
+      rewindTo: onceLoaded(manager.rewindTo, false),
+      continueGeneration: onceLoaded(manager.continueGeneration, undefined, undefined, 1),
+      resumeResearch: onceLoaded(manager.resumeResearch, undefined),
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
       setProjectMode: manager.setProjectMode,
       getQueues: manager.queues,
-      keepDevices: manager.keepDevices,
+      keepDevices:
+        manager.keepDevices &&
+        ((paired: string[]) => {
+          stops.pair(paired);
+          manager.keepDevices!(paired);
+        }),
       isRunning: manager.isRunning,
       answerQuestion: manager.answerQuestion,
-      compact: manager.compact,
-      measure: manager.measure,
-      stop: manager.stop,
-      forget: manager.forget,
-      stopAll: manager.stopAll,
+      compact: onceLoaded(manager.compact, "failed"),
+      measure: onceLoaded(manager.measure, null),
+      stop: stopping(manager.stop),
+      forget: stopping(manager.forget),
+      stopAll: () => {
+        stops.addAll();
+        manager.stopAll();
+      },
       queues,
       pendingSteers,
-      enqueue: manager.enqueue,
+      enqueue: onceLoaded(manager.enqueue, undefined, undefined, 5),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
       moveQueued: manager.moveQueued,
-      sendQueuedNow: manager.sendQueuedNow,
-      steer: manager.steer,
+      sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
+      steer: onceLoaded(manager.steer, undefined),
       unsteer: manager.unsteer,
-      sendNow: manager.sendNow,
-      appendMessage: manager.appendMessage,
-    }),
-    [running, queues, pendingSteers, manager],
-  );
+      sendNow: onceLoaded(manager.sendNow, undefined),
+      appendMessage: manager.appendMessage && onceLoaded(manager.appendMessage, undefined),
+    };
+  }, [running, queues, pendingSteers, manager, getSession, loadChat, stops]);
 }

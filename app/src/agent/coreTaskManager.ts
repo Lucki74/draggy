@@ -167,7 +167,11 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
   /** The window's half of a fold Rust asked for. Null when there was nothing to fold. */
   async function fold(chatId: string, manual: boolean, signal: AbortSignal) {
     const active = host.getModel();
-    const session = host.getSession(chatId);
+    let session = host.getSession(chatId);
+    if (session?.unloaded && host.loadChat) {
+      session = await host.loadChat(chatId);
+      if (!session) throw new Error("fold failed");
+    }
     if (!active || !session) return null;
     const folded = await summarizeFold({
       session,

@@ -5,17 +5,17 @@
 use std::collections::HashSet;
 
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::chats::{
     Chat, Message, compaction_text, insert_message, plan_text, replace_messages, save_in, stamp,
-    unique_message_id,
+    unique_message_id, write_chat_row, write_message,
 };
 use crate::queues::{self, StoredQueueItem};
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
-use crate::{Storage, StorageError};
+use crate::{Storage, StorageError, search_index};
 
 /// Chat fields the user sets, written without touching the transcript. A missing field is left as stored;
 /// for `view`, `generation` and `plan`, null clears the column.
@@ -52,7 +52,83 @@ pub struct TurnStateSave {
     pub queue: Option<Vec<StoredQueueItem>>,
 }
 
+/// A chat's fields with only the messages that changed since its last save.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagesSave {
+    /// The chat's own fields. A list of messages in it is ignored.
+    pub chat: Chat,
+    /// In the order of their positions, so new messages follow one another.
+    pub changed: Vec<PlacedMessage>,
+    /// How many messages the chat has after this save.
+    pub count: i64,
+    /// The message a reply is still being written into, left out of the search index until it is finished.
+    #[serde(default)]
+    pub live: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PlacedMessage {
+    pub position: i64,
+    pub message: Message,
+}
+
 impl Storage {
+    /// Saves a chat's fields and its changed messages in one transaction. False, writing nothing, when the stored
+    /// messages are not the ones the caller changed; it then has to save the whole chat.
+    pub fn save_messages(&self, save: &MessagesSave) -> Result<bool, StorageError> {
+        let Some(chat_id) = save.chat.id.as_deref() else {
+            return Ok(false);
+        };
+        self.write("saveMessages", |conn| {
+            let tx = conn.transaction()?;
+            write_chat_row(&tx, &save.chat)?;
+            let mut count = message_count(&tx, chat_id)?;
+            let mut outdated = Vec::new();
+            for PlacedMessage { position, message } in &save.changed {
+                let row_id = match stored_at(&tx, chat_id, *position)? {
+                    Some((row_id, id)) if id == message.id => {
+                        outdated.push(id);
+                        Some(row_id)
+                    }
+                    None if *position == count && !message_exists(&tx, chat_id, &message.id)? => {
+                        count += 1;
+                        None
+                    }
+                    _ => return Ok(false),
+                };
+                write_message(
+                    &tx,
+                    &self.blob_dir,
+                    Some(chat_id),
+                    *position,
+                    &message.id,
+                    message,
+                    row_id,
+                )?;
+            }
+            if count != save.count {
+                return Ok(false);
+            }
+
+            let live = save.live.as_deref();
+            if live.is_none() || search_index::waiting(&tx, chat_id)?.as_deref() != live {
+                search_index::finish(&tx, chat_id)?;
+            }
+            outdated.retain(|id| Some(id.as_str()) != live);
+            search_index::drop_rows(&tx, Some(chat_id), &outdated)?;
+            for PlacedMessage { message, .. } in &save.changed {
+                if Some(message.id.as_str()) == live {
+                    search_index::wait_for(&tx, chat_id, &message.id)?;
+                } else {
+                    search_index::add_row(&tx, Some(chat_id), &message.id, message)?;
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
     /// Writes only the fields `patch` names. True when the chat exists.
     pub fn patch_chat_meta(&self, id: &str, patch: &ChatMetaPatch) -> Result<bool, StorageError> {
         let columns = patch.columns(id)?;
@@ -207,6 +283,33 @@ impl Storage {
     }
 }
 
+pub(crate) fn message_count(conn: &Connection, chat_id: &str) -> rusqlite::Result<i64> {
+    conn.prepare_cached("SELECT COUNT(*) FROM messages WHERE chat_id = ?1")?
+        .query_row([chat_id], |row| row.get(0))
+}
+
+/// The row and id of the message at a position.
+fn stored_at(
+    conn: &Connection,
+    chat_id: &str,
+    position: i64,
+) -> rusqlite::Result<Option<(i64, String)>> {
+    conn.prepare_cached("SELECT row_id, id FROM messages WHERE chat_id = ?1 AND position = ?2")?
+        .query_row(params![chat_id, position], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+}
+
+/// Whether a message id is taken. A missing one counts as taken, since only a full save gives it an id.
+fn message_exists(conn: &Connection, chat_id: &str, id: &str) -> rusqlite::Result<bool> {
+    if id.is_empty() {
+        return Ok(true);
+    }
+    conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ?1 AND id = ?2)")?
+        .query_row([chat_id, id], |row| row.get(0))
+}
+
 pub(crate) fn chat_exists(conn: &Connection, id: &str) -> Result<bool, StorageError> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM chats WHERE id = ?1)",
@@ -289,6 +392,159 @@ mod tests {
         .unwrap();
         storage.save_chat(&chat).unwrap();
         (dir, storage)
+    }
+
+    fn messages_save(changed: Value, count: i64, live: Option<&str>) -> MessagesSave {
+        serde_json::from_value(json!({
+            "chat": {"id": "c", "title": "Notes", "updatedAt": 2000},
+            "changed": changed,
+            "count": count,
+            "live": live,
+        }))
+        .unwrap()
+    }
+
+    fn contents(storage: &Storage) -> Vec<Value> {
+        stored(storage, "c")
+            .messages
+            .unwrap_or_default()
+            .into_iter()
+            .map(|message| message.fields["content"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_save_of_changed_messages_writes_those_and_the_chat_fields() {
+        let (_dir, storage) = seeded();
+        let save = messages_save(
+            json!([
+                {"position": 0, "message": {"id": "m1", "role": "user", "content": "edited",
+                    "attachments": [{"name": "n.txt", "type": "text/plain", "content": "body"}]}},
+                {"position": 1, "message": {"id": "m2", "role": "assistant", "content": "reply"}},
+            ]),
+            2,
+            None,
+        );
+        assert!(storage.save_messages(&save).unwrap());
+        // The same save again, as after an answer that never arrived, changes nothing.
+        assert!(storage.save_messages(&save).unwrap());
+        assert_eq!(contents(&storage), ["edited", "reply"]);
+        let chat = stored(&storage, "c");
+        assert_eq!(chat.updated_at, 2000.0);
+        assert_eq!(chat.messages.unwrap()[0].attachments[0].content, "body");
+        assert!(storage.search_chats("first").is_empty());
+        assert_eq!(storage.search_chats("edited").len(), 1);
+        assert_eq!(storage.search_chats("reply").len(), 1);
+    }
+
+    #[test]
+    fn a_save_of_changed_messages_refuses_a_chat_it_does_not_match() {
+        let (_dir, storage) = seeded();
+        let other = json!({"id": "m9", "role": "user", "content": "other"});
+        let same = json!({"id": "m1", "role": "user", "content": "other"});
+        for (changed, count) in [
+            (json!([{"position": 0, "message": other}]), 1),
+            (json!([{"position": 2, "message": other}]), 3),
+            (json!([{"position": 1, "message": same}]), 2),
+            (json!([{"position": 0, "message": same}]), 2),
+            (json!([{"position": 1, "message": {"role": "user"}}]), 2),
+        ] {
+            let save = messages_save(changed, count, None);
+            assert!(!storage.save_messages(&save).unwrap(), "{save:?}");
+        }
+        assert_eq!(contents(&storage), ["first"]);
+        assert_eq!(stored(&storage, "c").updated_at, 1000.0);
+    }
+
+    #[test]
+    fn a_live_message_is_searchable_once_it_is_finished() {
+        let (_dir, storage) = seeded();
+        let growing = |text: &str| json!([{"position": 1, "message": {"id": "m2", "role": "assistant", "content": text}}]);
+        assert!(
+            storage
+                .save_messages(&messages_save(growing("half"), 2, Some("m2")))
+                .unwrap()
+        );
+        assert!(
+            storage
+                .save_messages(&messages_save(growing("half done"), 2, Some("m2")))
+                .unwrap()
+        );
+        assert_eq!(contents(&storage), ["first", "half done"]);
+        assert!(storage.search_chats("half").is_empty());
+        // Finished without another change to it.
+        assert!(
+            storage
+                .save_messages(&messages_save(json!([]), 2, None))
+                .unwrap()
+        );
+        assert_eq!(storage.search_chats("done").len(), 1);
+
+        assert!(
+            storage
+                .save_messages(&messages_save(growing("more"), 2, Some("m2")))
+                .unwrap()
+        );
+        assert!(
+            storage
+                .save_messages(&messages_save(growing("more text"), 2, None))
+                .unwrap()
+        );
+        assert_eq!(storage.search_chats("more").len(), 1);
+        assert!(storage.search_chats("done").is_empty());
+    }
+
+    #[test]
+    fn a_message_left_live_by_a_crash_is_indexed_at_the_next_start() {
+        let (dir, storage) = seeded();
+        let changed = json!([{"position": 1, "message": {"id": "m2", "role": "assistant", "content": "partial"}}]);
+        assert!(
+            storage
+                .save_messages(&messages_save(changed, 2, Some("m2")))
+                .unwrap()
+        );
+        drop(storage);
+        let storage = Storage::open(dir.path()).unwrap();
+        assert_eq!(storage.search_chats("partial").len(), 1);
+    }
+
+    #[test]
+    fn a_full_save_writes_only_the_rows_that_differ() {
+        let (_dir, storage) = seeded();
+        let save = |messages: Value| {
+            let chat: Chat =
+                serde_json::from_value(json!({"id": "c", "messages": messages})).unwrap();
+            storage.save_chat(&chat).unwrap();
+        };
+        let row_ids = || -> Vec<(String, i64)> {
+            let conn = storage.lock().unwrap();
+            let mut statement = conn
+                .prepare("SELECT id, row_id FROM messages ORDER BY position")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let file =
+            |content: &str| json!([{"name": "n.txt", "type": "text/plain", "content": content}]);
+        save(json!([
+            {"id": "m0", "role": "user", "content": "gone"},
+            {"id": "m1", "role": "user", "content": "first", "attachments": file("one")},
+            {"id": "m2", "role": "assistant", "content": "reply"},
+        ]));
+        let before = row_ids();
+        save(json!([
+            {"id": "m1", "role": "user", "content": "first", "attachments": file("two")},
+            {"id": "m2", "role": "assistant", "content": "reply"},
+        ]));
+        assert_eq!(row_ids(), before[1..]);
+        assert!(storage.search_chats("gone").is_empty());
+        assert_eq!(storage.search_chats("first").len(), 1);
+        assert_eq!(storage.search_chats("reply").len(), 1);
+        let messages = stored(&storage, "c").messages.unwrap();
+        assert_eq!(messages[0].attachments[0].content, "two");
     }
 
     #[test]

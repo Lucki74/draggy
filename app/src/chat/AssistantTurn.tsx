@@ -378,14 +378,19 @@ export function AssistantTurn({
                 key={fIdx}
                 type="button"
                 onClick={() => setPreviewFile(file)}
+                disabled={!file.content}
                 title={file.name}
                 className="rounded-sm overflow-hidden border border-rule hover:border-rule-strong cursor-pointer"
               >
-                <img
-                  src={file.content}
-                  alt={file.name}
-                  className="block w-32 h-32 object-cover"
-                />
+                {file.content ? (
+                  <img
+                    src={file.content}
+                    alt={file.name}
+                    className="block w-32 h-32 object-cover"
+                  />
+                ) : (
+                  <span className="block w-32 h-32 bg-surface-raised" />
+                )}
               </button>
             ) : (
               <span

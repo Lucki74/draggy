@@ -1772,6 +1772,29 @@ describe("the line for the local engine", () => {
     }
   });
 
+  it("reads a chat still on disk before an ended background task starts a turn in it", async () => {
+    let emit: (event: { type: string; chatId: string; wake?: boolean }) => void = () => {};
+    const item = { id: "t1", command: "npm test", status: "exited", exitCode: 0, durationMs: 1000, tail: "" };
+    const takeInbox = vi.fn(async () => ({ success: true, items: [item] }));
+    vi.stubGlobal("window", { addEventListener: () => {}, draggy: { tasks: { onEvent: (callback: typeof emit) => (emit = callback), takeInbox } } });
+    try {
+      const { sessions, host } = createHost();
+      const full: ChatSession = { ...seed(sessions, "old"), messages: [{ id: "m1", role: "user", content: "question" }] };
+      sessions.set("old", { ...full, messages: [], unloaded: true, messageCount: 1 });
+      let read: (chat: ChatSession | undefined) => void = () => {};
+      const manager = createTaskManager({ ...host, loadChat: () => new Promise((resolve) => (read = resolve)) });
+      emit({ type: "ended", chatId: "old", wake: true });
+      await Promise.resolve();
+      expect(takeInbox).not.toHaveBeenCalled();
+      sessions.set("old", full);
+      read(full);
+      await vi.waitFor(() => expect(manager.running()).toEqual(["old"]));
+      expect(sessions.get("old")?.messages[0].content).toBe("question");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the other columns running when one is stopped", () => {
     const { manager, pick } = lined("@cloud/a");
     manager.send("a", "same prompt");

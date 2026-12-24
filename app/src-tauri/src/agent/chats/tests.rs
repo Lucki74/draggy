@@ -2286,8 +2286,12 @@ fn a_failed_save_stays_due_and_lands_at_the_quit() {
         harness.stored().expect("stored").messages[1].text_content,
         None
     );
+    let unsaved = harness.turns.unsaved_chat(CHAT).expect("held");
+    let unsaved = session_of(&unsaved).expect("read");
+    assert_eq!(unsaved.messages[1].text_content.as_deref(), Some("Done."));
     db.execute_batch("DROP TRIGGER refuse;").expect("dropped");
     harness.turns.flush();
+    assert!(harness.turns.unsaved_chat(CHAT).is_none());
     assert_eq!(
         harness.stored().expect("stored").messages[1]
             .text_content

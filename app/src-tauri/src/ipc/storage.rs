@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use draggy_storage::{Chat, MetricInput, Storage, StorageError, Workspace};
+use draggy_storage::{Chat, MessagesSave, MetricInput, Storage, StorageError, Workspace};
 use draggy_tools::files::{FileOps, OnDisk};
 use draggy_tools::fs_guard::Guard;
 use serde_json::{Map, Value, json};
@@ -29,8 +29,10 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:stats" => db_stats);
     register!(registry, "db:import" => db_import);
     register!(registry, "db:load-chats" => db_load_chats);
+    register!(registry, "db:load-chat" => db_load_chat);
     register!(registry, "db:open-notice" => db_open_notice);
     register!(registry, "db:save-chat" => db_save_chat);
+    register!(registry, "db:save-messages" => db_save_messages);
     register!(registry, "db:search-chats" => db_search_chats);
     register!(registry, "db:delete-chat" => db_delete_chat);
     register!(registry, "db:clear-chats" => db_clear_chats);
@@ -317,10 +319,31 @@ async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         .unwrap_or(Value::Null))
 }
 
+/// Every chat without its messages. The window asks for a transcript when it needs one.
 async fn db_load_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     // A closed database is reported, not read as an empty one, so the renderer can say chats are not saved.
     with_storage(&app, "db", closed(), |storage| {
-        Ok(json!({ "success": true, "chats": storage.load_chats()? }))
+        Ok(json!({ "success": true, "chats": storage.list_chats()? }))
+    })
+    .await
+}
+
+/// One chat with its messages, or null when it is not stored.
+/// With `true` second, large attachments come empty and `attachmentsLeftOut` says so.
+async fn db_load_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = js_string(args.first());
+    let preview = args.get(1).and_then(Value::as_bool).unwrap_or_default();
+    let owner = chat_owner(&app);
+    with_storage(&app, "db", closed(), move |storage| {
+        let unsaved = owner.and_then(|owner| owner.unsaved_chat(&id));
+        let (chat, left_out) = match unsaved {
+            Some(chat) => (Some(chat), false),
+            None if preview => storage
+                .load_chat_preview(&id)?
+                .map_or((None, false), |(chat, left_out)| (Some(chat), left_out)),
+            None => (storage.load_chat(&id)?, false),
+        };
+        Ok(json!({ "success": true, "chat": chat, "attachmentsLeftOut": left_out }))
     })
     .await
 }
@@ -341,6 +364,24 @@ async fn db_save_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             Some(id) => unless_held(owner.as_deref(), id, save),
             None => save(),
         }
+    })
+    .await
+}
+
+/// Saves the messages that changed. `stale` tells the window the stored chat is not the one it changed.
+async fn db_save_messages(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let save: MessagesSave =
+        match serde_json::from_value(args.into_iter().next().unwrap_or(Value::Null)) {
+            Ok(save) => save,
+            Err(error) => return Ok(refused(&error.to_string())),
+        };
+    let owner = chat_owner(&app);
+    with_storage(&app, "db", closed(), move |storage| {
+        let chat_id = save.chat.id.as_deref().unwrap_or_default();
+        unless_held(owner.as_deref(), chat_id, || {
+            let saved = storage.save_messages(&save)?;
+            Ok(json!({ "success": saved, "stale": !saved }))
+        })
     })
     .await
 }

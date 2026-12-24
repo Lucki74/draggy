@@ -1,5 +1,5 @@
 /** Runs inside the page before the app does. Playwright sends its source over, so it can only use what it declares. */
-export function installFakeShell({ chats }) {
+export function installFakeShell() {
   const store = new Map();
   const callbacks = new Map();
   const staged = new Map();
@@ -20,10 +20,13 @@ export function installFakeShell({ chats }) {
   const model = { id: "bench-model", ref: "@bench/bench-model", name: "Bench", contextLength: 1_000_000, maxOutputTokens: 100_000, capabilities: ["tools"], cloud: true, pinned: true, noise: false, override: null };
   const provider = { id: "bench", type: "openai-compatible", label: "Bench", name: "Bench", kind: "cloud", protocol: "openai", baseUrl: "http://localhost", enabled: true, pinnedModels: ["bench-model"], promptProfile: null, modelOverrides: {}, hasKey: true, keyHint: "", needsKey: false, newModels: [] };
 
+  const realFetch = window.fetch.bind(window);
+  const stored = async (name) => (await realFetch(`/__bench/${name}`)).json();
+
   const answers = {
-    "db:load-chats": () => ({ success: true, chats }),
-    "db:load-chat-summaries": () => ({ success: true, chats: chats.map((chat) => ({ ...chat, messages: [] })) }),
-    "db:load-chat": ([id]) => ({ success: true, chat: chats.find((chat) => chat.id === id) ?? null }),
+    "db:load-chats": async () => ({ success: true, chats: await stored("chats") }),
+    "db:load-chat-summaries": async () => ({ success: true, chats: (await stored("chats")).map((chat) => ({ ...chat, messages: [] })) }),
+    "db:load-chat": async ([id, preview]) => ({ success: true, ...(await stored(`chats/${id}${preview ? "?preview" : ""}`)) }),
     "db:open-notice": () => null,
     "db:get": ([key]) => ({ success: true, value: store.get(key) ?? null }),
     "db:set": ([key, value]) => {
@@ -31,6 +34,7 @@ export function installFakeShell({ chats }) {
       return { success: true };
     },
     "db:save-chat": () => ({ success: true }),
+    "db:save-messages": () => ({ success: true }),
     "providers:list": () => [provider],
     "providers:models": () => ({ success: true, models: [model] }),
     "app:version": () => "0.0.0",
@@ -71,7 +75,6 @@ export function installFakeShell({ chats }) {
     },
   };
 
-  const realFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const response = await realFetch(input, init);
     if (!String(input).endsWith("/__gateway/chat")) return response;

@@ -2,6 +2,7 @@ import { uiLocale } from "../../i18n";
 import type { ChatStatus } from "../protocol";
 
 const REFUSALS: Record<string, string> = {
+  not_read: "remoteChatNotRead",
   busy: "remoteErrorBusy",
   starting: "remoteErrorStarting",
   no_model: "remoteErrorNoModel",

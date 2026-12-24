@@ -49,7 +49,7 @@ const LONGEST_FILE = 400_000;
 const PERMISSION_MODES: PermissionMode[] = ["plan", "ask", "acceptEdits", "turbo", "auto"];
 
 export interface HostDeps {
-  store: Pick<SessionStore, "sessions" | "getSession" | "updateSession" | "deleteSession">;
+  store: Pick<SessionStore, "sessions" | "getSession" | "updateSession" | "deleteSession"> & Partial<Pick<SessionStore, "loadChat" | "holdChat">>;
   runs: Pick<
     AgentRuns,
     | "running"
@@ -83,6 +83,8 @@ export interface HostDeps {
 
 interface Device {
   chatId: string | null;
+  /** Lets the open chat's messages leave memory again. */
+  release?: () => void;
   /** Terminals asked for whose shell has not started yet. */
   opening: number;
   /** The messages the device holds, by reference, so only the changed ones are sent. */
@@ -216,6 +218,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   let wait = PUSH_WAIT_MS;
   let sentState = "";
   let sentChats = "";
+  let pairedNow: string[] | null = null;
 
   function push<Name extends keyof RemoteEvents>(deviceId: string, name: Name, value: RemoteEvents[Name]) {
     void api?.remote.push({ deviceId, name, value }).catch(swallowed("remote", "a device left while it was being told"));
@@ -242,6 +245,21 @@ export function createRemoteHost(deps: () => HostDeps) {
     const workspace = session && workspaceOf(session);
     if (!session || !workspace) throw new RemoteRefusal("not_found");
     return { chatId: session.id, session, workspace };
+  }
+
+  /** A chat may still be on disk, and what a device asks of it needs its messages. */
+  async function readChat(chatId: string, deviceId: string) {
+    if (!deps().store.getSession(chatId)?.unloaded) return;
+    const before = pairedNow;
+    if (!(await deps().store.loadChat?.(chatId))) throw new RemoteRefusal("not_read");
+    if (pairedNow !== before && !pairedNow?.includes(deviceId)) throw new RemoteRefusal("offline");
+  }
+
+  /** The chat a device has open stays in memory, so that its changes reach the device. */
+  function watch(device: Device, chatId: string | null) {
+    device.release?.();
+    device.release = chatId ? deps().store.holdChat?.(chatId) : undefined;
+    device.chatId = chatId;
   }
 
   /** The pending step a device answers, looked for only in the chats it can see. */
@@ -513,19 +531,23 @@ export function createRemoteHost(deps: () => HostDeps) {
   const handlers: Handlers = {
     start: async (device, _args, deviceId) => {
       closeTerminals(device, deviceId);
-      device.chatId = null;
+      watch(device, null);
       return { state: stateNow(), chats: chatsNow() };
     },
-    "chats.open": async (device, args) => {
-      const { chatId, session } = chatNamed(args);
-      device.chatId = chatId;
-      device.sent = new Map();
-      device.sentMeta = "";
+    "chats.open": async (device, args, deviceId) => {
+      const { chatId } = chatNamed(args);
+      watch(device, chatId);
+      await readChat(chatId, deviceId);
+      const { session } = chatNamed(args);
       if (session.unread) deps().store.updateSession(chatId, (one) => ({ ...one, unread: false }));
-      return patchFor(device, session)!;
+      // Another chat may have been opened during the read, and what the device holds is then that one's.
+      const holder = device.chatId === chatId ? device : { ...device };
+      holder.sent = new Map();
+      holder.sentMeta = "";
+      return patchFor(holder, session)!;
     },
     "chats.close": async (device) => {
-      device.chatId = null;
+      watch(device, null);
       return null;
     },
     "chats.create": async (_device, args, deviceId) => {
@@ -540,7 +562,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       return { chatId };
     },
     "chats.send": async (_device, args, deviceId) => {
-      const { chatId, workspace } = chatNamed(args);
+      const { chatId, session, workspace } = chatNamed(args);
       const content = text(args, "text", 400_000);
       const attachments = attachmentsOf(args);
       if (!content.trim() && !attachments.length) throw new RemoteRefusal("invalid");
@@ -551,7 +573,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       const ownerId = placedOk ? deviceId : undefined;
       if (busy) {
         if (runs.keepDevices) {
-          runs.enqueue(chatId, content, attachments, ownerId);
+          runs.enqueue(chatId, content, attachments, undefined, undefined, ownerId);
         } else {
           const before = new Set(liveQueues(chatId).map((item) => item.id));
           runs.enqueue(chatId, content, attachments);
@@ -562,6 +584,13 @@ export function createRemoteHost(deps: () => HostDeps) {
         }
       } else {
         runs.send(chatId, content, attachments, undefined, undefined, ownerId);
+        // The run reads a chat still on disk first, and the device is told if that cannot be done.
+        if (session.unloaded && !(await deps().store.loadChat?.(chatId))) {
+          const owner = owners.get(chatId);
+          if (owner) owner.runningBy = null;
+          settleChat(chatId);
+          throw new RemoteRefusal("not_read");
+        }
       }
       return null;
     },
@@ -581,6 +610,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       return null;
     },
     "chats.regenerate": async (_device, args, deviceId) => {
+      await readChat(chatNamed(args).chatId, deviceId);
       rerun(deviceId, args, (session) => {
         const index = positionIn(session, args);
         return () => deps().runs.regenerate(session.id, index, deviceId);
@@ -588,10 +618,12 @@ export function createRemoteHost(deps: () => HostDeps) {
       return null;
     },
     "chats.continue": async (_device, args, deviceId) => {
+      await readChat(chatNamed(args).chatId, deviceId);
       rerun(deviceId, args, (session) => () => deps().runs.continueGeneration(session.id, deviceId));
       return null;
     },
-    "chats.version": async (_device, args) => {
+    "chats.version": async (_device, args, deviceId) => {
+      await readChat(chatNamed(args).chatId, deviceId);
       const { chatId, session } = chatNamed(args);
       if (deps().runs.running.includes(chatId)) throw new RemoteRefusal("busy");
       const index = positionIn(session, args);
@@ -604,6 +636,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     "chats.edit": async (_device, args, deviceId) => {
       const content = text(args, "text", 400_000);
       if (!content.trim()) throw new RemoteRefusal("invalid");
+      await readChat(chatNamed(args).chatId, deviceId);
       rerun(deviceId, args, (session) => {
         const index = positionIn(session, args);
         if (session.messages[index].role !== "user") throw new RemoteRefusal("invalid");
@@ -812,7 +845,8 @@ export function createRemoteHost(deps: () => HostDeps) {
 
     for (const [deviceId, device] of devices) {
       const session = device.chatId ? deps().store.getSession(device.chatId) : undefined;
-      const patch = session && patchFor(device, session);
+      // One still being read would show as empty.
+      const patch = session && !session.unloaded && patchFor(device, session);
       if (!patch) continue;
       push(deviceId, "chat", patch);
       if (JSON.stringify(patch.messages).length > HEAVY_PATCH) wait = HEAVY_WAIT_MS;
@@ -827,6 +861,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     },
     /** Keeps online devices connected and stops only the running turns and queued items of any removed device. */
     keep(connected: string[], paired: string[] = connected) {
+      pairedNow = paired;
       const { keepDevices } = deps().runs;
       if (keepDevices) {
         keepDevices(paired);
@@ -852,6 +887,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       for (const [deviceId, device] of devices) {
         if (connected.includes(deviceId)) continue;
         closeTerminals(device);
+        watch(device, null);
         devices.delete(deviceId);
       }
     },
@@ -859,7 +895,10 @@ export function createRemoteHost(deps: () => HostDeps) {
     closeAll() {
       if (timer) clearTimeout(timer);
       timer = null;
-      for (const device of devices.values()) closeTerminals(device);
+      for (const device of devices.values()) {
+        closeTerminals(device);
+        watch(device, null);
+      }
       devices.clear();
     },
     terminalData(terminalId: string, data: string) {
