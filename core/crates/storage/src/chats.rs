@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use crate::blobs::{collect_garbage, read_blob, write_blob};
+use crate::chat_writes::message_count;
 use crate::columns::{number_in, text_in};
 use crate::js::{
     de_flag, de_number, de_text, is_truthy, js_text, now_millis, parse_any, parse_json, ser_number,
@@ -145,6 +146,15 @@ pub struct Stats {
     pub attachment_bytes: i64,
 }
 
+/// A chat without its messages, which are null, and how many it has.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedChat {
+    #[serde(flatten)]
+    pub chat: Chat,
+    pub message_count: i64,
+}
+
 /// A chat row as stored, before its messages are read.
 struct ChatRow {
     id: Option<String>,
@@ -184,6 +194,24 @@ impl Storage {
             }
         }
         Ok(chats)
+    }
+
+    /// Every chat without its messages, so opening the app costs the same however long the chats are.
+    pub fn list_chats(&self) -> Result<Vec<ListedChat>, StorageError> {
+        let conn = self.lock()?;
+        chat_rows(&conn, None)?
+            .into_iter()
+            .map(|row| {
+                let message_count = match row.id.as_deref() {
+                    Some(id) => message_count(&conn, id)?,
+                    None => 0,
+                };
+                Ok(ListedChat {
+                    chat: chat_of(row, None),
+                    message_count,
+                })
+            })
+            .collect()
     }
 
     /// One chat by its id, without reading the others. None when no such chat is stored.
@@ -736,7 +764,11 @@ fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, Sto
         messages.push(message);
     }
 
-    Ok(Chat {
+    Ok(chat_of(row, Some(messages)))
+}
+
+fn chat_of(row: ChatRow, messages: Option<Vec<Message>>) -> Chat {
+    Chat {
         id: row.id,
         title: row.title,
         updated_at: row.updated_at,
@@ -748,8 +780,8 @@ fn hydrate(conn: &Connection, blob_dir: &Path, row: ChatRow) -> Result<Chat, Sto
         pinned: row.pinned,
         generation: parse_json(row.generation.as_deref()).filter(Value::is_object),
         view: row.view.map(Value::String),
-        messages: Some(messages),
-    })
+        messages,
+    }
 }
 
 /// A message's attachments as stored: name, type and content hash.
@@ -1035,5 +1067,47 @@ mod tests {
         assert_eq!(found.generation, Some(json!({"model": "model-b"})));
         assert_eq!(found.messages.map(|messages| messages.len()), Some(1));
         assert_eq!(storage.load_chat("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn listed_chats_are_the_loaded_ones_without_their_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path()).unwrap();
+        for (id, count) in [("a", 0), ("b", 3)] {
+            let messages: Vec<Value> = (0..count)
+                .map(|index| json!({"role": "user", "id": format!("{id}{index}"), "content": id}))
+                .collect();
+            let chat: Chat = serde_json::from_value(json!({
+                "id": id,
+                "title": format!("Chat {id}"),
+                "updatedAt": count,
+                "pinned": true,
+                "generation": {"model": id},
+                "compaction": {"summary": "Notes", "upToMessageId": "b0"},
+                "messages": messages,
+            }))
+            .unwrap();
+            storage.save_chat(&chat).unwrap();
+        }
+        let expected: Vec<ListedChat> = storage
+            .load_chats()
+            .unwrap()
+            .into_iter()
+            .map(|chat| ListedChat {
+                message_count: chat.messages.as_ref().unwrap().len() as i64,
+                chat: Chat {
+                    messages: None,
+                    ..chat
+                },
+            })
+            .collect();
+        let listed = storage.list_chats().unwrap();
+        assert_eq!(listed, expected);
+        let longest = listed
+            .iter()
+            .find(|one| one.chat.id.as_deref() == Some("b"));
+        let shown = serde_json::to_value(longest.unwrap()).unwrap();
+        assert_eq!(shown["messageCount"], json!(3));
+        assert_eq!(shown["messages"], Value::Null);
     }
 }

@@ -1568,6 +1568,9 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  /** Set while the messages are only on disk: `messages` is empty and `messageCount` says how many there are. */
+  unloaded?: true;
+  messageCount?: number;
   updatedAt: number;
   /** Which workspace it belongs to. Missing means the default one. */
   workspaceId?: string;
@@ -1590,6 +1593,9 @@ export interface ChatSession {
   /** Saved dock panes, active tab and width for this session. */
   dock?: import("./app/dockLayout").DockLayout;
 }
+
+/** A chat as the database lists it: without its messages, unless the source has no way to leave them out. */
+export type ListedChat = Omit<ChatSession, "messages" | "unloaded"> & { messages?: Message[] | null };
 
 /** Chat fields the user sets, written without the transcript. A missing field is left as stored; null clears
  * `view`, `generation` and `plan`. */
@@ -2569,7 +2575,9 @@ declare global {
       } | null>;
 
       db: {
-        loadChats: () => Promise<{ success: boolean; chats?: ChatSession[]; error?: string }>;
+        loadChats: () => Promise<{ success: boolean; chats?: ListedChat[]; error?: string }>;
+        /** One chat with its messages. Null when it is not stored. */
+        loadChat: (id: string) => Promise<{ success: boolean; chat?: ChatSession | null; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */

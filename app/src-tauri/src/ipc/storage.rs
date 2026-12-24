@@ -29,6 +29,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:stats" => db_stats);
     register!(registry, "db:import" => db_import);
     register!(registry, "db:load-chats" => db_load_chats);
+    register!(registry, "db:load-chat" => db_load_chat);
     register!(registry, "db:open-notice" => db_open_notice);
     register!(registry, "db:save-chat" => db_save_chat);
     register!(registry, "db:save-messages" => db_save_messages);
@@ -318,10 +319,20 @@ async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         .unwrap_or(Value::Null))
 }
 
+/// Every chat without its messages. The window asks for a transcript when it needs one.
 async fn db_load_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     // A closed database is reported, not read as an empty one, so the renderer can say chats are not saved.
     with_storage(&app, "db", closed(), |storage| {
-        Ok(json!({ "success": true, "chats": storage.load_chats()? }))
+        Ok(json!({ "success": true, "chats": storage.list_chats()? }))
+    })
+    .await
+}
+
+/// One chat with its messages, or null when it is not stored.
+async fn db_load_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = js_string(args.first());
+    with_storage(&app, "db", closed(), move |storage| {
+        Ok(json!({ "success": true, "chat": storage.load_chat(&id)? }))
     })
     .await
 }

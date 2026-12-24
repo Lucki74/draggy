@@ -108,8 +108,8 @@ const readDataUrl = (file: File) =>
 /* State coordinator for draft persistence, model telemetry, slash actions and mic input. */
 /** Where a chat's unsent text is kept. A chat with nothing sent yet shares one key per mode, so a
  * draft typed on the new chat screen is still there the next time it opens. */
-export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages">, surface: "chat" | "code"): string {
-    return chat.messages.length === 0 ? `draft_new_${surface}` : `draft_${chat.id}`;
+export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages" | "unloaded">, surface: "chat" | "code"): string {
+    return chat.messages.length === 0 && !chat.unloaded ? `draft_new_${surface}` : `draft_${chat.id}`;
 }
 
 export function useChatSession({
@@ -570,7 +570,7 @@ export function useChatSession({
     const [undrafted, setUndrafted] = useState<{ historyKey: string; tokens: number } | null>(null);
 
     useEffect(() => {
-        if (!onMeasureContext || chat.isGenerating) return;
+        if (!onMeasureContext || chat.isGenerating || chat.unloaded) return;
 
         const controller = new AbortController();
         const timer = setTimeout(

@@ -283,7 +283,7 @@ impl Storage {
     }
 }
 
-fn message_count(conn: &Connection, chat_id: &str) -> rusqlite::Result<i64> {
+pub(crate) fn message_count(conn: &Connection, chat_id: &str) -> rusqlite::Result<i64> {
     conn.prepare_cached("SELECT COUNT(*) FROM messages WHERE chat_id = ?1")?
         .query_row([chat_id], |row| row.get(0))
 }

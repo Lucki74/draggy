@@ -38,6 +38,8 @@ interface AgentRunsInput {
   onFinished: (chatId: string) => void;
   t: (key: string) => string;
   getSession: (chatId: string) => ChatSession | undefined;
+  /** Reads a chat's messages when they are still on disk. */
+  loadChat?: (chatId: string) => Promise<ChatSession | undefined>;
   addSession: (session: ChatSession) => void;
   updateSession: (
     chatId: string,
@@ -159,37 +161,44 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
   const queues = useSyncExternalStore(manager.subscribeQueues, manager.queues);
   const pendingSteers = useSyncExternalStore(manager.subscribeSteers, manager.pendingSteers);
 
-  return useMemo(
-    () => ({
+  const { getSession, loadChat } = input;
+  return useMemo(() => {
+    /** A turn reads the whole chat, so one still on disk is read first. `unread` answers for one that cannot be. */
+    const onceLoaded =
+      <Args extends [chatId: string, ...rest: unknown[]], Result>(call: (...args: Args) => Result, unread: NoInfer<Awaited<Result>>) =>
+      (...args: Args): Result => {
+        if (!loadChat || !getSession(args[0])?.unloaded) return call(...args);
+        return loadChat(args[0]).then((chat) => (chat ? call(...args) : unread)) as Result;
+      };
+    return {
       running,
-      send: manager.send,
-      regenerate: manager.regenerate,
-      editMessage: manager.editMessage,
-      switchVersion: manager.switchVersion,
-      rewindTo: manager.rewindTo,
-      continueGeneration: manager.continueGeneration,
-      resumeResearch: manager.resumeResearch,
+      send: onceLoaded(manager.send, undefined),
+      regenerate: onceLoaded(manager.regenerate, undefined),
+      editMessage: onceLoaded(manager.editMessage, false),
+      switchVersion: onceLoaded(manager.switchVersion, undefined),
+      rewindTo: onceLoaded(manager.rewindTo, false),
+      continueGeneration: onceLoaded(manager.continueGeneration, undefined),
+      resumeResearch: onceLoaded(manager.resumeResearch, undefined),
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
       answerQuestion: manager.answerQuestion,
-      compact: manager.compact,
-      measure: manager.measure,
+      compact: onceLoaded(manager.compact, "failed"),
+      measure: onceLoaded(manager.measure, null),
       stop: manager.stop,
       forget: manager.forget,
       stopAll: manager.stopAll,
       queues,
       pendingSteers,
-      enqueue: manager.enqueue,
+      enqueue: onceLoaded(manager.enqueue, undefined),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
       moveQueued: manager.moveQueued,
-      sendQueuedNow: manager.sendQueuedNow,
+      sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
       steer: manager.steer,
       unsteer: manager.unsteer,
-      sendNow: manager.sendNow,
-      appendMessage: manager.appendMessage,
-    }),
-    [running, queues, pendingSteers, manager],
-  );
+      sendNow: onceLoaded(manager.sendNow, undefined),
+      appendMessage: manager.appendMessage && onceLoaded(manager.appendMessage, undefined),
+    };
+  }, [running, queues, pendingSteers, manager, getSession, loadChat]);
 }

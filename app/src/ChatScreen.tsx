@@ -245,7 +245,7 @@ export default function ChatScreen({
     [settings.language, chat.id],
   );
 
-  const isHome = chat.messages.length === 0;
+  const isHome = chat.messages.length === 0 && !chat.unloaded;
 
   const composer = (
     <Composer
@@ -341,6 +341,8 @@ export default function ChatScreen({
       ) : (
         <>
             <Transcript
+              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+              key={chat.unloaded ? "unloaded" : "loaded"}
               chat={chat}
               copiedIndex={copiedIndex}
               settings={settings}

@@ -3,7 +3,7 @@
  *
  *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--runs 3] [--app other/app] [--skip-build] */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -64,11 +64,28 @@ function streamReply(response) {
   response.on("close", () => clearInterval(timer));
 }
 
+/** An older app, such as the base branch in CI, cannot ask for one chat and gets them all whole. */
+const scriptsDir = path.join(buildDir, "assets");
+const readsOneChat = readdirSync(scriptsDir).some((file) => file.endsWith(".js") && /db:load-chat["'`]/.test(readFileSync(path.join(scriptsDir, file), "utf8")));
+
+/** Kept out of the page, where they would count as the app's own memory. */
+let storedChats = [];
+
+function answerStored(id) {
+  if (id) return storedChats.find((chat) => chat.id === id) ?? null;
+  return readsOneChat ? storedChats.map((chat) => ({ ...chat, messages: null, messageCount: chat.messages.length })) : storedChats;
+}
+
 const server = createServer((request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
   if (pathname === "/__gateway/chat") {
     request.resume();
     request.on("end", () => streamReply(response));
+    return;
+  }
+  if (pathname.startsWith("/__bench/chats")) {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(answerStored(pathname.split("/")[3])));
     return;
   }
   const file = path.join(buildDir, pathname === "/" ? "index.html" : pathname);
@@ -89,7 +106,8 @@ async function openApp(chats) {
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error("page error:", error.stack));
   page.on("console", (entry) => args.includes("--verbose") && console.error(entry.text()));
-  await page.addInitScript(installFakeShell, { chats });
+  storedChats = chats;
+  await page.addInitScript(installFakeShell);
   await page.goto(origin);
   await page.waitForSelector("[data-region=composer] form textarea", { timeout: 10_000 });
   await page.waitForTimeout(1500);
@@ -120,9 +138,11 @@ async function openChat(page, title) {
   const opened = await page.evaluate(async (wanted) => {
     const row = [...document.querySelectorAll("button, a, [role=button]")].find((element) => element.textContent?.trim().startsWith(wanted));
     if (!row) throw new Error(`No sidebar row titled ${wanted}`);
+    const shownTable = () => document.querySelector("[data-region=transcript] table");
+    const previous = shownTable();
     const startedAt = performance.now();
     row.click();
-    while (!document.querySelector("[data-region=transcript] table")) await new Promise(requestAnimationFrame);
+    while (!shownTable() || shownTable() === previous) await new Promise(requestAnimationFrame);
     await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
     return performance.now() - startedAt;
   }, title);

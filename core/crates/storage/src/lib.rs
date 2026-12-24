@@ -30,7 +30,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use rusqlite::Connection;
 
 pub use chat_writes::{ChatMetaPatch, MessagesSave, PlacedMessage, TurnStateSave};
-pub use chats::{Attachment, Chat, ChatSummary, Message, SearchHit, Stats};
+pub use chats::{Attachment, Chat, ChatSummary, ListedChat, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
 pub use import::SessionImportError;

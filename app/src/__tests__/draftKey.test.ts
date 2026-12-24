@@ -7,6 +7,7 @@ describe("where a draft is kept", () => {
     expect(draftKeyFor({ id: "a", messages: [] }, "chat")).toBe("draft_new_chat");
     expect(draftKeyFor({ id: "b", messages: [] }, "chat")).toBe("draft_new_chat");
     expect(draftKeyFor({ id: "a", messages: [] }, "code")).toBe("draft_new_code");
+    expect(draftKeyFor({ id: "a", messages: [], unloaded: true }, "chat")).toBe("draft_a");
   });
 
   it("keys a chat with messages by its id", () => {

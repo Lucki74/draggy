@@ -942,7 +942,7 @@ export function Composer({
                                         else handleSubmit();
                                     }
                                 }}
-                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 ? "composerReply" : "composerPlaceholder")}
+                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
                                 className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                                 rows={1}
                                 style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}

@@ -1,4 +1,4 @@
-import type { AppSettings, ChangedMessagesSave, ChatSession, Message, SearchStep } from "./types";
+import type { AppSettings, ChangedMessagesSave, ChatSession, ListedChat, Message, SearchStep } from "./types";
 import { safeJsonParse, writeLocalStorage } from "./utils";
 import { logRendererEvent } from "./logger";
 import { uiText } from "./i18n";
@@ -22,7 +22,10 @@ export interface SaveOutcome {
 
 export interface StorageBackend {
   readonly kind: "sqlite" | "localStorage";
+  /** Every chat, with its messages left on disk where the backend can do that. */
   loadSessions(): Promise<ChatSession[]>;
+  /** One chat with its messages. Null when it is not stored. */
+  loadSession(id: string): Promise<ChatSession | null>;
   /** `previous` is the version on disk, which lets a backend write only what changed since. */
   saveSession(session: ChatSession, previous?: ChatSession): Promise<SaveOutcome>;
   deleteSession(id: string): Promise<void>;
@@ -124,6 +127,15 @@ export function settleSession(session: ChatSession): ChatSession {
   };
 }
 
+const NO_MESSAGES: Message[] = [];
+
+/** A chat with its messages left on disk. An empty chat has none to leave, so it counts as loaded. */
+export function withoutMessages(session: ListedChat, count: number): ChatSession {
+  const { messageCount: _stored, ...fields } = session;
+  const listed = { ...fields, messages: NO_MESSAGES, isGenerating: false };
+  return count > 0 ? { ...listed, unloaded: true, messageCount: count } : listed;
+}
+
 /** What a conversation stores beside its messages. */
 function chatFields(session: ChatSession) {
   return {
@@ -166,12 +178,29 @@ const sqliteBackend: StorageBackend = {
   async loadSessions() {
     const result = await window.draggy!.db.loadChats();
     if (!result?.success || !result.chats) throw new Error(result?.error ?? uiText("databaseNoResult"));
-    return result.chats.map(settleSession);
+    return result.chats.map((chat) =>
+      chat.messages ? settleSession({ ...chat, messages: chat.messages }) : withoutMessages(chat, chat.messageCount ?? 0),
+    );
+  },
+
+  async loadSession(id) {
+    const result = await window.draggy!.db.loadChat(id);
+    if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
+    return result.chat ? settleSession(result.chat) : null;
   },
 
   async saveSession(session, previous) {
     const db = window.draggy!.db;
-    const changed = previous && changedMessages(previous, session);
+    if (session.unloaded) {
+      const result = await db.saveMessages({ chat: chatFields(session), changed: [], count: session.messageCount ?? 0, live: null });
+      if (!result?.stale) return { ok: Boolean(result?.success), reason: result?.error ?? uiText("databaseNoResult") };
+      // The transcript on disk is not the one listed, so it is read and kept: writing this copy would erase it.
+      const stored = await sqliteBackend.loadSession(session.id);
+      if (!stored) return { ok: false, reason: uiText("databaseNoResult") };
+      session = { ...stored, ...chatFields(session) } as ChatSession;
+      previous = undefined;
+    }
+    const changed = previous && !previous.unloaded && changedMessages(previous, session);
     const partial = changed
       ? await db.saveMessages({ chat: chatFields(session), changed, count: session.messages.length, live: liveMessageId(session) })
       : { success: false, stale: true };
@@ -235,6 +264,10 @@ const localStorageBackend: StorageBackend = {
 
   async loadSessions() {
     return readLocalSessions();
+  },
+
+  async loadSession(id) {
+    return readLocalSessions().find((session) => session.id === id) ?? null;
   },
 
   async saveSession(session) {
@@ -303,7 +336,7 @@ export interface MigrationReport {
 }
 
 /** The local copies the database lacks, or holds an older version of. */
-export function sessionsToMerge(local: ChatSession[], stored: ChatSession[]): ChatSession[] {
+export function sessionsToMerge(local: ChatSession[], stored: Pick<ChatSession, "id" | "updatedAt">[]): ChatSession[] {
   const storedAt = new Map(stored.map((session) => [session.id, session.updatedAt]));
   return local.filter((session) => {
     const at = storedAt.get(session.id);
@@ -418,6 +451,26 @@ export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure, 
 /** Conversations as they were loaded from disk, which a flush has no need to write back. */
 export function markSessionsSaved(sessions: ChatSession[]): void {
   for (const session of sessions) written.set(session.id, session);
+}
+
+/** Reads a conversation once the writes already sent for it have landed. */
+export function loadStoredSession(id: string): Promise<ChatSession | null> {
+  return afterLast(id, () => storageBackend().loadSession(id));
+}
+
+/** Tells the saves that `loaded` is `listed` with its messages, so they are neither lost nor written back. */
+export function adoptLoadedMessages(listed: ChatSession, loaded: ChatSession): void {
+  if (written.get(loaded.id) === listed) written.set(loaded.id, loaded);
+  const queued = pending.get(loaded.id);
+  if (queued?.session !== listed) return;
+  pending.set(loaded.id, { ...queued, session: loaded });
+  // A copy, because the fields still have to be written: only the messages are known to match the disk.
+  written.set(loaded.id, { ...loaded });
+}
+
+/** Whether this very version of a conversation is on disk, with no write of it under way. */
+export function isSessionSaved(session: ChatSession): boolean {
+  return written.get(session.id) === session && !pending.has(session.id) && !inFlight.has(session.id);
 }
 
 /** Writes every queued save now, and any of `sessions` never written, then waits for the writes

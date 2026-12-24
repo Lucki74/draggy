@@ -40,6 +40,7 @@ import type { ToolEnvironment } from "../tools/registry";
 import { syncMcpTools } from "../tools/mcp";
 import type { McpServerState } from "../tools/mcp";
 import { storageProblemText, useSessions } from "./useSessions";
+import { useShownChats } from "./chatLoading";
 import { useAgentRuns } from "./useAgentRuns";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { rulesFor } from "../agent/permissionRules";
@@ -443,6 +444,7 @@ export default function AppShell({
     },
     t,
     getSession: store.getSession,
+    loadChat: store.loadChat,
     addSession: store.addSession,
     updateSession: store.updateSession,
     patchActiveMessage: store.patchActiveMessage,
@@ -837,10 +839,13 @@ export default function AppShell({
   const [rewind, setRewind] = useState<(RewindRequest & { chatId: string }) | null>(null);
   // Undefined while closed, null while models are being picked.
   const [compare, setCompare] = useState<CompareEntry[] | null | undefined>(undefined);
+  useShownChats(store, [...(currentChatId ? [currentChatId] : []), ...(compare ?? []).map((entry) => entry.chatId)]);
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
+    const from = chatId ? await store.loadChat(chatId) : undefined;
+    if (!from && chatId && store.getSession(chatId)) return;
     const entries = startCompare({
-      from: chatId ? store.getSession(chatId) : undefined,
+      from,
       workspaceId: active.id,
       environment,
       models,
@@ -1571,9 +1576,14 @@ export default function AppShell({
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
-          onExportChat={(id, format, choices) => {
-            const session = store.sessions.find((s) => s.id === id);
+          onExportChat={function exportChat(id, format, choices) {
+            const session = store.getSession(id);
             if (!session) return;
+            // The session archive is made by Rust, which reads the messages itself.
+            if (session.unloaded && format !== "session") {
+              void store.loadChat(id).then((loaded) => loaded && exportChat(id, format, choices));
+              return;
+            }
             if (format === "recipe") {
               const recipe = recipeFromChat(session, permissionMode);
               if (!recipe) {
@@ -1609,8 +1619,13 @@ export default function AppShell({
             if (!session) return;
             // The same text Export saves: the Markdown or HTML transcript, or the session archive's chat.json.
             const sessionJson = format === "session" ? window.draggy?.sessionJson({ chatId: id }) : undefined;
-            const copied =
-              format !== "session" ? copyText(transcriptText(session, format, choices)) : sessionJson ? copyPendingText(sessionJson) : Promise.resolve(false);
+            const transcript = async (as: "md" | "html") => {
+              const loaded = await store.loadChat(id);
+              if (!loaded) throw new Error(t("exportCopyFailed"));
+              return transcriptText(loaded, as, choices);
+            };
+            const pending = format === "session" ? sessionJson : session.unloaded ? transcript(format) : undefined;
+            const copied = pending ? copyPendingText(pending) : format === "session" ? Promise.resolve(false) : copyText(transcriptText(session, format, choices));
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
           }}
           onImportSession={() => {

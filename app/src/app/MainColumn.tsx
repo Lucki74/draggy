@@ -190,7 +190,7 @@ export function MainColumn({
                 />
             ) : viewMode === "talk" && mode === "chat" ? (
                 <TalkScreen
-                    key={currentChatId ?? "talk"}
+                    key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
                     settings={settings}
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
