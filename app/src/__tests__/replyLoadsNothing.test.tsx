@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { sanitizeHtml } from "../chat/htmlPreview";
+import { INLINE_COMPONENTS, MARKDOWN_COMPONENTS } from "../chat/markdown";
+import { loadsFromWeb, renderMermaid } from "../chat/mermaid";
+import { safeStyle } from "../chat/safeCss";
+import { SettledMarkdown } from "../chat/SettledMarkdown";
+import StreamingMarkdown from "../chat/StreamingMarkdown";
+import { uiText } from "../i18n";
+
+/** Nothing a model writes may load a file from outside before the user clicks on it. */
+
+const OUTSIDE = "https://outside.example/a.png";
+
+const REPLIES: [string, string][] = [
+  ["a Markdown picture", `![x](${OUTSIDE})`],
+  ["an img tag", `<img src="${OUTSIDE}" srcset="${OUTSIDE} 2x">`],
+  ["a picture tag", `<picture><source srcset="${OUTSIDE}"><img src="https://upload.wikimedia.org/a.png"></picture>`],
+  ["a background", `<div style="background:url(${OUTSIDE})">x</div>`],
+  ["a quoted background", `<div style="color:red;background-image:url('${OUTSIDE}')">x</div>`],
+  ["an escaped url", `<div style="background:u\\72l(${OUTSIDE})">x</div>`],
+  ["an image set", `<div style="background-image:image-set('${OUTSIDE}' 1x)">x</div>`],
+  ["a CSS variable", `<div style="--a:url(${OUTSIDE});background:var(--a)">x</div>`],
+  ["a list marker, border, mask and cursor", `<ul style="list-style:url(${OUTSIDE});border-image:url(${OUTSIDE}) 1;mask:url(${OUTSIDE});cursor:url(${OUTSIDE}),auto"><li>x</li></ul>`],
+  ["a style tag", `<style>@import "${OUTSIDE}"; p{background:url(${OUTSIDE})}</style>\n\nx`],
+  ["an SVG", `<svg><image href="${OUTSIDE}"/><use href="${OUTSIDE}#a"/><rect filter="url(${OUTSIDE}#f)"/></svg>`],
+  ["media", `<video src="${OUTSIDE}" poster="${OUTSIDE}"></video><audio src="${OUTSIDE}"></audio>`],
+  ["frames and links", `<iframe src="${OUTSIDE}"></iframe><embed src="${OUTSIDE}"><object data="${OUTSIDE}"></object><link rel="stylesheet" href="${OUTSIDE}">`],
+  ["a table background", `<table background="${OUTSIDE}"><tr><td background="${OUTSIDE}">x</td></tr></table>`],
+  ["an image input", `<input type="image" src="${OUTSIDE}">`],
+  ["a formula", `$\\includegraphics{${OUTSIDE}}$ \\(\\htmlStyle{background:url(${OUTSIDE})}{x}\\)`],
+];
+
+/** Every address in the page that a browser would fetch by itself. */
+function loaded(root: Element): string[] {
+  const found: string[] = [];
+  for (const element of root.querySelectorAll("*")) {
+    for (const { name, value } of element.attributes) {
+      const link = name === "href" && element.tagName === "A";
+      if (!link && /^(src|srcset|poster|background|data|href|xlink:href|style|filter)$/.test(name) && value.includes("outside.example")) {
+        found.push(`${element.tagName} ${name}=${value}`);
+      }
+    }
+    if (element.tagName === "STYLE") found.push(element.textContent ?? "");
+  }
+  return found;
+}
+
+afterEach(cleanup);
+
+describe("a reply loads nothing from outside", () => {
+  it.each(REPLIES)("with %s", (_, source) => {
+    for (const components of [MARKDOWN_COMPONENTS, INLINE_COMPONENTS, undefined]) {
+      expect(loaded(render(<SettledMarkdown source={source} components={components} />).container)).toEqual([]);
+      expect(loaded(render(<StreamingMarkdown source={source} components={components} streaming animateOnMount={false} />).container)).toEqual([]);
+    }
+  });
+
+  it("until the user clicks the picture, in reasoning too", () => {
+    for (const components of [MARKDOWN_COMPONENTS, undefined]) {
+      const { container } = render(<SettledMarkdown source={`![x](${OUTSIDE})`} components={components} />);
+      fireEvent.click(container.querySelector("button")!);
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(OUTSIDE);
+      cleanup();
+    }
+  });
+
+  it("and keeps the styles that only change how text looks", () => {
+    const root = render(<SettledMarkdown source={'<span style="color: #0066cc; font-weight: bold; position: fixed">x</span>'} />).container;
+    expect(root.querySelector("span")?.getAttribute("style")).toBe("color: rgb(0, 102, 204); font-weight: bold;");
+    for (const style of [
+      "text-align: right",
+      "background: #eee",
+      "padding: 4px 8px",
+      "border-left: 3px solid rgb(1, 2, 3)",
+      "border-top-left-radius: 4px",
+      "color: rgba(0 0 0 / 50%)",
+      "display: flex",
+    ]) {
+      expect(safeStyle(style)).toBe(style);
+    }
+    expect(safeStyle("color; : red; COLOR : Red;;")).toBe("color: Red");
+  });
+});
+
+describe("a file preview loads nothing from outside", () => {
+  it.each([
+    `<style>@import "${OUTSIDE}";</style>`,
+    `<style>@\\69mport url(${OUTSIDE});</style>`,
+    `<style>p{background:url("${OUTSIDE}")}</style>`,
+    `<style>p{background:url(${OUTSIDE}`,
+    `<style>p{background:\\75 rl(${OUTSIDE})}</style>`,
+    `<style>p{background:-webkit-image-set("${OUTSIDE}" 1x)}</style>`,
+    `<style>@font-face{font-family:a;src:url(${OUTSIDE})}</style>`,
+  ])("from %s", (html) => {
+    const css = sanitizeHtml(`${html}<p>x</p>`, false, true);
+    expect(css).not.toMatch(/@import|(?<![\w-])(url|src|(-webkit-)?image-set)\(|\\/i);
+  });
+
+  it("when written-out escapes would end the style tag", () => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml(`<style>p{background:url(x)}\\3c/style\\3e \\3cimg src=${OUTSIDE}\\3e </style><p>x</p>`, false, true);
+    expect(page.querySelector("img")).toBeNull();
+    expect(page.querySelector("p")?.textContent).toBe("x");
+  });
+
+  it.each(["image-set('X' 1x)", "u\\72l(X)", "url(X)"])("from an inline style with %s", (value) => {
+    const html = sanitizeHtml(`<p style="background:${value.replace("X", OUTSIDE)}">x</p><svg><rect fill="url(${OUTSIDE}#a)"></rect></svg>`);
+    expect(html).not.toContain("outside.example");
+  });
+
+  it.each([
+    ["an unknown tag", `<center><p><img src="${OUTSIDE}"></p></center>`],
+    ["unknown tags in each other", `<center><font><img src="${OUTSIDE}" onerror="x()"></font></center>`],
+    ["a style in a drawing", `<svg><style>&lt;img src="${OUTSIDE}"&gt;</style></svg>`],
+  ])("from a picture in %s", (_, html) => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml(html, false, true);
+    expect(page.querySelector("[src], [onerror]")).toBeNull();
+  });
+
+  it("and keeps ordinary style sheets", () => {
+    expect(sanitizeHtml("<style>p > a{color:red;content:'\\2192 \\''}</style><p>x</p>", false, true)).toContain("p > a{color:red;content:'\\2192 \\''}");
+  });
+});
+
+describe("a diagram loads nothing from outside", () => {
+  let requested: string[];
+  beforeEach(() => {
+    requested = [];
+    vi.stubGlobal("Image", class {
+      set src(address: string) {
+        requested.push(address);
+      }
+      decode = async () => {
+        throw new Error("no picture");
+      };
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    `flowchart TD\nA@{ img: "${OUTSIDE}", label: "x" }`,
+    `flowchart TD\nA@{ "\\x69mg": "${OUTSIDE}" }`,
+    `flowchart TD\nA@{ "\\U00000069mg": "${OUTSIDE}" }`,
+    `flowchart TD\nA@{ shape: rect, label: &key img, *key : "${OUTSIDE}" }`,
+    `sequenceDiagram\nparticipant A\nproperties A: {"icon": "${OUTSIDE}"}\nA->>A: x`,
+    `flowchart TD\nA-->B\nstyle A background-image:url(${OUTSIDE})`,
+    `%%{init: {"themeCSS": "p{background:url(${OUTSIDE})}"}}%%\nflowchart TD\nA-->B`,
+    `flowchart TD\nA["<img src='${OUTSIDE}'>"]`,
+  ])("%s", async (source) => {
+    expect(await renderMermaid(source)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
+    expect(requested).toEqual([]);
+  });
+
+  it("and an ordinary one with addresses, links and shapes is still drawn", () => {
+    for (const source of [
+      'flowchart LR\nA["https://api.example.com/v1"] --> B{Image ready?}\nclick A href "https://example.com"',
+      'flowchart TD\nA["x < y"]\nB["style = bold"]\nstyle A fill:#eee',
+      'flowchart TD\nA@{ shape: cyl, label: "Store" }\nstyle A fill:#eee',
+      "classDiagram\nclass Settings {\n  properties: Map\n  +image(name)\n}",
+      "sequenceDiagram\nA->>B: read the properties\nB-->>A: icon",
+    ]) {
+      expect(loadsFromWeb(source), source).toBe(false);
+    }
+  });
+});

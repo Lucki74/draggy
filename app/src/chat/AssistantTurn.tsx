@@ -22,7 +22,7 @@ import TurnActions from "./TurnActions";
 import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
-import { normalizeMath, sanitizeContent } from "../utils";
+import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
 import { logSwallow } from "../logger";
 import {
@@ -199,13 +199,13 @@ export function AssistantTurn({
         <div key={`prose-${step.id}`} className="mb-4">
           {live ? (
             <StreamingMarkdown
-              source={withImageTokens(normalizeMath(sanitizeContent(step.content)), isGenerating && !step.isComplete)}
+              source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
               streaming={isGenerating && !step.isComplete}
               animateOnMount={isGenerating && !step.isComplete}
               components={MARKDOWN_COMPONENTS}
             />
           ) : (
-            <SettledMarkdown source={withImageTokens(normalizeMath(sanitizeContent(step.content)))} components={MARKDOWN_COMPONENTS} />
+            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={MARKDOWN_COMPONENTS} />
           )}
         </div>
       );
@@ -443,13 +443,13 @@ export function AssistantTurn({
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
                 <StreamingMarkdown
-                  source={withImageTokens(normalizeMath(text), isGenerating)}
+                  source={withImageTokens(text, isGenerating)}
                   streaming={isGenerating}
                   animateOnMount={false}
                   components={MARKDOWN_COMPONENTS}
                 />
               ) : (
-                <SettledMarkdown source={withImageTokens(normalizeMath(text))} components={MARKDOWN_COMPONENTS} />
+                <SettledMarkdown source={withImageTokens(text)} components={MARKDOWN_COMPONENTS} />
               )}
             </div>
           ) : null,

@@ -1,6 +1,6 @@
 /** Lazy Mermaid loader. The library is its own chunk and loads on the first diagram only. */
 import { uiText } from "../i18n";
-
+import { loadsFiles, withoutEscapes } from "./safeCss";
 
 type MermaidApi = typeof import("mermaid").default;
 
@@ -79,6 +79,14 @@ function loadMermaid(): Promise<MermaidApi> {
   return loading;
 }
 
+/** Whether drawing this diagram could fetch something: Mermaid loads image nodes, participant icons and CSS files as it draws. */
+export function loadsFromWeb(source: string): boolean {
+  if (loadsFiles(source) || /<[a-z][^>]*\b(?:src|srcset|href|poster|background|style)\s*=/i.test(source)) return true;
+  if (/\bsequenceDiagram\b/i.test(source) && /\bproperties\b[^\n]*\{/i.test(source)) return true;
+  // YAML may spell the key with escapes or folds, so it is looked for without them.
+  return /@\{.*img/is.test(withoutEscapes(source).replace(/\s/g, ""));
+}
+
 export type MermaidResult = { ok: true; svg: string } | { ok: false; error: string };
 
 /** Renders one diagram to SVG text; never throws. Renders run one at a time; results are cached per theme and source.
@@ -139,6 +147,7 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
   const id = `draggy-mermaid-${++counter}`;
   try {
     if (source.length > MAX_SOURCE) throw new Error(uiText("mermaidTooLarge"));
+    if (loadsFromWeb(source)) throw new Error(uiText("mermaidLoadsFromWeb"));
     const mermaid = await loadMermaid();
     if (configured !== theme) {
       mermaid.initialize({
@@ -155,6 +164,11 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
         er: { layout: "dagre" },
         requirement: { layout: "dagre" },
         htmlLabels: false,
+        // A diagram's own settings may not turn HTML labels back on. The rest are Mermaid's defaults.
+        secure: [
+          "secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges",
+          "htmlLabels", "dompurifyConfig",
+        ],
         suppressErrorRendering: true,
         maxTextSize: MAX_SOURCE,
         maxEdges: 500,

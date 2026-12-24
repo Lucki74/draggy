@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
+import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
 
 /** How much source text stays parsed, in characters. */
 const CACHE_MAX_CHARS = 500_000;
@@ -39,6 +39,6 @@ function parsed(source: string, components: Components | undefined): ReactNode {
 }
 
 /** Markdown that will not change any more, parsed once however often its row is built again. */
-export const SettledMarkdown = memo(function SettledMarkdown({ source, components }: { source: string; components?: Components }) {
+export const SettledMarkdown = memo(function SettledMarkdown({ source, components = PLAIN_COMPONENTS }: { source: string; components?: Components }) {
   return parsed(source, components);
 });

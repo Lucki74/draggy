@@ -1,3 +1,5 @@
+import { loadsFiles, withoutLoading } from "./safeCss";
+
 /**
  * Shows the HTML a model wrote for a document, without letting it be a web page.
  *
@@ -29,13 +31,13 @@ const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,
 /** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
 const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 
-/** A style that fetches or scripts rather than styles. */
-const UNSAFE_STYLE = /url\s*\(|expression\s*\(|(?:javascript|data|vbscript):|@import/i;
+/** A style that scripts rather than styles. */
+const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
+/** Attributes whose value is CSS. */
+const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
 
 function scopeCss(css: string): string {
-  let cleanCss = css
-    .replace(/@import\b[^;]*;?/gi, "")
-    .replace(/url\s*\([^)]*\)/gi, "none")
+  let cleanCss = withoutLoading(css)
     .replace(/expression\s*\([^)]*\)/gi, "")
     .replace(/(?:javascript|data|vbscript):/gi, "");
 
@@ -96,7 +98,8 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
     for (const child of [...node.children]) {
       const tag = child.tagName.toLowerCase();
 
-      if (tag === "style" && allowStyles) {
+      // A style inside a drawing is read as markup again when the page is written out, so only a plain one stays.
+      if (tag === "style" && allowStyles && child instanceof HTMLElement) {
         continue;
       }
 
@@ -105,6 +108,7 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
         if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
           child.remove();
         } else {
+          clean(child);
           child.replaceWith(...child.childNodes);
         }
         continue;
@@ -122,7 +126,7 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
           child.removeAttribute(attribute.name);
           continue;
         }
-        if (name === "style" && UNSAFE_STYLE.test(attribute.value)) {
+        if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
           child.removeAttribute(attribute.name);
         }
       }
