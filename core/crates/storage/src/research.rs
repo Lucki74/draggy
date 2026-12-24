@@ -9,7 +9,7 @@ use crate::{Storage, StorageError};
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Created on first use, not at open, so opening a database leaves the shared schema as it is.
-const RESEARCH_SCHEMA: &str = r#"
+pub(crate) const RESEARCH_SCHEMA: &str = r#"
   CREATE TABLE IF NOT EXISTS research_runs (
     id             TEXT PRIMARY KEY,
     workspace_id   TEXT,

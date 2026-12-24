@@ -11,7 +11,7 @@ use crate::research::table_exists;
 use crate::{Storage, StorageError};
 
 /// Created on first save, not at open, so a database that never queued keeps the schema 1.2.7 knows.
-const QUEUE_SCHEMA: &str = r#"
+pub(crate) const QUEUE_SCHEMA: &str = r#"
   CREATE TABLE IF NOT EXISTS chat_queues (
     chat_id   TEXT NOT NULL,
     position  INTEGER NOT NULL,
