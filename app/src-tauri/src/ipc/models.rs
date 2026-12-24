@@ -47,17 +47,20 @@ async fn location_state(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
 async fn set_location(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let engines = Arc::clone(&app.state::<AppState>().engines);
     let dir = PathBuf::from(text(args.first()));
-    let current = engines.models_dir();
-    if dir != current && location::holds_models(&current) {
-        return Ok(json!({ "success": false, "error": "has-models" }));
-    }
-    Ok(match location::save(&engines.user_data, &dir) {
-        Ok(()) => {
-            engines.set_models_dir(dir);
-            json!({ "success": true })
+    blocking(move || {
+        let current = engines.models_dir();
+        if dir != current && location::holds_models(&current) {
+            return json!({ "success": false, "error": "has-models" });
         }
-        Err(error) => json!({ "success": false, "error": error }),
+        match location::save(&engines.user_data, &dir) {
+            Ok(()) => {
+                engines.set_models_dir(dir);
+                json!({ "success": true })
+            }
+            Err(error) => json!({ "success": false, "error": error }),
+        }
     })
+    .await
 }
 
 /// A folder of the user's own. Models go in `Draggy/models` inside it unless it is a `models` folder.
@@ -86,7 +89,7 @@ fn models_folder_in(picked: &Path) -> PathBuf {
 
 fn target_for(app: &AppHandle, repo: &str, files: &[large_store::RepoFile]) -> large_store::Target {
     let engines = &app.state::<AppState>().engines;
-    if location::chosen(&engines.user_data) {
+    if location::saved_is_present(&engines.user_data) {
         large_store::plan_preferring(repo, files, &drives::drives(), &engines.models_dir())
     } else {
         large_store::plan_target(repo, files, &drives::drives())

@@ -63,9 +63,20 @@ pub fn resolve(data_dir: &Path) -> PathBuf {
         .unwrap_or_else(|| default_dir(data_dir))
 }
 
+/// Whether the saved folder is the one in use, which it is not while its drive is gone.
+pub fn saved_is_present(data_dir: &Path) -> bool {
+    saved(data_dir).is_some_and(|dir| dir.is_dir())
+}
+
 /// Whether the folder already holds something, so switching away would hide it.
+/// Hidden files and the ones a file manager leaves behind do not count.
 pub fn holds_models(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            !(name.starts_with('.') || name == "desktop.ini" || name == "thumbs.db")
+        })
+    })
 }
 
 /// Creates the folder, proves it can be written to and saves the choice.
@@ -75,12 +86,14 @@ pub fn save(data_dir: &Path, dir: &Path) -> Result<(), String> {
     }
     let text = |error: std::io::Error| error.to_string();
     std::fs::create_dir_all(dir).map_err(text)?;
-    let probe = dir.join(".draggy-write-test");
-    std::fs::write(&probe, b"").map_err(text)?;
+    let probe = dir.join(format!(".draggy-write-test-{}", std::process::id()));
+    std::fs::File::create_new(&probe).map_err(text)?;
     std::fs::remove_file(&probe).map_err(text)?;
     std::fs::create_dir_all(data_dir).map_err(text)?;
     let record = json!({ "path": dir.to_string_lossy() }).to_string();
-    std::fs::write(data_dir.join(RECORD), record).map_err(text)
+    let staged = data_dir.join(format!("{RECORD}.tmp"));
+    std::fs::write(&staged, record).map_err(text)?;
+    std::fs::rename(&staged, data_dir.join(RECORD)).map_err(text)
 }
 
 /// The fastest internal drive with room. Between equals the one the system is not running from wins.
@@ -136,7 +149,7 @@ mod platform {
     const BUS_NVME: u32 = 17;
 
     /// One storage property of a volume. Opening with no access rights needs no administrator.
-    fn query(letter: char, property: u32) -> Option<[u8; 64]> {
+    fn query(letter: char, property: u32, needed: u32) -> Option<[u8; 64]> {
         let path: Vec<u16> = format!("\\\\.\\{letter}:")
             .encode_utf16()
             .chain(Some(0))
@@ -175,16 +188,16 @@ mod platform {
         };
         // SAFETY: `handle` came from CreateFileW and is closed once.
         unsafe { CloseHandle(handle) };
-        (ok != 0).then_some(output)
+        (ok != 0 && returned >= needed).then_some(output)
     }
 
     /// The speed class and whether the drive sits on USB.
     fn probe(letter: char) -> (Speed, bool) {
         // STORAGE_DEVICE_DESCRIPTOR keeps the bus type at byte 28.
-        let bus = query(letter, DEVICE_PROPERTY)
+        let bus = query(letter, DEVICE_PROPERTY, 32)
             .map(|out| u32::from_le_bytes([out[28], out[29], out[30], out[31]]));
         // DEVICE_SEEK_PENALTY_DESCRIPTOR keeps its answer at byte 8.
-        let seeks = query(letter, SEEK_PENALTY_PROPERTY).map(|out| out[8] != 0);
+        let seeks = query(letter, SEEK_PENALTY_PROPERTY, 9).map(|out| out[8] != 0);
         let speed = match (bus, seeks) {
             (Some(BUS_NVME), _) => Speed::Nvme,
             (_, Some(false)) => Speed::Ssd,
@@ -251,7 +264,12 @@ fn parse_mounts(text: &str) -> Vec<Mount> {
             let point = fields.next()?;
             device.starts_with("/dev/").then(|| Mount {
                 device: device.to_owned(),
-                point: PathBuf::from(point.replace("\\040", " ")),
+                point: PathBuf::from(
+                    point
+                        .replace("\\040", " ")
+                        .replace("\\011", "\t")
+                        .replace("\\134", "\\"),
+                ),
             })
         })
         .collect()
@@ -475,7 +493,9 @@ mod tests {
         assert!(save(data.path(), Path::new("relative")).is_err());
         save(data.path(), &picked).expect("saved");
         assert_eq!(resolve(data.path()), picked);
+        std::fs::write(picked.join(".DS_Store"), b"").expect("written");
         assert!(!holds_models(&picked));
+        std::fs::remove_file(picked.join(".DS_Store")).expect("removed");
         std::fs::remove_dir(&picked).expect("removed");
         assert_eq!(resolve(data.path()), data.path().join("models"));
         assert!(chosen(data.path()));
