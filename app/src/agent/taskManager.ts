@@ -86,6 +86,8 @@ export interface TaskHost {
   /** The models `isCloud` answers yes for, for a manager that decides in Rust. */
   listCloud?: () => readonly string[];
   getSession: (chatId: string) => ChatSession | undefined;
+  /** Reads a chat's messages when they are still on disk. */
+  loadChat?: (chatId: string) => Promise<ChatSession | undefined>;
   addSession: (session: ChatSession) => void;
   updateSession: (
     chatId: string,
@@ -200,7 +202,7 @@ export interface TaskManager {
   running: () => string[];
   subscribe: (listener: (running: string[]) => void) => () => void;
   /** Holds a message until the running turn ends, then sends it; sends at once when idle. */
-  enqueue: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  enqueue: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   editQueued: (chatId: string, id: string, content: string) => void;
   removeQueued: (chatId: string, id: string) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
@@ -359,6 +361,34 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return !chatContexts.has(session.id) && workspaceIdOf(session) !== host.getWorkspaceId();
   }
 
+  /** Chats being read from disk before a turn starts in them. */
+  const reading = new Set<string>();
+
+  /** Reads a chat still on disk before its queue or a finished task starts a turn. False when its messages are here. */
+  function readFirst(chatId: string): boolean {
+    if (!host.loadChat || !host.getSession(chatId)?.unloaded) return false;
+    if (reading.has(chatId)) return true;
+    reading.add(chatId);
+    void host
+      .loadChat(chatId)
+      .then((chat) => {
+        // Stopped meanwhile, or unreadable: what waits stays queued.
+        if (!reading.delete(chatId) || !chat || runs.has(chatId)) return;
+        startWaiting(chatId);
+      })
+      .catch((error: unknown) => {
+        reading.delete(chatId);
+        logSwallow("chat", error, "the queue waits for the next message");
+      });
+    return true;
+  }
+
+  /** Starts what a chat has waiting, or puts it in line while the engine is busy. */
+  function startWaiting(chatId: string) {
+    if (engineBusy() && holdsEngine([turnModel(chatId, queueOf(chatId)[0]?.agent) ?? ""])) waitForTurn(chatId);
+    else if (!dispatchNext(chatId)) void wakeForEnded(chatId);
+  }
+
   /** Starts what waited for the project now on screen. */
   function resumeHeld() {
     for (const chatId of [...heldForProject]) {
@@ -366,8 +396,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       if (session && inOtherProject(session)) continue;
       heldForProject.delete(chatId);
       if (!session || runs.has(chatId)) continue;
-      if (engineBusy() && holdsEngine([turnModel(chatId, queueOf(chatId)[0]?.agent) ?? ""])) waitForTurn(chatId);
-      else if (!dispatchNext(chatId)) void wakeForEnded(chatId);
+      startWaiting(chatId);
     }
   }
   /** The models each running turn uses right now: its own, then any child's on another model. */
@@ -1077,6 +1106,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       heldForProject.add(chatId);
       return false;
     }
+    if ((parked.has(chatId) || queueOf(chatId).length > 0) && readFirst(chatId)) return true;
     const held = parked.get(chatId);
     if (held) {
       parked.delete(chatId);
@@ -1178,6 +1208,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     }
     if (runs.has(chatId) || parked.has(chatId) || folds.has(chatId) || queueOf(chatId).length > 0) return;
     if (stoppedByUser.has(chatId) || (wakes.get(chatId) ?? 0) >= MAX_CONSECUTIVE_WAKES) return;
+    if (readFirst(chatId)) return;
 
     const taken = await tasks.takeInbox(chatId).catch(swallowed("tasks", "the report stays queued for the next turn", null));
     if (!taken?.items || taken.items.length === 0) return;
@@ -1320,13 +1351,13 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     for (const listener of [...queueListeners]) listener();
   }
 
-  function enqueue(chatId: string, content: string, attachments?: Attachment[]) {
+  function enqueue(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) {
     if (!content.trim() && !(attachments && attachments.length > 0)) return;
     if (!runs.has(chatId)) {
-      send(chatId, content, attachments);
+      send(chatId, content, attachments, typedText, agent);
       return;
     }
-    setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments }]);
+    setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent }]);
   }
 
   function editQueued(chatId: string, id: string, content: string) {
@@ -1542,6 +1573,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   function stop(chatId: string) {
     stoppedByUser.add(chatId);
+    reading.delete(chatId);
     // A turn parked on a question cannot notice the abort until the question is
     // answered, so stopping answers it.
     refuseWaiting(chatId);
@@ -1585,6 +1617,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   function stopAll() {
+    reading.clear();
     for (const chatId of runs.keys()) refuseWaiting(chatId);
     for (const controller of runs.values()) controller.abort();
     for (const chatId of runs.keys()) setLiveTurn(chatId, null);

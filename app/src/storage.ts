@@ -397,6 +397,8 @@ const inFlight = new Map<string, { session?: ChatSession; done: Promise<unknown>
 let clearing: Promise<unknown> = Promise.resolve();
 /** The version of each conversation known to be on disk, so a flush skips it. */
 const written = new Map<string, ChatSession>();
+/** Versions written without their messages while those were read, each with the full version it stands for. */
+const adopted = new WeakMap<ChatSession, ChatSession>();
 
 /** Runs `step` after the last write or delete of conversation `id`, so the one sent last lands last. */
 function afterLast<T>(id: string, step: () => Promise<T>, session?: ChatSession): Promise<T> {
@@ -412,7 +414,7 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
   return afterLast(session.id, () => storageBackend().saveSession(session, written.get(session.id)), session)
     .then((result) => {
       if (result.ok) {
-        written.set(session.id, session);
+        written.set(session.id, adopted.get(session) ?? session);
       } else {
         logRendererEvent("storage", "ERROR", "save failed", { reason: result.reason, sessionId: session.id });
         onFailure?.(session, result.reason);
@@ -461,6 +463,8 @@ export function loadStoredSession(id: string): Promise<ChatSession | null> {
 /** Tells the saves that `loaded` is `listed` with its messages, so they are neither lost nor written back. */
 export function adoptLoadedMessages(listed: ChatSession, loaded: ChatSession): void {
   if (written.get(loaded.id) === listed) written.set(loaded.id, loaded);
+  const sent = inFlight.get(loaded.id)?.session;
+  if (sent?.unloaded) adopted.set(sent, sent === listed ? loaded : { ...sent, messages: loaded.messages, unloaded: undefined, messageCount: undefined });
   const queued = pending.get(loaded.id);
   if (queued?.session !== listed) return;
   pending.set(loaded.id, { ...queued, session: loaded });

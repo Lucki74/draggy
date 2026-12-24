@@ -182,6 +182,22 @@ describe("chats listed without their messages", () => {
     expect(disk.chats.get("a")?.title).toBe("renamed");
   });
 
+  it("lets go of a chat renamed while it was being read", async () => {
+    const { store, find } = await openStore();
+    const release = holdReads();
+    const reading = store().loadChat("a");
+    act(() => store().updateSession("a", (session) => ({ ...session, title: "renamed" })));
+    const flushed = flushSessionSaves();
+    await act(async () => {
+      release();
+      await reading;
+    });
+    await flushed;
+    for (const id of ["b", "c", "d", "e", "f", "g"]) await act(async () => void (await store().loadChat(id)));
+    await waitFor(() => expect(find("a")?.unloaded).toBe(true));
+    expect(disk.chats.get("a")).toMatchObject({ title: "renamed", messages: [{ content: "question" }, { content: "answer" }] });
+  });
+
   it("reads the messages before adding one", async () => {
     const { store, find } = await openStore();
     act(() => store().updateSession("a", (session) => ({ ...session, messages: [...session.messages, message("a-3", "user", "more")] })));

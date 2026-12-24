@@ -843,7 +843,8 @@ export default function AppShell({
   // Not a useCallback: `environment` is rebuilt on every render.
   const onStartCompare = async (models: string[], prompt: string) => {
     const from = chatId ? await store.loadChat(chatId) : undefined;
-    if (!from && chatId && store.getSession(chatId)) return;
+    // Thrown so the page lets the user try again.
+    if (!from && chatId && store.getSession(chatId)) throw new Error("the chat could not be read");
     const entries = startCompare({
       from,
       workspaceId: active.id,

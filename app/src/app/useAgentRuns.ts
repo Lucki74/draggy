@@ -95,6 +95,17 @@ export interface AgentRuns {
   appendMessage: TaskManager["appendMessage"];
 }
 
+/** Counts how often each chat was stopped, so a call still waiting for its chat to load is stopped with it. */
+function countStops() {
+  const chats = new Map<string, number>();
+  let every = 0;
+  return {
+    of: (chatId: string) => every + (chats.get(chatId) ?? 0),
+    add: (chatId: string) => void chats.set(chatId, (chats.get(chatId) ?? 0) + 1),
+    addAll: () => void (every += 1),
+  };
+}
+
 /** The task manager wired to React: created once and re-pointed each render, so its handlers keep
  * one identity yet never read a stale model. */
 export function useAgentRuns(input: AgentRunsInput): AgentRuns {
@@ -133,6 +144,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     isCloud: (model) => cloud.has(model),
     listCloud: () => [...cloud],
     getSession: input.getSession,
+    loadChat: input.loadChat,
     addSession: input.addSession,
     updateSession: input.updateSession,
     patchActiveMessage: input.patchActiveMessage,
@@ -161,18 +173,28 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
   const queues = useSyncExternalStore(manager.subscribeQueues, manager.queues);
   const pendingSteers = useSyncExternalStore(manager.subscribeSteers, manager.pendingSteers);
 
+  const [stops] = useState(countStops);
   const { getSession, loadChat } = input;
   return useMemo(() => {
     /** A turn reads the whole chat, so one still on disk is read first. `unread` answers for one that cannot be. */
     const onceLoaded =
-      <Args extends [chatId: string, ...rest: unknown[]], Result>(call: (...args: Args) => Result, unread: NoInfer<Awaited<Result>>) =>
+      <Args extends [chatId: string, ...rest: unknown[]], Result>(call: (...args: Args) => Result, unread: NoInfer<Awaited<Result>>, afterRead?: (...args: Args) => Result) =>
       (...args: Args): Result => {
         if (!loadChat || !getSession(args[0])?.unloaded) return call(...args);
-        return loadChat(args[0]).then((chat) => (chat ? call(...args) : unread)) as Result;
+        const [chatId] = args;
+        const before = stops.of(chatId);
+        return loadChat(chatId).then((chat) => (chat && stops.of(chatId) === before ? (afterRead ?? call)(...args) : unread)) as Result;
       };
+    const stopping = (call: (chatId: string) => void) => (chatId: string) => {
+      stops.add(chatId);
+      call(chatId);
+    };
+    /** A second message sent while the chat was read finds the first one's turn running, and goes after it. */
+    const sendInOrder: TaskManager["send"] = (chatId, content, attachments, typedText, agent) =>
+      manager.isRunning(chatId) ? manager.enqueue(chatId, content, attachments, typedText, agent) : manager.send(chatId, content, attachments, typedText, agent);
     return {
       running,
-      send: onceLoaded(manager.send, undefined),
+      send: onceLoaded(manager.send, undefined, sendInOrder),
       regenerate: onceLoaded(manager.regenerate, undefined),
       editMessage: onceLoaded(manager.editMessage, false),
       switchVersion: onceLoaded(manager.switchVersion, undefined),
@@ -185,9 +207,12 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       answerQuestion: manager.answerQuestion,
       compact: onceLoaded(manager.compact, "failed"),
       measure: onceLoaded(manager.measure, null),
-      stop: manager.stop,
-      forget: manager.forget,
-      stopAll: manager.stopAll,
+      stop: stopping(manager.stop),
+      forget: stopping(manager.forget),
+      stopAll: () => {
+        stops.addAll();
+        manager.stopAll();
+      },
       queues,
       pendingSteers,
       enqueue: onceLoaded(manager.enqueue, undefined),
@@ -195,10 +220,10 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       removeQueued: manager.removeQueued,
       moveQueued: manager.moveQueued,
       sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
-      steer: manager.steer,
+      steer: onceLoaded(manager.steer, undefined),
       unsteer: manager.unsteer,
       sendNow: onceLoaded(manager.sendNow, undefined),
       appendMessage: manager.appendMessage && onceLoaded(manager.appendMessage, undefined),
     };
-  }, [running, queues, pendingSteers, manager, getSession, loadChat]);
+  }, [running, queues, pendingSteers, manager, getSession, loadChat, stops]);
 }

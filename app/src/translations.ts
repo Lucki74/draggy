@@ -2171,6 +2171,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteChatTitle: "Remote",
     remoteAllowAsk: "Allow",
     remoteNoReply: "Done. There is no text to send back.",
+    remoteChatNotRead: "This conversation could not be read, so nothing was done in it.",
 },
   fr: {
     extensionServers: "Serveurs",
@@ -4335,6 +4336,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteChatTitle: "À distance",
     remoteAllowAsk: "Autoriser",
     remoteNoReply: "Terminé. Il n'y a pas de texte à renvoyer.",
+    remoteChatNotRead: "Cette conversation n'a pas pu être lue, donc rien n'y a été fait.",
 },
   es: {
     extensionServers: "Servidores",
@@ -6499,6 +6501,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteChatTitle: "Remoto",
     remoteAllowAsk: "Permitir",
     remoteNoReply: "Hecho. No hay texto que devolver.",
+    remoteChatNotRead: "No se pudo leer esta conversación, así que no se hizo nada en ella.",
 },
   ru: {
     extensionServers: "Серверы",
@@ -8662,5 +8665,6 @@ export const translations: Record<string, Record<string, string>> = {
     remoteChatTitle: "Удалённо",
     remoteAllowAsk: "Разрешить",
     remoteNoReply: "Готово. Текста для ответа нет.",
+    remoteChatNotRead: "Не удалось прочитать эту беседу, поэтому в ней ничего не сделано.",
 }
 };

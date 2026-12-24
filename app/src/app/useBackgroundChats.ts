@@ -2,6 +2,7 @@ import { swallowed } from "../logger";
 import { useCallback, useEffect, useRef } from "react";
 import type { AppSettings, ChatSession, RemoteAppMessage, RemoteDeviceMessage, Workspace } from "../types";
 import type { ToolEnvironment } from "../tools/registry";
+import type { ChatContext } from "../agent/taskManager";
 import type { AgentRuns } from "./useAgentRuns";
 import type { SessionStore } from "./useSessions";
 import { isProject } from "./modes";
@@ -240,7 +241,11 @@ export function useBackgroundChats(input: Input) {
       turns.set(deviceId, turn);
       clearReply(deviceId);
       const chatId = prompt.chatId;
-      runs.setChatContext(chatId, {
+      const begin = () => {
+        runs.setChatContext(chatId, context);
+        runs.send(chatId, prompt.text);
+      };
+      const context: ChatContext = {
         workspaceId: workspace.id,
         environment: environmentFor(environment, workspace, prompt.code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
         permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace, workspaces) },
@@ -304,9 +309,18 @@ export function useBackgroundChats(input: Input) {
           }, 150);
           finalTimers.add(timer);
         },
-      });
+      };
       tell(deviceId, { t: "status", working: true });
-      runs.send(chatId, prompt.text);
+      const { store } = latest.current;
+      if (!store.getSession(chatId)?.unloaded) return begin();
+      void store.loadChat(chatId).then((loaded) => {
+        if (disposed || (turns.get(deviceId) ?? 0) !== turn) return;
+        if (loaded) return begin();
+        active.delete(deviceId);
+        tell(deviceId, { t: "notice", text: latest.current.t("remoteChatNotRead") });
+        tell(deviceId, { t: "status", working: false });
+        drainQueued(deviceId);
+      });
     }
 
     const handleMessage = ({ deviceId, message }: { deviceId: string; message: RemoteDeviceMessage }) => {

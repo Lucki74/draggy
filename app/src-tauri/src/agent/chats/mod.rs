@@ -16,7 +16,7 @@ use draggy_agent::task_manager::{
     CancelSignal, ChatSession, QueuedMessage, TaskManager, Turn, TurnOutcome, TurnPatch,
     measured_for,
 };
-use draggy_storage::{ChatMetaPatch, Storage, StoredQueueItem, TurnStateSave};
+use draggy_storage::{Chat, ChatMetaPatch, Storage, StoredQueueItem, TurnStateSave};
 use serde_json::{Value, json};
 
 use super::events::{AgentEvent, EventBody, EventSink};
@@ -844,6 +844,20 @@ impl ChatTurns {
             })
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// A chat whose last save failed, as it stands here. Storage still has the version before it.
+    pub(crate) fn unsaved_chat(&self, chat_id: &str) -> Option<Chat> {
+        let state = self.lock();
+        if !state.unsaved.contains_key(chat_id) {
+            return None;
+        }
+        let session = state.manager.session(chat_id)?;
+        chat_of(session)
+            .inspect_err(|error| {
+                tracing::error!(target: "agent.chats", chat_id, %error, "unsaved chat not read");
+            })
+            .ok()
     }
 
     /// Whether a chat whose save failed waits for its next try. The quit's flush always tries.

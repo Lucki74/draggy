@@ -278,6 +278,14 @@ describe("createCoreTaskManager", () => {
     expect(commands("foldStarted")).toEqual([]);
   });
 
+  it("fails a fold of a chat whose messages cannot be read", async () => {
+    const loadChat = vi.fn(async () => undefined);
+    await started({ getSession: () => session("chat-1", { unloaded: true, messageCount: 2 }), loadChat });
+    act(() => fake.agentTasks.emit({ type: "foldRequest", requestId: "f1", chatId: "chat-1", manual: true }));
+    await vi.waitFor(() => expect(replies()).toEqual([{ requestId: "f1", error: "fold failed" }]));
+    expect(loadChat).toHaveBeenCalledWith("chat-1");
+  });
+
   it("tells the window a turn ended: finished only when not stopped, idle when nothing runs or waits", async () => {
     const { manager, host } = await started();
     const onEnded = vi.fn();
