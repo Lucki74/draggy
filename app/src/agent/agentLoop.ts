@@ -79,6 +79,7 @@ import { TransientError, isTransientStatus, openStream, withRetries } from "./re
 import {
   annotationsFor,
   parametersFor,
+  requiredFor,
   availableTools,
   describeDeferredTools,
   describeToolsForPrompt,
@@ -103,13 +104,17 @@ import {
   addGrant,
   decide,
   deniedByUser,
+  nobodyToAsk,
   refusalFor,
   grantsFor,
   targetFromArgs,
   declaredArgs,
   pathsFromArgs,
+  missingTarget,
   modeChangeNote,
 } from "./permissions";
+import { pathCovers, pathsInCommand } from "./commandPaths";
+import { rulesInWorktree, withoutBlockedFiles } from "./permissionRules";
 import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
@@ -408,6 +413,8 @@ export interface AgentHost {
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
    * and the call is refused rather than run unasked. */
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /** Nobody answers here, as in a routine: every request comes back as a no at once. */
+  unattended?: boolean;
   /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
    * off, and then every such command is asked about as before. */
   rateCommand?: Rater;
@@ -434,6 +441,8 @@ export interface AgentHost {
   /** Where commands run now, read before each command so a setup that ends partway through the turn counts at once.
    * Absent keeps the place the turn started with. */
   commandPlace?: () => Promise<CommandSandbox | undefined>;
+  /** The project's mode as it is now. A stricter one than the turn started with holds from the next call. */
+  permissionMode?: () => PermissionMode | undefined;
   /** Resolves when the sandbox setup that is running ends. */
   sandboxSettled?: () => Promise<void>;
   /** Runs the sandbox setup the user chose on a command's card, and resolves when it ends. */
@@ -970,14 +979,15 @@ async function runTurn(
   const correlationId = request.correlationId ?? newCorrelationId();
 
   const agentTools = request.agent?.tools;
-  const mode: PermissionMode = narrowPermission(request.permission?.mode ?? "auto", request.agent?.permissions);
+  const startMode: PermissionMode = narrowPermission(request.permission?.mode ?? "auto", request.agent?.permissions);
+  const currentMode = () => narrowPermission(startMode, host.permissionMode?.());
   const steps: SearchStep[] = [...(request.seed?.steps ?? [])];
 
   logAgentStep(
     "turn_start",
     {
       model,
-      mode,
+      mode: startMode,
       hasProjectRoot: Boolean(environment.projectRoot),
       initialSteps: steps.length,
     },
@@ -1049,7 +1059,7 @@ async function runTurn(
     settings,
     workspaceId: request.workspaceId,
     chatId: request.chatId,
-    permissionMode: mode,
+    permissionMode: startMode,
     correlationId,
     projectRoot: environment.projectRoot,
     environment,
@@ -1198,7 +1208,7 @@ async function runTurn(
       subagentDepth: 1,
       browserAbsence: undefined,
       // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
-      readOnlyTools: child.allowEdits && mode !== "plan" ? environment.readOnlyTools : true,
+      readOnlyTools: child.allowEdits && currentMode() !== "plan" ? environment.readOnlyTools : true,
       allowedGroups: childGroups,
     };
     /** Steps of the child's finished turns, kept above the one running now. */
@@ -1210,9 +1220,11 @@ async function runTurn(
       onSteps: (childSteps) => publish({ steps: [...earlier, ...childSteps] }),
       onOutOfContext: () => undefined,
       requestApproval: host.requestApproval,
+      unattended: host.unattended,
       rateCommand: host.rateCommand,
       requestAnswer: host.requestAnswer,
       commandPlace: host.commandPlace,
+      permissionMode: host.permissionMode,
       sandboxSettled: host.sandboxSettled,
       setUpSandbox: host.setUpSandbox,
       // A grant the child gets is kept by the parent too, so the parent does not ask again for it.
@@ -1243,7 +1255,7 @@ async function runTurn(
             workspaceId: place?.workspaceId ?? request.workspaceId,
             chatId: request.chatId,
             correlationId: newCorrelationId(),
-            permission: { mode, grants: [...grants], rules },
+            permission: { mode: currentMode(), grants: [...grants], rules: place ? rulesInWorktree(rules, place.root, environment.projectRoot) : rules },
             seed: null,
             compaction: null,
             contextBase: null,
@@ -1327,6 +1339,7 @@ async function runTurn(
   }
 
   async function runCheckedTool(name: string, args: Record<string, unknown>): Promise<string> {
+    const mode = currentMode();
     const command = name === "run_command" || name === "request_outside_sandbox";
     let place = command && host.commandPlace ? await host.commandPlace() : environment.commandSandbox;
     if (command && place === "settingUp" && host.sandboxSettled) {
@@ -1345,8 +1358,15 @@ async function runTurn(
     const hostPlace = mode === "auto" || !command ? undefined : (noSandbox ?? (place === "mac" ? place : undefined));
     // Typing into a task is a command in all but name: the user is asked about the text itself.
     const typing = name === "task_input";
+    // Control characters can rewrite the line before it runs, so no saved rule covers a text that holds one.
+    // eslint-disable-next-line no-control-regex
+    const rewrites = typing && /[\x00-\x1f\x7f]/.test(inputFor(args)?.replace(/\r$/, "") ?? "");
     // A direct request to leave a sandbox that is not ready gets the same per-command card, and so does typing.
-    const hostFallback = hostPlace !== undefined || (mode !== "auto" && (typing || name === "request_outside_sandbox") && place !== "vm");
+    // A turn that started in YOLO runs its commands on this computer, so in a stricter mode each one is asked about.
+    const leftYolo = command && startMode === "auto" && mode !== "auto";
+    const hostFallback =
+      leftYolo ||
+      hostPlace !== undefined || (mode !== "auto" && (rewrites || ((typing || name === "request_outside_sandbox") && place !== "vm")));
     const asked = { name, args };
     if (noSandbox && name === "run_command") {
       name = "request_outside_sandbox";
@@ -1358,14 +1378,52 @@ async function runTurn(
     const annotations = place === "mac" && name === "run_command" ? { ...annotationsFor(name), outsideSandbox: true } : annotationsFor(name);
     const declared = declaredArgs(args, parametersFor(name));
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
-    // The git writes name paths in the project; a command names none.
-    const paths = pathsFromArgs(declared, annotations.executes ? environment.projectRoot : undefined);
+    // A relative path is read from the project's folder, so a rule for a full path covers it too.
+    const paths = pathsFromArgs(declared, environment.projectRoot);
+    // Without a path the whole project is compared.
+    if (name === "git_diff" && paths.length === 0 && environment.projectRoot) paths.push(environment.projectRoot);
+    const blockedPaths = rules.filter((rule) => rule.effect === "deny" && rule.kind === "path").map((rule) => rule.value);
+    const isCommand = typing || (annotations.executes && declared.command !== undefined);
+    // Where the whole project is blocked, a word such as "npm" names nothing in it.
+    const wordsFrom = blockedPaths.some((path) => environment.projectRoot && pathCovers(path, environment.projectRoot)) ? undefined : environment.projectRoot;
+    let inCommand: string[] = [];
+    let removed: string[] = [];
+    let unanswered: boolean | undefined = false;
+    if (isCommand && target && blockedPaths.length > 0) {
+      // A command starts in the folder the last one ended in.
+      const last = wordsFrom && request.chatId ? await window.draggy?.commands?.folder?.(request.chatId).catch(swallowed("agent", "a folder nobody knows is checked as any folder", null)) : undefined;
+      // The folder is empty before the first command.
+      const found = pathsInCommand(target, wordsFrom, last || wordsFrom, typing || last === null);
+      inCommand.push(...found.named);
+      removed = found.removed;
+    }
+    const allowedPaths = rules.filter((rule) => rule.effect === "allow" && rule.kind === "path").map((rule) => rule.value);
+    const ledOut = window.draggy?.files?.ledOut;
+    let led: string[] = [];
+    if (allowedPaths.length > 0 && paths.length > 0 && !annotations.executes && ledOut) {
+      // Without an answer a link may lead anywhere, so no Always allow path covers the call.
+      led = await ledOut([...paths], allowedPaths).catch(swallowed("agent", "no allowed path counts, so the user is asked", [""]));
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    const aliasesOf = window.draggy?.files?.blockedAliases;
+    if (blockedPaths.length > 0 && aliasesOf) {
+      // Without an answer nothing says the call stays clear of them, so it is refused.
+      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
+    paths.push(...led);
+    const onDisk = window.draggy?.files?.blockedInCommand;
+    if (inCommand.length + removed.length > 0 && onDisk) {
+      const reached = await onDisk({ named: inCommand, removed }, blockedPaths, wordsFrom).catch(swallowed("agent", "every blocked path counts as named, so the command is refused", { named: blockedPaths, removed: [], unanswered: true }));
+      ({ named: inCommand, removed, unanswered } = reached);
+      if (signal.aborted) return CANCELLED_RESULT;
+    }
     // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox VM unless the call names
     // one. On the computer a missing shell is its default, which cannot be known here.
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback, smartApprovals: !!host.rateCommand });
     // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
     if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };
     // Only a command the rules would ask about waits for the risk model.
@@ -1388,7 +1446,8 @@ async function runTurn(
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
-        return withPostHooks(name, args, String(toolOutput));
+        const shown = name === "code_search" || name === "repo_map" ? await withoutBlockedFiles(String(toolOutput), rules, environment.projectRoot, aliasesOf) : String(toolOutput);
+        return withPostHooks(name, args, shown);
       } catch (err) {
         logToolCall(
           name,
@@ -1415,9 +1474,12 @@ async function runTurn(
       return refusalFor(name, verdict);
     }
 
+    const missing = missingTarget(declared, requiredFor(name));
+    if (missing) return `TOOL ERROR (${name}): missing required argument(s): ${missing}.`;
+
     // Nobody to ask, or the user has already stopped the turn.
     if (!host.requestApproval || signal.aborted) {
-      return refusalFor(name, verdict);
+      return signal.aborted ? refusalFor(name, verdict) : nobodyToAsk(name);
     }
 
     pushStep({
@@ -1433,6 +1495,7 @@ async function runTurn(
         kind,
         allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
         ...(verdict.concern ? { concern: verdict.concern } : {}),
+        ...(leftYolo ? { outside: true } : {}),
         ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
       },
     });
@@ -1452,7 +1515,7 @@ async function runTurn(
     patchStep(stepId, { answer, isComplete: true });
     syncSteps();
 
-    if (answer === "no") return deniedByUser(name);
+    if (answer === "no") return host.unattended ? nobodyToAsk(name) : deniedByUser(name);
 
     // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
     if (answer === "sandbox") {
@@ -1473,7 +1536,7 @@ async function runTurn(
 
     if (hostFallback) {
       // A command meant for the sandbox runs there if it became ready while the card waited.
-      const now = asked.name === "run_command" && host.commandPlace ? await host.commandPlace() : place;
+      const now = asked.name !== "run_command" ? undefined : host.commandPlace ? await host.commandPlace() : place;
       if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
       if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));

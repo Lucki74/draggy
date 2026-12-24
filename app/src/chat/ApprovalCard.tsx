@@ -17,6 +17,21 @@ const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = 
   { answer: "workspace", label: "allowAlways" },
 ];
 
+/** Characters that change how the rest reads, or that nobody sees: control codes, text direction, zero width, blanks. */
+// eslint-disable-next-line no-control-regex
+const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f-\xa0\u1680\u2000-\u200a\u2028-\u202f\u205f\u2800\u3000\ufff9-\ufffb]|(?!\ufe0f)\p{Default_Ignorable_Code_Point}|(?<!\p{Extended_Pictographic})\ufe0f/gu;
+const MANY_LINES = 7;
+
+/** The call as it will run, with nothing hidden: unseen characters by their code, and a run of blank lines as a count. */
+function plainly(text: string): string {
+  // A press of Tab on its own would leave the card empty.
+  if (/^\t+$/.test(text)) return "⟨U+0009⟩".repeat(text.length);
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(UNSEEN, (char) => `⟨U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`)
+    .replace(/\n(?:[^\S\n]*\n){3,}/g, (blank) => `\n⟨⏎ × ${blank.split("\n").length - 2}⟩\n`);
+}
+
 const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 
 /** A command that would run on this computer because no sandbox is ready: why, what setting it up downloads, and only
@@ -109,6 +124,9 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   }, [pending, approvalId, answers.join(), onAnswer]);
 
   if (!approval) return null;
+  const target = approval.target ? plainly(approval.target) : null;
+  const lines = target?.split("\n").length ?? 0;
+  const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
 
   if (step.answer) {
     const allowed = step.answer !== "no";
@@ -118,7 +136,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
         {!onRail && <Icon name={allowed ? "check" : "x"} size={16} className="flex-shrink-0" />}
         <span className="flex-none">{allowed ? t("approvalAllowed") : t("approvalDeclined")}</span>
         <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
-          {command && approval.target ? approval.target : approval.tool}
+          {command && target ? target : approval.tool}
         </span>
       </div>
     );
@@ -128,7 +146,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
     fallback
       ? choice.label
       : command && choice.answer === "workspace"
-        ? t("allowAlwaysCommand").replace("{command}", (approval.allows ?? []).join(", "))
+        ? t("allowAlwaysCommand").replace("{command}", () => plainly((approval.allows ?? []).join(", ")))
         : t(choice.label);
 
   const digit = (n: number) => (
@@ -145,8 +163,10 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
         <>
           <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t("approvalRunCommand")}</p>
           <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
-            {approval.target}
+            {target ?? approval.tool}
           </pre>
+          {lines > MANY_LINES && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalLines").replace("{n}", String(lines))}</p>}
+          {outside && <p className="mt-2 text-[0.8125rem] text-warn">{t("approvalOutside")}</p>}
           {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
@@ -154,9 +174,9 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
       ) : (
         <>
           <p className="mt-2 font-mono text-[0.875rem] text-text-primary">{approval.tool}</p>
-          {approval.target && (
-            <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all" title={approval.target}>
-              {approval.target}
+          {target && (
+            <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all" title={target}>
+              {target}
             </p>
           )}
         </>

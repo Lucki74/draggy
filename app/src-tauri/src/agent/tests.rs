@@ -430,6 +430,7 @@ fn parts(run: &RunContext, serve: Serve, root: &Path, children: BuildChild) -> T
             unattended: false,
             profiles: HashMap::new(),
             spend: None,
+            steering: None,
             place: None,
         }),
     }
@@ -1631,6 +1632,7 @@ fn a_parent_that_panics_stops_its_running_child() {
             unattended: false,
             profiles: HashMap::new(),
             spend: None,
+            steering: None,
             place: None,
         },
         request: &request,

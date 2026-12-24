@@ -12,7 +12,7 @@ use draggy_agent::agent_loop::{
     MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes, ToolAccess, TurnError,
     TurnEvent, TurnHost, TurnObserver, TurnRequest, run_turn,
 };
-use draggy_agent::permissions::Grant;
+use draggy_agent::permissions::{Grant, PermissionMode, rules_in_worktree};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::SkillReader;
 use draggy_agent::subagent::{
@@ -24,7 +24,7 @@ use draggy_agent_tools::{TextLookup, ToolRegistry};
 
 use super::RunContext;
 use super::events::{EventBody, EventEmitter};
-use super::host::{AppClock, AppIdSource, AppText, WindowPlaces};
+use super::host::{AppClock, AppIdSource, AppText, Steering, WindowPlaces};
 use super::prompts::PromptBroker;
 use super::spend::TurnSpend;
 use super::tools::listed;
@@ -296,6 +296,8 @@ pub struct Children {
     pub profiles: HashMap<String, ModelProfile>,
     /// The parent turn's budget and prices, which its children spend from.
     pub spend: Option<Arc<TurnSpend>>,
+    /// Where a child hears of a mode switch, as its parent does.
+    pub steering: Option<Steering>,
     /// Makes a worktree for a child that asks for one; without it the child is refused.
     pub place: Option<PlaceChild>,
 }
@@ -467,7 +469,11 @@ impl ChildThread {
             &tools,
         );
         if let Some(place) = place {
-            request.environment.project_root = Some(place.root.to_string_lossy().into_owned());
+            let root = place.root.to_string_lossy().into_owned();
+            let project = request.environment.project_root.replace(root.clone());
+            if let Some(permission) = &mut request.permission {
+                permission.rules = rules_in_worktree(&permission.rules, &root, project.as_deref());
+            }
         }
         AppChildTurns {
             model: parts.model,
@@ -490,6 +496,7 @@ impl ChildThread {
                 sender,
                 places: WindowPlaces::new(&self.run, &self.id_prefix, spec.cancel.clone()),
                 spend: self.children.spend.clone(),
+                steering: self.children.steering.clone(),
                 model: spec.model.clone(),
                 parent_spent: None,
             },
@@ -627,6 +634,7 @@ struct ChildTurnHost {
     /// The parent's window, so a child's commands go where the parent's do.
     places: WindowPlaces,
     spend: Option<Arc<TurnSpend>>,
+    steering: Option<Steering>,
     /// The child's model, which its own passes are priced on.
     model: String,
     /// What the parent had spent when this child turn began, its earlier same-model turns included.
@@ -670,6 +678,12 @@ impl TurnHost for ChildTurnHost {
 
     fn take_steering(&mut self) -> Vec<String> {
         self.take_messages()
+    }
+
+    fn permission_mode(&mut self) -> Option<PermissionMode> {
+        self.steering
+            .as_ref()
+            .and_then(|steering| (steering.mode)())
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {

@@ -964,6 +964,7 @@ pub fn mark_fold(messages: &mut [Message], message_id: &str, fold: Option<FoldMa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permissions::PermissionMode;
 
     #[test]
     fn a_parent_stop_reaches_every_child_and_a_child_stop_stays_put() {
@@ -1010,6 +1011,33 @@ mod tests {
         };
         manager.send(chat, send, 1.0, ids);
         manager.take_effects().turns.pop()
+    }
+
+    #[test]
+    fn a_turn_hears_the_mode_of_its_own_project_and_a_routine_keeps_its_own() {
+        let mut manager = manager_on(Some("m"));
+        let mut ids = counter();
+        let show = |manager: &mut TaskManager, project: &str, mode| {
+            let view = HostView {
+                workspace_id: project.to_string(),
+                permission_mode: mode,
+                ..manager.view().clone()
+            };
+            manager.configure(view, 0.0, &mut counter());
+        };
+        show(&mut manager, "default", PermissionMode::Auto);
+        say(&mut manager, "a", "one", &mut ids);
+        show(&mut manager, "other", PermissionMode::Plan);
+        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Auto));
+        show(&mut manager, "default", PermissionMode::Ask);
+        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Ask));
+
+        let own = ChatContext {
+            permission_mode: Some(PermissionMode::Auto),
+            ..ChatContext::default()
+        };
+        manager.set_chat_context("a", Some(own));
+        assert_eq!(manager.project_mode("a"), None);
     }
 
     #[test]

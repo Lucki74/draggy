@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import shared from "../../../shared/fixtures/agent/permissions.json";
 import {
   addGrant,
+  commandReadOnly,
   decide,
   grantCovers,
   targetFromArgs,
@@ -25,6 +27,14 @@ function verdict(
 ) {
   return decide({ mode, tool: "a_tool", annotations, ...extra }).decision;
 }
+
+describe("a command that only reads", () => {
+  const cases = shared.cases.filter((one) => one.input.op === "commandReadOnly");
+  it.each(cases.map((one) => [one.name, one] as const))("%s", (_name, { input, expected }) => {
+    const { command, shell = "bash" } = input as { command?: string; shell?: string };
+    expect(commandReadOnly(command, shell)).toBe(expected);
+  });
+});
 
 describe("reading", () => {
   it("is allowed in every mode, plan included", () => {

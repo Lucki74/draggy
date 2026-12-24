@@ -140,6 +140,11 @@ fn saved_state(chat_id: &str) -> Saved {
         .unwrap_or_default()
 }
 
+/// Where a chat's last command on this computer ended, or None when it has run none.
+pub fn last_folder(chat_id: &str) -> Option<PathBuf> {
+    saved_state(chat_id).cwd
+}
+
 /// The folder the next command starts in: where the last one ended, if that is still inside the project.
 fn start_folder(root: &Path, saved: &Saved) -> PathBuf {
     saved

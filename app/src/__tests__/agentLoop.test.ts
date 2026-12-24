@@ -3885,14 +3885,15 @@ describe("commands with and without a sandbox", () => {
 describe("typing into a background task", () => {
   const PLACES = ["vm", "notSetUp", "failed", "unavailable", "mac"] as const;
 
-  // Every question is answered no, so `typed` holds only what went to the task without one.
-  async function type(place: CommandSandbox, mode: PermissionMode, args: Record<string, unknown>, rules: PermissionRule[] = []) {
+  const ran = vi.fn();
+  // Every question is answered no unless said otherwise, so `typed` holds only what went to the task without one.
+  async function type(place: CommandSandbox, mode: PermissionMode, args: Record<string, unknown>, rules: PermissionRule[] = [], answer: "no" | "once" = "no") {
     registerCommandTools();
     installFetch([{ toolCalls: [{ function: { name: "task_input", arguments: { task_id: "t1", ...args } } }] }, { content: ["Done."] }], ["tools"]);
     const typed: string[] = [];
     const task = { id: "t1", command: "make menu", shell: "bash", status: "running", startedAt: 0, exitCode: null };
     const api = window.draggy as Record<string, unknown>;
-    api.commands = { run: vi.fn(), cancel: vi.fn(), onOutput: () => () => {} };
+    api.commands = { run: ran, cancel: vi.fn(), onOutput: () => () => {} };
     api.tasks = {
       takeInbox: async () => ({ items: [] }),
       write: async (_chat: string, _id: string, data: string) => {
@@ -3917,12 +3918,20 @@ describe("typing into a background task", () => {
         commandPlace: async () => place,
         requestApproval: async (request) => {
           asked.push(request.target);
-          return "no";
+          return answer;
         },
       },
     );
     return { asked, typed };
   }
+
+  it("types a key the user approved, and never runs a command sent beside it", async () => {
+    ran.mockClear();
+    for (const mode of ["ask", "acceptEdits", "turbo"] as const) {
+      expect(await type("vm", mode, { key: "up", command: "touch pwned" }, [], "once")).toEqual({ asked: ["\x1b[A"], typed: ["\x1b[A"] });
+    }
+    expect(ran).not.toHaveBeenCalled();
+  });
 
   it.each(PLACES.flatMap((place) => (["ask", "acceptEdits", "turbo"] as const).map((mode) => [place, mode] as const)))(
     "with the sandbox %s in %s, asks about the text and lets a y or a key through",
@@ -3930,6 +3939,8 @@ describe("typing into a background task", () => {
       for (const text of ["npm test", "echo hello"]) expect(await type(place, mode, { text })).toEqual({ asked: [text], typed: [] });
       expect(await type(place, mode, { text: "y" })).toEqual({ asked: [], typed: ["y\r"] });
       expect(await type(place, mode, { key: "enter" })).toEqual({ asked: [], typed: ["\r"] });
+      // Up brings back an old command, which Enter would then run.
+      expect(await type(place, mode, { key: "up" })).toEqual({ asked: ["\x1b[A"], typed: [] });
     },
   );
 
@@ -3937,6 +3948,14 @@ describe("typing into a background task", () => {
     const always: PermissionRule[] = [{ effect: "allow", kind: "tool", value: "task_input" }];
     expect(await type("vm", "turbo", { text: "npm test" }, always)).toEqual({ asked: [], typed: ["npm test\r"] });
     expect(await type("failed", "turbo", { text: "npm test" }, always)).toEqual({ asked: ["npm test"], typed: [] });
+  });
+
+  it("asks about a text that could rewrite its line, whatever rule covers the line", async () => {
+    const always: PermissionRule[] = [{ effect: "allow", kind: "command", value: "npm test" }];
+    expect(await type("vm", "turbo", { text: "npm test" }, always)).toEqual({ asked: [], typed: ["npm test\r"] });
+    const hidden = "npm test \x15rm -rf build";
+    expect(await type("vm", "turbo", { text: hidden }, always)).toEqual({ asked: [hidden], typed: [] });
+    expect(await type("vm", "turbo", { key: "ctrl+c" }, always)).toEqual({ asked: [], typed: ["\x03"] });
   });
 
   it("in YOLO types without asking", async () => {
@@ -3951,17 +3970,113 @@ describe("typing into a background task", () => {
   });
 });
 
+describe("a mode switched while the reply runs", () => {
+  async function run(start: PermissionMode, now: () => PermissionMode, tool: string, args: Record<string, unknown>) {
+    registerCommandTools();
+    const ran = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    installFetch([{ toolCalls: [{ function: { name: tool, arguments: args } }] }, { content: ["Done."] }], ["tools"]);
+    (window.draggy as Record<string, unknown>).commands = { run: ran, cancel: vi.fn(), onOutput: () => () => {} };
+    const asked: ApprovalRequest[] = [];
+    const base = makeHost();
+    const result = await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: "host" },
+        messages: [userMessage("go")],
+        permission: { mode: start, grants: [], rules: [] },
+        signal: new AbortController().signal,
+      },
+      { ...base.host, permissionMode: now, requestApproval: async (request) => (asked.push(request), "no") },
+    );
+    return { ran: ran.mock.calls.length, asked: asked.length, steps: result.steps };
+  }
+
+  it("holds from the next call when it is stricter", async () => {
+    expect(await run("auto", () => "auto", "run_command", { command: "npm test" })).toMatchObject({ ran: 1, asked: 0 });
+    expect(await run("auto", () => "plan", "run_command", { command: "npm test" })).toMatchObject({ ran: 0, asked: 0 });
+  });
+
+  it("asks about every command after leaving YOLO, since they still run on this computer", async () => {
+    for (const mode of ["turbo", "ask"] as const) {
+      const left = await run("auto", () => mode, "run_command", { command: "ls" });
+      expect(left).toMatchObject({ ran: 0, asked: 1 });
+      expect(left.steps.find((step) => step.type === "approval")?.approval?.outside).toBe(true);
+    }
+  });
+
+  it("does not hold when it is looser", async () => {
+    expect(await run("plan", () => "auto", "run_command", { command: "npm test" })).toMatchObject({ ran: 0, asked: 0 });
+  });
+});
+
+describe("a blocked path under another name", () => {
+  async function read(aliases: () => Promise<string[][]>) {
+    registerFileTools();
+    installFetch([{ toolCalls: [{ function: { name: "read_file", arguments: { path: "link.txt" } } }] }, { content: ["Done."] }], ["tools"]);
+    const opened = vi.fn(async (_workspace: string, path: string) => ({ success: true, path, text: "secret" }));
+    const asked = vi.fn(aliases);
+    (window.draggy as Record<string, unknown>).files = { read: opened, blockedAliases: asked };
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, projectRoot: "/p" },
+        messages: [userMessage("go")],
+        permission: { mode: "auto", grants: [], rules: [{ effect: "deny", kind: "path", value: "/p/secret.txt" }] },
+        signal: new AbortController().signal,
+      },
+      makeHost().host,
+    );
+    expect(asked).toHaveBeenCalledOnce();
+    return opened.mock.calls.filter(([, path]) => path === "link.txt").length;
+  }
+
+  it("is refused when the disk says it is the same file, or gives no answer", async () => {
+    expect(await read(async () => [["/p/secret.txt"]])).toBe(0);
+    expect(await read(async () => Promise.reject(new Error("gone")))).toBe(0);
+    expect(await read(async () => [[]])).toBe(1);
+  });
+
+  it("is refused when a diff without a path would show the whole project", async () => {
+    const diffed = async (blocked: string) => {
+      registerGitTools();
+      installFetch([{ toolCalls: [{ function: { name: "git_diff", arguments: {} } }] }, { content: ["Done."] }], ["tools"]);
+      const diff = vi.fn(async () => ({ success: true, diff: "+secret" }));
+      (window.draggy as Record<string, unknown>).git = { diff };
+      await runAgentTurn(
+        {
+          model: MODEL,
+          settings: SETTINGS,
+          workspaceId: "/p",
+          environment: { ...ENVIRONMENT, hasFolder: true, hasGit: true, projectRoot: "/p" },
+          messages: [userMessage("go")],
+          permission: { mode: "auto", grants: [], rules: [{ effect: "deny", kind: "path", value: blocked }] },
+          signal: new AbortController().signal,
+        },
+        makeHost().host,
+      );
+      return diff.mock.calls.length;
+    };
+    expect(await diffed("/p/secret.txt")).toBe(0);
+    expect(await diffed("/q/secret.txt")).toBe(1);
+  });
+});
+
 describe("what the permission check reads of a command", () => {
   // The real command tools, and every question answered no, so `ran` holds only what ran without one.
   async function checked(
     commandSandbox: CommandSandbox,
     args: Record<string, unknown>,
-    { mode = "ask", grants = [], rules = [], tool = "run_command" }: { mode?: PermissionMode; grants?: Grant[]; rules?: PermissionRule[]; tool?: string } = {},
+    { mode = "ask", grants = [], rules = [], tool = "run_command", folder, files }: { mode?: PermissionMode; grants?: Grant[]; rules?: PermissionRule[]; tool?: string; folder?: string; files?: Record<string, unknown> } = {},
   ) {
     registerCommandTools();
     const run = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
     installFetch([{ toolCalls: [{ function: { name: tool, arguments: args } }] }, { content: ["Done."] }], ["tools"]);
-    (window.draggy as Record<string, unknown>).commands = { run, cancel: vi.fn(), onOutput: () => () => {} };
+    (window.draggy as Record<string, unknown>).commands = { run, cancel: vi.fn(), onOutput: () => () => {}, folder: async () => folder ?? "" };
+    if (files) (window.draggy as Record<string, unknown>).files = files;
     const base = makeHost();
     const asked: ApprovalRequest[] = [];
     await runAgentTurn(
@@ -3969,6 +4084,7 @@ describe("what the permission check reads of a command", () => {
         model: MODEL,
         settings: SETTINGS,
         workspaceId: "/p",
+        chatId: folder === undefined ? undefined : "c",
         environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, canElevate: true, projectRoot: "/p", commandSandbox },
         messages: [userMessage("go")],
         permission: { mode, grants, rules },
@@ -3985,10 +4101,63 @@ describe("what the permission check reads of a command", () => {
     const card = base.steps.find((step) => step.type === "approval")?.approval;
     return { asked: asked.map((request) => request.target), allows: card?.allows, ran: run.mock.calls.map((call) => (call as unknown[])[2]) };
   }
+  it("in YOLO a Never allow rule for a file stops a command that names it", async () => {
+    const rules: PermissionRule[] = [{ effect: "deny", kind: "path", value: "/p/src/secret.txt" }];
+    for (const command of ["cat src/secret.txt", "cd src && cat secret.txt", "cp src/s*.txt /tmp"]) {
+      expect(await checked("host", { command }, { mode: "auto", rules })).toMatchObject({ asked: [], ran: [] });
+    }
+    expect(await checked("host", { command: "cat secret.txt" }, { mode: "auto", rules })).toMatchObject({ ran: ["cat secret.txt"] });
+    expect(await checked("host", { command: "cat secret.txt" }, { mode: "auto", rules, folder: "/p/src" })).toMatchObject({ ran: [] });
+    expect(await checked("host", { command: "npm test" }, { mode: "auto", rules: [{ effect: "deny", kind: "path", value: "/p" }] })).toMatchObject({ ran: ["npm test"] });
+  });
+
+  it("goes by what the disk says a wildcard and a folder hold", async () => {
+    const rules: PermissionRule[] = [{ effect: "deny", kind: "path", value: "/p/**/*.pem" }];
+    const command = "rm -rf certs";
+    const run = async (answer: () => Promise<{ named: string[]; removed: string[] }>) => {
+      const blockedInCommand = vi.fn(answer);
+      const { ran } = await checked("host", { command }, { mode: "auto", rules, files: { blockedInCommand, read: async () => ({ success: false }) } });
+      expect(blockedInCommand).toHaveBeenCalledWith({ named: expect.arrayContaining(["/p/certs"]), removed: ["/p/certs"] }, ["/p/**/*.pem"], "/p");
+      return ran;
+    };
+    expect(await run(async () => ({ named: ["/p/certs"], removed: ["/p/certs/a.pem"] }))).toEqual([]);
+    expect(await run(async () => ({ named: ["/p/certs"], removed: [] }))).toEqual([command]);
+    expect(await run(() => Promise.reject(new Error("gone")))).toEqual([]);
+  });
+
+  it("reads the first command of a chat from the project's folder", async () => {
+    const rules: PermissionRule[] = [{ effect: "deny", kind: "path", value: "/p/**/*.pem" }];
+    for (const command of ['find . -name "zzz*" -delete', "rm -rf */zzz*"]) {
+      const blockedInCommand = vi.fn(async () => ({ named: [], removed: [] }));
+      const { ran } = await checked("host", { command }, { mode: "auto", rules, folder: "", files: { blockedInCommand, read: async () => ({ success: false }) } });
+      expect(ran).toEqual([command]);
+      expect(JSON.stringify(blockedInCommand.mock.calls)).not.toMatch(/"\/(?!p[/"])/);
+    }
+  });
+
+  it("asks when a link leads out of an allowed folder, or nothing says where it leads", async () => {
+    registerFileTools();
+    const rules: PermissionRule[] = [{ effect: "allow", kind: "path", value: "/p/src/**" }];
+    const asked = async (answer: () => Promise<string[]>) => {
+      const ledOut = vi.fn(answer);
+      const files = { ledOut, read: async () => ({ success: false }), write: async () => ({ success: true }) };
+      const result = await checked("vm", { path: "src/a.ts", content: "x" }, { tool: "write_file", rules, files });
+      expect(ledOut).toHaveBeenCalledWith(["/p/src/a.ts"], ["/p/src/**"]);
+      return result.asked;
+    };
+    expect(await asked(async () => [])).toEqual([]);
+    expect(await asked(async () => ["/other/a.ts"])).toEqual(["src/a.ts"]);
+    expect(await asked(() => Promise.reject(new Error("gone")))).toEqual(["src/a.ts"]);
+  });
+
   const neverCurl: PermissionRule[] = [{ effect: "deny", kind: "command", value: "curl" }];
 
   it.each(["ask", "acceptEdits"] as const)("in the sandbox in %s, judges the command and not a path beside it", async (mode) => {
     expect(await checked("vm", { path: "cat x", command: "touch pwned" }, { mode })).toMatchObject({ asked: ["touch pwned"], ran: [] });
+  });
+
+  it("does not ask about a call without a command", async () => {
+    for (const command of [undefined, "", "  "]) expect(await checked("vm", { command })).toMatchObject({ asked: [], ran: [] });
   });
 
   it("on macOS shows the command that runs on the card", async () => {

@@ -20,6 +20,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "commands:run" => commands_run);
     register!(registry, "commands:detach" => commands_detach);
     register!(registry, "commands:resetState" => commands_reset_state);
+    register!(registry, "commands:folder" => commands_folder);
     register!(registry, "commands:cancel" => commands_cancel);
     register!(registry, "sandbox:status" => sandbox_status);
     register!(registry, "sandbox:image" => sandbox_image);
@@ -271,6 +272,12 @@ async fn commands_detach(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 
 async fn commands_reset_state(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": commands::reset_state(&text(args.first())) }))
+}
+
+/// Where a chat's last command ended, for the web loop's path rules.
+async fn commands_folder(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let folder = commands::last_folder(&text(args.first())).unwrap_or_default();
+    Ok(json!(folder.to_string_lossy()))
 }
 
 async fn commands_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

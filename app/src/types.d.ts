@@ -1,6 +1,7 @@
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
+import type { CommandPaths } from "./agent/commandPaths";
 
 /** Drops one listener from a main-process channel, leaving the others alone. */
 export type Unsubscribe = () => void;
@@ -667,6 +668,8 @@ export interface SearchStep {
     /** The model asked for run_command, which runs in the sandbox if it is ready by the answer. Without it the
      * command runs on this computer whatever the sandbox does meanwhile. */
     rerouted?: boolean;
+    /** The turn left YOLO, whose commands run on this computer. */
+    outside?: boolean;
     /** Smart approvals: what the risk check found in the command, shown on the card. */
     concern?: import("./agent/smart").Concern;
   };
@@ -2574,6 +2577,12 @@ declare global {
           truncated?: boolean;
           error?: string;
         }>;
+        /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
+        blockedAliases?: (paths: string[], blocked: string[]) => Promise<string[][]>;
+        /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
+        blockedInCommand?: (paths: CommandPaths, blocked: string[], root?: string) => Promise<CommandPaths>;
+        /** Where paths really are when a link takes them out of the allowed ones that cover them. */
+        ledOut?: (paths: string[], allowed: string[]) => Promise<string[]>;
         /** Opens a project file in its default app; a runnable file is revealed instead. */
         reveal: (workspaceId: string, path: string) => Promise<{ success: boolean; error?: string }>;
         checkpoints: (workspaceId: string) => Promise<{
@@ -2922,6 +2931,8 @@ declare global {
         detach: (runId: string) => Promise<{ success: boolean; taskId?: string; error?: string }>;
         /** Forgets the folder and environment a chat's commands built up. */
         resetState: (chatId: string) => Promise<{ success: boolean }>;
+        /** Where this chat's last command ended, or "" when it has run none. */
+        folder?: (chatId: string) => Promise<string>;
         /** Output of a running command as it arrives. */
         onOutput: (callback: (event: { runId: string; chunk: string }) => void) => () => void;
         /** A command the core runtime started, for the terminal pane and the send-to-background shortcut. */

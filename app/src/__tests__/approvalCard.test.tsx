@@ -266,3 +266,38 @@ describe("a command that would run on this computer because no sandbox is ready"
     expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
   });
 });
+
+describe("a command that tries to hide what it does", () => {
+  const command = (target: string, extra: Partial<NonNullable<SearchStep["approval"]>> = {}) => {
+    sandbox.status = { state: "ready" } as SandboxStatus;
+    const approval = { ...waiting.approval!, tool: "run_command", kind: "command" as const, target, allows: [], ...extra };
+    return render(<ApprovalCard step={{ ...waiting, approval }} t={t} />).container;
+  };
+
+  it("shows characters that turn the text around or that nobody sees", () => {
+    expect(command("echo \u202egpj.tac\u200b").querySelector("pre")!.textContent).toBe("echo ⟨U+202E⟩gpj.tac⟨U+200B⟩");
+    expect(command("\t").querySelector("pre")!.textContent).toBe("⟨U+0009⟩");
+    expect(command("ls\u00a0\u2800\u3164 ⚠\ufe0f a\ufe0f").querySelector("pre")!.textContent).toBe("ls⟨U+00A0⟩⟨U+2800⟩⟨U+3164⟩ ⚠\ufe0f a⟨U+FE0F⟩");
+  });
+
+  it("does not let blank lines push a command out of sight", () => {
+    const shown = command(`echo hi${"\n".repeat(61)}rm -rf build`).querySelector("pre")!.textContent;
+    expect(shown).toBe("echo hi\n⟨⏎ × 60⟩\nrm -rf build");
+  });
+
+  it("says how many lines there are when they do not all fit", () => {
+    expect(command("a\nb").textContent).not.toContain("Scroll");
+    expect(command(Array.from({ length: 12 }, (_, n) => `echo ${n}`).join("\n")).textContent).toContain("12 lines");
+  });
+
+  it("says when it runs outside the sandbox", () => {
+    const words = t("approvalOutside");
+    expect(command("ls").textContent).not.toContain(words);
+    expect(command("ls", { tool: "request_outside_sandbox" }).textContent).toContain(words);
+    expect(command("ls", { outside: true }).textContent).toContain(words);
+  });
+
+  it("names the tool when the call names nothing", () => {
+    expect(command("", { tool: "git_stage" }).querySelector("pre")!.textContent).toBe("git_stage");
+  });
+});

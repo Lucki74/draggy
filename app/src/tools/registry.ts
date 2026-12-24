@@ -308,6 +308,11 @@ export function parametersFor(name: string): Record<string, ToolParameter> | und
   return registry.get(name)?.parameters;
 }
 
+/** The arguments every call of a tool must have. */
+export function requiredFor(name: string): string[] {
+  return registry.get(name)?.required ?? [];
+}
+
 export function annotationsFor(name: string): ToolAnnotations {
   return registry.get(name)?.annotations ?? {};
 }

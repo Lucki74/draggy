@@ -106,6 +106,8 @@ struct ChildRun {
 #[derive(Debug, Default)]
 pub(super) struct Line {
     contexts: BTreeMap<String, ChatContext>,
+    /// The mode each project was last seen in, so a turn hears of a switch even with another project on screen.
+    modes: BTreeMap<String, PermissionMode>,
     /// Chats whose next message waits until their project is on screen again, oldest first.
     held: Vec<String>,
     parked: BTreeMap<String, Parked>,
@@ -156,6 +158,8 @@ impl TaskManager {
     /// Points the manager at the window as it is now, and starts what waited for the project now on screen.
     pub fn configure(&mut self, view: HostView, now: f64, ids: &mut dyn FnMut() -> String) {
         self.view = view;
+        let project = self.view.workspace_id.clone();
+        self.line.modes.insert(project, self.view.permission_mode);
         if !self.line.held.is_empty() {
             self.resume_held(now, ids);
         }
@@ -163,6 +167,21 @@ impl TaskManager {
 
     pub fn view(&self) -> &HostView {
         &self.view
+    }
+
+    /// The mode of the chat's project now. None for a chat with a mode of its own, as a routine's, which keeps it.
+    pub fn project_mode(&self, chat_id: &str) -> Option<PermissionMode> {
+        let context = self.line.contexts.get(chat_id);
+        if context.is_some_and(|context| context.permission_mode.is_some()) {
+            return None;
+        }
+        let session = self.session(chat_id)?;
+        let project = context
+            .and_then(|context| context.workspace_id.as_deref())
+            .or(session.workspace_id.as_deref())
+            .filter(|id| !id.is_empty())
+            .unwrap_or(DEFAULT_WORKSPACE_ID);
+        self.line.modes.get(project).copied()
     }
 
     /// Runs a chat in its own project, mode and model, or back on the window's with None.

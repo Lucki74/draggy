@@ -199,6 +199,28 @@ describe("the task manager", () => {
     expect(pending[0].request.environment.commandSandbox).toBe("vm");
   });
 
+  it("tells a running turn the mode of its own project, and leaves a routine in its own", () => {
+    let project = "a";
+    let mode: "auto" | "plan" | "ask" = "auto";
+    const { host } = createHost();
+    const live: TaskHost = { ...host, getWorkspaceId: () => project, getPermission: () => ({ mode, grants: [] }) };
+    const manager = createTaskManager(live);
+    const show = (next: string, to: typeof mode) => {
+      [project, mode] = [next, to];
+      manager.configure(live);
+    };
+    show("a", "auto");
+    manager.send("chat-1", "question");
+    manager.setChatContext("routine", { permission: { mode: "auto", grants: [] } });
+    manager.send("routine", "question");
+
+    show("b", "plan");
+    expect(pending[0].host.permissionMode?.()).toBe("auto");
+    show("a", "ask");
+    expect(pending[0].host.permissionMode?.()).toBe("ask");
+    expect(pending[1].host.permissionMode).toBeUndefined();
+  });
+
   it("stops a turn still waiting to learn where commands run", async () => {
     const { host } = createHost();
     host.commandPlace = () => new Promise(() => {});
