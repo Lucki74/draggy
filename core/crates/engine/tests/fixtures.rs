@@ -702,6 +702,7 @@ fn header_facts(value: &Value) -> Option<HeaderFacts> {
         key_length: field("keyLength"),
         value_length: field("valueLength"),
         mtp: field("nextnPredictLayers").is_some(),
+        architecture: String::new(),
     })
 }
 
@@ -789,6 +790,7 @@ fn run_llama_kv(input: &Value) -> Value {
         trained_context: input["traits"]["trainedContext"].as_u64(),
         kv_bytes_q8: input["traits"]["kvBytesQ8"].as_f64(),
         mtp: false,
+        min_p_off: false,
     };
     let plan = determine_kv_cache(
         input["modelBytes"].as_u64(),

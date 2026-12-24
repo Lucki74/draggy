@@ -35,6 +35,7 @@ pub struct HeaderFacts {
     pub key_length: Option<f64>,
     pub value_length: Option<f64>,
     pub mtp: bool,
+    pub architecture: String,
 }
 
 impl From<&GgufHeader> for HeaderFacts {
@@ -47,6 +48,7 @@ impl From<&GgufHeader> for HeaderFacts {
             key_length: header.key_length,
             value_length: header.value_length,
             mtp: header.mtp,
+            architecture: header.architecture.clone(),
         }
     }
 }
@@ -59,6 +61,8 @@ pub struct ModelTraits {
     pub trained_context: Option<u64>,
     pub kv_bytes_q8: Option<f64>,
     pub mtp: bool,
+    /// MiniCPM5 can get stuck repeating itself under llama.cpp's default min-p of 0.05, so its maker asks for 0.
+    pub min_p_off: bool,
 }
 
 impl ModelTraits {
@@ -88,6 +92,7 @@ impl ModelTraits {
             trained_context: positive(facts.context_length).map(|v| v as u64),
             kv_bytes_q8,
             mtp: facts.mtp || mtp_by_name,
+            min_p_off: facts.architecture == "minicpm5_moe",
         }
     }
 }
@@ -446,6 +451,9 @@ pub fn plan_launch(input: &LaunchInput<'_>, supports: &dyn Fn(&str) -> bool) -> 
         "256".to_owned(),
         "--jinja".to_owned(),
     ]);
+    if input.traits.min_p_off && supports("--min-p") {
+        args.extend(["--min-p".to_owned(), "0".to_owned()]);
+    }
 
     // A draft that would push the model off the card is dropped before any flag is chosen.
     let mut draft_dropped_for_fit = false;
@@ -572,6 +580,7 @@ mod tests {
             trained_context: trained,
             kv_bytes_q8: kv,
             mtp: false,
+            min_p_off: false,
         }
     }
 
@@ -585,6 +594,7 @@ mod tests {
             key_length: Some(128.0),
             value_length: Some(128.0),
             mtp: false,
+            architecture: "llama".to_owned(),
         };
         let traits = ModelTraits::from_facts(Some(&facts), "m.gguf");
         assert_eq!(traits.trained_context, Some(131_072));
@@ -774,6 +784,24 @@ mod tests {
             moe_stream: None,
             projector: None,
         }
+    }
+
+    #[test]
+    fn only_minicpm5_runs_without_min_p() {
+        let min_p = |architecture: &str, listed: bool| {
+            let facts = HeaderFacts {
+                architecture: architecture.to_owned(),
+                ..HeaderFacts::default()
+            };
+            let traits = ModelTraits::from_facts(Some(&facts), "m.gguf");
+            let args =
+                plan_launch(&launch_input(&traits), &|flag| listed && flag == "--min-p").args;
+            let at = args.iter().position(|arg| arg == "--min-p");
+            at.map(|at| args[at + 1].clone())
+        };
+        assert_eq!(min_p("minicpm5_moe", true).as_deref(), Some("0"));
+        assert_eq!(min_p("minicpm5_moe", false), None);
+        assert_eq!(min_p("qwen4exp", true), None);
     }
 
     #[test]
