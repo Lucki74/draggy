@@ -140,7 +140,7 @@ pub fn save(data_dir: &Path, dir: &Path) -> Result<(), String> {
     write_record(data_dir, &record)
 }
 
-/// The fastest internal drive with room. Between equals a second drive wins when it has plenty of
+/// The fastest internal drive with room. A second drive is preferred only when it has plenty of
 /// room or more than the system drive.
 pub fn recommend(candidates: &[Candidate]) -> Option<&Candidate> {
     let system_free = candidates
@@ -158,8 +158,8 @@ pub fn recommend(candidates: &[Candidate]) -> Option<&Candidate> {
         .filter(|candidate| candidate.system || candidate.free_bytes >= MIN_FREE_BYTES)
         .max_by_key(|candidate| {
             (
-                candidate.speed,
                 roomy(candidate),
+                candidate.speed,
                 !candidate.system,
                 candidate.free_bytes,
             )
@@ -532,11 +532,24 @@ mod tests {
         ];
         assert_eq!(pick(&tight), "system");
 
+        let faster_tight = [
+            candidate("system", Speed::Ssd, true, 900),
+            candidate("second", Speed::Nvme, false, 25),
+        ];
+        assert_eq!(pick(&faster_tight), "system");
+
         let roomier = [
             candidate("system", Speed::Nvme, true, 15),
             candidate("second", Speed::Nvme, false, 25),
         ];
         assert_eq!(pick(&roomier), "second");
+
+        let mut external_system = candidate("system", Speed::Ssd, true, 900);
+        external_system.external = true;
+        assert_eq!(
+            pick(&[external_system, candidate("second", Speed::Nvme, false, 25)]),
+            "second"
+        );
     }
 
     #[test]
