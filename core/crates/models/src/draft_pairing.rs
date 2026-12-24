@@ -21,8 +21,9 @@ pub struct DraftEntry {
 
 /// Most llama.cpp builds refuse a draft whose vocabulary differs by more than this.
 const MAX_VOCAB_DIFFERENCE: f64 = 128.0;
-/// Below this a model is about as cheap to run as its draft, so drafting only adds work: 2.5 GiB.
-const MIN_TARGET_BYTES: u64 = 2_684_354_560;
+/// Below this a plain draft costs more than it saves: 8 GiB. A 4 GiB Qwen3 4B wrote 7% slower with its 0.6B draft on an
+/// RTX 4070, although 85% of the drafted tokens were accepted.
+pub const MIN_TARGET_BYTES: u64 = 8_589_934_592;
 
 pub const FAMILY_DRAFTS: &[DraftEntry] = &[
     DraftEntry {

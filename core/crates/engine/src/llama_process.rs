@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use draggy_models::draft_model::Drafts;
+use draggy_models::draft_pairing::MIN_TARGET_BYTES;
 use draggy_models::gguf::{GgufHeader, read_header};
 use draggy_models::mmproj::Projectors;
 use draggy_models::shards::{parse_shard, shard_names};
@@ -765,9 +766,23 @@ where
         lock(&inner.drafts).find_companion_draft(&dir, &base)
     };
     let tuning = llama_draft_stats::draft_settings(request.user_data.as_deref(), &model);
-    let draft_path = draft_companion.clone().filter(|_| tuning.enabled);
+    // A draft whose header cannot be read is asked for as a plain one, and the engine reports what is wrong with it.
+    let draft_type = draft_companion
+        .as_deref()
+        .and_then(header_of)
+        .map_or(Some("draft-simple"), |header| {
+            draft_spec_type(&header.architecture, header.mtp)
+        });
+    // Older versions downloaded plain drafts for smaller models too, so the size is checked here as well.
+    let too_small =
+        draft_type == Some("draft-simple") && bytes.is_some_and(|size| size < MIN_TARGET_BYTES);
+    let draft_path = draft_companion
+        .clone()
+        .filter(|_| tuning.enabled && !too_small);
     if draft_companion.is_some() && !tuning.enabled {
         log_draft_off(&base, &tuning);
+    } else if draft_companion.is_some() && too_small {
+        tracing::info!(target: "engine.llama", model = %base, "draft model off: the model is too small to gain from it");
     }
     let projector = if request.skip_projector {
         None
@@ -782,13 +797,6 @@ where
     let projector_text = projector
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
-    // A draft whose header cannot be read is asked for as a plain one, and the engine reports what is wrong with it.
-    let draft_type = draft_path
-        .as_deref()
-        .and_then(header_of)
-        .map_or(Some("draft-simple"), |header| {
-            draft_spec_type(&header.architecture, header.mtp)
-        });
     let draft = draft_text.as_deref().map(|path| DraftCandidate {
         path,
         bytes: draft_path.as_deref().and_then(file_len),

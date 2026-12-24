@@ -13,6 +13,7 @@ use draggy_engine::llama_args::Speculation;
 use draggy_engine::llama_health::{Clock, HealthProbe};
 use draggy_engine::llama_process::{FailureKind, Host, LlamaSupervisor, StartRequest};
 use draggy_engine::platform::Os;
+use draggy_models::draft_pairing::MIN_TARGET_BYTES;
 use serde_json::Value;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -139,6 +140,13 @@ fn request(dir: &Path, binary: &Path, model: &str) -> StartRequest {
         binary_path: Some(binary.to_path_buf()),
     });
     request
+}
+
+/// A model of `bytes`, sparse on disk, with a plain draft beside it.
+fn model_with_draft(dir: &Path, bytes: u64) {
+    let model = fs::File::create(dir.join("seer.gguf")).expect("model");
+    model.set_len(bytes).expect("model size");
+    fs::write(dir.join("seer-draft.gguf"), "x").expect("draft");
 }
 
 fn lines(path: &Path) -> Vec<String> {
@@ -349,8 +357,7 @@ async fn a_projector_the_engine_refuses_is_dropped_and_the_model_starts_without_
 #[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
 async fn a_draft_the_engine_refuses_is_dropped_and_recorded() {
     let dir = tempfile::tempdir().expect("temp dir");
-    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
-    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES);
     let binary = server(
         dir.path(),
         &DRAFT_FLAGS,
@@ -630,8 +637,7 @@ async fn a_start_dropped_while_loading_does_not_strand_the_next_one() {
 #[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
 async fn a_reply_that_reports_its_draft_acceptance_is_measured() {
     let dir = tempfile::tempdir().expect("temp dir");
-    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
-    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES);
     let binary = server(
         dir.path(),
         &DRAFT_FLAGS,
@@ -664,8 +670,7 @@ async fn a_reply_that_reports_its_draft_acceptance_is_measured() {
 #[tokio::test]
 async fn a_draft_starts_at_the_first_try_on_a_build_that_removed_the_old_flags() {
     let dir = tempfile::tempdir().expect("temp dir");
-    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
-    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES);
     fs::write(
         dir.path().join("help.txt"),
         include_str!("help/llama-server-b13648.txt"),
@@ -701,8 +706,7 @@ async fn a_draft_starts_at_the_first_try_on_a_build_that_removed_the_old_flags()
 #[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
 async fn a_draft_measured_too_low_is_not_loaded() {
     let dir = tempfile::tempdir().expect("temp dir");
-    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
-    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES);
     stats_file(dir.path(), r#"{"seer.gguf":{"rate":0.1,"samples":3}}"#);
     let binary = server(
         dir.path(),
@@ -721,10 +725,30 @@ async fn a_draft_measured_too_low_is_not_loaded() {
 
 #[tokio::test]
 #[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
+async fn a_draft_beside_a_model_too_small_to_gain_is_not_loaded() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES - 1);
+    let binary = server(
+        dir.path(),
+        &DRAFT_FLAGS,
+        "printf '%s\\n' \"$@\" > \"DIR/args.txt\"\ntouch \"DIR/up\"\nsleep 30",
+    );
+    let sup = supervisor(dir.path().join("up"), None);
+
+    sup.start(request(dir.path(), &binary, "seer.gguf"))
+        .await
+        .expect("the model starts without its draft");
+    let args = lines(&dir.path().join("args.txt"));
+    assert!(!args.contains(&"--spec-draft-model".to_owned()), "{args:?}");
+    assert_eq!(sup.status().speculation, Speculation::Ngram);
+    sup.stop().await;
+}
+
+#[tokio::test]
+#[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
 async fn a_draft_measured_well_is_asked_for_its_measured_length() {
     let dir = tempfile::tempdir().expect("temp dir");
-    fs::write(dir.path().join("seer.gguf"), "x").expect("model");
-    fs::write(dir.path().join("seer-draft.gguf"), "x").expect("draft");
+    model_with_draft(dir.path(), MIN_TARGET_BYTES);
     stats_file(dir.path(), r#"{"seer.gguf":{"rate":0.7,"samples":5}}"#);
     let binary = server(
         dir.path(),
