@@ -22,7 +22,7 @@ use crate::context_fit::{
 };
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
-use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
+use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::live_turn::LiveTurn;
 use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
@@ -40,7 +40,7 @@ use crate::prompts::{
     PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
     describe_skills, describe_tools_for_prompt, render_memory,
 };
-use crate::repetition::detect_repetition;
+use crate::repetition::find_repetition;
 use crate::resume::{SearchStep, StepApproval, build_resume_message, join_continuation};
 use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
@@ -1752,6 +1752,12 @@ struct Pass {
     loading: bool,
     retry_step_id: Option<String>,
     file_step_id: Option<String>,
+    /// A file written as text is under way, so what has streamed in holds its arguments.
+    file_in_text: bool,
+    /// Arguments of the file being written that its card does not show yet.
+    file_args: Option<String>,
+    /// The file card is behind what has streamed in.
+    file_behind: bool,
     /// One live row and one scanner per call index, so each chunk scans only the new text.
     live_calls: Vec<Option<(String, PartialArgsScanner)>>,
     raw: String,
@@ -2644,9 +2650,8 @@ impl<'a> Turn<'a> {
         if !self.prepared.native_tools && pass.tool_match.is_none() {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
-        let post = detect_repetition(&pass.raw);
-        if post.has_loop {
-            pass.raw = post.trimmed_text;
+        if let Some(looped) = find_repetition(&pass.raw) {
+            pass.raw = looped.trimmed_text;
         }
         pass.text_content = self.clean_text(&pass.raw);
 
@@ -2725,8 +2730,19 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    /// Reads chunks as they arrive: text, reasoning, tool data and the counts, stopping early on a loop or a call.
+    /// Reads the stream to its end, a loop, a call or a failure, and leaves the file card with all that came in.
     fn read_stream(
+        &mut self,
+        pass: &mut Pass,
+        stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
+    ) -> Result<(), TurnError> {
+        let read = self.read_chunks(pass, stream);
+        self.show_file_progress(pass);
+        read
+    }
+
+    /// Reads chunks as they arrive: text, reasoning, tool data and the counts, stopping early on a loop or a call.
+    fn read_chunks(
         &mut self,
         pass: &mut Pass,
         stream: &mut dyn Iterator<Item = Result<ModelChunk, TurnError>>,
@@ -2740,7 +2756,7 @@ impl<'a> Turn<'a> {
             if self.ports.cancel.is_aborted() {
                 break;
             }
-            let chunk = item?;
+            let mut chunk = item?;
             if let Some(error) = chunk.error.as_ref() {
                 return Err(TurnError::Model(error.clone()));
             }
@@ -2750,8 +2766,8 @@ impl<'a> Turn<'a> {
             }
             self.done_loading(pass);
 
-            let added = chunk.content.clone();
-            let thinking_added = chunk.thinking.clone();
+            let added = std::mem::take(&mut chunk.content);
+            let thinking_added = std::mem::take(&mut chunk.thinking);
             let streaming_len: usize = chunk.streaming_calls.as_ref().map_or(0, |calls| {
                 calls
                     .iter()
@@ -2791,14 +2807,19 @@ impl<'a> Turn<'a> {
                     && !pass.maybe_tool_call
                     && has_tool_marker_across(&pass.raw, &added);
                 pass.raw.push_str(&added);
+                // Only the new text can complete a marker, with as much before it as a marker is long.
+                let added_len = utf16_len(&added);
+                pass.file_in_text = pass.file_in_text
+                    || utf16_suffix(&pass.raw, added_len + FILE_TOOL.len() - 1).contains(FILE_TOOL);
 
                 if !self.prepared.native_thinking {
-                    if pass.think_start.is_none() && contains_think_tag(&pass.raw) {
+                    let fresh = utf16_suffix(&pass.raw, added_len + "</think>".len() - 1);
+                    if pass.think_start.is_none() && contains_think_tag(fresh) {
                         pass.think_start = Some(self.ports.clock.now_ms());
                     }
                     if pass.thought_time.is_none()
                         && pass.think_start.is_some()
-                        && pass.raw.contains("</think>")
+                        && fresh.contains("</think>")
                     {
                         pass.thought_time = pass
                             .think_start
@@ -2810,25 +2831,26 @@ impl<'a> Turn<'a> {
                 }
 
                 // Runaway repetition is cut before it fills the reply.
-                let check = detect_repetition(&pass.raw);
-                if check.has_loop {
-                    pass.raw = check.trimmed_text;
+                if let Some(looped) = find_repetition(&pass.raw) {
+                    pass.raw = looped.trimmed_text;
                     break;
                 }
             }
 
             // A file being written shows up as it streams, so the user sees the file grow.
-            let streaming_call = match chunk.streaming_calls.as_ref() {
-                Some(calls) => calls
-                    .iter()
-                    .find(|call| call.name == FILE_TOOL)
-                    .map(|call| call.args_string.clone())
-                    .filter(|args| !args.is_empty()),
-                None if pass.raw.contains(FILE_TOOL) => Some(pass.raw.clone()),
-                None => None,
-            };
-            if let Some(args) = streaming_call {
-                self.show_file_progress(pass, &args);
+            if let Some(calls) = chunk.streaming_calls.as_mut() {
+                let file = calls.iter_mut().find(|call| call.name == FILE_TOOL);
+                if let Some(call) = file.filter(|call| !call.args_string.is_empty()) {
+                    pass.file_args = Some(std::mem::take(&mut call.args_string));
+                    pass.file_behind = true;
+                }
+            } else if pass.file_in_text {
+                pass.file_args = None;
+                pass.file_behind = true;
+            }
+            // Its card opens at once, and then grows as often as the screen is told about it.
+            if pass.file_step_id.is_none() {
+                self.show_file_progress(pass);
             }
             if let Some(calls) = chunk.streaming_calls.as_ref() {
                 self.show_live_calls(pass, calls);
@@ -2849,16 +2871,11 @@ impl<'a> Turn<'a> {
             }
 
             let now = self.ports.clock.now_ms();
-            let all_calls_len = match chunk.streaming_calls.as_ref() {
-                Some(calls) => calls
-                    .iter()
-                    .map(|call| utf16_len(&call.args_string) + utf16_len(&call.name))
-                    .sum(),
-                None => 0,
-            };
-            let emitted = utf16_len(&pass.raw) + utf16_len(&pass.thinking_text) + all_calls_len;
-            if now - pass.last_update > STREAM_UI_INTERVAL_MS && pass.last_emitted != Some(emitted)
-            {
+            if now - pass.last_update <= STREAM_UI_INTERVAL_MS {
+                continue;
+            }
+            let emitted = utf16_len(&pass.raw) + utf16_len(&pass.thinking_text) + streaming_len;
+            if pass.last_emitted != Some(emitted) {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
                 pass.current_thought = if self.prepared.native_thinking {
@@ -2871,11 +2888,11 @@ impl<'a> Turn<'a> {
                 let thought_time = pass
                     .thought_time
                     .or_else(|| pass.think_start.map(|started| (now - started) / 1000.0));
-                let content = pass.current_thought.clone();
-                self.patch_thinking(pass, &content, thought_time);
+                self.patch_thinking(pass, thought_time);
                 let text = pass.text_content.clone();
                 self.show_text(pass, &text);
                 if pass.file_step_id.is_some() {
+                    self.show_file_progress(pass);
                     self.sync_steps();
                 }
                 self.patch_now();
@@ -2901,9 +2918,12 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Creates or updates the step for a file the model is writing.
-    fn show_file_progress(&mut self, pass: &mut Pass, args: &str) {
-        let parsed = extract_file_streaming_args(args);
+    /// Creates or updates the step for a file the model is writing, when more of it has come in.
+    fn show_file_progress(&mut self, pass: &mut Pass) {
+        if !std::mem::take(&mut pass.file_behind) {
+            return;
+        }
+        let parsed = extract_file_streaming_args(pass.file_args.as_deref().unwrap_or(&pass.raw));
         if parsed.filename.is_none() && parsed.content.is_none() {
             return;
         }
@@ -2926,9 +2946,9 @@ impl<'a> Turn<'a> {
                 let filename = parsed.filename.unwrap_or_default();
                 let file_content = parsed.content.unwrap_or_default();
                 self.patch_step(&id, "filename,content,fileContent", |file| {
-                    file.filename = Some(filename.clone());
-                    file.content = Some(content.clone());
-                    file.file_content = Some(file_content.clone());
+                    file.filename = Some(filename);
+                    file.content = Some(content);
+                    file.file_content = Some(file_content);
                 });
             }
         }
@@ -4120,11 +4140,12 @@ impl<'a> Turn<'a> {
     /// The text as the user sees it: tool syntax and reasoning removed, a runaway loop cut. A continued reply keeps
     /// its leading space, which is the only thing keeping the joined words apart.
     fn clean_text(&self, raw: &str) -> String {
-        let trimmed = detect_repetition(raw).trimmed_text;
+        let looped = find_repetition(raw);
+        let trimmed = looped.as_ref().map_or(raw, |found| &found.trimmed_text);
         let cleaned = if self.prepared.clean_stream {
-            trim_js(&trimmed).to_string()
+            trim_js(trimmed).to_string()
         } else {
-            self.parser.strip(&trimmed)
+            self.parser.strip(trimmed)
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;
@@ -4229,11 +4250,9 @@ impl<'a> Turn<'a> {
         );
     }
 
-    fn patch_thinking(&mut self, pass: &Pass, content: &str, thought_time: Option<f64>) {
-        let id = pass.think_step_id.clone();
-        let content = content.to_string();
-        self.patch_step(&id, "content,thoughtTime", |step| {
-            step.content = Some(content.clone());
+    fn patch_thinking(&mut self, pass: &Pass, thought_time: Option<f64>) {
+        self.patch_step(&pass.think_step_id, "content,thoughtTime", |step| {
+            step.content = Some(pass.current_thought.clone());
             if let Some(time) = thought_time {
                 step.extra.insert("thoughtTime".into(), json!(time));
             }
@@ -4258,8 +4277,9 @@ impl<'a> Turn<'a> {
                 self.push_step(step(&id, "text", value, false));
             }
             Some(id) => {
-                let value = value.to_string();
-                self.patch_step(&id, "content", |step| step.content = Some(value.clone()));
+                self.patch_step(&id, "content", |step| {
+                    step.content = Some(value.to_string())
+                });
             }
         }
     }
