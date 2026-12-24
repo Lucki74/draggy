@@ -647,6 +647,16 @@ fn always_is_not_offered_for_a_write_without_a_path_inside_the_folder() {
     let session = editor.session(dir.path());
     for path in paths {
         let prompt = editor.prompt(&session, "Write");
+        if path.is_empty() {
+            // Nothing to ask about: `response` fails on a question, and the model hears what is missing.
+            assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+            let sent = provider.requests().last().expect("a request").to_string();
+            assert!(
+                sent.contains("missing required argument(s): path"),
+                "{sent}"
+            );
+            continue;
+        }
         let ask = editor.until(is_request("session/request_permission"));
         assert_eq!(kinds(&ask), ["allow_once", "reject_once"], "path {path:?}");
         editor.answer(&ask, select("reject_once"));

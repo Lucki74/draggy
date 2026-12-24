@@ -434,7 +434,7 @@ export default function AppShell({
     settings: effectiveSettings,
     environment,
     workspaceId: active.id,
-    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active) },
+    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
     onGrant: workspaces.addGrant,
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;
@@ -845,7 +845,7 @@ export default function AppShell({
       environment,
       models,
       prompt,
-      rules: rulesFor(settings.permissionRules, active),
+      rules: rulesFor(settings.permissionRules, active, workspaces.workspaces),
       label: modelLabel,
       newId: generateId,
       addSession: store.addSession,

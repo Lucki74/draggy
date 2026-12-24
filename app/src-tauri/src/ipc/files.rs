@@ -12,6 +12,8 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use draggy_agent::blocked_paths::{blocked_aliases, led_out, on_disk_in_command};
+use draggy_agent::command_paths::CommandPaths;
 use draggy_documents::office_files::{
     is_executable_name, is_pdf, validate_generated_name, write_generated_file,
 };
@@ -248,6 +250,9 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "fs:move" => fs_move);
     register!(registry, "fs:delete" => fs_delete);
     register!(registry, "fs:search" => fs_search);
+    register!(registry, "fs:blockedAliases" => fs_blocked_aliases);
+    register!(registry, "fs:blockedInCommand" => fs_blocked_in_command);
+    register!(registry, "fs:ledOut" => fs_led_out);
     register!(registry, "create-file" => create_file_channel);
     register!(registry, "read-created-file" => read_created_file);
     register!(registry, "list-created-files" => list_created_files);
@@ -1017,6 +1022,50 @@ async fn fs_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     .await?;
     announce(&app, &for_event, &outcome);
     Ok(outcome)
+}
+
+fn texts(list: Option<&Value>) -> Vec<String> {
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|text| text.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// What the web loop's command names and takes away as the disk has it, as the Rust loop asks itself.
+async fn fs_blocked_in_command(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let of = |key: &str| texts(args.first().and_then(|paths| paths.get(key)));
+    let paths = CommandPaths {
+        named: of("named"),
+        removed: of("removed"),
+        unanswered: false,
+    };
+    let blocked = texts(args.get(1));
+    let root = args.get(2).and_then(Value::as_str).map(str::to_owned);
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        on_disk_in_command(&paths, &blocked, root.as_deref())
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!({ "named": found.named, "removed": found.removed, "unanswered": found.unanswered }))
+}
+
+/// Which "Never allow" paths the web loop's call reaches by another name, as the Rust loop asks itself.
+async fn fs_blocked_aliases(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (paths, blocked) = (texts(args.first()), texts(args.get(1)));
+    let found = tauri::async_runtime::spawn_blocking(move || blocked_aliases(&paths, &blocked))
+        .await
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!(found))
+}
+
+/// Where the web loop's paths really are when a link takes them out of the "Always allow" paths.
+async fn fs_led_out(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (paths, allowed) = (texts(args.first()), texts(args.get(1)));
+    let found = tauri::async_runtime::spawn_blocking(move || led_out(&paths, &allowed))
+        .await
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!(found))
 }
 
 async fn fs_search(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

@@ -11,6 +11,8 @@ use tracing::{debug, warn};
 
 use crate::announcement::announces_action;
 use crate::auto_continue::OutOfContextInfo;
+use crate::blocked_paths::{blocked_aliases, led_out, on_disk_in_command};
+use crate::command_paths::{CommandPaths, outside_sandbox, paths_in_command};
 use crate::commands::{REQUEST_OUTSIDE_SANDBOX, RUN_AS_ADMIN, RUN_COMMAND, TASK_INPUT, input_for};
 use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compaction_block};
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
@@ -30,7 +32,8 @@ use crate::parsing::{
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
-    add_grant, decide, denied_by_user, grants_for, paths_from_args, refusal_for, target_from_args,
+    add_grant, decide, denied_by_user, grants_for, missing_target, nobody_to_ask, path_covers,
+    paths_from_args, refusal_for, target_from_args, without_blocked_files,
 };
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
@@ -918,6 +921,10 @@ pub trait ToolRuntime {
     fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
     /// The turn failed or ran out of passes or budget: a research run is let go as it stands, so it can be resumed.
     fn detach_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
+    /// Where the last command on this computer ended, which is where the next one starts. None for the project folder.
+    fn command_folder(&self) -> Option<PathBuf> {
+        None
+    }
     /// The group a tool belongs to; the browser's tools never overlap.
     fn group(&self, _name: &str) -> Option<&str> {
         None
@@ -956,6 +963,10 @@ pub trait TurnHost {
     /// Notes the user typed while the turn ran, handed over once each before every model request.
     fn take_steering(&mut self) -> Vec<String> {
         Vec::new()
+    }
+    /// The project's mode as it is now. A stricter one than the turn started with holds from the next call.
+    fn permission_mode(&mut self) -> Option<PermissionMode> {
+        None
     }
     /// Why a child run on `model` may not start, asked again before each child turn, or None to let it run.
     fn check_budget(&mut self, _model: &str) -> Option<String> {
@@ -1770,6 +1781,8 @@ struct Turn<'a> {
     ports: Ports<'a>,
     parser: ToolParser,
     prepared: PreparedTurn,
+    /// The mode the turn started in, and the one that holds for the call being checked.
+    start_mode: PermissionMode,
     mode: PermissionMode,
     grants: Vec<Grant>,
     rules: Vec<PermissionRule>,
@@ -1869,6 +1882,7 @@ struct PlacedCall<'a> {
     place: Option<CommandSandbox>,
     host_place: Option<CommandSandbox>,
     host_fallback: bool,
+    left_yolo: bool,
 }
 
 /// The command line a call names, as the waiting step shows it.
@@ -1888,24 +1902,50 @@ struct Checked {
     remembered: Vec<Grant>,
 }
 
-/// Whether `path`, read from `root`, stays inside it once `.` and `..` are worked out. Nothing on disk is looked at.
-fn within(root: &Path, path: &str) -> bool {
-    let lexical = |path: &Path| {
-        let mut resolved = PathBuf::new();
-        for part in path.components() {
-            match part {
-                Component::CurDir => {}
-                Component::ParentDir if !resolved.pop() => return None,
-                Component::ParentDir => {}
-                other => resolved.push(other),
-            }
+/// `path` with `.` and `..` worked out, or none when it climbs above a relative start. Nothing on disk is looked at.
+fn lexical(path: &Path) -> Option<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if !resolved.pop() && !resolved.has_root() => return None,
+            Component::ParentDir => {}
+            other => resolved.push(other),
         }
-        Some(resolved)
-    };
+    }
+    Some(resolved)
+}
+
+/// `path` as a full path read from `root`, as "Never allow" path rules name it. One starting with "~" counts both
+/// ways: the file tools read it as a folder name.
+fn in_folder(root: &Path, path: String) -> Vec<String> {
+    let full = lexical(&root.join(&path)).map(|full| full.to_string_lossy().into_owned());
+    match full {
+        Some(full) if path.starts_with('~') => vec![path, full],
+        Some(full) => vec![full],
+        None => vec![path],
+    }
+}
+
+/// Whether `path`, read from `root`, stays inside it once `.` and `..` are worked out.
+fn within(root: &Path, path: &str) -> bool {
     match (lexical(root), lexical(&root.join(path))) {
         (Some(root), Some(resolved)) => resolved.starts_with(root),
         _ => false,
     }
+}
+
+/// The arguments a tool says every call must have.
+fn required_args<'a>(definitions: &'a [ToolDefinition], name: &str) -> Vec<&'a str> {
+    definitions
+        .iter()
+        .find(|definition| definition.function.name == name)
+        .and_then(|definition| definition.function.parameters.get("required"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 /// The arguments of a call that its tool declares; the permission check reads nothing else. A tool that declares
@@ -2003,6 +2043,7 @@ impl<'a> Turn<'a> {
             prepared,
             ports,
             parser,
+            start_mode: mode,
             mode,
             grants,
             rules,
@@ -3254,6 +3295,7 @@ impl<'a> Turn<'a> {
                     place,
                     host_place: None,
                     host_fallback: false,
+                    left_yolo: false,
                 };
                 let result = self.settle(&placed, checked);
                 if !self.take_native_result(call, with_note(result, note)) {
@@ -3358,9 +3400,16 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// Takes over a stricter mode the user switched to since the turn started, or the turn's own again.
+    fn refresh_mode(&mut self) {
+        let now = self.ports.host.permission_mode();
+        self.mode = now.map_or(self.start_mode, |now| now.min(self.start_mode));
+    }
+
     /// `runCheckedTool` of the web loop: where a command runs, then the verdict, then the call. Without a ready sandbox
     /// a command runs on this computer only after the user approves that one command.
     fn run_checked(&mut self, asked_name: &str, asked_args: &Value) -> String {
+        self.refresh_mode();
         let command = asked_name == RUN_COMMAND || asked_name == REQUEST_OUTSIDE_SANDBOX;
         let mut read = if command {
             self.command_place()
@@ -3419,7 +3468,11 @@ impl<'a> Turn<'a> {
             None
         };
         // A direct request to leave a sandbox that is not ready gets the same per-command card.
+        // A turn that started in YOLO runs its commands on this computer, so in a stricter mode each one is asked about.
+        let left_yolo =
+            command && self.start_mode == PermissionMode::Auto && self.mode != PermissionMode::Auto;
         let host_fallback = guessed
+            || left_yolo
             || host_place.is_some()
             || (self.mode != PermissionMode::Auto
                 && asked_name == REQUEST_OUTSIDE_SANDBOX
@@ -3452,6 +3505,7 @@ impl<'a> Turn<'a> {
             place,
             host_place,
             host_fallback,
+            left_yolo,
         };
         self.settle(&call, checked)
     }
@@ -3475,7 +3529,11 @@ impl<'a> Turn<'a> {
         // The target comes only from arguments the tool declares, so a stray `path` or `command` cannot stand in for it.
         // A command tool runs `command`, so that alone is judged; a `path` beside it must not stand in for it.
         let declared = declared_args(&self.prepared.definitions, name, args);
-        let target = if annotations.executes {
+        // Typing into a task is a command in all but name: the text itself is judged and shown.
+        let typing = name == TASK_INPUT;
+        let target = if typing {
+            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
+        } else if annotations.executes {
             target_from_args(&json!({ "command": declared.get("command") }))
         } else {
             target_from_args(&declared)
@@ -3483,15 +3541,29 @@ impl<'a> Turn<'a> {
         // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
         let named = args.get("shell").and_then(|value| value.as_str());
         let sandboxed = !annotations.outside_sandbox && self.mode != PermissionMode::Auto;
-        let shell = if name == RUN_AS_ADMIN {
+        let shell = if typing {
+            None
+        } else if name == RUN_AS_ADMIN {
             Some("cmd")
         } else {
             named.or(sandboxed.then_some("bash"))
         };
-        let paths = if annotations.executes {
+        let is_command = typing || (annotations.executes && declared.get("command").is_some());
+        let paths = if is_command {
             Vec::new()
         } else {
             paths_from_args(args)
+        };
+        let mut paths = match &self.project_root {
+            // Without a path the whole project is compared.
+            Some(root) if name == "git_diff" && paths.is_empty() => {
+                vec![root.to_string_lossy().into_owned()]
+            }
+            Some(root) => paths
+                .into_iter()
+                .flat_map(|path| in_folder(root, path))
+                .collect(),
+            None => paths,
         };
         if !annotations.executes
             && !annotations.read_only
@@ -3504,19 +3576,61 @@ impl<'a> Turn<'a> {
             };
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
-        // Typing into a task keeps the earlier behaviour; the card shows the text.
-        let typing = name == TASK_INPUT;
+        let values = |effect: &str| -> Vec<String> {
+            self.rules
+                .iter()
+                .filter(|rule| rule.effect == effect && rule.kind == "path")
+                .map(|rule| rule.value.clone())
+                .collect()
+        };
+        let (blocked, allowed) = (values("deny"), values("allow"));
+        let led = if allowed.is_empty() || annotations.executes {
+            Vec::new()
+        } else {
+            led_out(&paths, &allowed)
+        };
+        if !blocked.is_empty() && !paths.is_empty() {
+            paths.extend(blocked_aliases(&paths, &blocked).concat());
+        }
+        paths.extend(led);
+        let mut in_command = CommandPaths::default();
+        if let (true, Some(command)) = (is_command && !blocked.is_empty(), &target) {
+            let root = self
+                .project_root
+                .as_ref()
+                .map(|root| root.to_string_lossy().into_owned())
+                // Where the whole project is blocked, a word such as "npm" names nothing in it.
+                .filter(|root| !blocked.iter().any(|rule| path_covers(rule, root)));
+            // A command starts in the folder the last one ended in.
+            let last = self
+                .ports
+                .tools
+                .command_folder()
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .filter(|_| root.is_some());
+            in_command = paths_in_command(command, root.as_deref(), last.as_deref(), typing);
+            if root.is_none() {
+                // Where the whole project is blocked, the sandbox still has its own path to it.
+                let project = self
+                    .project_root
+                    .as_ref()
+                    .map(|root| root.to_string_lossy());
+                for names in [&mut in_command.named, &mut in_command.removed] {
+                    *names = std::mem::take(names)
+                        .into_iter()
+                        .flat_map(|path| outside_sandbox(path, project.as_deref()))
+                        .collect();
+                }
+            }
+            in_command = on_disk_in_command(&in_command, &blocked, root.as_deref());
+        }
+        // Control characters can rewrite the line before it runs, so no saved rule covers a text that holds one.
+        let rewrites = target
+            .as_deref()
+            .is_some_and(|text| text.contains(|c: char| c.is_ascii_control()));
         let typing_here = typing
             && self.mode != PermissionMode::Auto
-            && matches!(
-                self.command_sandbox,
-                Some(
-                    CommandSandbox::NotSetUp
-                        | CommandSandbox::Failed
-                        | CommandSandbox::Unavailable
-                        | CommandSandbox::Mac
-                )
-            );
+            && (rewrites || self.command_sandbox != Some(CommandSandbox::Vm));
         // A host whose every command is asked about, as an editor's outside its sandbox.
         let host_fallback =
             host_fallback || typing_here || (self.host_commands && annotations.executes);
@@ -3529,6 +3643,7 @@ impl<'a> Turn<'a> {
             shell,
             rules: &self.rules,
             paths: &paths,
+            named: &in_command,
             host_fallback,
             rater: self.rater.as_ref().map(|shared| &*shared.0),
         });
@@ -3537,11 +3652,6 @@ impl<'a> Turn<'a> {
             Vec::new()
         } else {
             grants_for(name, target.as_deref(), annotations, shell)
-        };
-        let target = if typing {
-            input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
-        } else {
-            target
         };
         Checked {
             verdict,
@@ -3590,10 +3700,22 @@ impl<'a> Turn<'a> {
         remembered: &[Grant],
     ) -> String {
         let name = call.name;
+        // A command tool the turn was not offered has no schema here, and still needs its command.
+        let required = if matches!(name, RUN_COMMAND | REQUEST_OUTSIDE_SANDBOX | RUN_AS_ADMIN) {
+            vec!["command"]
+        } else {
+            required_args(&self.prepared.definitions, name)
+        };
+        if let Some(missing) = missing_target(call.args, &required) {
+            return format!("TOOL ERROR ({name}): missing required argument(s): {missing}.");
+        }
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
         if !self.ports.host.can_ask() || self.ports.cancel.is_aborted() {
             tracing::warn!(target: "agent.loop", tool = name, "no one to ask, call refused");
-            return refusal_for(name, verdict);
+            if self.ports.cancel.is_aborted() {
+                return refusal_for(name, verdict);
+            }
+            return nobody_to_ask(name);
         }
 
         let id = self.next_id();
@@ -3621,6 +3743,8 @@ impl<'a> Turn<'a> {
             if call.asked_name == RUN_COMMAND {
                 approval.extra.insert("rerouted".into(), json!(true));
             }
+        } else if call.left_yolo {
+            approval.extra.insert("outside".into(), json!(true));
         }
         pending.approval = Some(approval);
         self.push_step(pending);
@@ -3635,7 +3759,7 @@ impl<'a> Turn<'a> {
         };
         let Some(answer) = self.ports.host.request_approval(&request) else {
             tracing::warn!(target: "agent.loop", tool = name, "approval unavailable, call refused");
-            return refusal_for(name, verdict);
+            return nobody_to_ask(name);
         };
         self.patch_step(&id, "answer,isComplete", |step| {
             step.answer = Some(answer.as_str().into());
@@ -3679,15 +3803,12 @@ impl<'a> Turn<'a> {
         }
         if call.host_fallback {
             // A command meant for the sandbox runs there if it became ready while the card waited.
-            let now = if call.asked_name == RUN_COMMAND {
-                self.command_place()
-            } else {
-                Ok(call.place)
-            };
+            let ready = call.asked_name == RUN_COMMAND
+                && self.command_place() == Ok(Some(CommandSandbox::Vm));
             if self.ports.cancel.is_aborted() {
                 return CANCELLED_RESULT.to_string();
             }
-            if now == Ok(Some(CommandSandbox::Vm)) {
+            if ready {
                 return self.execute(RUN_COMMAND, call.asked_args);
             }
         }
@@ -3727,7 +3848,17 @@ impl<'a> Turn<'a> {
         if name == RUN_SUBAGENT {
             return self.run_subagents(&[args]).remove(0);
         }
-        self.with_tools(|tools, ctx| tools.run(name, args, ctx))
+        let output = self.with_tools(|tools, ctx| tools.run(name, args, ctx));
+        match &self.project_root {
+            Some(root) if matches!(name, "code_search" | "repo_map") => {
+                without_blocked_files(output, &self.rules, |path, blocked| {
+                    let mut names = in_folder(root, path.to_owned());
+                    names.extend(blocked_aliases(&names, blocked).concat());
+                    names
+                })
+            }
+            _ => output,
+        }
     }
 
     /// Runs `work` over the turn's tools. The rows they push reach the screen when a tool shows them and get the times
@@ -3826,6 +3957,7 @@ impl<'a> Turn<'a> {
         )
         .map_err(|summary| tool_result(SubagentStatus::Failed, 0, &summary))?;
         // The step appears at once as queued, so the user sees a waiting child and can stop it.
+        self.refresh_mode();
         let step_id = self.next_id();
         let state = SubagentStepState {
             task: request.task.clone(),

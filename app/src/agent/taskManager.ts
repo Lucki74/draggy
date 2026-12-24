@@ -310,6 +310,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const turnMessage = new Map<string, string>();
   /** Notes typed while a turn ran, waiting for its next step. */
   const steers = new Map<string, string[]>();
+  /** The mode each project was last seen in, so a turn hears of a switch even with another project on screen. */
+  const projectModes = new Map<string, PermissionMode>();
   let steerSnapshot: Record<string, string[]> = {};
   const steerListeners = new Set<() => void>();
   /** Chats whose message waits behind another chat's turn, with the reply that says so. */
@@ -790,6 +792,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const callbacks: AgentHost = {
         t: host.t,
         commandPlace: readPlace && (() => readPlace(yolo)),
+        // A chat with a mode of its own, as a routine's, keeps it.
+        permissionMode: context?.permission ? undefined : () => projectModes.get(workspaceId),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
         rateCommand: request.settings.smartApprovals ? rateCommand : undefined,
@@ -807,6 +811,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             }
             asking.set(question.id, { chatId, answer: resolve });
           }),
+        unattended: context?.unattended,
         requestApproval: (approval) =>
           new Promise<ApprovalAnswer>((resolve) => {
             if (context?.unattended) {
@@ -1594,6 +1599,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   return {
     configure: (next: TaskHost) => {
       host = next;
+      projectModes.set(host.getWorkspaceId(), host.getPermission().mode);
       if (heldForProject.size > 0) resumeHeld();
     },
     run,

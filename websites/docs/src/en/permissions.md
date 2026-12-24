@@ -51,7 +51,7 @@ These do not block:
 
 ## Reading never asks
 
-In any mode, plan mode included: reading and listing files, searching them, git status and diffs, web search, your document library, loading a skill, writing the plan.
+In any mode, plan mode included: reading and listing files, searching them, git status and diffs, web search, your document library, loading a skill, writing the plan. In **Ask first** and **Accept edits**, a git command that prints file contents, such as `git diff`, asks once a Never allow rule for a path holds in the project, because it could show the blocked file.
 
 ## The card
 
@@ -72,4 +72,4 @@ When no sandbox is ready, macOS included, a command that would run on your compu
 
 **Smart approvals**, in `Settings → Code → Permissions`, lets a small risk model on this computer run low-risk commands in the sandbox without asking. Anything it flags or cannot rate still asks. It is off until you turn it on, and turning it on asks before downloading the model and ONNX Runtime, which run on this computer only. **Remove the risk model** deletes them.
 
-`Settings → Code → Permissions` holds rules that apply in every mode. Pick **Always allow** or **Never allow**, a kind (command, path, tool or website), the rule itself and where it holds: all projects or one. A Never allow rule wins over every mode and every Always allow, so a blocked command stays blocked even in auto.
+`Settings → Code → Permissions` holds rules that apply in every mode. Pick **Always allow** or **Never allow**, a kind (command, path, tool or website), the rule itself and where it holds: all projects or one. A Never allow rule wins over every mode and every Always allow, so a blocked command stays blocked even in **YOLO**. A blocked path also stops a command that names the file, one with a wildcard that fits it, and one that deletes or moves the folder it is in. For a rule with a wildcard, Draggy does not look inside folders of installed packages and builds, such as `node_modules`, `.venv` and `target`, before one is deleted. In a path, `*` and `?` stand for parts of a name: `*.pem` covers such files in every folder of the project, `src/*.pem` only those in `src`. A name without a wildcard, such as `.env`, covers the one in the project folder, and `**/.env` covers it in every folder. An Always allow path does not cover a link that leads out of it. A task that works in its own worktree follows the rules of the project it was started from, and [`draggy acp`](doc:acp) follows only the Never allow rules for all projects. A command rule covers the words it names, so `git push --force` does not cover `git push --force-with-lease` or `git push origin +main`. A command that sets the whole project back, such as `git reset --hard`, can still change a blocked file. A program the command starts can still open the file in another way, so keep what must stay private out of the project folder.

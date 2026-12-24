@@ -104,7 +104,7 @@ export function useBackgroundChats(input: Input) {
         environment: environmentFor(environment, workspace, isProject(workspace), settings.libraryEnabled && indexedWorkspaces.includes(workspace.id), Boolean(git?.available && git.isRepo)),
         // The most a routine may do is the mode saved on it. Nobody answers a prompt, so a call that
         // needs approval is refused.
-        permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace) },
+        permission: { mode: isProject(workspace) ? routine.permissionMode : narrowPermission("turbo", routine.permissionMode), grants: [], rules: rulesFor(settings.permissionRules, workspace, workspaces) },
         unattended: true,
         endsWithTurn: true,
         onEnded: (endedChat, outcome) => {
@@ -243,7 +243,7 @@ export function useBackgroundChats(input: Input) {
       runs.setChatContext(chatId, {
         workspaceId: workspace.id,
         environment: environmentFor(environment, workspace, prompt.code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)),
-        permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace) },
+        permission: { mode: "ask", grants: [], rules: rulesFor(settings.permissionRules, workspace, workspaces) },
         endsWithTurn: true,
         onUpdate: (reply) => {
           if (disposed || (turns.get(deviceId) ?? 0) !== turn) return;

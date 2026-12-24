@@ -217,6 +217,10 @@ impl CommandRunner for AppRunner {
         })
     }
 
+    fn last_folder(&self) -> Option<PathBuf> {
+        host_commands::last_folder(&self.chat_id)
+    }
+
     fn start_background(
         &self,
         root: &Path,

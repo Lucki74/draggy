@@ -2,6 +2,8 @@
 // rules and permissions. Each case calls the TypeScript reference. core/crates/agent/tests/fixtures.rs runs the same
 // JSON through the Rust port, so both must agree.
 // RUNNERS START
+import { holdsPath, namesPath, pathCovers, pathsInCommand, ruleIn } from "../../agent/commandPaths";
+import { rulePaths, rulesInWorktree, typedRules } from "../../agent/permissionRules";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -208,6 +210,7 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         shell: (input.shell as string | undefined) ?? "bash",
         rules: (input.rules ?? []) as PermissionRule[],
         paths: (input.paths ?? []) as string[],
+        unanswered: input.unanswered === true,
         hostFallback: input.hostFallback === true,
         smartApprovals: input.rater !== undefined,
       });
@@ -242,6 +245,21 @@ async function runPermissions(input: Fixture): Promise<unknown> {
       return deniedByUser(tool);
     case "commandReadOnly":
       return commandReadOnly((input.command ?? null) as string | null, (input.shell as string | undefined) ?? "bash");
+    case "ruleCovers":
+      return pathCovers(ruleIn(input.root as string | null, String(input.rule)), String(input.path), input.exact === true);
+    case "typedRules":
+      return typedRules(input.kind as "path" | "command" | "site" | "tool", String(input.text));
+    case "rulesInWorktree": {
+      const effect = input.effect as "allow" | "deny";
+      const held = rulePaths(input.root as string, { effect, value: String(input.rule) }).map((value) => ({ effect, kind: "path" as const, value }));
+      return rulesInWorktree(held, String(input.worktree), input.root as string).map((rule) => rule.value);
+    }
+    case "commandNamesBlocked": {
+      const text = (key: string) => input[key] as string | undefined;
+      const { named, removed } = pathsInCommand(text("command") ?? "", text("folder"), text("last"), input.elsewhere === true);
+      const rule = text("rule") ?? "";
+      return named.some((path) => namesPath(rule, path)) || removed.some((path) => holdsPath(rule, path));
+    }
     case "modeNote":
       return modeChangeNote(input.previous as PermissionMode | undefined, input.current as PermissionMode);
     case "runsOnHost":

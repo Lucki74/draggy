@@ -461,7 +461,7 @@
               },
               {
                 "role": "tool",
-                "content": "TOOL RESULT (write_note): Not allowed. This changes something outside Draggy, so the user is asked first.",
+                "content": "TOOL RESULT (write_note): Not allowed. This needs the user's yes, and nobody is here to give it. Carry on without it, and say in your reply what was left out.",
                 "toolCallId": "call_0",
                 "toolName": "write_note"
               }
@@ -3911,6 +3911,401 @@
             "type": "hook",
             "event": "PostToolUse",
             "tool": "request_outside_sandbox"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Never allow rule for a folder stops a file named from the project folder",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Read the key."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "projectRoot": "/work/app"
+        },
+        "tools": [
+          {
+            "name": "read_file",
+            "description": "Read a file.",
+            "usage": "{\"path\": \"...\"} -> its text",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "annotations": {
+              "readOnly": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": [
+            {
+              "effect": "deny",
+              "kind": "path",
+              "value": "/work/app/private"
+            }
+          ]
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_file",
+                "arguments": {
+                  "path": "private/key.txt"
+                }
+              },
+              {
+                "id": "call_1",
+                "name": "read_file",
+                "arguments": {
+                  "path": "src/../private/key.txt"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Read the key.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Read the key.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_file",
+                    "arguments": {
+                      "path": "private/key.txt"
+                    }
+                  },
+                  {
+                    "id": "call_1",
+                    "name": "read_file",
+                    "arguments": {
+                      "path": "src/../private/key.txt"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_file): Not allowed. The user has blocked this in the Permissions settings. Do not try it another way.",
+                "toolCallId": "call_0",
+                "toolName": "read_file"
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_file): Not allowed. The user has blocked this in the Permissions settings. Do not try it another way.",
+                "toolCallId": "call_1",
+                "toolName": "read_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_file": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "read_file",
+                "target": "private/key.txt",
+                "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+              }
+            },
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "read_file",
+                "target": "src/../private/key.txt",
+                "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval",
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Never allow rule for a command stops it typed into a background task",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Push it."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "task_input",
+            "description": "Type into a background task.",
+            "usage": "{\"task_id\": \"...\", \"text\": \"...\"} -> types it",
+            "parameters": {
+              "task_id": {
+                "type": "string",
+                "description": "The task."
+              },
+              "text": {
+                "type": "string",
+                "description": "What to type."
+              }
+            },
+            "required": [
+              "task_id"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": []
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": [
+            {
+              "effect": "deny",
+              "kind": "command",
+              "value": "git push"
+            }
+          ]
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "task_input",
+                "arguments": {
+                  "task_id": "t1",
+                  "text": "git push origin main"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "task_input"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Push it.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "task_input"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Push it.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "task_input",
+                    "arguments": {
+                      "task_id": "t1",
+                      "text": "git push origin main"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (task_input): Not allowed. The user has blocked this in the Permissions settings. Do not try it another way.",
+                "toolCallId": "call_0",
+                "toolName": "task_input"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "task_input": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "task_input",
+                "target": "git push origin main",
+                "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
           },
           {
             "type": "outOfContext",

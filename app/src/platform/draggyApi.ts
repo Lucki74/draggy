@@ -226,6 +226,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
+      blockedAliases: (paths, blocked) => ipc.invoke("fs:blockedAliases", paths, blocked),
+      blockedInCommand: (paths, blocked, root) => ipc.invoke("fs:blockedInCommand", paths, blocked, root),
+      ledOut: (paths, allowed) => ipc.invoke("fs:ledOut", paths, allowed),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
       checkpoints: (workspaceId) =>
         ipc.invoke("checkpoint:list", workspaceId),
@@ -402,6 +405,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       cancel: (runId) => ipc.invoke("commands:cancel", runId),
       detach: (runId) => ipc.invoke("commands:detach", runId),
       resetState: (chatId) => ipc.invoke("commands:resetState", chatId),
+      folder: (chatId) => ipc.invoke("commands:folder", chatId),
       onOutput: (callback) => subscribe("commands:output", callback),
       onBlockStart: (callback) => subscribe("commands:blockStart", callback),
       onBlockEnd: (callback) => subscribe("commands:blockEnd", callback),

@@ -1134,11 +1134,17 @@ impl ChatTurns {
         self.finish(&turn, finished, outcome, grown);
     }
 
-    /// The notes the running turn reads at its next pass.
+    /// The notes the running turn reads at its next pass, and the mode its next call runs in.
     fn steering(&self, turn: &Turn) -> Steering {
         let me = self.me.clone();
+        let chat_id = turn.chat_id.clone();
+        let mode = Arc::new(move || {
+            let turns = me.upgrade()?;
+            turns.lock().manager.project_mode(&chat_id)
+        });
+        let me = self.me.clone();
         let turn = turn.clone();
-        Steering(Arc::new(move || {
+        let notes = Arc::new(move || {
             let Some(turns) = me.upgrade() else {
                 return Vec::new();
             };
@@ -1149,7 +1155,8 @@ impl ChatTurns {
             let notes = state.manager.take_steering(&turn);
             turns.commit(&mut state);
             notes
-        }))
+        });
+        Steering { notes, mode }
     }
 
     /// The window's text for `key`, as it sent it with its view.

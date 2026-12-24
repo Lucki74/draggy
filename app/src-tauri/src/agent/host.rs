@@ -10,7 +10,7 @@ use draggy_agent::agent_loop::{
     MessageRefs, PlanItem, TurnHost, Unanswered,
 };
 use draggy_agent::hooks::{HookDecision, HookEvent};
-use draggy_agent::permissions::Grant;
+use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::prompts::CommandSandbox;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_inbox::TaskInboxItem;
@@ -39,9 +39,14 @@ impl TextLookup for AppText {
     }
 }
 
-/// Where a running turn reads the notes the user added since its last pass.
+/// Where a running turn reads what the user changed since it started.
 #[derive(Clone)]
-pub struct Steering(pub Arc<dyn Fn() -> Vec<String> + Send + Sync>);
+pub struct Steering {
+    /// The notes added since the last pass, each handed over once.
+    pub notes: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
+    /// The project's mode now, or None for a chat with a mode of its own.
+    pub mode: Arc<dyn Fn() -> Option<PermissionMode> + Send + Sync>,
+}
 
 impl std::fmt::Debug for Steering {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -176,7 +181,13 @@ impl TurnHost for AppTurnHost {
     fn take_steering(&mut self) -> Vec<String> {
         self.steering
             .as_ref()
-            .map_or_else(Vec::new, |steering| (steering.0)())
+            .map_or_else(Vec::new, |steering| (steering.notes)())
+    }
+
+    fn permission_mode(&mut self) -> Option<PermissionMode> {
+        self.steering
+            .as_ref()
+            .and_then(|steering| (steering.mode)())
     }
 
     fn check_budget(&mut self, model: &str) -> Option<String> {

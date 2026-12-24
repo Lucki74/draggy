@@ -2652,7 +2652,7 @@ fn a_steering_read_after_the_quit_takes_and_writes_nothing() {
     harness.turns.flush();
     let stored = harness.stored();
     let read = harness.turns.steering(&turn);
-    assert!((read.0)().is_empty());
+    assert!((read.notes)().is_empty());
     assert_eq!(harness.turns.snapshot().steers[CHAT], ["Late note"]);
     assert_eq!(harness.stored(), stored);
     harness.settled();

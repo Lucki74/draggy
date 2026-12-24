@@ -1142,9 +1142,11 @@ dependencies = [
  "fancy-regex 0.19.2",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
 ]
 
 [[package]]
