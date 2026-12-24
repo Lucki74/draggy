@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
+import { isTyping, underLayer } from "../ui/overlays";
 import type { BrowserConsentAsk } from "../types";
 
 type Choice = "session" | "once" | "deny";
 
 /** Main denies a question nobody answered after this long, so the card goes with it. */
 const CONSENT_WAIT_MS = 120_000;
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 /** The browser agent asking to act on a site, in the chat where the user is looking. Allow for the
  * session, allow this once, or deny. The always-allow list lives in Settings. */
@@ -30,7 +27,7 @@ export default function BrowserConsentCard({ t }: { t: (key: string) => string }
   const askId = ask?.id;
   useEffect(() => {
     if (!askId) return;
-    if (!isTyping(document.activeElement)) firstChoice.current?.focus({ preventScroll: false });
+    if (!isTyping(document.activeElement) && !underLayer(firstChoice.current)) firstChoice.current?.focus({ preventScroll: false });
     const timer = setTimeout(() => setAsk(null), CONSENT_WAIT_MS);
     return () => clearTimeout(timer);
   }, [askId]);
