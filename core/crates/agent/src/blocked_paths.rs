@@ -234,9 +234,15 @@ fn in_command_with(
         .filter_map(|rule| Some(full_path(rule.trim(), home)?.to_string_lossy().into_owned()))
         .collect();
     // Below a folder nobody knows, a word can only reach a rule of the project in the project.
+    // On Windows a rule like "/etc" has no drive, so it is not among the ruled ones and may be anywhere.
+    let placed = |rule: &String| {
+        let path = Path::new(rule.trim());
+        path.is_absolute() || !path.has_root()
+    };
     let root = root
         .map(|root| root.trim_end_matches(['/', '\\']))
-        .filter(|root| ruled.iter().all(|rule| Path::new(rule).starts_with(root)));
+        .filter(|root| ruled.iter().all(|rule| Path::new(rule).starts_with(root)))
+        .filter(|_| blocked.iter().all(placed));
     let mut spread = |list: &[String], removed: bool| -> Vec<String> {
         let words = list.iter().flat_map(|word| {
             let below = word.strip_prefix("**/").filter(|rest| wild(rest));
