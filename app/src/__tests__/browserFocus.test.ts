@@ -5,7 +5,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 /** The script the browser agent runs before it presses Enter or Space (src-tauri/src/browser/act.rs). */
 const script = readFileSync(join(__dirname, "../../src-tauri/src/browser/focus.js"), "utf8");
-const focus = () => (0, eval)(script) as Record<string, string>;
+const look = (0, eval)(script) as (point: { x: number; y: number } | null) => Record<string, string>;
+const focus = () => look(null);
 
 const show = (html: string, focused?: string) => {
   document.body.innerHTML = html;
@@ -14,6 +15,15 @@ const show = (html: string, focused?: string) => {
 };
 
 beforeAll(() => {
+  customElements.define(
+    "closed-button",
+    class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: "closed" }).innerHTML = "<button>Delete</button>";
+      }
+    },
+  );
   // jsdom has no layout, so it leaves innerText out.
   Object.defineProperty(HTMLElement.prototype, "innerText", { configurable: true, get: function (this: HTMLElement) { return this.textContent; } });
 });
@@ -42,6 +52,51 @@ describe("what has the focus", () => {
     ["a field tied to a form elsewhere", '<input id="x" form="f"><form id="f"><input type="image" alt="Pay now"></form>'],
   ])("says what Enter in %s would press", (_what, html) => {
     expect(show(html, "#x").submits).toBe("Pay now");
+  });
+
+  it("says what a click at a point would press", () => {
+    document.body.innerHTML = '<button><span>Delete</span></button>';
+    document.elementFromPoint = () => document.querySelector("span");
+    expect(look({ x: 4, y: 4 })).toMatchObject({ kind: "control", role: "button", name: "Delete" });
+  });
+
+  it.each([
+    ["an icon with a role of its own", '<button aria-label="Delete account"><svg role="img" id="x"></svg></button>', { kind: "control", role: "button", name: "Delete account" }],
+    ["text with a role of its own", '<button><span role="presentation" id="x">Delete all</span></button>', { kind: "control", name: "Delete all" }],
+    ["a div with the hand pointer", '<div style="cursor: pointer"><b id="x">Delete</b> everything</div>', { kind: "control", role: "area", name: "Delete everything" }],
+    ["a div with a click handler", '<div onclick="void 0" id="x">Delete</div>', { kind: "control", role: "area", name: "Delete" }],
+    ["the label of a checkbox", '<label>Delete my data <b id="x">now</b><input type="checkbox"></label>', { kind: "toggle", role: "checkbox", name: "Delete my data now" }],
+    ["an icon font without a name", '<button class="btn"><i class="fa fa-trash" id="x">\uF1F8</i></button>', { kind: "control", role: "button", name: "", hint: "btn x fa fa trash" }],
+    ["an icon the page names in one word", '<button data-testid="deleteRow"><svg id="x"></svg></button>', { kind: "control", name: "", hint: "delete Row x" }],
+    ["a card that holds a button of its own", '<div onclick="void 0"><p id="x">Trip to Rome</p><button>Delete</button></div>', { kind: "control", role: "area", name: "Trip to Rome" }],
+    ["a card with much text", `<div onclick="void 0"><p id="x">${"Order now and more ".repeat(9)}</p></div>`, { kind: "unknown" }],
+    ["a button that is off", '<button disabled><b id="x">Delete</b></button>', { kind: "unknown" }],
+    ["another page inside an object", '<object id="x"></object>', { kind: "frame" }],
+    ["a component that hides its inside", '<closed-button id="x" class="deleteAll"></closed-button>', { kind: "control", role: "area", name: "", hint: "" }],
+    ["a plus sign", '<button id="x">+</button>', { kind: "control", role: "button", name: "+" }],
+    ["a link with a longer title", '<a href="/x" id="x" title="Delete this message from your inbox">Delete</a>', { kind: "control", role: "link", name: "Delete" }],
+    ["plain text", '<p id="x">Delete</p>', { kind: "unknown" }],
+  ])("finds what a click on %s presses", (_what, html, expected) => {
+    document.body.innerHTML = html;
+    document.elementFromPoint = () => document.querySelector("#x");
+    expect(look({ x: 4, y: 4 })).toMatchObject(expected);
+  });
+
+  it("says when a click lands in a frame it cannot read", () => {
+    document.body.innerHTML = "<iframe></iframe>";
+    const frame = document.querySelector("iframe")!;
+    document.elementFromPoint = () => frame;
+    Object.defineProperty(frame, "contentDocument", { value: null });
+    expect(look({ x: 4, y: 4 }).kind).toBe("frame");
+  });
+
+  it("finds the button in a component around its slotted text", () => {
+    document.body.innerHTML = '<div id="host"><i id="x">Delete</i></div>';
+    const root = document.querySelector("#host")!.attachShadow({ mode: "open" });
+    root.innerHTML = '<button aria-label="Delete it"><slot></slot></button>';
+    root.elementFromPoint = () => document.querySelector("#x");
+    document.elementFromPoint = () => document.querySelector("#x");
+    expect(look({ x: 4, y: 4 })).toMatchObject({ kind: "control", role: "button" });
   });
 
   it("joins every label an icon button has", () => {

@@ -27,9 +27,9 @@ const SELECT_ALL_FN: &str = "function() { if (typeof this.select === 'function')
 const READ_BACK_FN: &str = "function() { if (this.type === 'password') return { hidden: true }; return { value: this.value !== undefined ? this.value : (this.innerText || '') }; }";
 const CHOOSE_FN: &str = "function(want) { if (this.tagName !== 'SELECT') return { notSelect: true }; const options = Array.from(this.options); const index = options.findIndex((o) => (want.value !== undefined && o.value === want.value) || (want.label !== undefined && o.text.trim() === want.label)); if (index < 0) return { missing: true, options: options.map((o) => o.text.trim()).slice(0, 30) }; this.selectedIndex = index; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return { chosen: options[index].text.trim(), value: options[index].value }; }";
 const ATTRS_FN: &str = "function() { const label = this.labels && this.labels[0] ? this.labels[0].textContent : this.getAttribute('aria-label'); return { type: this.type || '', autocomplete: this.getAttribute('autocomplete') || '', name: this.name || '', id: this.id || '', placeholder: this.placeholder || '', label: label || '' }; }";
-/// What has the focus, looking inside open shadow roots and frames the page may read. Anything it
-/// cannot place is "unknown". The name joins every label, since an icon button can hide its real one.
-const FOCUS: &str = include_str!("focus.js");
+/// What has the focus or lies under a point, looking inside open shadow roots and frames the page may read. Anything
+/// it cannot place is "unknown".
+const LOOK: &str = include_str!("focus.js");
 const POSITION: &str = "({ y: Math.round(scrollY), max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)) })";
 
 fn invalid(message: &str) -> Fail {
@@ -115,7 +115,7 @@ where
     for _ in 0..times {
         let mut agreed = None;
         for asked in 0.. {
-            let focus = pages::evaluate(cdp, FOCUS).await?;
+            let focus = focused(cdp).await?;
             let Some(why) = safety::risky_press(activation, &focus) else {
                 break;
             };
@@ -136,10 +136,22 @@ where
     Ok(())
 }
 
+/// What has the focus, for `safety::risky_press`.
+async fn focused(cdp: &impl Cdp) -> Result<Value, Fail> {
+    Ok(pages::evaluate(cdp, &format!("({LOOK})(null)")).await?)
+}
+
+/// Why a click at a point of the page needs the user's word, or None for an ordinary one.
+pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<String>, Fail> {
+    let point = json!({ "x": x, "y": y });
+    let pressed = pages::evaluate(cdp, &format!("({LOOK})({point})")).await?;
+    Ok(safety::risky_click(&pressed))
+}
+
 /// Why Enter in the field behind `object_id` needs the user's word. The field is given the focus first, as typing does.
 pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<String, Fail> {
     call_on(cdp, object_id, "function() { this.focus(); }").await?;
-    let focus = pages::evaluate(cdp, FOCUS).await?;
+    let focus = focused(cdp).await?;
     Ok(safety::risky_press(keys::Activation::Enter, &focus)
         .unwrap_or_else(|| safety::ENTER_WHY.to_owned()))
 }

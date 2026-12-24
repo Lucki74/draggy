@@ -1875,10 +1875,16 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
                 }
                 point
             }
-            (None, None) => observer.shot_point(
-                options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-                options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-            )?,
+            (None, None) => {
+                let point = observer.shot_point(
+                    options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                    options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+                )?;
+                if let Some(why) = act::click_why(&*cdp, point).await? {
+                    confirm(&gate, &cdp, &why).await?;
+                }
+                point
+            }
         };
         let button = options
             .get("button")
@@ -1993,9 +1999,14 @@ pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
+    let gate = app.clone();
     Ok(acting(&app, "dragging", None, move |cdp| async move {
         let a = locate(&observer, &cdp, &from).await?;
         let b = locate(&observer, &cdp, &to).await?;
+        // A drag that ends where it began is a click, and one onto a button may do what the button does.
+        if let Some(why) = act::click_why(&*cdp, b).await? {
+            confirm(&gate, &cdp, &why).await?;
+        }
         act::drag(&*cdp, a, b).await?;
         Ok(json!({}))
     })
