@@ -1,3 +1,4 @@
+import { pathsFromArgs } from "../agent/permissions";
 import { registerTools } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
 import type { GitChange, GitStatus } from "../types";
@@ -188,8 +189,10 @@ const gitDiff: ToolSpec = {
   },
 };
 
+// Git runs on the computer, not in the sandbox, so every mode but YOLO asks first.
 const WRITE_ANNOTATIONS = {
   executes: true,
+  outsideSandbox: true,
   readOnly: false,
   readOnlyHint: false,
   destructive: false,
@@ -202,12 +205,6 @@ const WRITE_ANNOTATIONS = {
 
 const canWrite = (environment: Parameters<NonNullable<ToolSpec["available"]>>[0]) =>
   Boolean(environment.hasFolder && environment.hasGit) && !environment.readOnlyTools;
-
-const pathsOf = (args: Record<string, unknown>): string[] => {
-  const raw = args.paths;
-  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/\r?\n/) : [];
-  return list.map((item) => String(item).trim()).filter(Boolean);
-};
 
 const gitLog: ToolSpec = {
   name: "git_log",
@@ -282,7 +279,7 @@ function writeTool(
     annotations: WRITE_ANNOTATIONS,
     available: canWrite,
     run: async (args, ctx) => {
-      const paths = pathsOf(args);
+      const paths = pathsFromArgs({ paths: args.paths });
       if (paths.length === 0) return `TOOL RESULT (${name}): Name at least one path.`;
       const result = await api()?.[verb](workspaceOf(ctx), paths);
       if (!result?.success) return `TOOL RESULT (${name}): ${result?.error || NO_BRIDGE}`;
