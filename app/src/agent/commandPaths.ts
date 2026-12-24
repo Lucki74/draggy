@@ -165,7 +165,7 @@ const AWK_OPENS = /getline|system|(^|[^|])\|([^|]|$)|print[^;}]*>/;
 /** PowerShell commands that open or move the files a list gives them, ones that run a block for each, and what opens a
  * file in such a block. */
 const FED = new Set("get-content gc remove-item ri copy-item move-item select-string sls".split(" "));
-const EACH = new Set(["foreach-object", "foreach", "%"]);
+const EACH = new Set(["foreach-object", "foreach", "%", "where-object"]);
 const OPENERS = new Set("cat type copy cp move mv rm del".split(" "));
 /** Programs that take names from what they are given. */
 const NAMED = new Set(["xargs", "parallel", "read"]);
@@ -580,14 +580,14 @@ export function pathsInCommand(command: string, folder: string | undefined, last
     });
     const after = new Map<Command, Reads>();
     for (let at = commands.length - 1; at >= 0; at -= 1) after.set(commands[at], reads(kinds[at], commands[at].next && after.get(commands[at].next as Command)));
+    const has = (one: Command, ...lists: Set<string>[]) => kinds[commands.indexOf(one)].some((kind) => lists.some((list) => list.has(kind)));
     const passes = (one: Command) => {
       const [start, name] = programs[commands.indexOf(one)];
       const words = one.words.slice(start + 1).map((word) => word.text);
       const opens = one.words.slice(0, start).some((word) => programName(word.windows) === "xargs");
       const code = words.filter((word, at) => !word.startsWith("-F") && words[at - 1] !== "-F");
-      return PASSERS.has(name) && !opens && !(/awk$/.test(name) && code.some((word) => word === "-f" || AWK_OPENS.test(word)));
+      return PASSERS.has(name) && !opens && !(/awk$/.test(name) && code.some((word) => /^(-f|--file)/.test(word) || AWK_OPENS.test(word))) && !(name === "where-object" && has(one, SHELLS, CODERS, FED));
     };
-    const has = (one: Command, ...lists: Set<string>[]) => kinds[commands.indexOf(one)].some((kind) => lists.some((list) => list.has(kind)));
     /** The commands after this one in its pipe, up to one that only counts. */
     const later = (one: Command) => {
       const rest: Command[] = [];
@@ -602,6 +602,12 @@ export function pathsInCommand(command: string, folder: string | undefined, last
         rest.some((next) => (has(next, SHELLS, CODERS, FED, NAMED) && !passes(next)) || (has(next, EACH) && has(next, OPENERS))) || (one.inside && !counted)
       );
     };
+    /** The words of a command without the text of a message, or the code of awk, which only looks like a name. */
+    const own = (one: Command, start: number, name: string) => {
+      const words = one.words.slice(start + 1);
+      const script = /awk$/.test(name) ? words.find((word) => !word.bash.startsWith("-")) : undefined;
+      return words.filter((word, at) => word !== script && !(script && word.text.includes("{")) && !JOINED_MESSAGE.test(word.bash) && !MESSAGE_FLAG.test(words[at - 1]?.bash ?? ""));
+    };
     const filled = (words: Word[]) => words.some((word) => /[$`]/.test(word.text) || word.bash.includes(UNKNOWN));
     // The names a loop goes over are only shown.
     const quiet = programs.every(([, name]) => !name || TALKERS.has(name) || LISTERS.has(name) || TASKERS.has(name) || name === "done");
@@ -611,9 +617,12 @@ export function pathsInCommand(command: string, folder: string | undefined, last
       const [start, name] = programs[at];
       if (filled(one.files)) return false;
       if (!name || TALKERS.has(name) || LISTERS.has(name) || name === "done" || name === "read") return true;
-      if (TASKERS.has(name)) return !filled(one.words);
+      // A loop and a variable only hold the names; what is then given one is looked at by itself.
+      if (name === "for" || name === "export") return true;
+      if (filled(own(one, start, name))) return false;
+      if (TASKERS.has(name)) return !has(one, NAMED);
       if (name === "git") return one.words[start + 1]?.bash === "commit" && !has(one, NAMED);
-      return fed.has(one) && (/awk$/.test(name) || !filled(one.words)) && ((COUNTERS.has(name) && !has(one, NAMED)) || passes(one));
+      return fed.has(one) && ((COUNTERS.has(name) && !has(one, NAMED)) || passes(one));
     });
     const look = (one: Command, index: number) => {
       const [start, name] = programs[index];
@@ -695,7 +704,7 @@ export function pathsInCommand(command: string, folder: string | undefined, last
         }
         if (finder && (FINDER_VALUES.test(before) || /^(-e|--regexp|-pattern)$/i.test(before))) return;
         if (finder && /^--(i?glob|include|exclude|exclude-dir|regexp)=/.test(flag)) return;
-        if (pattern && !flag.startsWith("-") && !/^-(literal)?path$|,$/i.test(before)) {
+        if (pattern && !/^[-,]/.test(flag) && !/^-(literal)?path$|,$/i.test(before) ) {
           pattern = false;
           return;
         }

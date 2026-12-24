@@ -49,6 +49,9 @@ const TASK_GIT: &str = "branch switch checkout push pull fetch merge rebase tag 
 /// Programs whose first plain word is a pattern.
 const FINDERS: &str = "grep egrep fgrep zgrep rg ag ack jq yq findstr select-string";
 const FINDER_VALUES: &str = r"^(-[ABCmdDgtT]|--(i?glob|type|type-not|include|exclude|exclude-dir|max-count|context|after-context|before-context|arg|argjson))$";
+/// Flags whose value is the text of a message.
+const MESSAGE_FLAG: &str = r"^(-[a-z]*m|--message|--title|--body|-t|-b)$";
+const JOINED_MESSAGE: &str = r"^(-m|--(message|title|body)=)";
 /// Programs that print names they are given, or some of them, and ones that count them.
 const PASSERS: &str = "head tail sort grep egrep fgrep rg cut tr uniq sed tac rev awk gawk mawk sort-object where-object select-object";
 const COUNTERS: &str = "wc measure-object";
@@ -57,7 +60,7 @@ const AWK_OPENS: &str = r"getline|system|(^|[^|])\|([^|]|$)|print[^;}]*>";
 /// PowerShell commands that open or move the files a list gives them, ones that run a block for each, and what opens a
 /// file in such a block.
 const FED: &str = "get-content gc remove-item ri copy-item move-item select-string sls";
-const EACH: &str = "foreach-object foreach %";
+const EACH: &str = "foreach-object foreach % where-object";
 const OPENERS: &str = "cat type copy cp move mv rm del";
 /// Programs that take names from what they are given.
 const NAMED: &str = "xargs parallel read";
@@ -1023,13 +1026,39 @@ impl Line<'_> {
             !word.text.starts_with("-F") && (*at == 0 || words[at - 1].text != "-F")
         });
         one_of(PASSERS, name)
+            && !(name == "where-object" && self.has(at, &[SHELLS, CODERS, FED]))
             && !self.kinds[at]
                 .iter()
                 .take(*start)
                 .any(|kind| kind == "xargs")
             && !(name.ends_with("awk")
-                && code
-                    .any(|(_, word)| word.text == "-f" || matches(&OPENS, AWK_OPENS, &word.text)))
+                && code.any(|(_, word)| {
+                    word.text.starts_with("-f")
+                        || word.text.starts_with("--file")
+                        || matches(&OPENS, AWK_OPENS, &word.text)
+                }))
+    }
+
+    /// The words of a command without the text of a message, or the code of awk, which only looks like a name.
+    fn own_words(&self, at: usize) -> Vec<&Word> {
+        static MESSAGE: Pattern = OnceLock::new();
+        static JOINED: Pattern = OnceLock::new();
+        let (start, name) = &self.programs[at];
+        let words = self.commands[at].words.get(start + 1..).unwrap_or_default();
+        let script = words
+            .iter()
+            .position(|word| !word.bash.starts_with('-'))
+            .filter(|_| name.ends_with("awk"));
+        let given = |at: usize, word: &Word| {
+            script.is_some_and(|script| script == at || word.text.contains('{'))
+                || matches(&JOINED, JOINED_MESSAGE, &word.bash)
+                || (at > 0 && matches(&MESSAGE, MESSAGE_FLAG, &words[at - 1].bash))
+        };
+        let own = words
+            .iter()
+            .enumerate()
+            .filter(|(at, word)| !given(*at, word));
+        own.map(|(_, word)| word).collect()
     }
 
     /// The commands after this one in its pipe, up to one that only counts, and whether there is such a one.
@@ -1079,29 +1108,35 @@ impl Line<'_> {
 
     /// The same for a list that is passed on: no file and no tool is named by a variable that could hold one of them.
     fn shown(&self) -> bool {
-        let filled = |words: &[Word]| {
+        let filled = |words: &[&Word]| {
             words
                 .iter()
                 .any(|word| word.text.contains(['$', '`']) || word.bash.contains(UNKNOWN))
         };
         self.commands.iter().enumerate().all(|(at, one)| {
             let (start, name) = &self.programs[at];
-            if filled(&one.files) {
+            if filled(&one.files.iter().collect::<Vec<_>>()) {
                 return false;
             }
             let shows = [TALKERS, LISTERS, "done read"];
             if name.is_empty() || shows.iter().any(|list| one_of(list, name)) {
                 return true;
             }
+            // A loop and a variable only hold the names; what is then given one is looked at by itself.
+            if matches!(name.as_str(), "for" | "export") {
+                return true;
+            }
+            if filled(&self.own_words(at)) {
+                return false;
+            }
             if one_of(TASKERS, name) {
-                return !filled(&one.words);
+                return !self.has(at, &[NAMED]);
             }
             if name == "git" {
                 let sub = one.words.get(start + 1);
                 return sub.is_some_and(|word| word.bash == "commit") && !self.has(at, &[NAMED]);
             }
             self.commands.iter().any(|other| other.next == Some(at))
-                && (name.ends_with("awk") || !filled(&one.words))
                 && ((one_of(COUNTERS, name) && !self.has(at, &[NAMED])) || self.passes(at))
         })
     }
@@ -1444,7 +1479,7 @@ impl Reader {
         static FINDER_FILE: Pattern = OnceLock::new();
         static FINDER_JOINED: Pattern = OnceLock::new();
         static MESSAGE: Pattern = OnceLock::new();
-        static JOINED_MESSAGE: Pattern = OnceLock::new();
+        static JOINED: Pattern = OnceLock::new();
         static JOINED_TEXT: Pattern = OnceLock::new();
         static FIND_VALUE: Pattern = OnceLock::new();
         let (start, name) = &line.programs[index];
@@ -1537,7 +1572,7 @@ impl Reader {
                 || ["-path", "-literalpath"]
                     .iter()
                     .any(|named| after.eq_ignore_ascii_case(named));
-            if pattern && !flag.starts_with('-') && !is_file {
+            if pattern && !flag.starts_with('-') && !(is_file || flag.starts_with(',')) {
                 pattern = false;
                 continue;
             }
@@ -1571,12 +1606,7 @@ impl Reader {
                 self.take(word, bare, expands);
                 continue;
             }
-            if matches(
-                &MESSAGE,
-                r"^(-[a-z]*m|--message|--title|--body|-t|-b)$",
-                after,
-            ) || matches(&JOINED_MESSAGE, r"^(-m|--(message|title|body)=)", flag)
-            {
+            if matches(&MESSAGE, MESSAGE_FLAG, after) || matches(&JOINED, JOINED_MESSAGE, flag) {
                 continue;
             }
             self.take(word, false, expands);
