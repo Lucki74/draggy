@@ -10,6 +10,8 @@ export interface TimeLeft {
   sample: (done: number, total: number, now?: number) => void;
   /** Counts down between samples. Null until there is enough progress to measure, and once the time is up. */
   secondsLeft: (now?: number) => number | null;
+  /** The speed the time was measured at, per second. Null until measured, and reset when the work starts again. */
+  speed: () => number | null;
 }
 
 /** The time a phase still takes, at the speed it was measured going lately. */
@@ -18,6 +20,7 @@ export function createTimeLeft(): TimeLeft {
   let last: { done: number; total: number } | null = null;
   let startedAt = 0;
   let endsAt: number | null = null;
+  let perSecond: number | null = null;
   return {
     sample(done, total, now = Date.now()) {
       if (last && last.done === done && last.total === total) return;
@@ -26,10 +29,13 @@ export function createTimeLeft(): TimeLeft {
         speed = createSpeedMeter();
         startedAt = now;
         endsAt = null;
+        perSecond = null;
       }
       last = { done, total };
-      const { remainingSeconds } = speed.sample(done, total, now);
+      const { bytesPerSecond, remainingSeconds } = speed.sample(done, total, now);
       if (remainingSeconds === null || now - startedAt < MIN_WATCHED_MS) return;
+      // Kept from the last measurement when this one has no rate (the work just finished).
+      if (bytesPerSecond !== null) perSecond = bytesPerSecond;
       const measured = now + remainingSeconds * 1000;
       endsAt = endsAt === null || endsAt <= now ? measured : endsAt + SMOOTHING * (measured - endsAt);
     },
@@ -37,6 +43,7 @@ export function createTimeLeft(): TimeLeft {
       if (endsAt === null || endsAt <= now) return null;
       return (endsAt - now) / 1000;
     },
+    speed: () => perSecond,
   };
 }
 

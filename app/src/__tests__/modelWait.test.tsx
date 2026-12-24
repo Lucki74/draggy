@@ -126,8 +126,19 @@ describe("the prompt being read", () => {
 
   it("counts only the tokens that were not cached", () => {
     const { container } = show({ ...loading, loaded: true, prompt: prompt(4952, 3735) });
-    // 512 of 1,504 new tokens; the cached ones would have made it 83%.
-    expect(row(container)).toEqual({ phase: "Reading the prompt", figures: "34% · about 7 s left" });
+    // 512 of 1,504 new tokens in 3.7 s: 137 a second. The cached ones would have made it 83% and 1,326 a second.
+    expect(row(container)).toEqual({ phase: "Reading the prompt", figures: "34% · 137 tok/s · about 7 s left" });
+  });
+
+  it("shows no speed before it is measured", () => {
+    const { container } = show({ ...loading, prompt: prompt(4952, 1_000) });
+    // Only a second of reading so far: the percentage shows, the speed and time wait for two seconds.
+    expect(row(container)).toEqual({ phase: "Reading the prompt", figures: "34%" });
+  });
+
+  it("shows no speed while nothing has been read", () => {
+    const { container } = show({ ...loading, prompt: prompt(4440, 5_000) });
+    expect(row(container)).toEqual({ phase: "Reading the prompt", figures: null });
   });
 
   it("shows no percentage for a prompt that was cached whole", () => {
@@ -155,14 +166,14 @@ describe("the prompt being read", () => {
       wait(1_000);
     }
     announced += observer.takeRecords().length;
-    expect(row(container).figures).toBe("100%");
+    expect(row(container).figures).toBe("100% · 123 tok/s");
     expect(announced).toBe(0);
   });
 
   it.each([
-    ["fr", "Lecture de l'invite", "34 % · encore 7 s environ"],
-    ["es", "Leyendo la petición", "34 % · aprox. 7 s restantes"],
-    ["ru", "Читаем запрос", "34% · осталось около 7 с"],
+    ["fr", "Lecture de l'invite", "34 % · 137 jet/s · encore 7 s environ"],
+    ["es", "Leyendo la petición", "34 % · 137 tok/s · aprox. 7 s restantes"],
+    ["ru", "Читаем запрос", "34% · 137 ток/с · осталось около 7 с"],
   ])("says it in %s", (language, phase, figures) => {
     const { container } = show({ ...loading, prompt: prompt(4952, 3735) }, language);
     expect(row(container)).toEqual({ phase, figures });

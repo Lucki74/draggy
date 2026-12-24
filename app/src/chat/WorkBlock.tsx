@@ -413,16 +413,16 @@ function FileCard({
   );
 }
 
-/** The seconds a phase still takes, read again each second and whenever `progress` moves on. */
-function useSecondsLeft(timeLeft: TimeLeft | undefined, progress: unknown): number | null {
-  const [seconds, setSeconds] = useState<number | null>(null);
+/** The seconds a phase still takes and the speed it runs at, read again each second and whenever `progress` moves on. */
+function useSecondsLeft(timeLeft: TimeLeft | undefined, progress: unknown): { seconds: number | null; speed: number | null } {
+  const [reading, setReading] = useState<{ seconds: number | null; speed: number | null }>({ seconds: null, speed: null });
   useEffect(() => {
-    const read = () => setSeconds(timeLeft?.secondsLeft() ?? null);
+    const read = () => setReading({ seconds: timeLeft?.secondsLeft() ?? null, speed: timeLeft?.speed() ?? null });
     read();
     const timer = setInterval(read, 1000);
     return () => clearInterval(timer);
   }, [timeLeft, progress]);
-  return seconds;
+  return reading;
 }
 
 function useReadingTime(prompt: SearchStep["prompt"]): TimeLeft {
@@ -443,9 +443,12 @@ function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string
   const load = useModelLoad(step.model);
   const reading = useReadingTime(step.prompt);
   const phase = waitPhase(step, load, { t, displayName: (model) => displayModelName(engineFileName(model)) });
-  const seconds = useSecondsLeft(step.prompt ? reading : load?.timeLeft, phase.percent);
+  const { seconds, speed } = useSecondsLeft(step.prompt ? reading : load?.timeLeft, phase.percent);
+  // Only the prompt's speed is tokens a second; a load's would be bytes.
+  const rate = step.prompt && phase.percent && speed ? Math.round(speed) : 0;
   const figures = [
     phase.percent ? t("percentDone").replace("{percent}", String(phase.percent)) : "",
+    rate > 0 ? `${rate} ${t("tokensPerSecondShort")}` : "",
     phase.percent ? timeLeftText(seconds, t) : "",
   ].filter(Boolean);
 
