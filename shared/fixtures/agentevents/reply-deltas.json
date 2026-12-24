@@ -1,0 +1,901 @@
+{
+  "area": "agentevents",
+  "description": "What the window is sent for each snapshot of a running reply, and the snapshot it puts back together",
+  "cases": [
+    {
+      "name": "a reply grows word by word",
+      "events": [
+        {
+          "snapshot": {
+            "content": "",
+            "textContent": "",
+            "steps": []
+          },
+          "sent": {
+            "type": "patch",
+            "content": "",
+            "textContent": "",
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Look",
+            "textContent": "Look",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 0,
+                "add": "Look"
+              },
+              "textContent": {
+                "keep": 0,
+                "add": "Look"
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Looking at it",
+            "textContent": "Looking at it",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 4,
+                "add": "ing at it"
+              },
+              "textContent": {
+                "keep": 4,
+                "add": "ing at it"
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Looking at it",
+            "textContent": "Looking at it",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 3,
+            "text": {
+              "content": {
+                "keep": 13,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 13,
+                "add": ""
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a long thought grows and then completes",
+      "events": [
+        {
+          "snapshot": {
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. I will pin it."
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 0,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 0,
+                "add": ""
+              }
+            },
+            "stepCount": 1,
+            "steps": [
+              {
+                "index": 0,
+                "grow": {
+                  "content": {
+                    "keep": 79,
+                    "add": "I will pin it."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. I will pin it.",
+                "isComplete": true
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 0,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 0,
+                "add": ""
+              }
+            },
+            "stepCount": 1,
+            "steps": [
+              {
+                "index": 0,
+                "set": {
+                  "isComplete": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a step is added, changes and loses a field",
+      "events": [
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 2,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 2,
+                "add": ""
+              }
+            },
+            "stepCount": 2,
+            "steps": [
+              {
+                "index": 1,
+                "set": {
+                  "id": "s2",
+                  "type": "code",
+                  "content": "npm test",
+                  "language": "powershell"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test",
+                "stdout": "1 passed"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 2,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 2,
+                "add": ""
+              }
+            },
+            "stepCount": 2,
+            "steps": [
+              {
+                "index": 1,
+                "set": {
+                  "stdout": "1 passed"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 3,
+            "text": {
+              "content": {
+                "keep": 2,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 2,
+                "add": ""
+              }
+            },
+            "stepCount": 2,
+            "steps": [
+              {
+                "index": 1,
+                "gone": [
+                  "stdout"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "steps are taken away",
+      "events": [
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test",
+                "language": "powershell"
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 2,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 2,
+                "add": ""
+              }
+            },
+            "stepCount": 1,
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "ok",
+            "textContent": "ok",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 2,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 2,
+                "add": ""
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a text is cut back and rewritten",
+      "events": [
+        {
+          "snapshot": {
+            "content": "The answer is 4",
+            "textContent": "The answer is 4",
+            "steps": []
+          },
+          "sent": {
+            "type": "patch",
+            "content": "The answer is 4",
+            "textContent": "The answer is 4",
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "The answer",
+            "textContent": "The answer",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 10,
+                "add": ""
+              },
+              "textContent": {
+                "keep": 10,
+                "add": ""
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Another try",
+            "textContent": "Another",
+            "steps": []
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 0,
+                "add": "Another try"
+              },
+              "textContent": {
+                "keep": 0,
+                "add": "Another"
+              }
+            },
+            "stepCount": 0,
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "characters outside the first plane are counted as two",
+      "events": [
+        {
+          "snapshot": {
+            "content": "Fini 🎉",
+            "textContent": "Fini 🎉",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "éééééééééééééééééééééééééééééééééééééééé🎉"
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "Fini 🎉",
+            "textContent": "Fini 🎉",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "éééééééééééééééééééééééééééééééééééééééé🎉"
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Fini 🎉 été",
+            "textContent": "Fini 🎉 été",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "éééééééééééééééééééééééééééééééééééééééé🎉 ok"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 7,
+                "add": " été"
+              },
+              "textContent": {
+                "keep": 7,
+                "add": " été"
+              }
+            },
+            "stepCount": 1,
+            "steps": [
+              {
+                "index": 0,
+                "grow": {
+                  "content": {
+                    "keep": 42,
+                    "add": " ok"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Fini 🎊",
+            "textContent": "Fini 🎊",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "éééééééééééééééééééééééééééééééééééééééé🎊"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 5,
+                "add": "🎊"
+              },
+              "textContent": {
+                "keep": 5,
+                "add": "🎊"
+              }
+            },
+            "stepCount": 1,
+            "steps": [
+              {
+                "index": 0,
+                "grow": {
+                  "content": {
+                    "keep": 40,
+                    "add": "🎊"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "steps alone leave the text as it was",
+      "events": [
+        {
+          "snapshot": {
+            "content": "Reading",
+            "textContent": "Reading",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "Reading",
+            "textContent": "Reading",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "stepCount": 2,
+            "steps": [
+              {
+                "index": 1,
+                "set": {
+                  "id": "s2",
+                  "type": "code",
+                  "content": "npm test",
+                  "language": "powershell"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Reading on",
+            "textContent": "Reading on",
+            "steps": [
+              {
+                "id": "s1",
+                "type": "thinking",
+                "content": "The build fails because the lockfile names a version that was never published. "
+              },
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 2,
+            "text": {
+              "content": {
+                "keep": 7,
+                "add": " on"
+              },
+              "textContent": {
+                "keep": 7,
+                "add": " on"
+              }
+            },
+            "stepCount": 2,
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a whole snapshot of steps starts the text over",
+      "events": [
+        {
+          "snapshot": {
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "steps",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test",
+                "language": "powershell"
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "Done",
+            "textContent": "Done",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 0,
+                "add": "Done"
+              },
+              "textContent": {
+                "keep": 0,
+                "add": "Done"
+              }
+            },
+            "stepCount": 1,
+            "steps": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a snapshot asked for again goes whole",
+      "events": [
+        {
+          "snapshot": {
+            "content": "One",
+            "textContent": "One",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "One",
+            "textContent": "One",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test",
+                "language": "powershell"
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "One two",
+            "textContent": "One two",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 3,
+                "add": " two"
+              },
+              "textContent": {
+                "keep": 3,
+                "add": " two"
+              }
+            },
+            "stepCount": 1,
+            "steps": []
+          }
+        },
+        {
+          "resend": true,
+          "snapshot": {
+            "content": "One two three",
+            "textContent": "One two three",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "patch",
+            "content": "One two three",
+            "textContent": "One two three",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "content": "npm test",
+                "language": "powershell"
+              }
+            ]
+          }
+        },
+        {
+          "snapshot": {
+            "content": "One two three four",
+            "textContent": "One two three four",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "code",
+                "language": "powershell",
+                "content": "npm test"
+              }
+            ]
+          },
+          "sent": {
+            "type": "delta",
+            "seq": 1,
+            "text": {
+              "content": {
+                "keep": 13,
+                "add": " four"
+              },
+              "textContent": {
+                "keep": 13,
+                "add": " four"
+              }
+            },
+            "stepCount": 1,
+            "steps": []
+          }
+        }
+      ]
+    }
+  ]
+}

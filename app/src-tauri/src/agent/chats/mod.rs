@@ -2,6 +2,7 @@
 //! what changed and tells the window, so Rust alone writes those chats' transcripts and queues.
 
 mod convert;
+mod delta;
 mod fold;
 mod protocol;
 mod window;
@@ -28,6 +29,7 @@ use convert::{
     turn_result,
 };
 
+pub use delta::{ReplyText, StepDelta};
 pub use protocol::{
     ChatStateEvent, CompactOutcome, FoldAsk, FoldDone, FoldStart, Launch, Outbox, SetupRequest,
     TaskCommand, TaskSnapshot, TasksEvent, TurnStart, TurnWindow,
@@ -50,6 +52,8 @@ struct Live {
     /// The run was told to stop once its turn was.
     stopping: bool,
     spend: Arc<TurnSpend>,
+    /// The reply as the window last heard it.
+    heard: delta::Heard,
 }
 
 /// A fold under way: the reply its marker sits under and whether the window has started the summary.
@@ -274,6 +278,12 @@ impl ChatTurns {
                     queues: manager.queues().clone(),
                     steers: manager.pending_steers().clone(),
                 })
+            }
+            TaskCommand::Resend { run_id } => {
+                if let Some(live) = state.live.get_mut(&run_id) {
+                    live.heard.forget();
+                }
+                Value::Null
             }
             TaskCommand::Configure { view } => {
                 state.configured = true;
@@ -1032,6 +1042,7 @@ impl ChatTurns {
             children: Vec::new(),
             stopping: false,
             spend,
+            heard: delta::Heard::default(),
         };
         state.live.insert(run_id.clone(), live);
         let started = self
@@ -1235,7 +1246,17 @@ impl ChatTurns {
         if writes && !current {
             return;
         }
-        let mut sent = event.clone();
+        let body = match state.live.get_mut(&event.run_id) {
+            Some(live) => live.heard.next(&event.body),
+            None => event.body.clone(),
+        };
+        let mut sent = AgentEvent {
+            run_id: event.run_id.clone(),
+            chat_id: event.chat_id.clone(),
+            body,
+            revision: event.revision,
+            message_id: event.message_id.clone(),
+        };
         if let Some(patch) = patch {
             state.manager.patch_turn(&turn, patch, now_ms());
             let at = self.timing.clock.now() + self.timing.save;

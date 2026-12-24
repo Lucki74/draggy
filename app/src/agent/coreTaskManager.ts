@@ -10,6 +10,7 @@ import type { CoreAgentEvent } from "./coreBridge";
 import { turnSetup } from "./coreSetup";
 import type { CoreChatContext, CoreFoldStart, CoreHostView, CoreSetupRequest, CoreTaskCommand, CoreTaskSnapshot, CoreTasksEvent } from "./coreTasks";
 import { setLiveTurn } from "./liveTurn";
+import { createReplyReader } from "./replyDelta";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import { summarizeFold } from "./taskManager";
@@ -232,7 +233,11 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     }
   }
 
-  function onEvent(event: CoreAgentEvent) {
+  const replies = createReplyReader((runId) => send({ type: "resend", runId }));
+
+  function onEvent(sentEvent: CoreAgentEvent) {
+    const event = replies.read(sentEvent);
+    if (!event) return;
     const sent = swallowed("agent", "an answer to a turn that ended is dropped");
     const context = contexts.get(event.chatId);
     if (event.revision !== undefined) {

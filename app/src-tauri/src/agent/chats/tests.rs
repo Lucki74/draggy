@@ -56,7 +56,9 @@ impl BrowserHooks for NoBrowser {
 struct Kept {
     states: Mutex<Vec<ChatStateEvent>>,
     tasks: Mutex<Vec<TasksEvent>>,
+    /// With each delta put back together, as the window does.
     agent: Mutex<Vec<AgentEvent>>,
+    windows: Mutex<HashMap<String, delta::tests::Window>>,
 }
 
 impl Outbox for Kept {
@@ -67,7 +69,15 @@ impl Outbox for Kept {
         self.tasks.lock().unwrap().push(event.clone());
     }
     fn agent(&self, event: &AgentEvent) {
-        self.agent.lock().unwrap().push(event.clone());
+        let mut windows = self.windows.lock().unwrap();
+        let body = windows
+            .entry(event.run_id.clone())
+            .or_default()
+            .read(&event.body);
+        self.agent.lock().unwrap().push(AgentEvent {
+            body,
+            ..event.clone()
+        });
     }
 }
 
@@ -1652,6 +1662,7 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
                 None,
                 Arc::new(budget::TestMoney::default()),
             )),
+            heard: delta::Heard::default(),
         },
     );
     harness.turns.run_event(&AgentEvent {
