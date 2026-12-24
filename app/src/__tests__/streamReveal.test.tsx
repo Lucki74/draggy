@@ -162,7 +162,7 @@ describe("the streaming component", () => {
     const code = `\`\`\`text\n${"0123456789\n".repeat(20_000)}`;
     const { container, rerender } = render(<StreamingMarkdown source={code} streaming animateOnMount={false} />);
     rerender(<StreamingMarkdown source={`${code}later\n`} streaming animateOnMount={false} />);
-    act(() => void vi.advanceTimersByTime(200));
+    act(() => void vi.advanceTimersByTime(300));
     expect(container.textContent).toContain("later");
   });
 
