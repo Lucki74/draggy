@@ -660,8 +660,8 @@ async fn a_reply_that_reports_its_draft_acceptance_is_measured() {
 
 /// Stands in for llama.cpp build 13648: it answers with that build's own help text, and like the real one it exits when
 /// it is passed an option that was removed.
+#[cfg(unix)]
 #[tokio::test]
-#[cfg_attr(windows, ignore = "needs a POSIX shell to stand in for llama-server")]
 async fn a_draft_starts_at_the_first_try_on_a_build_that_removed_the_old_flags() {
     let dir = tempfile::tempdir().expect("temp dir");
     fs::write(dir.path().join("seer.gguf"), "x").expect("model");
