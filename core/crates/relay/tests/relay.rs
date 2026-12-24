@@ -27,13 +27,15 @@ async fn start(tap: Option<Tap>) -> String {
     format!("ws://{address}")
 }
 
-async fn dial_app(base: &str, room: &str, secret: &[u8; 32]) -> Result<Socket, Error> {
-    let mut request = format!("{base}/app/{room}").into_client_request()?;
+async fn dial_app(base: &str, room: &str, secret: &[u8; 32]) -> Result<Socket, Box<Error>> {
+    let mut request = format!("{base}/app/{room}")
+        .into_client_request()
+        .map_err(Box::new)?;
     let secret = format!("Bearer {}", encode(secret));
     request
         .headers_mut()
         .insert("authorization", secret.parse().unwrap());
-    Ok(connect_async(request).await?.0)
+    Ok(connect_async(request).await.map_err(Box::new)?.0)
 }
 
 async fn next_binary(socket: &mut Socket) -> Option<Vec<u8>> {
@@ -196,7 +198,7 @@ async fn only_the_key_holder_takes_the_apps_place() {
     let mut app = dial_app(&base, &room, &secret).await.unwrap();
     let refused = |error| matches!(error, Error::Http(answer) if answer.status() == 403);
     let guess = dial_app(&base, &room, &[6u8; 32]).await;
-    assert!(refused(guess.expect_err("a wrong secret")));
+    assert!(refused(*guess.expect_err("a wrong secret")));
     let bare = connect_async(format!("{base}/app/{room}")).await;
     assert!(refused(bare.expect_err("no secret")));
 
