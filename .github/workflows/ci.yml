@@ -21,6 +21,7 @@ jobs:
   changes:
     name: Detect code changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -39,7 +40,7 @@ jobs:
           # The compare API lists at most 300 files, so a longer list runs everything.
           if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           code=false
-          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^\.github/workflows/ci\.yml$' | grep -qvE '\.md$'; then code=true; fi
+          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   check:
@@ -48,6 +49,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -65,7 +67,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - name: Install Rust with rustfmt and clippy
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -129,12 +131,20 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test -q
 
+      # The smoke test drives the built app over WebView2's debugging port, against a mock provider.
+      - name: Build the debug app
+        run: npx tauri build --debug --no-bundle
+
+      - name: End-to-end test
+        run: npm run e2e
+
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
     name: Rust checks (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
@@ -167,7 +177,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install Rust with rustfmt and clippy
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -210,6 +220,11 @@ jobs:
 
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build
+
+      # The UI tests also run on Windows, in the job above.
+      - name: UI tests
+        if: runner.os == 'Linux'
+        run: npx vitest run --reporter=dot
 
       - name: Rust format
         working-directory: app/src-tauri
