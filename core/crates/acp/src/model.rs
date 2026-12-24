@@ -531,6 +531,7 @@ mod tests {
                 api_key: "k".to_owned(),
                 headers: BTreeMap::new(),
                 entry: catalog.find("openai").cloned(),
+                routing: None,
             },
         };
         let request = ChatRequest {
@@ -605,6 +606,7 @@ mod tests {
                     api_key: "k".to_owned(),
                     headers: BTreeMap::new(),
                     entry: None,
+                    routing: None,
                 },
             };
             let http = http_request(&target, "m", &request);

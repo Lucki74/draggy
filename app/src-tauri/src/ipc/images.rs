@@ -68,7 +68,9 @@ pub(super) async fn render(
         width,
         height,
     };
-    cloud::generate(protocol, &picture)
+    let privacy =
+        super::providers::routing_of(app, &entry.id).and_then(|rules| rules.privacy(model));
+    cloud::generate(protocol, &picture, privacy)
         .await
         .map_err(CloudError::code)
 }

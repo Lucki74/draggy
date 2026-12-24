@@ -2,6 +2,7 @@
 //! the parent. Pure: [`SubagentHost`] and [`ChildTurns`] run it in process under test or on a thread in the app.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,12 +30,13 @@ pub const MAX_SUMMARY_UNITS: usize = 4000;
 /// Same cut as the live shell output display, so a finished child keeps no more than a live one showed.
 pub const NESTED_OUTPUT_UNITS: usize = 20_000;
 /// Groups a child may be given. Never agent (no nesting), plan, ask, browser or image.
-pub const SUBAGENT_GROUPS: [&str; 8] = [
-    "files", "code", "git", "shell", "library", "skill", "web", "external",
+pub const SUBAGENT_GROUPS: [&str; 7] = [
+    "files", "git", "shell", "library", "skill", "web", "external",
 ];
 pub const DEFAULT_GROUPS: [&str; 1] = ["files"];
 
 const SUMMARY_CUT: &str = "\n[summary cut]";
+const STOPPED: &str = "The subagent was stopped.";
 const LABEL_UNITS: usize = 60;
 /// The group `run_subagent` belongs to, which an `allowed_groups` list has to name.
 const AGENT_GROUP: &str = "agent";
@@ -178,6 +180,12 @@ pub fn parse_subagent_groups(raw: Option<&Value>) -> Option<Vec<String>> {
         if name.is_empty() {
             continue;
         }
+        // Models often ask for "code", which no tool is in: reading and searching code is what files does.
+        let name = if name == "code" {
+            "files".to_string()
+        } else {
+            name
+        };
         if !SUBAGENT_GROUPS.contains(&name.as_str()) {
             return None;
         }
@@ -458,10 +466,11 @@ pub fn read_spawn<H>(
 }
 
 /// The checks a child passes before its card appears: the per-turn cap, the chat's open groups and the budget. Returns
-/// the groups it gets and the model it runs, or why it failed. A child that passed the budget counts toward the cap.
+/// the groups it gets and the model it runs, or why it failed. Only a child that passed them all counts toward the cap.
 pub fn admit_child(
     request: &SpawnRequest,
     config: &SubagentConfig,
+    plan_mode: bool,
     parent_model: &str,
     started: &mut usize,
     check_budget: &mut dyn FnMut(&str) -> Option<String>,
@@ -473,13 +482,12 @@ pub fn admit_child(
             "TOOL ERROR ({RUN_SUBAGENT}): this turn already started {cap} subagents, so this one was not started."
         ));
     }
-    // A child never gets shell or external tools the parent chat lacks right now: the request is refused.
+    // A child never gets tools the parent chat lacks right now. The request is refused, so the model knows it.
     let lacking: Vec<&str> = request
         .groups
         .iter()
+        .filter(|group| !config.open_groups.contains(group))
         .map(String::as_str)
-        .filter(|group| matches!(*group, "shell" | "external"))
-        .filter(|group| !config.open_groups.iter().any(|open| open == group))
         .collect();
     if !lacking.is_empty() {
         return Err(format!(
@@ -487,13 +495,21 @@ pub fn admit_child(
             lacking.join(" or ")
         ));
     }
+    // Every shell tool can change files, so a read-only child would run without the commands its task needs.
+    if !request.allow_edits && request.groups.iter().any(|group| group == "shell") {
+        let advice = if plan_mode {
+            "plan mode runs no commands, so the subagent was not started. Ask again without shell."
+        } else {
+            "shell needs allow_edits: true, so the subagent was not started. Ask again with it, or without shell."
+        };
+        return Err(format!("TOOL ERROR ({RUN_SUBAGENT}): {advice}"));
+    }
     let model = subagent_model(&config.settings.tier_models, request.tier, parent_model);
     if let Some(over) = check_budget(&model) {
         return Err(format!(
             "TOOL ERROR ({RUN_SUBAGENT}): {over} The subagent was not started."
         ));
     }
-    *started += 1;
     let groups: Vec<String> = request
         .groups
         .iter()
@@ -511,6 +527,7 @@ pub fn admit_child(
                 .to_string(),
         );
     }
+    *started += 1;
     Ok((groups, model))
 }
 
@@ -536,6 +553,29 @@ pub fn add_child_metrics(
     })
 }
 
+/// What the parent turn has spent and not saved yet, on its own model. Children that run side by side share it, so each
+/// one's budget checks count what its siblings spent.
+#[derive(Debug, Clone, Default)]
+pub struct ParentSpend(Arc<Mutex<Option<GenerationMetrics>>>);
+
+impl ParentSpend {
+    pub fn new(spent: Option<GenerationMetrics>) -> Self {
+        Self(Arc::new(Mutex::new(spent)))
+    }
+
+    pub fn get(&self) -> Option<GenerationMetrics> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn add(&self, child: &GenerationMetrics) {
+        let mut spent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *spent = add_child_metrics(spent.take(), child);
+    }
+}
+
 /// One child run, as the parent hands it to the host.
 #[derive(Debug, Clone)]
 pub struct ChildRunSpec {
@@ -547,7 +587,7 @@ pub struct ChildRunSpec {
     pub groups: Vec<String>,
     /// The child may not edit, so it may overlap other read-only children in the queue.
     pub read_only: bool,
-    /// The child gets read-only tools only; plan mode keeps it so even when it may edit.
+    /// The child gets read-only tools only.
     pub read_only_tools: bool,
     pub model: String,
     pub parent_model: String,
@@ -558,8 +598,8 @@ pub struct ChildRunSpec {
     pub permission: Permission,
     /// Stops with the parent turn; stopping it leaves the parent running.
     pub cancel: CancelSignal,
-    /// What the parent turn has spent so far and not saved, which the child's budget checks count too.
-    pub parent_spent: Option<GenerationMetrics>,
+    /// The child's budget checks count this too.
+    pub parent_spent: ParentSpend,
     /// The host runs the child in a git worktree of its own.
     pub worktree: bool,
 }
@@ -583,6 +623,8 @@ pub enum SubagentUpdate {
     Started,
     /// Its steps so far, every finished turn's included.
     Steps(Vec<SearchStep>),
+    /// It ended. Nothing follows for this child.
+    Ended(Box<ChildRunResult>),
 }
 
 /// How a child run ended.
@@ -622,6 +664,15 @@ impl ChildRunResult {
         }
     }
 
+    /// A child that ended without a result of its own.
+    pub fn broken() -> Self {
+        Self {
+            status: SubagentStatus::Failed,
+            summary: "The subagent failed: it stopped on an internal error.".to_string(),
+            ..Self::default()
+        }
+    }
+
     /// Tells the parent where a finished child's changes are.
     pub fn with_worktree_note(mut self, branch: &str) -> Self {
         if self.status == SubagentStatus::Done {
@@ -633,12 +684,9 @@ impl ChildRunResult {
 
 /// Runs child agents for a parent turn. The parent waits on `run`, which shows progress through `on_update`.
 pub trait SubagentHost {
-    /// Waits for a slot, then runs the child to its end, usually through [`run_child_loop`].
-    fn run(
-        &mut self,
-        spec: ChildRunSpec,
-        on_update: &mut dyn FnMut(SubagentUpdate),
-    ) -> ChildRunResult;
+    /// Queues the children in the order given and runs each to its end once it has a slot, usually through
+    /// [`run_child_loop`]. `on_update` gets a child's place in `specs`, and [`SubagentUpdate::Ended`] as its last call.
+    fn run(&mut self, specs: Vec<ChildRunSpec>, on_update: &mut dyn FnMut(usize, SubagentUpdate));
 }
 
 /// One turn of a child, as [`run_child_loop`] asks the host to run it.
@@ -646,8 +694,6 @@ pub struct ChildTurn<'a> {
     pub spec: &'a ChildRunSpec,
     /// The task, then every finished turn and the messages the user sent after it.
     pub conversation: &'a [Message],
-    /// The parent's spend so far, for the child's pass budget.
-    pub parent_spent: Option<&'a GenerationMetrics>,
 }
 
 /// The host side of one child run: its turns, its inbox and its budget.
@@ -668,6 +714,19 @@ pub trait ChildTurns {
     fn next_id(&mut self) -> String;
 }
 
+/// The child's first message: its task, then what it cannot know about its own place.
+fn child_task(spec: &ChildRunSpec) -> String {
+    let read_only = if spec.read_only_tools {
+        " You cannot change files or run commands."
+    } else {
+        ""
+    };
+    format!(
+        "{}\n\n(You are a subagent and cannot ask questions.{read_only} The agent that started you reads only your last message, up to {MAX_SUMMARY_UNITS} characters, so put your whole answer there.)",
+        spec.task
+    )
+}
+
 /// `runChild`: runs a child's turns until it answers with no message waiting, is stopped, fails or runs out of budget.
 /// A message sent during its last pass arrives after its answer, so the child answers it in one more turn.
 pub fn run_child_loop(
@@ -679,13 +738,12 @@ pub fn run_child_loop(
     let mut conversation = vec![Message {
         id: turns.next_id(),
         role: "user".to_string(),
-        content: spec.task.clone(),
+        content: child_task(spec),
         ..Message::default()
     }];
     // Steps of the child's finished turns, kept above the one running now.
     let mut earlier: Vec<SearchStep> = Vec::new();
     let mut shown: Vec<SearchStep> = Vec::new();
-    let mut parent_spent = spec.parent_spent.clone();
     let mut run = ChildRunResult::default();
     let mut reply = String::new();
     // Set when the budget runs out before the child could answer a message sent to it.
@@ -694,7 +752,6 @@ pub fn run_child_loop(
         let turn = ChildTurn {
             spec,
             conversation: &conversation,
-            parent_spent: parent_spent.as_ref(),
         };
         let outcome = turns.run_turn(turn, &mut |steps| {
             shown = [earlier.as_slice(), steps].concat();
@@ -714,7 +771,7 @@ pub fn run_child_loop(
                 ..metrics.clone()
             };
             if spec.model == spec.parent_model {
-                parent_spent = add_child_metrics(parent_spent, &metrics);
+                spec.parent_spent.add(&metrics);
             }
             run.metrics.push(metrics);
         }
@@ -742,7 +799,7 @@ pub fn run_child_loop(
         // Each extra turn spends on the same account, and spend not saved yet counts, since a new turn does not price
         // its first pass.
         over_budget = turns.check_budget(&spec.model).or_else(|| {
-            let spent = parent_spent.clone()?;
+            let spent = spec.parent_spent.get()?;
             turns.pass_budget(&spec.model, &[spent])
         });
         if over_budget.is_some() {
@@ -786,6 +843,7 @@ pub fn run_child_loop(
                     format!("The subagent stopped before it finished. {stop}")
                 }
                 Some(stop) => format!("The subagent stopped before it finished. {stop}\n\n{text}"),
+                None if text.is_empty() && result.aborted => STOPPED.to_string(),
                 None if text.is_empty() => "The subagent gave no answer.".to_string(),
                 None => text,
             };
@@ -793,13 +851,11 @@ pub fn run_child_loop(
         // A stop mid-request surfaces as the request's error, which is a stop, not a failure.
         Err(_) if spec.cancel.is_aborted() => {
             run.status = SubagentStatus::Stopped;
-            run.summary = "The subagent was stopped.".to_string();
-            run.tool_count = 0;
+            run.summary = STOPPED.to_string();
         }
         Err(error) => {
             run.status = SubagentStatus::Failed;
             run.summary = format!("The subagent failed: {error}");
-            run.tool_count = 0;
         }
     }
     // The parent gets the capped summary; the step keeps the whole answer for the child's own view.

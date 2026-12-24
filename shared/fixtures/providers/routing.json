@@ -1,0 +1,460 @@
+{
+  "area": "providers",
+  "description": "What an OpenRouter account's routing rules add to a chat request: the model id with its suffix, the speed tier and the provider field. The settings panel previews the same request, so app/src/providers/routing.ts runs the cases that send one.",
+  "cases": [
+    {
+      "name": "untouched rules send only the model",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {}
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2"
+        }
+      }
+    },
+    {
+      "name": "Flex asks for the cheapest host",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "flex"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:floor"
+        }
+      }
+    },
+    {
+      "name": "Nitro asks for the fastest host",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "nitro"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:nitro"
+        }
+      }
+    },
+    {
+      "name": "Exacto asks for the best tool calls",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "exacto"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:exacto"
+        }
+      }
+    },
+    {
+      "name": "a mode ignores the tier and sort left from Custom",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "balanced",
+            "serviceTier": "priority",
+            "sort": "price"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2"
+        }
+      }
+    },
+    {
+      "name": "Custom sends its tier and sort",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "custom",
+            "serviceTier": "priority",
+            "sort": "latency"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "service_tier": "priority",
+          "provider": {
+            "sort": "latency"
+          }
+        }
+      }
+    },
+    {
+      "name": "Custom on the standard tier names no tier",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "custom",
+            "sort": "throughput"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "provider": {
+            "sort": "throughput"
+          }
+        }
+      }
+    },
+    {
+      "name": "Custom with the best tool calls keeps its tier",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "custom",
+            "serviceTier": "flex",
+            "sort": "exacto"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:exacto",
+          "service_tier": "flex"
+        }
+      }
+    },
+    {
+      "name": "a suffix joins one that does not sort",
+      "input": {
+        "model": "deepseek/deepseek-v3.2:free",
+        "routing": {
+          "defaults": {
+            "mode": "nitro"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:free:nitro"
+        }
+      }
+    },
+    {
+      "name": "a sorting suffix picked by hand wins over the mode",
+      "input": {
+        "model": "deepseek/deepseek-v3.2:nitro",
+        "routing": {
+          "defaults": {
+            "mode": "flex"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:nitro"
+        }
+      }
+    },
+    {
+      "name": "a sorting suffix picked by hand wins over the sort",
+      "input": {
+        "model": "deepseek/deepseek-v3.2:exacto",
+        "routing": {
+          "defaults": {
+            "mode": "custom",
+            "sort": "price",
+            "serviceTier": "ultrafast"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:exacto",
+          "service_tier": "ultrafast"
+        }
+      }
+    },
+    {
+      "name": "limits, hosts, precision and privacy go in the provider field",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "maxPriceIn": 0.5,
+            "maxPriceOut": 2,
+            "minThroughput": 40,
+            "maxLatency": 1.5,
+            "hostRule": "only",
+            "hosts": [
+              "deepinfra",
+              "together/fp8"
+            ],
+            "allowFallbacks": false,
+            "requireParameters": true,
+            "quantizations": [
+              "fp8",
+              "bf16"
+            ],
+            "zdr": true,
+            "allowTraining": false,
+            "distillable": true
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "provider": {
+            "max_price": {
+              "prompt": 0.5,
+              "completion": 2
+            },
+            "preferred_min_throughput": 40,
+            "preferred_max_latency": 1.5,
+            "only": [
+              "deepinfra",
+              "together/fp8"
+            ],
+            "allow_fallbacks": false,
+            "require_parameters": true,
+            "quantizations": [
+              "fp8",
+              "bf16"
+            ],
+            "zdr": true,
+            "data_collection": "deny",
+            "enforce_distillable_text": true
+          }
+        }
+      }
+    },
+    {
+      "name": "blocked hosts are ignored",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "hostRule": "ignore",
+            "hosts": [
+              "novita"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "provider": {
+            "ignore": [
+              "novita"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "hosts in order keep their order",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "hostRule": "order",
+            "hosts": [
+              "together",
+              "deepinfra"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "provider": {
+            "order": [
+              "together",
+              "deepinfra"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a host rule with no host yet sends nothing",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "hostRule": "only"
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2"
+        }
+      }
+    },
+    {
+      "name": "a host list left under any host sends nothing",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "hosts": [
+              "novita"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2"
+        }
+      }
+    },
+    {
+      "name": "one price limit sends one price",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "maxPriceOut": 3
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2",
+          "provider": {
+            "max_price": {
+              "completion": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a model with its own rules ignores the defaults",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "flex",
+            "zdr": true
+          },
+          "models": {
+            "deepseek/deepseek-v3.2": {
+              "mode": "nitro"
+            }
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:nitro"
+        }
+      }
+    },
+    {
+      "name": "another model keeps the defaults",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "flex"
+          },
+          "models": {
+            "other/model": {
+              "mode": "nitro"
+            }
+          }
+        }
+      },
+      "expected": {
+        "sent": {
+          "model": "deepseek/deepseek-v3.2:floor"
+        }
+      }
+    },
+    {
+      "name": "a negative limit is refused",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "maxLatency": -1
+          }
+        }
+      },
+      "expected": {
+        "error": "A routing limit must be a positive number."
+      }
+    },
+    {
+      "name": "a host name with a space is refused",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "hosts": [
+              "deep infra"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "error": "Bad host name: deep infra"
+      }
+    },
+    {
+      "name": "a precision nobody serves is refused",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "quantizations": [
+              "fp3"
+            ]
+          }
+        }
+      },
+      "expected": {
+        "error": "Unknown precision."
+      }
+    },
+    {
+      "name": "a mode nobody knows is refused",
+      "input": {
+        "model": "deepseek/deepseek-v3.2",
+        "routing": {
+          "defaults": {
+            "mode": "turbo"
+          }
+        }
+      },
+      "expected": {
+        "error": "Unknown routing rule."
+      }
+    }
+  ]
+}

@@ -18,7 +18,7 @@ use draggy_providers::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, TransportError, read_text,
 };
 use draggy_providers::models::{ListError, ModelLister};
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
 use draggy_providers::remote_catalog::{
     InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog, STORE, URL_JSON, verified,
 };
@@ -177,6 +177,83 @@ fn a_refusal_is_kept_a_minute_so_the_menu_does_not_ask_every_time() {
     assert_eq!(calls.get(), 2, "after a minute the listing is asked again");
     assert!(lister.list(&registry, "openai", true, 61_000).is_err());
     assert_eq!(calls.get(), 3, "a refresh always asks");
+}
+
+fn openrouter_registry(kv: Kv) -> Registry<Kv, Vault> {
+    let mut registry = Registry::new(kv, Vault::default(), Catalog::bundled());
+    registry
+        .add(AddArgs {
+            provider_type: "openrouter".to_owned(),
+            ..AddArgs::default()
+        })
+        .expect("openrouter is in the catalog");
+    registry
+}
+
+fn routing_patch(rules: Value) -> Patch {
+    serde_json::from_value(json!({ "routing": rules })).expect("a patch reads")
+}
+
+#[test]
+fn hosts_are_listed_by_name_for_openrouter_alone() {
+    let net = FakeNet::default();
+    net.answer(
+        "https://openrouter.ai/api/v1/providers",
+        200,
+        r#"{"data":[{"name":"Together","slug":"together"},{"name":"DeepInfra","slug":"deepinfra"},{"slug":"bad slug"},{"slug":"novita"}]}"#,
+    );
+    let lister = ModelLister::new(net);
+    let hosts = lister
+        .hosts(&openrouter_registry(Kv::default()), "openrouter", 0)
+        .expect("the hosts answer");
+    let slugs: Vec<&str> = hosts.iter().map(|host| host.slug.as_str()).collect();
+    assert_eq!(slugs, ["deepinfra", "novita", "together"]);
+    let openai = openai_registry(&Vault::default());
+    assert!(lister.hosts(&openai, "openai", 0).is_err());
+}
+
+#[test]
+fn routing_rules_are_kept_for_openrouter_and_refused_elsewhere() {
+    let kv = Kv::default();
+    let mut registry = openrouter_registry(kv.clone());
+    let view = registry
+        .update(
+            "openrouter",
+            routing_patch(json!({ "defaults": { "mode": "nitro" } })),
+        )
+        .expect("the rules are stored");
+    assert!(view.routing.is_some());
+    let bad = json!({ "defaults": { "maxPriceIn": -1 } });
+    assert!(registry.update("openrouter", routing_patch(bad)).is_err());
+
+    let reopened = Registry::new(kv, Vault::default(), Catalog::bundled());
+    let stored = reopened
+        .get("openrouter")
+        .and_then(|instance| instance.routing);
+    let routed = stored.expect("the rules survive a restart").apply("a/b");
+    assert_eq!(routed.model, "a/b:nitro");
+
+    let mut openai = openai_registry(&Vault::default());
+    let rules = json!({ "defaults": {} });
+    assert!(openai.update("openai", routing_patch(rules)).is_err());
+}
+
+#[test]
+fn rules_this_version_cannot_read_do_not_lose_the_providers() {
+    let kv = Kv::default();
+    openrouter_registry(kv.clone());
+    let mut stored: Value =
+        serde_json::from_str(&kv.get("providers").expect("the provider is stored"))
+            .expect("it is JSON");
+    assert!(stored["instances"][0].is_object());
+    stored["instances"][0]["routing"] = json!({ "defaults": { "mode": "from-the-future" } });
+    kv.clone().set("providers", &stored.to_string());
+
+    let registry = Registry::new(kv, Vault::default(), Catalog::bundled());
+    let instance = registry
+        .get("openrouter")
+        .expect("the provider is still there");
+    assert!(instance.routing.is_none());
 }
 
 #[test]

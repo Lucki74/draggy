@@ -53,7 +53,8 @@ describe("subagent tool", () => {
 
   it("parses the group list and refuses names a child may not have", () => {
     expect(parseSubagentGroups(undefined)).toEqual(["files"]);
-    expect(parseSubagentGroups("files, code,files")).toEqual(["files", "code"]);
+    expect(parseSubagentGroups("files, git,files")).toEqual(["files", "git"]);
+    expect(parseSubagentGroups("code,files")).toEqual(["files"]);
     expect(parseSubagentGroups("files,browser")).toBeNull();
     expect(parseSubagentGroups("agent")).toBeNull();
   });
@@ -70,14 +71,14 @@ describe("subagent tool", () => {
     const spawnSubagent = vi.fn(async () => ({ summary: "Found two readers.", toolCount: 3, status: "done" as const }));
     const result = await runTool(
       "run_subagent",
-      { task: "Find config readers", label: "Readers", tools: "files,code" },
+      { task: "Find config readers", label: "Readers", tools: "files,git" },
       contextWith({ spawnSubagent }),
       TURN,
     );
     expect(spawnSubagent).toHaveBeenCalledWith({
       task: "Find config readers",
       label: "Readers",
-      groups: ["files", "code"],
+      groups: ["files", "git"],
       allowEdits: false,
     });
     expect(result).toBe("TOOL RESULT (run_subagent): Subagent done after 3 tool calls.\nFound two readers.");

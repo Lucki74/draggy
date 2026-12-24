@@ -19,6 +19,7 @@ use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportErr
 use draggy_providers::models::{AccountRuntime, ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, InstanceConnection, Keystore, KvStore, Patch, Registry};
 use draggy_providers::remote_catalog::{PUBLIC_KEY, merge, verified};
+use draggy_providers::routing::RoutingRules;
 use draggy_providers::sse::{Delta, SseWriter, completion};
 use draggy_providers::types::{
     ChatRequest, FinishReason, ProviderError, ProviderState, StreamEvent, TokenUsage, Usage,
@@ -99,6 +100,9 @@ fn connection_of(input: &Value) -> Connection {
         api_key: text(input.get("apiKey")).unwrap_or_default(),
         headers: headers_of(input.get("headers")),
         entry,
+        routing: input.get("routing").map(|rules| {
+            RoutingRules::checked(rules.clone()).expect("a fixture's routing rules are valid")
+        }),
     }
 }
 
@@ -890,6 +894,19 @@ fn autopin_case(input: &Value) -> Value {
     })
 }
 
+/// The model and fields one set of rules adds to a request, or why the rules are refused.
+fn routing_case(input: &Value) -> Value {
+    match RoutingRules::checked(input["routing"].clone()) {
+        Ok(rules) => {
+            let routed = rules.apply(input["model"].as_str().unwrap_or_default());
+            let mut sent = Map::from_iter([("model".to_owned(), json!(routed.model))]);
+            sent.extend(routed.fields);
+            json!({ "sent": sent })
+        }
+        Err(message) => json!({ "error": message }),
+    }
+}
+
 /// Runs one case of the named fixture file through the port.
 fn run(area: &str, input: &Value) -> Value {
     match area {
@@ -909,6 +926,7 @@ fn run(area: &str, input: &Value) -> Value {
         "remote" => remote_case(input),
         "discovery" => discovery_case(input),
         "usage" => usage_case(input),
+        "routing" => routing_case(input),
         other => panic!("no runner for fixture area {other}"),
     }
 }

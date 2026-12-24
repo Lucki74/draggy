@@ -18,6 +18,7 @@ pub mod js;
 pub mod models;
 pub mod registry;
 pub mod remote_catalog;
+pub mod routing;
 pub mod rpc;
 pub mod sse;
 pub mod types;

@@ -2,7 +2,7 @@
 
 const DEFAULT_IPC_SLOW_MS: u64 = 2_000;
 
-const IPC_SLOW_MS: [(&str, u64); 26] = [
+const IPC_SLOW_MS: [(&str, u64); 27] = [
     ("models:download", 30_000),
     ("gguf:download", 30_000),
     ("gguf:setup-engine", 60_000),
@@ -28,6 +28,7 @@ const IPC_SLOW_MS: [(&str, u64); 26] = [
     ("check-internet", 10_000),
     // Asks each configured provider over the network, so a slow answer is the provider's, not ours.
     ("providers:models", 15_000),
+    ("providers:hosts", 15_000),
     ("voice:download", 30_000),
     ("voice:open", 30_000),
 ];

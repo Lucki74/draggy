@@ -70,6 +70,7 @@ const quit = () => Promise.all([...bridge.quitHandlers].map((handler) => handler
 
 let releaseHeld = () => {};
 
+
 afterEach(async () => {
   cleanup();
   vi.useRealTimers();
@@ -388,4 +389,29 @@ describe("removing a chat while it is being saved", () => {
     await act(() => forgetting);
     expect(bridge.calls).toEqual(["save p1", "saved p1"]);
   });
+});
+
+it("saves the newest text of a reply without drawing the window for every piece of it", async () => {
+  let draws = 0;
+  const { result } = renderHook(() => {
+    draws += 1;
+    return useSessions();
+  });
+  const write = (change: Partial<ChatSession>) => act(() => result.current.updateSession("live", (session) => ({ ...session, ...change })));
+  const reply = (content: string) => [message("live-r", "assistant", content)];
+
+  await waitFor(() => expect(result.current.hydrated).toBe(true));
+  act(() => result.current.addSession({ ...chat("live", ""), messages: reply("One") }));
+  write({ isGenerating: true });
+  const drawn = draws;
+  write({ messages: reply("One two") });
+  write({ messages: reply("One two three") });
+
+  expect(draws).toBe(drawn);
+  expect(lastWords(result.current.getSession("live"))).toBe("One two three");
+  await act(quit);
+  expect(lastWords(bridge.saved.at(-1))).toBe("One two three");
+
+  write({ isGenerating: false });
+  expect(lastWords(result.current.sessions.find((session) => session.id === "live"))).toBe("One two three");
 });

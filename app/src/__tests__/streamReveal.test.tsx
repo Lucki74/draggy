@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
-import { MAX_WORD_CHARS, advanceReveal, blockStarts, nextWordEnd } from "../chat/streamReveal";
+import { MAX_WORD_CHARS, advanceReveal, blockStarts, nextWordEnd, readOpenFence } from "../chat/streamReveal";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
+import { SettledMarkdown } from "../chat/SettledMarkdown";
 import { MARKDOWN_COMPONENTS } from "../chat/markdown";
 
 /** A streamed reply is revealed a word at a time at an even pace, and only the block still
@@ -109,11 +110,32 @@ describe("splitting a reply into blocks", () => {
   });
 });
 
+describe("a code fence nobody has closed yet", () => {
+  it("is read as code until its closing line arrives", () => {
+    expect(readOpenFence("```ts title\nconst a = 1;\n")).toEqual({ language: "ts", code: "const a = 1;\n" });
+    expect(readOpenFence("~~~\n```\n")).toEqual({ language: "", code: "```\n" });
+    expect(readOpenFence("````md\n```\nstill code")?.code).toBe("```\nstill code");
+    expect(readOpenFence("```ts\nconst a = 1;\n```")).toBeNull();
+    expect(readOpenFence("```ts")).toBeNull();
+    expect(readOpenFence("A paragraph.")).toBeNull();
+  });
+
+  it("splits a growing reply the same way as reading it whole", () => {
+    const whole = "Intro\n\n```ts\nconst a = 1;\n\n# not a title\n\nconst b = 2;\n```\n\nAfter\n\n- one\n- two\n";
+    let grown = { source: "", starts: blockStarts("") };
+    for (let length = 1; length <= whole.length; length += 1) {
+      const source = whole.slice(0, length);
+      grown = { source, starts: blockStarts(source, grown) };
+      expect(grown.starts, JSON.stringify(source)).toEqual(blockStarts(source));
+    }
+  });
+});
+
 describe("the streaming component", () => {
   const frames = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
   it("reveals a live reply a word at a time, then all of it once the reply ends", async () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
     const text = "Memory decides what fits on the card you pick. ".repeat(4);
 
     const { container, rerender } = render(
@@ -134,7 +156,7 @@ describe("the streaming component", () => {
   });
 
   it("leaves citation markers whole while words fade in", async () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
     const text = "## Sources\n\n- [n1] ILO, *Jobs* - https://www.ilo.org/x\n- [n5], [n8] WHO - https://www.who.int/y";
 
     const { container } = render(
@@ -156,7 +178,7 @@ describe("the streaming component", () => {
   });
 
   it("carries on from where it was when the text grows", async () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout"] });
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
     const first = "The first sentence is here. ";
 
     const { container, rerender } = render(
@@ -169,6 +191,41 @@ describe("the streaming component", () => {
     await frames(20);
 
     expect(container.textContent?.startsWith(first.trim())).toBe(true);
+  });
+
+  it("shows an open code block line for line as it looks once closed", () => {
+    const code = Array.from({ length: 95 }, (_, line) => `const value${line} = ${line};`).join("\n");
+    const open = render(<StreamingMarkdown source={`\`\`\`ts\n${code}\n`} streaming animateOnMount={false} />);
+    const shown = open.container.querySelector("code")?.textContent;
+    open.rerender(<StreamingMarkdown source={`\`\`\`ts\n${code}\n\`\`\``} streaming={false} animateOnMount={false} />);
+
+    expect(shown).toBe(code);
+    expect(open.container.querySelector("code")?.textContent).toBe(code);
+  });
+
+  it("ends as the same page as a reply that never streamed", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+    const reply = "# Title\n\nSome **bold** text.\n\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nLast `words`.";
+    const live = render(<StreamingMarkdown source="# Ti" streaming animateOnMount />);
+    for (let length = 10; length < reply.length; length += 10) {
+      live.rerender(<StreamingMarkdown source={reply.slice(0, length)} streaming animateOnMount />);
+      await frames(60);
+    }
+    live.rerender(<StreamingMarkdown source={reply} streaming={false} animateOnMount />);
+    await frames(2000);
+    for (const word of live.container.querySelectorAll(".stream-word")) word.replaceWith(...word.childNodes);
+    const settled = render(<SettledMarkdown source={reply} />);
+
+    const markup = (container: HTMLElement) => container.innerHTML.replace(/>\s+</g, "><");
+    expect(markup(live.container)).toBe(markup(settled.container));
+  });
+
+  it("asks for no more frames once everything is shown", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+    render(<StreamingMarkdown source="All of it. " streaming animateOnMount />);
+    await frames(3000);
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("keeps the ember caret on the line being written, and drops it when the reply ends", () => {

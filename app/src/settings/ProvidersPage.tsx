@@ -22,7 +22,7 @@ const ACCOUNT = "account:";
 
 function ListGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div data-setting={title} className="flex flex-col gap-0.5">
       <h3 className="px-2 pt-1 pb-1.5 text-[0.6875rem] font-medium text-text-tertiary">{title}</h3>
       {children}
     </div>
@@ -111,7 +111,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
           </div>
 
           <div className="flex flex-col gap-1.5 border-t border-rule p-2">
-            <div className="flex items-center gap-1.5">
+            <div data-setting={t("addProvider")} className="flex items-center gap-1.5">
               <UiButton variant="secondary" size="dense" className="flex-1" onClick={() => setPicked(ADD)} icon={<Icon name="plus" size={14} />}>
                 {t("addProvider")}
               </UiButton>

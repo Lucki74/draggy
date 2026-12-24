@@ -12,6 +12,7 @@ use crate::adapters::common::Connection;
 use crate::catalog::{Catalog, CatalogEntry};
 use crate::js::{slice_units, to_string};
 use crate::models::ConnectionSource;
+use crate::routing::{self, RoutingRules};
 
 const KEY: &str = "providers";
 const PROFILES: [&str; 3] = ["auto", "compact", "full"];
@@ -87,6 +88,13 @@ pub struct Instance {
     /// The slot requests use; `None` is the first key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_key: Option<String>,
+    /// Which hosts serve an OpenRouter request, and in what order.
+    #[serde(
+        default,
+        deserialize_with = "routing::read_stored",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub routing: Option<RoutingRules>,
 }
 
 /// A key after the first: its slot id and the name the user gave it.
@@ -136,6 +144,8 @@ pub struct ProviderView {
     /// Every stored key, listed once the provider has more than one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<KeyView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<RoutingRules>,
 }
 
 /// What `add` takes: the type, and optionally a label, an address and headers.
@@ -164,6 +174,7 @@ pub struct Patch {
     pub enabled: Option<bool>,
     /// The key slot requests should use.
     pub active_key: Option<String>,
+    pub routing: Option<Value>,
 }
 
 /// An instance and everything a request to it needs.
@@ -185,6 +196,7 @@ impl InstanceConnection {
             api_key: self.api_key.clone(),
             headers: self.headers.clone(),
             entry: self.entry.clone(),
+            routing: self.instance.routing.clone(),
         }
     }
 }
@@ -272,6 +284,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             key_label: None,
             extra_keys: Vec::new(),
             active_key: None,
+            routing: None,
         };
         if args.base_url.is_some() || args.provider_type == "custom" {
             instance.base_url = Some(check_base_url(Some(&entry), args.base_url.as_deref())?);
@@ -336,6 +349,12 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         }
         if let Some(overrides) = &patch.model_overrides {
             instance.model_overrides = check_overrides(overrides);
+        }
+        if let Some(rules) = patch.routing {
+            if instance.provider_type != routing::PROVIDER {
+                return Err(err("This provider has no routing rules.".to_owned()));
+            }
+            instance.routing = Some(RoutingRules::checked(rules).map_err(err)?);
         }
         if let Some(slot) = patch.active_key {
             if !self.slots_of(&instance).iter().any(|(id, _)| *id == slot) {
@@ -693,6 +712,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             needs_key: self.needs_key(instance),
             new_models,
             keys,
+            routing: instance.routing.clone(),
         }
     }
 }

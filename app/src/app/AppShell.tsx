@@ -1788,6 +1788,7 @@ export default function AppShell({
             onLibraryChange={refreshLibraryReadiness}
             startDownloads={startDownloads}
             onClose={closeSettings}
+            active={viewMode === "settings"}
           />
         </div>
       </div>

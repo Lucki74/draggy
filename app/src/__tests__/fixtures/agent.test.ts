@@ -46,7 +46,7 @@ import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
-import { MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
+import { callLane, MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
 import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
@@ -390,20 +390,20 @@ function runPartialArgs(input: Fixture): unknown {
   return whole;
 }
 
-type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string };
+type FixtureCall = { name: string; annotations?: ToolAnnotations; group?: string; arguments?: unknown };
 
 /** The groups runCalls forms, read off which calls are in flight together. Every call of a group starts at once
  * when the limit is as wide as the reply. */
 async function callGroups(calls: FixtureCall[]): Promise<{ parallel: boolean; calls: number[] }[]> {
   const groups: { parallel: boolean; calls: number[] }[] = [];
-  const parallel = (call: FixtureCall) => runsInParallel(call.name, call.annotations ?? {}, call.group);
+  const laneOf = (call: FixtureCall) => callLane(call.name, call.annotations ?? {}, call.group, call.arguments);
   let running = 0;
   await runCalls(
     calls.map((call, index) => ({ ...call, index })),
     {
-      parallel,
+      laneOf,
       run: async (call) => {
-        if (running === 0) groups.push({ parallel: parallel(call), calls: [] });
+        if (running === 0) groups.push({ parallel: laneOf(call) !== null, calls: [] });
         groups[groups.length - 1].calls.push(call.index);
         running += 1;
         await Promise.resolve();

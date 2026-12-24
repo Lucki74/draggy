@@ -22,7 +22,7 @@ use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len};
 use crate::live_turn::LiveTurn;
-use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, partition_calls, runs_in_parallel};
+use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
     ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought,
     has_tool_marker_across, parse_tool_call,
@@ -44,9 +44,9 @@ use crate::skills::{
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
 use crate::subagent::{
-    ChildRunSpec, MAX_SUBAGENT_LOOPS, RUN_SUBAGENT, SubagentConfig, SubagentHost, SubagentStatus,
-    SubagentStepState, SubagentUpdate, add_child_metrics, admit_child, offer_tier, offer_worktree,
-    read_spawn, subagent_slots, tool_result,
+    ChildRunResult, ChildRunSpec, MAX_SUBAGENT_LOOPS, ParentSpend, RUN_SUBAGENT, SubagentConfig,
+    SubagentHost, SubagentStatus, SubagentStepState, SubagentUpdate, add_child_metrics,
+    admit_child, offer_tier, offer_worktree, read_spawn, subagent_slots, tool_result,
 };
 use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
@@ -1863,6 +1863,16 @@ enum PreTool {
 /// What the model reads for a call the turn was stopped before.
 const CANCELLED_RESULT: &str = "Tool execution cancelled.";
 
+/// A child run the parent waits on, and the card that shows it.
+struct ChildCard {
+    /// Its call's place among the ones asked for together.
+    call: usize,
+    step_id: String,
+    model: String,
+    state: SubagentStepState,
+    ended: bool,
+}
+
 /// A call as the model asked for it and as it is checked: a command without a ready sandbox is checked as a request
 /// to run outside it, with why the card names this computer.
 struct PlacedCall<'a> {
@@ -3210,10 +3220,11 @@ impl<'a> Turn<'a> {
     /// any other call waits for everything before it, so a write is never reordered past a read.
     fn run_native_calls(&mut self, calls: &[ToolCall]) {
         let groups = partition_calls(calls, |call| {
-            runs_in_parallel(
+            call_lane(
                 &call.name,
                 self.ports.tools.annotations(&call.name),
                 self.ports.tools.group(&call.name),
+                &call.arguments,
             )
         });
         for group in groups {
@@ -3323,8 +3334,15 @@ impl<'a> Turn<'a> {
             .iter()
             .map(|(call, _)| (call.name.as_str(), &call.arguments))
             .collect();
-        let results =
-            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx));
+        let results = if batch[0].0.name == RUN_SUBAGENT {
+            let children: Vec<&Value> = pairs.iter().map(|(_, args)| *args).collect();
+            self.run_subagents(&children)
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            self.with_tools(|tools, ctx| tools.run_parallel(&pairs, MAX_PARALLEL_TOOLS, ctx))
+        };
         for ((call, _), result) in batch.iter().zip(&results) {
             if result.is_some() {
                 self.count_call(&call.name);
@@ -3733,10 +3751,7 @@ impl<'a> Turn<'a> {
 
     fn run_allowed(&mut self, name: &str, args: &Value) -> String {
         if name == RUN_SUBAGENT {
-            let mut host = self.ports.subagents.take();
-            let result = self.run_subagent(args, host.as_deref_mut());
-            self.ports.subagents = host;
-            return result;
+            return self.run_subagents(&[args]).remove(0);
         }
         self.with_tools(|tools, ctx| tools.run(name, args, ctx))
     }
@@ -3776,28 +3791,69 @@ impl<'a> Turn<'a> {
         output
     }
 
-    /// `spawnChild`: a child with a fresh context runs on the host while its card shows its progress. The parent reads
-    /// only its summary; its tool calls and spend count as this turn's.
-    fn run_subagent(&mut self, args: &Value, host: Option<&mut (dyn SubagentHost + 'a)>) -> String {
-        let (request, host) = match read_spawn(args, &self.subagent, host) {
-            Ok(read) => read,
-            Err(refusal) => return refusal,
-        };
+    /// `spawnChild`: children with a fresh context run on the host while their cards show their progress. The parent
+    /// reads only each one's summary, in the order asked; their tool calls and spend count as this turn's.
+    fn run_subagents(&mut self, calls: &[&Value]) -> Vec<String> {
+        let mut results = vec![String::new(); calls.len()];
+        let spent = ParentSpend::new(self.metrics.clone());
+        let mut specs = Vec::new();
+        let mut cards = Vec::new();
+        for (call, args) in calls.iter().enumerate() {
+            match self.queue_child(args, &spent) {
+                Ok((spec, state)) => {
+                    cards.push(ChildCard {
+                        call,
+                        step_id: spec.step_id.clone(),
+                        model: spec.model.clone(),
+                        state,
+                        ended: false,
+                    });
+                    specs.push(spec);
+                }
+                Err(refusal) => results[call] = refusal,
+            }
+        }
+        if !specs.is_empty()
+            && let Some(host) = self.ports.subagents.take()
+        {
+            host.run(specs, &mut |child, update| {
+                self.update_child(&mut cards[child], update, &mut results);
+            });
+            self.ports.subagents = Some(host);
+        }
+        for card in cards.iter_mut().filter(|card| !card.ended) {
+            let broken = SubagentUpdate::Ended(Box::new(ChildRunResult::broken()));
+            self.update_child(card, broken, &mut results);
+        }
+        results
+    }
+
+    /// Checks one `run_subagent` call and shows its queued card. The error is what the model reads.
+    fn queue_child(
+        &mut self,
+        args: &Value,
+        spent: &ParentSpend,
+    ) -> Result<(ChildRunSpec, SubagentStepState), String> {
+        let hosted = self.ports.subagents.is_some().then_some(());
+        let (mut request, ()) = read_spawn(args, &self.subagent, hosted)?;
+        let plan_mode = self.mode == PermissionMode::Plan;
+        if plan_mode {
+            request.allow_edits = false;
+            request.worktree = false;
+        }
         let budget = &mut *self.ports.host;
-        let admitted = admit_child(
+        let (groups, model) = admit_child(
             &request,
             &self.subagent,
+            plan_mode,
             &self.model,
             &mut self.subagents_started,
             &mut |model| budget.check_budget(model),
-        );
-        let (groups, model) = match admitted {
-            Ok(admitted) => admitted,
-            Err(summary) => return tool_result(SubagentStatus::Failed, 0, &summary),
-        };
+        )
+        .map_err(|summary| tool_result(SubagentStatus::Failed, 0, &summary))?;
         // The step appears at once as queued, so the user sees a waiting child and can stop it.
         let step_id = self.next_id();
-        let mut state = SubagentStepState {
+        let state = SubagentStepState {
             task: request.task.clone(),
             label: request.label.clone(),
             read_only: !request.allow_edits,
@@ -3808,13 +3864,12 @@ impl<'a> Turn<'a> {
         self.push_step(card);
         self.flush_events();
         let spec = ChildRunSpec {
-            step_id: step_id.clone(),
+            step_id,
             task: request.task,
             label: request.label,
             groups,
             read_only: !request.allow_edits,
-            // Plan mode refuses edits anyway; a child asked to edit still stays read-only there.
-            read_only_tools: !request.allow_edits || self.mode == PermissionMode::Plan,
+            read_only_tools: !request.allow_edits,
             slots: subagent_slots(is_remote(&model), self.subagent.settings.concurrency),
             loop_limit: if model == self.model {
                 self.base_limit
@@ -3832,35 +3887,49 @@ impl<'a> Turn<'a> {
                 rater: self.rater.clone(),
             },
             cancel: self.ports.cancel.child(),
-            parent_spent: self.metrics.clone(),
+            parent_spent: spent.clone(),
             worktree: request.worktree,
         };
-        let child_model = spec.model.clone();
-        let ended = host.run(spec, &mut |update| {
-            match update {
-                SubagentUpdate::Started => state.status = SubagentStatus::Running,
-                SubagentUpdate::Steps(steps) => state.steps = steps,
+        Ok((spec, state))
+    }
+
+    /// Shows one child's progress, and once it ends counts what it did as this turn's.
+    fn update_child(
+        &mut self,
+        card: &mut ChildCard,
+        update: SubagentUpdate,
+        results: &mut [String],
+    ) {
+        let ended = match update {
+            SubagentUpdate::Started => {
+                card.state.status = SubagentStatus::Running;
+                return self.show_subagent(&card.step_id, &card.state, false);
             }
-            self.show_subagent(&step_id, &state, false);
-        });
+            SubagentUpdate::Steps(steps) => {
+                card.state.steps = steps;
+                return self.show_subagent(&card.step_id, &card.state, false);
+            }
+            SubagentUpdate::Ended(ended) => *ended,
+        };
         for (tool, count) in &ended.tool_calls {
             *self.tool_calls.entry(tool.clone()).or_insert(0) += count;
         }
         // Its tokens count toward usage and the budget: in this turn's on the same model, as their own on another.
         for metrics in &ended.metrics {
-            if child_model == self.model {
+            if card.model == self.model {
                 self.metrics = add_child_metrics(self.metrics.take(), metrics);
             } else {
                 self.ports.host.on_child_metrics(metrics);
             }
         }
-        state.status = ended.status;
-        state.tool_count = ended.tool_count;
-        state.summary = Some(ended.summary.clone());
-        state.reply = ended.reply;
-        state.steps = ended.steps;
-        self.show_subagent(&step_id, &state, true);
-        tool_result(ended.status, ended.tool_count, &ended.summary)
+        results[card.call] = tool_result(ended.status, ended.tool_count, &ended.summary);
+        card.ended = true;
+        card.state.status = ended.status;
+        card.state.tool_count = ended.tool_count;
+        card.state.summary = Some(ended.summary);
+        card.state.reply = ended.reply;
+        card.state.steps = ended.steps;
+        self.show_subagent(&card.step_id, &card.state, true);
     }
 
     /// Puts a child's progress on its card and on screen at once, since the parent does nothing else meanwhile.
