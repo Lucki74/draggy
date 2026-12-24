@@ -293,6 +293,7 @@ async function run(page) {
     await app.sleep(800);
     const pages = [
       [T("settingsApp"), T("settingsGeneral"), "app-settings-general"],
+      [T("settingsApp"), T("appearance"), "app-settings-appearance"],
       [T("codeMode"), T("preferences"), "app-settings-code"],
     ];
     for (const [group, label, name] of pages) {

@@ -10,7 +10,8 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 
 | Page | Holds |
 | --- | --- |
-| General | Theme, text size, interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS and in the Linux AppImage, the `draggy` command line tool, which links `draggy` for [`draggy acp`](doc:acp) |
+| General | Interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS and in the Linux AppImage, the `draggy` command line tool, which links `draggy` for [`draggy acp`](doc:acp) |
+| Appearance | Theme, accent color and text size: see [Appearance](doc:appearance) |
 | Updates | The version of Draggy and its parts, **Check for updates**, **Auto-update at startup**, and the **Channel**: **Releases**, or **Main (dev builds)** for the latest dev build as soon as it is out |
 | Models | Every installed model, the Hugging Face browser to add more, [context window](doc:glossary#context-window), [compaction limit](doc:glossary#compaction), and an Unload button, plus the image model (local or cloud), image size and the **Side model** |
 | Providers | Servers on this computer, API keys, and plan sign-ins |
@@ -22,7 +23,7 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 | Extensions | Servers, remote servers, skills and paired devices |
 | Local API | An OpenAI-compatible API on this computer, off by default |
 
-![Draggy's general settings: light or dark theme, text size, language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
+![Draggy's general settings: language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
 
 ## Chat and Code
 

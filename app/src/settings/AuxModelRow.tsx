@@ -36,7 +36,7 @@ export default function AuxModelRow({
   const placement = value && route?.placement;
   return (
     <Row label={t("auxModel")} description={t("auxModelHint")}>
-      <div className="flex flex-col items-end gap-1">
+      <div className="flex flex-col items-start gap-1">
         <Select label={t("auxModel")} value={value} options={options} onChange={onChange} />
         {placement && (
           <p className="text-[0.75rem] text-text-tertiary" data-testid="aux-footprint">

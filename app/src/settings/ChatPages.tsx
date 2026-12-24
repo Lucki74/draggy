@@ -45,7 +45,7 @@ function TrustedSites({ t }: { t: Translate }) {
   if (!sites.length) return null;
   return (
     <Row label={t("browserTrustedSites")} description={t("browserTrustedSitesHint")}>
-      <div className="flex flex-col items-end gap-1">
+      <div className="flex flex-col items-start gap-1">
         {sites.map((origin) => (
           <div key={origin} className="flex items-center gap-2 text-[0.75rem]">
             <span className="truncate">{origin}</span>

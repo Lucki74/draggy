@@ -8,7 +8,7 @@ type Words = readonly [en: string, fr: string, es: string, ru: string];
 
 export const SEARCH_WORDS: Record<string, Words> = {
   // Pages
-  settingsGeneral: ["look, display, interface", "affichage, interface", "aspecto, pantalla, interfaz", "вид, экран, интерфейс"],
+  settingsGeneral: ["interface", "interface", "interfaz", "интерфейс"],
   settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   models: ["LLM, AI model, GGUF, local models", "LLM, modèle d'IA, GGUF, modèles locaux", "LLM, modelo de IA, GGUF, modelos locales", "LLM, модель ИИ, нейросеть, локальные модели"],
   providers: ["cloud models, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, LM Studio, account, subscription", "modèles cloud, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, compte, abonnement", "modelos en la nube, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, cuenta, suscripción", "облачные модели, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, аккаунт, подписка"],
@@ -36,7 +36,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   updateSandboxImage: ["VM image, Debian, sandbox version", "image de la VM, Debian", "imagen de la VM, Debian", "образ виртуальной машины, Debian"],
 
   // General
-  appearance: ["look and feel, style", "style, présentation", "estilo, aspecto", "внешний вид, стиль"],
+  appearance: ["look and feel, style, display", "style, présentation, affichage", "estilo, aspecto, pantalla", "внешний вид, стиль, экран"],
   theme: ["dark mode, light mode, night mode, dark theme, black background, match system", "mode sombre, mode clair, mode nuit, thème foncé, fond noir", "modo oscuro, modo claro, modo noche, tema negro, fondo negro", "тёмная тема, светлая тема, ночной режим, тёмный режим, чёрный фон"],
   accentColor: ["highlight color, colour, button color", "couleur des boutons, couleur principale", "color de los botones, color principal", "цвет кнопок, основной цвет"],
   textSize: ["font size, bigger text, larger, smaller, zoom, scale, readability", "taille de police, texte plus grand, agrandir, zoom, lisibilité", "tamaño de letra, tamaño de fuente, texto más grande, zoom, agrandar", "размер шрифта, крупный текст, увеличить, масштаб, буквы"],

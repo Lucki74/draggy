@@ -4,6 +4,7 @@ import { SETTINGS_KEY, storageBackend } from "../storage";
 import { safeJsonParse, writeLocalStorage } from "../utils";
 import { swallowed } from "../logger";
 import { DEFAULT_ACCENT, applyAccent } from "./accent";
+import { applyTheme, colorTheme } from "./themes";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
 import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
@@ -106,11 +107,6 @@ export function textSizePx(raw: unknown): number {
 /** The root font size for a text size. Styles use rem sized for a 16px root at the default text size. */
 export function rootFontSize(textSize: unknown): string {
   return `${(textSizePx(textSize) * 16) / DEFAULT_TEXT_SIZE}px`;
-}
-
-export function resolveTheme(setting: AppSettings["theme"], prefersDark: boolean): "light" | "dark" {
-  if (setting === "system") return prefersDark ? "dark" : "light";
-  return setting === "light" ? "light" : "dark";
 }
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -378,9 +374,8 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   useEffect(() => {
     const query = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
     const apply = () => {
-      const theme = resolveTheme(settings.theme, query?.matches ?? true);
-      document.body.classList.toggle("dark", theme === "dark");
-      applyAccent(settings.accent, theme === "dark");
+      const dark = applyTheme(settings.theme, query?.matches ?? true);
+      applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
     };
     apply();
     if (settings.theme !== "system" || !query) return;

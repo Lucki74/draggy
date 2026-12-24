@@ -130,7 +130,7 @@ function MemoryRow({ memory, t, onOpen }: { memory: Memory; t: Translate; onOpen
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-4 px-4 py-3 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised"
+      className="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-4 px-3 py-3 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised"
     >
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[0.875rem] leading-5 text-text-primary">{memory.title}</span>
