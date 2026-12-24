@@ -514,8 +514,9 @@ impl Engine for FakeEngine {
         next
     }
 
-    fn is_loaded_at(&mut self, _model: &str, num_ctx: i64) -> Option<bool> {
-        Some(self.loaded >= num_ctx)
+    fn is_loaded_at(&mut self, _model: &str, num_ctx: i64, exact: bool) -> Option<bool> {
+        let too_wide = exact && self.loaded > num_ctx.max(CONTEXT_BUCKETS[0]);
+        Some(self.loaded >= num_ctx && !too_wide)
     }
 
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String> {

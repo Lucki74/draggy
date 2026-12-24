@@ -791,8 +791,9 @@ pub trait Engine {
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64;
-    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown.
-    fn is_loaded_at(&mut self, model: &str, num_ctx: i64) -> Option<bool>;
+    /// Whether the model is loaded at this window: `Some(false)` means a load is needed; `None` means unknown. `exact`
+    /// is set for a window the user fixed, which a bigger one does not serve.
+    fn is_loaded_at(&mut self, model: &str, num_ctx: i64, exact: bool) -> Option<bool>;
     /// Starts the engine for the model. `exact` is set when the user fixed the window.
     fn start(&mut self, model: &str, num_ctx: i64, exact: bool) -> Result<(), String>;
     /// How much of the model sits on the GPU, when the engine can say.
@@ -2328,7 +2329,11 @@ impl<'a> Turn<'a> {
 
             // The long silence before the first token is a load; it gets its own step so it is not mistaken for a stall.
             if !self.remote
-                && self.ports.engine.is_loaded_at(&self.model, self.num_ctx) == Some(false)
+                && self
+                    .ports
+                    .engine
+                    .is_loaded_at(&self.model, self.num_ctx, self.window_is_fixed())
+                    == Some(false)
             {
                 let load_id = self.next_id();
                 let content = self
@@ -2454,7 +2459,7 @@ impl<'a> Turn<'a> {
     /// Starts the engine. On an automatic window, a bigger window that will not start falls back to the one that did,
     /// and an engine left running at a smaller one keeps it; either way the prompt is fitted again.
     fn start_engine(&mut self, prior_ctx: i64) -> Result<(), TurnError> {
-        let exact = matches!(self.fixed_context, Some(FixedContext::Tokens(_)));
+        let exact = self.window_is_fixed();
         let started = match self
             .ports
             .engine
@@ -4012,6 +4017,11 @@ impl<'a> Turn<'a> {
         }
         self.sync_steps();
         self.flush_events();
+    }
+
+    /// The user fixed the window to a number of tokens, so the engine loads exactly that.
+    fn window_is_fixed(&self) -> bool {
+        matches!(self.fixed_context, Some(FixedContext::Tokens(_)))
     }
 
     /// The model is loaded, so the wait is no longer a load: the request waits for the engine to take it.

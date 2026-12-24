@@ -191,7 +191,7 @@ impl Engine for FakeEngine {
         }
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
         self.loaded
     }
 
@@ -4216,7 +4216,7 @@ impl Engine for HeldWindowEngine {
         self.held
     }
 
-    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+    fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
         Some(true)
     }
 

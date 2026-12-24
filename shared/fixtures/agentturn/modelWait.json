@@ -161,6 +161,102 @@
       }
     },
     {
+      "name": "a model at a wider window than the fixed one loads again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "recordWaits": true,
+        "engine": {
+          "loaded": 8192
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": false,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": {
+              "content": "loadingModel",
+              "loaded": true,
+              "prompt": null,
+              "retry": false
+            }
+          },
+          {
+            "type": "modelWait",
+            "shows": null
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
       "name": "a loaded model shows only the prompt being read, with what was cached",
       "input": {
         "date": "2026-04-12",

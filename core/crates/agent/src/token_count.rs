@@ -93,7 +93,7 @@ pub fn count_tokens(
         return None;
     }
     if !missing.is_empty() {
-        if engine.is_loaded_at(model, 0) != Some(true) || cancel.is_aborted() {
+        if engine.is_loaded_at(model, 0, false) != Some(true) || cancel.is_aborted() {
             return None;
         }
         for text in missing {
@@ -163,7 +163,7 @@ mod tests {
             4096
         }
 
-        fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64) -> Option<bool> {
+        fn is_loaded_at(&mut self, _model: &str, _num_ctx: i64, _exact: bool) -> Option<bool> {
             self.running
         }
 
