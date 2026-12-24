@@ -488,7 +488,7 @@ fn walk_header<S: ByteSource>(source: &mut S) -> Result<GgufHeader, GgufError> {
     let head_count = truthy(field("attention.head_count"));
     let embedding_length = truthy(field("embedding_length"));
     let key_length =
-        truthy(field("attention.key_length")).or_else(|| match (head_count, embedding_length) {
+        truthy(field("attention.key_length")).or(match (head_count, embedding_length) {
             (Some(heads), Some(embedding)) => Some(embedding / heads),
             _ => None,
         });
