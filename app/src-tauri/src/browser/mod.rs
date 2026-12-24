@@ -13,6 +13,7 @@ pub mod chrome_pin;
 pub mod chrome_sandbox;
 #[cfg(not(windows))]
 pub mod chrome_session;
+pub mod content_rules;
 pub mod dialogs;
 pub mod elements;
 pub mod input_watch;

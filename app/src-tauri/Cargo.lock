@@ -2065,6 +2065,7 @@ dependencies = [
  "getrandom 0.3.4",
  "libc",
  "notify",
+ "objc2",
  "objc2-foundation",
  "objc2-web-kit",
  "portable-pty",

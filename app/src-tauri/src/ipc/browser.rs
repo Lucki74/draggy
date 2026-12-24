@@ -48,7 +48,7 @@ use crate::browser::session_state::{
 use crate::browser::trace::Trace;
 use crate::browser::{act, overlay, safety};
 
-const PANE_LABEL: &str = "browser-pane-";
+pub(crate) const PANE_LABEL: &str = "browser-pane-";
 const MAIN_WINDOW: &str = "main";
 const BLANK: &str = "about:blank";
 /// How long a request waits for the renderer to open the pane before it gives up.
@@ -660,6 +660,8 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     webview.hide().map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::browser::adblock::install(&webview);
+    #[cfg(not(windows))]
+    crate::browser::content_rules::apply(&webview);
     #[cfg(windows)]
     if owner == TabOwner::User {
         watch_new_windows(app, &webview, hook_ran);
@@ -2656,7 +2658,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         watch_tab(app, &page);
     }
     #[cfg(not(windows))]
-    drop(page);
+    crate::browser::content_rules::apply(&page);
     let resize_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(size) = event {
@@ -3132,6 +3134,8 @@ async fn set_adblock(
     if on {
         crate::browser::adblock::start(app);
     }
+    #[cfg(not(windows))]
+    crate::browser::content_rules::apply_all(app);
     // The filters apply to requests as they are made, so the page shows the change after a reload.
     if let Some(webview) = target {
         step(&webview, "reload").await;
