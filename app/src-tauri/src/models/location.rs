@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 const RECORD: &str = "model-location.json";
 /// A drive with less than this free is never recommended.
 const MIN_FREE_BYTES: u64 = 20_000_000_000;
+/// A second drive of the same speed needs this much free before beating a roomier system drive.
+const PLENTY_FREE_BYTES: u64 = 100_000_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Speed {
@@ -43,11 +45,31 @@ fn default_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("models")
 }
 
-fn saved(data_dir: &Path) -> Option<PathBuf> {
+fn read_record(data_dir: &Path) -> Option<Value> {
     let text = std::fs::read_to_string(data_dir.join(RECORD)).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_record(data_dir: &Path, record: &Value) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    std::fs::create_dir_all(data_dir).map_err(text)?;
+    let staged = data_dir.join(format!("{RECORD}.tmp"));
+    std::fs::write(&staged, record.to_string()).map_err(text)?;
+    std::fs::rename(&staged, data_dir.join(RECORD)).map_err(text)
+}
+
+fn saved_record(data_dir: &Path) -> Option<(PathBuf, bool)> {
+    let value = read_record(data_dir)?;
     let path = PathBuf::from(value.get("path")?.as_str()?);
-    path.is_absolute().then_some(path)
+    let had_files = value
+        .get("hadFiles")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    path.is_absolute().then_some((path, had_files))
+}
+
+fn saved(data_dir: &Path) -> Option<PathBuf> {
+    saved_record(data_dir).map(|(path, _)| path)
 }
 
 /// Whether a choice was saved.
@@ -79,6 +101,28 @@ pub fn holds_models(dir: &Path) -> bool {
     })
 }
 
+/// Whether switching away from `current` is refused. A folder that already held files when picked
+/// stays changeable until a download begins in it.
+pub fn is_locked(data_dir: &Path, current: &Path) -> bool {
+    let picked_with_files =
+        saved_record(data_dir).is_some_and(|(path, had_files)| had_files && path == current);
+    holds_models(current) && !picked_with_files
+}
+
+/// Locks a folder that already held files when picked, once a download begins in it.
+pub fn mark_downloaded(data_dir: &Path) {
+    let Some(mut record) = read_record(data_dir) else {
+        return;
+    };
+    if record.get("hadFiles").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    if let Some(map) = record.as_object_mut() {
+        map.remove("hadFiles");
+    }
+    let _ = write_record(data_dir, &record);
+}
+
 /// Creates the folder, proves it can be written to and saves the choice.
 pub fn save(data_dir: &Path, dir: &Path) -> Result<(), String> {
     if !dir.is_absolute() {
@@ -89,20 +133,37 @@ pub fn save(data_dir: &Path, dir: &Path) -> Result<(), String> {
     let probe = dir.join(format!(".draggy-write-test-{}", std::process::id()));
     std::fs::File::create_new(&probe).map_err(text)?;
     std::fs::remove_file(&probe).map_err(text)?;
-    std::fs::create_dir_all(data_dir).map_err(text)?;
-    let record = json!({ "path": dir.to_string_lossy() }).to_string();
-    let staged = data_dir.join(format!("{RECORD}.tmp"));
-    std::fs::write(&staged, record).map_err(text)?;
-    std::fs::rename(&staged, data_dir.join(RECORD)).map_err(text)
+    let mut record = json!({ "path": dir.to_string_lossy() });
+    if holds_models(dir) {
+        record["hadFiles"] = json!(true);
+    }
+    write_record(data_dir, &record)
 }
 
-/// The fastest internal drive with room. Between equals the one the system is not running from wins.
+/// The fastest internal drive with room. Between equals a second drive wins when it has plenty of
+/// room or more than the system drive.
 pub fn recommend(candidates: &[Candidate]) -> Option<&Candidate> {
+    let system_free = candidates
+        .iter()
+        .find(|candidate| candidate.system)
+        .map_or(0, |candidate| candidate.free_bytes);
+    let roomy = |candidate: &Candidate| {
+        candidate.system
+            || candidate.free_bytes >= PLENTY_FREE_BYTES
+            || candidate.free_bytes > system_free
+    };
     candidates
         .iter()
         .filter(|candidate| !candidate.external)
         .filter(|candidate| candidate.system || candidate.free_bytes >= MIN_FREE_BYTES)
-        .max_by_key(|candidate| (candidate.speed, !candidate.system, candidate.free_bytes))
+        .max_by_key(|candidate| {
+            (
+                candidate.speed,
+                roomy(candidate),
+                !candidate.system,
+                candidate.free_bytes,
+            )
+        })
 }
 
 /// The candidates as the renderer reads them.
@@ -464,6 +525,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tight_second_drive_does_not_beat_a_roomy_system_drive() {
+        let tight = [
+            candidate("system", Speed::Nvme, true, 900),
+            candidate("second", Speed::Nvme, false, 25),
+        ];
+        assert_eq!(pick(&tight), "system");
+
+        let roomier = [
+            candidate("system", Speed::Nvme, true, 15),
+            candidate("second", Speed::Nvme, false, 25),
+        ];
+        assert_eq!(pick(&roomier), "second");
+    }
+
+    #[test]
     fn a_slower_second_drive_loses_to_the_system_drive() {
         let drives = [
             candidate("system", Speed::Nvme, true, 50),
@@ -499,6 +575,34 @@ mod tests {
         std::fs::remove_dir(&picked).expect("removed");
         assert_eq!(resolve(data.path()), data.path().join("models"));
         assert!(chosen(data.path()));
+    }
+
+    #[test]
+    fn a_folder_with_existing_files_stays_changeable_until_a_download_starts() {
+        let data = tempfile::tempdir().expect("dir");
+        let existing = tempfile::tempdir().expect("dir");
+        let empty = tempfile::tempdir().expect("dir");
+        let comfy = existing.path().join("models");
+        std::fs::create_dir_all(&comfy).expect("dir");
+        std::fs::write(comfy.join("other.safetensors"), b"x").expect("written");
+
+        // An existing folder before any choice stays locked.
+        assert!(is_locked(data.path(), &comfy));
+
+        // Picking a folder that already holds files stays changeable until a download starts.
+        save(data.path(), &comfy).expect("saved");
+        assert!(!is_locked(data.path(), &comfy));
+
+        // Switching away to an empty folder clears the flag.
+        let clean = empty.path().join("models");
+        save(data.path(), &clean).expect("saved");
+        assert!(!is_locked(data.path(), &clean));
+
+        // Picking it again and starting a download locks it.
+        save(data.path(), &comfy).expect("saved");
+        assert!(!is_locked(data.path(), &comfy));
+        mark_downloaded(data.path());
+        assert!(is_locked(data.path(), &comfy));
     }
 
     #[test]

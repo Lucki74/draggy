@@ -36,7 +36,7 @@ async fn location_state(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         json!({
             "current": current.to_string_lossy(),
             "chosen": location::chosen(&engines.user_data),
-            "locked": location::holds_models(&current),
+            "locked": location::is_locked(&engines.user_data, &current),
             "candidates": location::to_json(&location::candidates(&engines.user_data)),
         })
     })
@@ -49,7 +49,7 @@ async fn set_location(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let dir = PathBuf::from(text(args.first()));
     blocking(move || {
         let current = engines.models_dir();
-        if dir != current && location::holds_models(&current) {
+        if dir != current && location::is_locked(&engines.user_data, &current) {
             return json!({ "success": false, "error": "has-models" });
         }
         match location::save(&engines.user_data, &dir) {
@@ -90,7 +90,8 @@ fn models_folder_in(picked: &Path) -> PathBuf {
 fn target_for(app: &AppHandle, repo: &str, files: &[large_store::RepoFile]) -> large_store::Target {
     let engines = &app.state::<AppState>().engines;
     if location::saved_is_present(&engines.user_data) {
-        large_store::plan_preferring(repo, files, &drives::drives(), &engines.models_dir())
+        let dir = engines.models_dir();
+        large_store::plan_preferring(repo, files, &drives::drives_for(&dir), &dir)
     } else {
         large_store::plan_target(repo, files, &drives::drives())
     }
@@ -186,6 +187,7 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         _ => large_store::default_dir(&volume, &repo),
     };
     let diag = Some(app.state::<AppState>().diag.clone());
+    location::mark_downloaded(&app.state::<AppState>().engines.user_data);
     let emitter = app.clone();
     let request = large_store::Request {
         repo,

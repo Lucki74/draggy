@@ -494,6 +494,7 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     let sink = app.clone();
     let label = filename.clone();
+    crate::models::location::mark_downloaded(&engines.user_data);
     let mut request = DownloadRequest::new(url, engines.models_dir(), &filename);
     request.cid = cid;
     let result = downloader

@@ -102,8 +102,7 @@ async fn notify_show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     Ok(json!({ "shown": true }))
 }
 
-/// Free bytes for the caller on the data folder's drive. Zero when unknown, which never refuses a download.
-/// Free space where models are kept.
+/// Free bytes where models are kept. Zero when unknown, which never refuses a download.
 async fn check_disk_space(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let engines = &app.state::<crate::AppState>().engines;
     let dir = engines.models_dir();
