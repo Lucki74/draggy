@@ -142,7 +142,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Skills, instructions and MCP servers imported from Claude Code and Codex
 - Routines that run a saved prompt on a schedule, with the git tools when the project is a git repository
 - Recipes that bundle a prompt, skills, MCP servers and settings into one `.draggy-recipe` file
-- Remote access from a paired phone or computer, end-to-end encrypted through a relay
+- Remote access from a paired phone or computer to chats, code sessions, files and terminals, end-to-end encrypted through a relay
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
 
 </details>

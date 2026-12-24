@@ -20,7 +20,8 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 | Memoria | **Usar la memoria**, **Guardar por su cuenta**, y lo que el asistente recuerda de ti y de tus proyectos, que puedes añadir, editar y borrar |
 | Datos | Lo que se almacena, y borrar el historial |
 | Diagnóstico | La carpeta de registros, y Exportar diagnóstico para informes de errores. La exportación reemplaza tu carpeta personal y tu nombre de usuario |
-| Extensiones | Servidores, servidores remotos, habilidades y dispositivos vinculados |
+| Extensiones | Servidores, servidores remotos y habilidades |
+| Acceso remoto | La vinculación de un teléfono u otro ordenador, los dispositivos ya vinculados y el relé |
 | API local | Una API compatible con OpenAI en este ordenador, desactivada por defecto |
 
 ![Los ajustes generales de Draggy: idioma, y el interruptor que muestra la velocidad y la memoria mientras responde.](shot:app-settings-general)
@@ -35,11 +36,22 @@ Las instrucciones personalizadas se añaden a cada conversación de ese lado.
 
 Las Preferencias de Code también tienen **Subagentes** y **Modelos de los subagentes**. [Subagentes](doc:chat-and-code#subagents) explica ambos.
 
-## Acceso remoto
+## Acceso remoto {#remote-access}
 
-Abre **Ajustes > Acceso remoto**, pulsa **Vincular un dispositivo** y escanea el código QR o abre el enlace en tu teléfono. **Revocar todos** corta el acceso de todos los dispositivos.
+Abre `Ajustes → Acceso remoto`, pulsa **Vincular un dispositivo** y escanea el código QR con la cámara del teléfono o abre el enlace en el otro dispositivo. Un código sirve una vez y caduca a los 10 minutos. El ordenador tiene que seguir encendido, con Draggy abierto, mientras lo usas desde otro sitio.
 
-Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**. Cualquier dispositivo vinculado puede responder una aprobación pendiente.
+En un teléfono hay cuatro pestañas: **Chat**, **Código**, **Modelos** y **Extensiones**. En un portátil, las sesiones quedan al lado de la conversación. Desde cualquiera de los dos puedes:
+
+- Empezar, continuar y detener chats y sesiones de código, adjuntar fotos y cambiar el modelo, el esfuerzo y el modo de permisos.
+- Leer los archivos de un proyecto, revisar sus cambios, confirmarlos en un commit y cambiar de rama.
+- Usar una terminal en la carpeta del proyecto.
+- Activar o desactivar tus servidores MCP y tus habilidades.
+
+Cuando el agente pide permiso, cualquier dispositivo vinculado puede responder **Permitir una vez**, **Esta sesión** o **Denegar**. Los ajustes, las claves API y **Permitir siempre aquí** se quedan en el ordenador.
+
+**Revocar** quita un dispositivo y **Revocar todos** los quita todos. Al desactivar **Permitir el acceso remoto** se cierra la conexión.
+
+Los mensajes van cifrados de extremo a extremo y el relé solo ve texto cifrado. Draggy usa `relay.draggy.org`, o un relé que alojes tú, que se indica en **Avanzado**. El relé también sirve la pequeña página que abre la conexión, así que usa uno en el que confíes.
 
 ## La API local
 
