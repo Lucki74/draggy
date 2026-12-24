@@ -1,7 +1,7 @@
 /** Runs the built app in headless Chrome with a stand-in for the Rust side, replays replies at fixed speeds
  * and prints frame times, long tasks, React commits, memory and bytes sent over IPC.
  *
- *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--app other/app] [--skip-build] */
+ *   npm run bench:ui -- [--out result.json] [--compare baseline.json] [--only open,stream] [--runs 3] [--app other/app] [--skip-build] */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -27,6 +27,10 @@ const STREAM_SECONDS = 12;
 const STREAM_LIMIT_MS = 40_000;
 /** A shared CI machine jitters by a few milliseconds, so a change below this is never a regression. */
 const NOISE = { ms: 12, count: 10, mb: 5, percent: 3 };
+/** The browser Long Tasks API only reports pauses over 50 ms, so anything shorter reads as 0. */
+const LONG_TASK_FLOOR_MS = 50;
+const RUNS = Math.max(1, Number(option("runs") ?? (option("profile") || option("trace") || option("shot") ? 1 : 3)));
+if (!Number.isInteger(RUNS)) throw new Error(`Invalid --runs value: ${option("runs")}`);
 
 const buildDir = path.join(tmpdir(), "draggy-ui-bench");
 if (!args.includes("--skip-build") || !existsSync(path.join(buildDir, "index.html"))) {
@@ -105,6 +109,11 @@ async function heapMb(cdp) {
 }
 
 const round = (value) => Math.round(value * 10) / 10;
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : round((sorted[mid - 1] + sorted[mid]) / 2);
+};
 
 async function openChat(page, title) {
   await page.evaluate(() => window.__bench.reset());
@@ -182,30 +191,30 @@ async function idleAt(page, cdp) {
 const results = {};
 
 const scenarios = [
-  async () => {
+  async (out) => {
     if (!wants("memory")) return;
     const { page, cdp, close } = await openApp(smallChats(200));
-    results["200 chats"] = { heapMb: round(await heapMb(cdp)), ...(await idleAt(page, cdp)) };
+    out["200 chats"] = { heapMb: round(await heapMb(cdp)), ...(await idleAt(page, cdp)) };
     await close();
   },
-  async () => {
+  async (out) => {
     if (!wants("attachments")) return;
     const { page, cdp, close } = await openApp([latestChat(), attachmentChat()]);
-    results["20 MB of attachments"] = { ...(await openChat(page, "Attachment chat")), heapMb: round(await heapMb(cdp)) };
+    out["20 MB of attachments"] = { ...(await openChat(page, "Attachment chat")), heapMb: round(await heapMb(cdp)) };
     await close();
   },
-  async () => {
+  async (out) => {
     if (!wants("open")) return;
     const { page, cdp, close } = await openApp([latestChat(), longChat()]);
-    results["500 messages"] = { ...(await openChat(page, "Long chat")), heapMb: round(await heapMb(cdp)) };
-    results["500 messages, scrolling"] = await scrollChat(page);
+    out["500 messages"] = { ...(await openChat(page, "Long chat")), heapMb: round(await heapMb(cdp)) };
+    out["500 messages, scrolling"] = await scrollChat(page);
     await close();
   },
-  ...STREAM_SPEEDS.map((tokensPerSecond) => async () => {
+  ...STREAM_SPEEDS.map((tokensPerSecond) => async (out) => {
     if (!wants("stream")) return;
     const { page, cdp, close } = await openApp([latestChat(), longChat()]);
     await openChat(page, "Long chat");
-    results[`${tokensPerSecond} tokens/s`] = await streamAt(page, cdp, tokensPerSecond);
+    out[`${tokensPerSecond} tokens/s`] = await streamAt(page, cdp, tokensPerSecond);
     await close();
   }),
 ];
@@ -213,7 +222,20 @@ const scenarios = [
 /** One at a time: scenarios that share the machine would measure each other. */
 let failed = false;
 try {
-  for (const run of scenarios) await run();
+  for (const run of scenarios) {
+    const samples = [];
+    for (let index = 0; index < RUNS; index += 1) {
+      const sample = {};
+      await run(sample);
+      if (Object.keys(sample).length) samples.push(sample);
+    }
+    if (!samples.length) continue;
+    for (const scenario of Object.keys(samples[0])) {
+      results[scenario] = Object.fromEntries(
+        Object.keys(samples[0][scenario]).map((name) => [name, median(samples.map((sample) => sample[scenario][name]))]),
+      );
+    }
+  }
 } catch (error) {
   console.error(error);
   failed = true;
@@ -233,8 +255,10 @@ if (option("compare")) {
     for (const [name, before] of Object.entries(values)) {
       const after = results[scenario]?.[name];
       if (after === undefined) continue;
+      const base = name === "longestTaskMs" ? Math.max(before, LONG_TASK_FLOOR_MS) : before;
+      const current = name === "longestTaskMs" ? Math.max(after, LONG_TASK_FLOOR_MS) : after;
       const slack = name.endsWith("Ms") ? NOISE.ms : name.endsWith("Mb") ? NOISE.mb : name.endsWith("Percent") ? NOISE.percent : NOISE.count;
-      if (after <= before * REGRESSION || after - before <= slack) continue;
+      if (current <= base * REGRESSION || current - base <= slack) continue;
       console.error(`Regression in ${scenario}: ${name} went from ${before} to ${after}`);
       failed = true;
     }
