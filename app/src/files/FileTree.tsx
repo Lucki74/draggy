@@ -1,7 +1,7 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
-import { useFileAction } from "./useFileAction";
+import type { FileAction } from "./useFileAction";
 import { Button } from "../ui/Button";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { isCodeFile, isImageFile, isMarkdownFile } from "../canvas/drafts";
@@ -14,6 +14,8 @@ interface FileTreeProps {
   selected: string | null;
   onSelect: (entry: DirectoryEntry) => void;
   t: (key: string) => string;
+  /** From the screen's `useFileAction`, which shows what went wrong. */
+  act: FileAction;
   /** Bumped by the screen when something on disk changed under it. */
   revision?: number;
   gitStatus?: GitStatus | null;
@@ -73,6 +75,7 @@ export default function FileTree({
   selected,
   onSelect,
   t,
+  act,
   revision = 0,
   gitStatus,
   onAttachContext,
@@ -93,8 +96,6 @@ export default function FileTree({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-
-  const { act, notice } = useFileAction(t);
 
   const sameOrInside = (folder: string, path: string) => {
     const norm = (v: string) => v.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -174,14 +175,20 @@ export default function FileTree({
     setFailed((prev) => (prev.has(folder) ? new Map([...prev].filter(([path]) => path !== folder)) : prev));
   }, []);
 
+  /** The newest read of each folder. An older one that answers later is out of date. */
+  const reads = useRef(new Map<string, symbol>());
+
   const load = useCallback(
     async (folder: string) => {
       const api = window.draggy?.files;
       if (!api) return;
+      const read = Symbol(folder);
+      reads.current.set(folder, read);
 
       const result = await api
         .list(workspaceId, folder)
         .catch((error: unknown) => ({ success: false, entries: undefined, error: error instanceof Error ? error.message : String(error) }));
+      if (reads.current.get(folder) !== read) return;
 
       if (!result.success || !result.entries) {
         setFailed((prev) => new Map(prev).set(folder, result.error ?? ""));
@@ -437,8 +444,6 @@ export default function FileTree({
       </button>
 
       {open.has(root) && renderLevel(root, 1)}
-
-      {notice}
 
       {contextMenu && (
         <Menu

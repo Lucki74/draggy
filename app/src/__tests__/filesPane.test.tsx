@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FilesPane from "../files/FilesPane";
 import { appendMention } from "../chat/mentions";
+import { flushLogs } from "../logger";
 import { translations } from "../translations";
 import type { GitStatus } from "../types";
 
@@ -126,6 +127,38 @@ describe("what the disk refuses", () => {
     fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     expect((await screen.findByRole("alert")).textContent).toContain("main.ts was not deleted: the file is in use");
+  });
+
+  it("drops the error of one project when another opens, and logs neither the name nor the reason", async () => {
+    const logBatch = vi.fn();
+    Object.assign(window.draggy!, { logBatch });
+    files().remove = vi.fn(async () => ({ success: false, error: "the file is in use" }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { rerender } = render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await screen.findByRole("alert");
+    flushLogs();
+    const logged = JSON.stringify(logBatch.mock.calls);
+    expect(logged).toContain("fileNotDeleted");
+    expect(logged).not.toMatch(/main\.ts|in use/);
+
+    rerender(<FilesPane workspaceId="w2" rootPath={"C:\\other"} t={t} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores a read that answers after a newer one of the same folder", async () => {
+    const answers: ((answer: unknown) => void)[] = [];
+    files().list = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+    const { rerender } = render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} revision={1} />);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    rerender(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} revision={2} />);
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    answers[1]({ success: false, error: "access denied" });
+    await screen.findByRole("alert");
+    await act(async () => answers[0]({ success: true, entries: [FILE] }));
+    expect(screen.getByRole("alert").textContent).toContain("access denied");
   });
 });
 

@@ -62,7 +62,7 @@ function ProjectFiles({
       : null,
   );
   const [revision, setRevision] = useState(0);
-  const { act, notice } = useFileAction(t);
+  const { act, notice } = useFileAction(workspaceId, t);
 
   useEffect(() => {
     const api = window.draggy?.files;
@@ -121,6 +121,7 @@ function ProjectFiles({
           selected={selected?.path ?? null}
           onSelect={setSelected}
           t={t}
+          act={act}
           revision={revision}
         />
       </div>
