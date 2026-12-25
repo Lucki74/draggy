@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { FilePreview } from "../chat/FilePreview";
+import { sanitizeHtml } from "../chat/htmlPreview";
 import { DOCUMENT_REMARK_PLUGINS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
 
 /** The app's own styles are for the app: a reply or a previewed file cannot borrow them. */
@@ -76,6 +77,20 @@ describe("a previewed file stays inside its preview", () => {
     const box = container.querySelector(".contain-paint");
     expect(box?.querySelector("p")?.textContent).toBe("y");
     expect(box?.matches(".chrome-html-canvas")).toBe(false);
+  });
+
+  it.each([
+    ["p{color:red}} b{color:blue}", "p{color:red}  b{color:blue}"],
+    ["@media print{p{color:red}}}} b{color:blue}", "@media print{p{color:red}}   b{color:blue}"],
+    ["/* { */} b{color:blue}", "/* { */  b{color:blue}"],
+    ["p{content:'{'}} b{color:blue}", "p{content:'{'}  b{color:blue}"],
+    ["p{content:'\\'{'}} b{color:blue}", "p{content:'\\'{'}  b{color:blue}"],
+    ["p{content:'{\n}} b{color:blue}", "p{content:'{\n}  b{color:blue}"],
+    [".a\\{ b{color:blue}}", ".a\\{ b{color:blue} "],
+    ["p::after{content:'}'} b{color:blue}", "p::after{content:'}'} b{color:blue}"],
+  ])("with the styles %j, whose extra braces end nothing", (css, kept) => {
+    const page = new DOMParser().parseFromString(sanitizeHtml(`<style>${css}</style><p>x</p>`, false, true), "text/html");
+    expect(page.querySelector("style")?.textContent).toBe(`@scope (.chrome-html-canvas) {\n${kept}\n}`);
   });
 
   it("while a web page keeps the names its own styles use", () => {

@@ -38,6 +38,21 @@ const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
 /** Attributes whose value is CSS. */
 const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
 
+/** The braces of a style sheet, and the comments, strings and escapes in which one is only text. */
+const CSS_BRACES = /\\(?:\r\n|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|(["'])(?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\n\r\f])*\1?|[{}]/g;
+
+/** Takes out each closing brace that closes nothing, as it would close the rule put around the style sheet. */
+function withoutExtraBraces(css: string): string {
+  let open = 0;
+  return css.replace(CSS_BRACES, (part) => {
+    if (part === "{") open += 1;
+    if (part !== "}") return part;
+    if (open === 0) return " ";
+    open -= 1;
+    return part;
+  });
+}
+
 function scopeCss(css: string): string {
   // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
   const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
@@ -45,7 +60,7 @@ function scopeCss(css: string): string {
     .replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope")
     // Last, whatever came before: no tag may start in here, or the style element could end early.
     .replace(/<(?=[a-z/!?])/gi, "< ");
-  return `@scope (.chrome-html-canvas) {\n${cleanCss}\n}`;
+  return `@scope (.chrome-html-canvas) {\n${withoutExtraBraces(cleanCss)}\n}`;
 }
 
 export function isHtmlContent(content: string): boolean {
