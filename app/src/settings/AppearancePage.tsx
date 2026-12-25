@@ -1,5 +1,6 @@
 import { AccentPicker } from "./AccentPicker";
 import { Block, Group, Page, Row, Select, Toggle } from "./Controls";
+import { ThemePacksSection } from "./ThemePacksSection";
 import { THEME_PALETTES } from "../onboarding/palettes";
 import { COLOR_THEMES } from "../app/themes";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
@@ -140,6 +141,8 @@ export default function AppearancePage({
           </Block>
         </Group>
       </div>
+
+      <ThemePacksSection settings={settings} t={t} />
     </Page>
   );
 }
