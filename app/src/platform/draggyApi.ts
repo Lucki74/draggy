@@ -147,6 +147,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     setSearchConfig: (config) => ipc.invoke("set-search-config", config),
     setServiceKey: (id, key) => ipc.invoke("search:set-service-key", id, key),
     serviceKeyStatus: (id) => ipc.invoke("search:service-key-status", id),
+    keyring: {
+      status: () => ipc.invoke("keyring:status"),
+      unlock: () => ipc.invoke("keyring:unlock"),
+      use: (on) => ipc.invoke("keyring:use", on),
+    },
     readUrl: (url, page) => ipc.invoke("get-page-content", url, page),
 
     browserNavigate: (url) => ipc.invoke("browser-navigate", url),

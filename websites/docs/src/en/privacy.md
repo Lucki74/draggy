@@ -46,9 +46,19 @@ The table lists the requests Draggy makes. Ad-block lists stay on until you swit
 | macOS | `~/Library/Application Support/Draggy` |
 | Linux | `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy` when that is not set |
 
-Inside: `draggy.db` for conversations and settings, `library.db` for the document index, `secrets.bin` for encrypted provider keys and extension credentials (on macOS and Linux with the key in `secrets.key`), the sign-in folders for ChatGPT and Claude, and folders for created files, chat folders (`chats`), code runs, speech models and installed servers.
+Inside: `draggy.db` for conversations and settings, `library.db` for the document index, `secrets.bin` for encrypted provider keys and extension credentials (with the key in `secrets.key` on macOS and in the system keyring on Linux), the sign-in folders for ChatGPT and Claude, and folders for created files, chat folders (`chats`), code runs, speech models and installed servers.
 
 Data from Electron-era builds moves into this folder on first launch, including the older `localai` folder. Copy the folder to back it up or move machines, with Draggy closed. Delete it to reset. Credentials in `secrets.bin` are tied to this machine and this user, so type those in again elsewhere.
+
+## The key on Linux
+
+The key that opens `secrets.bin` is in the desktop's keyring, such as GNOME Keyring, KWallet or KeePassXC, and `secrets.key` only names the entry. A copy of the data folder, such as a backup, then opens none of your saved keys. Programs that run under your account can still ask the keyring for it.
+
+Draggy moves the key there by itself, once the keyring is unlocked. Until then the key is in `secrets.key`, and backups from before the move still hold it.
+
+Switch off **Use the system keyring** in **Settings > Data** to write the key to `secrets.key` again. Do this before you reset the keyring or go back to an older version of Draggy, which can't read the key from the keyring.
+
+If the keyring is gone for good, the saved keys are too. Close Draggy and delete `secrets.key`. Draggy then makes a new key, keeps the old `secrets.bin` under another name, and you enter your keys again.
 
 ## Uninstalling
 

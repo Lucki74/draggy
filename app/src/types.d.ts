@@ -447,6 +447,20 @@ export interface AppInfo {
   packaged: boolean;
 }
 
+/** Why the key to the saved keys could not be had. `missing` is a keyring that answers and has no such key. */
+export type KeyringProblem = "locked" | "unreachable" | "missing" | "file";
+
+export interface KeyringStatus {
+  /** The user's choice: the system's keyring, or a file. */
+  wanted: boolean;
+  /** Where the key is now. */
+  inKeyring: boolean;
+  /** Set while the saved keys cannot be used. */
+  locked: KeyringProblem | null;
+  /** Set when the last move to the chosen place did not happen. */
+  notMoved: KeyringProblem | null;
+}
+
 export interface StorageStats {
   chats: number;
   messages: number;
@@ -2410,6 +2424,13 @@ declare global {
        * it past this run, and the status never carries any part of the key. */
       setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean }>;
       serviceKeyStatus: (id: "openalex" | "github") => Promise<{ hasKey: boolean; keystore: boolean }>;
+      /** Where the key to the saved keys is kept. Every call answers null where Draggy uses no system keyring.
+       * `unlock` and `use` may open the keyring's own window and wait for the user. */
+      keyring: {
+        status: () => Promise<KeyringStatus | null>;
+        unlock: () => Promise<KeyringStatus | null>;
+        use: (on: boolean) => Promise<KeyringStatus | null>;
+      };
       readUrl: (url: string, page?: number) => Promise<{
         title: string;
         /** One page of Markdown, about 12,000 characters. */
