@@ -217,12 +217,21 @@ mod export {
         written?;
         let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
         let _ = std::fs::remove_file(&path);
-        if bytes.starts_with(b"%PDF-") {
-            Ok(())
-        } else {
-            Err("no PDF was written".to_owned())
+        match pages_in(&bytes) {
+            0 => Err("no page was written".to_owned()),
+            _ => Ok(()),
         }
     }
+
+    /// The file without its spaces, which are not the same in every writer.
+    fn squeezed(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).split_whitespace().collect()
+    }
+
+    fn pages_in(bytes: &[u8]) -> usize {
+        squeezed(bytes).matches("/Type/Page/").count()
+    }
+
     /// How many pages a document must fill, and text that must be on them once, spaces aside.
     struct Expected {
         pages: RangeInclusive<usize>,
@@ -243,7 +252,8 @@ mod export {
         );
         let wide = "<div style=\"width:1800px;text-align:right\">Edge.</div>";
         let expect = |pages, text| Expected { pages, text };
-        vec![
+        let paragraphs = each(&format!("<p>Line#. {}</p>", "word ".repeat(60)), 30);
+        let mut cases = vec![
             (
                 // Each heading must be followed by its own text, not by the end of the page.
                 "a long document",
@@ -282,11 +292,81 @@ mod export {
                 expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
             ),
             (
+                "page breaks, also at the end of a box and of the page",
+                "<style>i{display:block;page-break-after:always}</style><div>One.<i></i></div><div>Two.<i></i></div><h1 style=\"break-before:page\">Three.</h1><i></i>"
+                    .to_owned(),
+                expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
+            ),
+            (
+                "headings in a row",
+                "<div style=\"height:890px\"></div><h1>Big.</h1><h2>Small.</h2><p>Text.</p>".to_owned(),
+                expect(2..=2, vec!["---Page2---Big.Small.Text.".to_owned()]),
+            ),
+            (
+                "styles for paper",
+                "<style>@media screen{p{display:none}}@media print{b{display:none}}</style><p>Paper.</p><b>Screen.</b>"
+                    .to_owned(),
+                expect(1..=1, vec!["Paper.".to_owned()]),
+            ),
+            (
+                "a box far down the page",
+                "<p>Top.</p><div style=\"position:absolute;top:3000px\">Deep.</div>".to_owned(),
+                expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
+            ),
+            (
+                "a box far down an old page",
+                "<html><body><p>Top.</p><div style=\"position:absolute;top:3000px\">Deep.</div></body></html>"
+                    .to_owned(),
+                expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
+            ),
+            (
+                "a form named like the page",
+                format!("<form name=\"documentElement\">Form.</form>{}", paragraphs.concat()),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a picture wider than the paper",
+                "<p>Before.</p><img width=\"4000\" height=\"4000\" src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='4000'/>\"><div style=\"height:300px\"></div><p>After.</p>"
+                    .to_owned(),
+                // At full width the picture is as high as it is wide. Shrunk with the page, all would fit on one.
+                expect(2..=2, vec!["Before.".to_owned(), "After.".to_owned()]),
+            ),
+            (
+                "text far off the screen",
+                format!(
+                    "<!doctype html><html dir=\"rtl\"><body>{}<div style=\"position:absolute;left:-9999px\">Away.</div></body></html>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, Vec::new()),
+            ),
+            (
+                "a link within the page",
+                "<p><a href=\"#end\">Go.</a></p><p id=\"end\">End.</p>".to_owned(),
+                expect(1..=1, vec!["Go.End.".to_owned()]),
+            ),
+            (
                 "an empty document",
                 String::new(),
                 expect(1..=1, Vec::new()),
             ),
-        ]
+        ];
+        // Each of these on the page itself keeps text out of the columns.
+        for style in [
+            "display:flex",
+            "display:none",
+            "zoom:1.5",
+            "writing-mode:vertical-rl",
+            "position:absolute;left:300px",
+            "transform:rotate(90deg)",
+        ] {
+            let text = paragraphs.concat();
+            cases.push((
+                style,
+                format!("<html style=\"{style}\"><body>{text}</body></html>"),
+                expect(3..=5, each("Line#.", 30)),
+            ));
+        }
+        cases
     }
 
     async fn prints_in_pages(
@@ -299,13 +379,23 @@ mod export {
         write_pdf(app, &path, page).await?;
         let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
         let _ = std::fs::remove_file(&path);
-        let raw: String = String::from_utf8_lossy(&bytes).split_whitespace().collect();
-        let pages = raw.matches("/Type/Page/").count();
+        let (raw, pages) = (squeezed(&bytes), pages_in(&bytes));
         if !expected.pages.contains(&pages) {
             return Err(format!("{pages} pages"));
         }
         if !raw.contains(&format!("({pages}/{pages})")) {
             return Err("the last page has no number".to_owned());
+        }
+        if raw.matches("/MediaBox[00595.44841.68]").count() != pages {
+            return Err("not every page is A4".to_owned());
+        }
+        // A link within the page leads nowhere yet, and must not lead to some other part of the file.
+        if raw
+            .split("/Dest")
+            .skip(1)
+            .any(|target| !target.starts_with("null"))
+        {
+            return Err("a link leads to something that is not there".to_owned());
         }
         if expected.text.is_empty() {
             return Ok(());
