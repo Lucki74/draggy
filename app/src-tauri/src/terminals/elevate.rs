@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use draggy_tools::elevated::{OutputPipe, cmd_args, cmd_path};
+use draggy_tools::elevated_dialog::{Shown, shown};
 #[cfg(unix)]
 use draggy_tools::elevated_unix::{RootEnded, RootPrompt, run_as_root};
 use draggy_tools::shell::{Clipped, timeout_for};
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tokio::sync::oneshot;
 
 use super::diag;
 
@@ -26,9 +28,6 @@ const UNAVAILABLE: &str = "This computer has no way to ask for administrator rig
 
 /// The exit code Windows gives when the UAC prompt is declined.
 pub const DECLINED: i64 = 1223;
-
-/// The most characters a command may have, so that the dialog can show all of it.
-const MAX_COMMAND: usize = 2_000;
 
 /// The runs a stop can reach, by the id of their row.
 static RUNNING: LazyLock<Mutex<HashMap<String, CancelToken>>> = LazyLock::new(Mutex::default);
@@ -75,55 +74,46 @@ impl Drop for Listed {
     }
 }
 
-/// The command as the dialog shows it. A character that would hide or reorder the text is written as its number.
-fn visible(command: &str) -> String {
-    let mut shown = String::with_capacity(command.len());
-    for ch in command.chars() {
-        let hides = matches!(ch,
-            '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{e0000}'..='\u{e007f}');
-        if hides || (ch.is_control() && ch != '\n') {
-            shown.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
-        } else {
-            shown.push(ch);
-        }
-    }
-    shown
-}
-
-fn confirm_text(language: &str) -> (&'static str, &'static str, &'static str) {
+/// The dialog's question, its label for the folder, and its two buttons.
+fn confirm_text(language: &str) -> [&'static str; 4] {
     match language {
-        "fr" => (
+        "fr" => [
             "Exécuter cette commande en tant qu'administrateur ? Le système vous demandera ensuite de confirmer.",
+            "Dossier :",
             "Exécuter",
             "Annuler",
-        ),
-        "es" => (
+        ],
+        "es" => [
             "¿Ejecutar este comando como administrador? Después el sistema te pedirá que lo confirmes.",
+            "Carpeta:",
             "Ejecutar",
             "Cancelar",
-        ),
-        "ru" => (
+        ],
+        "ru" => [
             "Выполнить эту команду от имени администратора? Затем система попросит вас подтвердить это.",
+            "Папка:",
             "Выполнить",
             "Отмена",
-        ),
-        _ => (
+        ],
+        _ => [
             "Run this command as administrator? The system will then ask you to confirm.",
+            "Folder:",
             "Run",
             "Cancel",
-        ),
+        ],
     }
 }
 
-/// Shows the whole command and asks. The page has no part in it, so nothing drawn there can change what is shown.
-async fn confirmed(app: &AppHandle, command: &str, cwd: &Path) -> bool {
-    let (question, run, stop) = confirm_text(&crate::page_crash::language(app));
-    let folder = visible(&cwd.display().to_string());
-    let (answer, answered) = tokio::sync::oneshot::channel();
+/// Opens the dialog, which hands its answer to the receiver. The page has no part in it, so nothing drawn there can
+/// change what is shown. The folder comes first, where no line of the command can pass for it.
+fn ask(app: &AppHandle, shown: &Shown) -> oneshot::Receiver<bool> {
+    let [question, folder, run, stop] = confirm_text(&crate::page_crash::language(app));
+    let (answer, answered) = oneshot::channel();
     app.dialog()
-        .message(format!("{question}\n\n{}\n\n{folder}", visible(command)))
+        .message(format!(
+            "{question}\n\n{folder} {}\n\n{}",
+            shown.folder, shown.command
+        ))
         .title("Draggy")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -133,8 +123,16 @@ async fn confirmed(app: &AppHandle, command: &str, cwd: &Path) -> bool {
         .show(move |yes| {
             let _ = answer.send(yes);
         });
-    // A dialog that went away without an answer is a no.
-    answered.await.unwrap_or(false)
+    answered
+}
+
+/// The answer, or no once the run is stopped: a later Run then has nobody to tell. No answer at all is a no.
+async fn agreed(answered: oneshot::Receiver<bool>, cancel: &CancelToken) -> bool {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => false,
+        answer = answered => answer.unwrap_or(false),
+    }
 }
 
 /// Starts `program` hidden through the UAC prompt with ShellExecuteEx and waits for it. No PowerShell in between,
@@ -318,14 +316,13 @@ pub async fn run_elevated(
     if let Some(diag) = diag() {
         diag.debug(SCOPE, "request", Some(data.clone()));
     }
-    if text.chars().count() > MAX_COMMAND {
-        return refused(
-            "That command is too long to run as administrator. Split it into shorter ones.",
-        );
-    }
+    let shown = match shown(cwd, text) {
+        Ok(shown) => shown,
+        Err(error) => return refused(&error.to_string()),
+    };
     let cancel = CancelToken::new();
     let _listed = Listed::new(run_id, &cancel);
-    let agreed = confirmed(app, text, cwd).await;
+    let agreed = agreed(ask(app, &shown), &cancel).await;
     let started = Instant::now();
     let ran = if cancel.is_cancelled() {
         Ok((Ended::Stopped, Clipped::default()))
@@ -401,13 +398,27 @@ pub async fn run_elevated(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_dialog_shows_what_a_command_would_hide() {
-        assert_eq!(visible("echo a\necho é 日本"), "echo a\necho é 日本");
-        assert_eq!(
-            visible("ls\r\u{202e}rm\u{200b} \u{1b}[8m"),
-            r"ls\u{d}\u{202e}rm\u{200b} \u{1b}[8m"
-        );
+    #[tokio::test]
+    async fn a_stop_does_not_wait_for_the_dialog_and_a_late_run_starts_nothing() {
+        let cancel = CancelToken::new();
+        let (dialog, answered) = oneshot::channel();
+        cancel.cancel();
+        assert!(!agreed(answered, &cancel).await);
+        assert_eq!(dialog.send(true), Err(true));
+    }
+
+    #[tokio::test]
+    async fn only_a_yes_in_the_dialog_is_a_yes() {
+        let cancel = CancelToken::new();
+        for (answer, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
+            let (dialog, answered) = oneshot::channel();
+            if let Some(answer) = answer {
+                dialog.send(answer).expect("still asked");
+            } else {
+                drop(dialog);
+            }
+            assert_eq!(agreed(answered, &cancel).await, expected);
+        }
     }
 
     #[test]

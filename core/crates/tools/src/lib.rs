@@ -3,6 +3,7 @@
 pub mod app_data;
 #[cfg(any(windows, test))]
 pub mod elevated;
+pub mod elevated_dialog;
 #[cfg(unix)]
 pub mod elevated_unix;
 pub mod files;
