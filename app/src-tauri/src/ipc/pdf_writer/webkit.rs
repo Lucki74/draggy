@@ -19,7 +19,7 @@ const LAYOUT: &str = "The document took too long to lay out.";
 const PRINTING: &str = "The document took too long to print.";
 const CLOSED: &str = "the print window closed";
 const NO_LAYOUT: &str = "WebKit could not lay out the document.";
-const OUT_OF_REACH: &str = "Part of the document lies outside the pages it would be printed on.";
+const OUT_OF_REACH: &str = "Part of the document would be missing from the pages. Something in it is more than three times as wide as the paper, or placed outside the page.";
 
 /// For the whole export, however many sheets it has. Two thousand take about a minute.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -41,106 +41,165 @@ const MAX_SHEETS: f64 = 2000.0;
 /// Sets the page in columns and answers their width, their height and how many there are, or none if part of it stays
 /// out of reach. A page wider than the sheet is scaled down, to a third at most, which fits one made for a full screen.
 const COLUMNS: &str = r"(width, height, gap) => {
-    // Not document.documentElement, because a form with that name would take its place.
-    const page = document.querySelector(':root');
+    const started = performance.now();
+    // An element can hide a property of the document or of a form behind its own name, so these are read from where
+    // they are defined.
+    const own = (type, name) => {
+        const { get, value } = Object.getOwnPropertyDescriptor(type.prototype, name);
+        return (target, ...rest) => (get ?? value).call(target, ...rest);
+    };
+    const parentOf = own(Node, 'parentNode');
+    const boxOf = own(Element, 'getBoundingClientRect');
+    const boxesOf = own(Element, 'getClientRects');
+    const matches = own(Element, 'matches');
+    const formStyle = own(HTMLElement, 'style');
+    const page = own(Document, 'querySelector')(document, ':root');
     const body = page.querySelector('body') ?? page;
     // Without a modern doctype, the body is what tells the size of the whole page.
-    const sized = document.compatMode === 'BackCompat' ? body : page;
-    const add = (css) => {
-        const style = document.createElement('style');
-        style.textContent = css;
-        page.append(style);
+    const sized = own(Document, 'compatMode')(document) === 'BackCompat' ? body : page;
+
+    // On the element itself these win over any rule of the page, also over its important ones.
+    const set = (element, styles) => {
+        const style = element instanceof HTMLFormElement ? formStyle(element) : element.style;
+        for (const [name, value] of Object.entries(styles)) style.setProperty(name, value, 'important');
     };
-    const { direction, position } = getComputedStyle(body);
+    const setAll = (styles) => {
+        const sheet = own(Document, 'createElement')(document, 'style');
+        sheet.textContent = `* { ${styles} }`;
+        page.append(sheet);
+    };
+
     // Only a plain block at the top left fills columns from there.
-    add(`html {
-        display: block !important; position: static !important; float: none !important; zoom: 1 !important;
-        transform: none !important; rotate: none !important; scale: none !important; translate: none !important;
-        margin: 0 !important; padding: 0 !important;
-    }
-    html, body { writing-mode: horizontal-tb !important; }`);
-    if (position === 'absolute' || position === 'fixed') {
-        add('body { position: relative !important; inset: auto !important; }');
+    const { direction, position } = getComputedStyle(body);
+    const plain = { contain: 'none', 'content-visibility': 'visible', 'writing-mode': 'horizontal-tb' };
+    set(body, plain);
+    if (position === 'absolute' || position === 'fixed') set(body, { position: 'relative', inset: 'auto' });
+    set(page, {
+        ...plain, display: 'block', position: 'static', float: 'none', margin: '0', padding: '0',
+        zoom: '1', transform: 'none', rotate: 'none', scale: 'none', translate: 'none',
+    });
+
+    if (sized.scrollWidth > width) {
+        const pictures = [...page.querySelectorAll('img')].filter((picture) => boxOf(picture).width > width);
+        for (const picture of pictures) set(picture, { 'max-width': '100%', height: 'auto' });
     }
 
     const widest = 3 * width;
     const forced = ['page', 'always', 'left', 'right', 'recto', 'verso'];
+    const isPlaced = (style) => style.position === 'absolute' || style.position === 'fixed';
+    // All is looked at before anything changes, because each change lays the page out again.
+    const changes = [];
+    const breaks = [];
+    for (const element of body.querySelectorAll('*')) {
+        const style = getComputedStyle(element);
+        const change = {};
+        if (isPlaced(style)) {
+            // Text put far off the screen, for screen readers, would shrink the whole page.
+            const box = boxOf(element);
+            if (box.left >= widest || box.right <= width - widest) change.display = 'none';
+        }
+        if (style.contentVisibility === 'auto') change['content-visibility'] = 'visible';
+        // It would span the columns made here, and WebKit then draws some of the page twice.
+        if (style.columnSpan === 'all') change['column-span'] = 'none';
+        if (Object.keys(change).length > 0) changes.push([element, change]);
+        const { breakBefore, breakAfter } = style;
+        if (forced.includes(breakBefore)) breaks.push([element, 'break-before', own(Node, 'previousSibling')]);
+        if (forced.includes(breakAfter)) breaks.push([element, 'break-after', own(Node, 'nextSibling')]);
+    }
+    for (const [element, change] of changes) set(element, change);
+
     const hasMore = (node, sibling) => {
-        for (let other = node[sibling]; other; other = other[sibling]) {
+        for (let other = sibling(node); other; other = sibling(other)) {
             if (other.nodeType === 1 || (other.nodeType === 3 && other.data.trim())) return true;
         }
         return false;
     };
     // WebKit ignores a break at the very start or end of a box, so the outermost box it ends gets it. Before or after
     // everything on the page it would only add an empty sheet.
-    const breakAt = (element, side, sibling) => {
+    const broken = { 'break-before': new Set(), 'break-after': new Set() };
+    for (const [element, side, sibling] of breaks) {
+        const { display } = getComputedStyle(element);
+        if (display === 'none' || display === 'contents' || display.startsWith('inline')) continue;
         let box = element;
-        while (box !== body && !hasMore(box, sibling)) box = box.parentNode;
-        element.style.setProperty(side, 'auto', 'important');
-        if (box !== body) box.style.setProperty(side, 'column', 'important');
-    };
-    for (const element of body.querySelectorAll('*')) {
-        const style = getComputedStyle(element);
-        if (style.position === 'absolute' || style.position === 'fixed') {
-            // Text put far off the screen, for screen readers, would shrink the whole page.
-            const box = element.getBoundingClientRect();
-            if (box.left >= widest || box.right <= width - widest) {
-                element.style.setProperty('display', 'none', 'important');
-            }
-        }
-        const { breakBefore, breakAfter } = style;
-        if (forced.includes(breakBefore)) breakAt(element, 'break-before', 'previousSibling');
-        if (forced.includes(breakAfter)) breakAt(element, 'break-after', 'nextSibling');
+        while (box !== body && !isPlaced(getComputedStyle(box)) && !hasMore(box, sibling)) box = parentOf(box);
+        if (box === body || isPlaced(getComputedStyle(box))) continue;
+        // It also breaks only between plain blocks, so boxes stacked in another way become those.
+        const parent = parentOf(box);
+        const { display: layout, flexDirection, gridTemplateColumns } = getComputedStyle(parent);
+        const isStack = layout.endsWith('flex')
+            ? flexDirection === 'column'
+            : layout.endsWith('grid') && !gridTemplateColumns.includes(' ');
+        if (isStack) set(parent, { display: 'block' });
+        set(box, { [side]: 'column' });
+        broken[side].add(box);
     }
 
-    if (sized.scrollWidth > width) {
-        add('* { overflow-wrap: break-word !important; }');
-        for (const image of page.querySelectorAll('img')) {
-            if (image.getBoundingClientRect().width > width) {
-                image.style.setProperty('max-width', '100%', 'important');
-                image.style.setProperty('height', 'auto', 'important');
-            }
-        }
-    }
-    // Words cut anywhere are hard to read, but what goes over the edge is lost.
-    if (sized.scrollWidth > widest) {
-        add('* { overflow-wrap: anywhere !important; text-wrap-mode: wrap !important; }');
-    }
-    const wide = Math.min(Math.max(width, sized.scrollWidth), widest);
+    if (sized.scrollWidth > width) setAll('overflow-wrap: break-word !important;');
+    if (sized.scrollWidth > widest) setAll('text-wrap-mode: wrap !important;');
+    // Words cut anywhere are hard to read, so that comes last, and with all the room there is.
+    const isCut = sized.scrollWidth > widest;
+    if (isCut) setAll('overflow-wrap: anywhere !important;');
+    if (sized.scrollWidth > widest) return JSON.stringify([width, height, 0]);
+    const wide = isCut ? widest : Math.max(width, sized.scrollWidth);
     const tall = Math.floor((height * wide) / width);
-    add(`html {
-        box-sizing: border-box !important; width: ${wide}px !important; height: ${tall}px !important;
-        min-height: 0 !important; max-height: none !important; overflow: visible !important;
-        columns: ${wide}px auto !important; column-gap: ${gap}px !important; column-fill: auto !important;
-        direction: ltr !important;
-    }
-    body {
-        direction: ${direction} !important; height: auto !important; min-height: 0 !important;
-        max-height: none !important; overflow: visible !important;
-    }`);
-    // What is placed from the top of the page misses the columns, unless the body carries it along.
-    if (sized.scrollHeight > tall) add('body { position: relative !important; }');
 
+    const open = { 'min-height': '0', 'max-height': 'none', overflow: 'visible' };
+    set(body, { ...open, height: 'auto', direction });
+    set(page, {
+        ...open, 'box-sizing': 'border-box', 'min-width': '0', 'max-width': 'none', direction: 'ltr',
+        width: `${wide}px`, height: `${tall}px`,
+        columns: `${wide}px auto`, 'column-gap': `${gap}px`, 'column-fill': 'auto',
+    });
+    // What is placed from the top of the page misses the columns, unless the body carries it along.
+    if (sized.scrollHeight > tall) set(body, { position: 'relative' });
+
+    // Half a gap, because a box may start a little to the left of its column.
+    const column = (box) => Math.floor((box.left + gap / 2) / (wide + gap));
+    const isDrawn = (box) => box.width > 0 && box.height > 0;
+    const range = new Range();
+    // The first text or picture. A table that moved on leaves an empty strip of its frame behind.
+    const firstBoxIn = (element) => {
+        const walker = own(Document, 'createTreeWalker')(document, element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (node.nodeType === 3 ? !node.data.trim() : !matches(node, 'img, svg, canvas, video, hr')) continue;
+            range.selectNode(node);
+            const box = [...range.getClientRects()].find(isDrawn);
+            if (box) return box;
+        }
+        return boxesOf(element)[0];
+    };
     // WebKit leaves a heading at the foot of a column even when its style forbids that.
-    const column = (box) => Math.floor(box.left / (wide + gap));
     const headings = 'h1, h2, h3, h4, h5, h6';
     for (const heading of page.querySelectorAll(headings)) {
+        // Each heading that moves lays the page out again, for which a very long page has no time.
+        if (performance.now() - started > 15000) break;
         const next = heading.nextElementSibling;
-        const [below] = next?.getClientRects() ?? [];
-        const own = column(heading.getBoundingClientRect());
-        if (!below || own >= column(below)) continue;
+        if (!next || broken['break-after'].has(heading) || broken['break-before'].has(next)) continue;
+        const below = firstBoxIn(next);
+        const place = column(boxOf(heading));
+        if (!below || place >= column(below)) continue;
         // With text below, the headings right above it come along, at most one of each other level.
         let first = heading;
-        for (let level = 1; level < 6 && !next.matches(headings); level++) {
+        for (let level = 1; level < 6 && !matches(next, headings); level++) {
             const above = first.previousElementSibling;
-            if (!above?.matches(headings) || column(above.getBoundingClientRect()) !== own) break;
+            if (!above || !matches(above, headings) || column(boxOf(above)) !== place) break;
             first = above;
         }
-        first.style.setProperty('break-before', 'column', 'important');
+        set(first, { 'break-before': 'column' });
     }
-    const count = Math.round((sized.scrollWidth + gap) / (wide + gap));
+
     // A little may stick out at the foot of a column. A whole sheet more was never laid out in one.
-    return JSON.stringify([wide, tall, sized.scrollHeight > 2 * tall ? 0 : count]);
+    if (sized.scrollHeight > 2 * tall) return JSON.stringify([wide, tall, 0]);
+    // A margin alone can reach into one more column, which would be an empty sheet.
+    range.selectNodeContents(body);
+    let last = 0;
+    const count = (boxes) => {
+        for (const box of boxes) if (isDrawn(box)) last = Math.max(last, column(box));
+    };
+    count(range.getClientRects());
+    for (const element of body.querySelectorAll('*')) count(boxesOf(element));
+    const columns = Math.round((sized.scrollWidth + gap) / (wide + gap));
+    return JSON.stringify([wide, tall, Math.min(last + 1, columns)]);
 }";
 
 /// Runs `job` on the main thread against the window's WKWebView and waits for its answer.
@@ -191,7 +250,11 @@ async fn export(webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
         margin_ends: MARGIN_ENDS * POINTS_PER_INCH,
         margin_sides: MARGIN_SIDES * POINTS_PER_INCH,
     };
-    bind_pages(&sheets, &paper).map_err(|error| error.to_string())
+    // A long document takes a moment, which must not hold up the app's other work.
+    tauri::async_runtime::spawn_blocking(move || bind_pages(&sheets, &paper))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 async fn load(webview: &Webview, html: &str) -> Result<(), String> {
