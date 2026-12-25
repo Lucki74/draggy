@@ -477,13 +477,13 @@ const STYLE = `
 @font-face { font-family: "JetBrains Mono"; font-weight: 100 800; font-display: swap; src: url("${monoFont}") format("woff2"); }
 :root {
   color-scheme: light dark;
-  --canvas: #f5f7f9; --base: #ffffff; --raised: #eaedf1; --fg: #1a1e24; --fg2: #565b62; --fg3: #767b81; --rule: #dde1e6;
+  --canvas: #f5f7f9; --base: #ffffff; --raised: #eaedf1; --fg: #1a1e24; --fg2: #565b62; --fg3: #666b70; --rule: #dde1e6;
   --code: #f0f2f5; --accent: #d55e00; --accent-ink: #ad4c00; --ok: #2f7d4f; --bad: #bd1f3d;
   --add-bg: #e3f5e8; --add-fg: #14532d; --del-bg: #fbe6e3; --del-fg: #7f1d1d;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #0e1012; --base: #15171a; --raised: #1f2225; --fg: #e7eaed; --fg2: #a6abb2; --fg3: #82878c; --rule: #2a2e33;
+    --canvas: #0e1012; --base: #15171a; --raised: #1f2225; --fg: #e7eaed; --fg2: #a6abb2; --fg3: #858a90; --rule: #2a2e33;
     --code: #0b0d0f; --accent-ink: #d96e1a; --ok: #8fd1a5; --bad: #fa7f8e;
     --add-bg: #17301f; --add-fg: #a7e8b9; --del-bg: #3a1c1c; --del-fg: #f5b5b0;
   }

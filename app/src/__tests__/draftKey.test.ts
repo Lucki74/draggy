@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftKeyFor } from "../chat/useChatSession";
+import { draftKeyFor } from "../chat/composerDrafts";
 import type { Message } from "../types";
 
 describe("where a draft is kept", () => {

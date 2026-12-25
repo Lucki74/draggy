@@ -47,7 +47,8 @@ import {
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
-import { decodeText, isBinary, writeLocalStorage } from "../utils";
+import { decodeText, isBinary } from "../utils";
+import { draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
 import type {
     AppSettings,
@@ -105,13 +106,7 @@ const readDataUrl = (file: File) =>
         reader.readAsDataURL(file);
     });
 
-/* State coordinator for draft persistence, model telemetry, slash actions and mic input. */
-/** Where a chat's unsent text is kept. A chat with nothing sent yet shares one key per mode, so a
- * draft typed on the new chat screen is still there the next time it opens. */
-export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages" | "unloaded">, surface: "chat" | "code"): string {
-    return chat.messages.length === 0 && !chat.unloaded ? `draft_new_${surface}` : `draft_${chat.id}`;
-}
-
+/* State coordinator for the draft, model telemetry, slash actions and mic input. */
 export function useChatSession({
     model,
     chat,
@@ -130,10 +125,12 @@ export function useChatSession({
     t,
 }: UseChatSessionOptions) {
     const draftKey = draftKeyFor(chat, surface);
-    const [input, setInput] = useState(() => seedDraft || localStorage.getItem(draftKey) || "");
+    const { text: input, files: attachedFiles, setText: setInput, setFiles: setAttachedFiles } = useDraft(chat.id, draftKey);
 
     useEffect(() => {
-        if (seedDraft) onSeedUsed?.();
+        if (!seedDraft) return;
+        setInput(seedDraft);
+        onSeedUsed?.();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -144,7 +141,7 @@ export function useChatSession({
         };
         window.addEventListener(MENTION_EVENT, add);
         return () => window.removeEventListener(MENTION_EVENT, add);
-    }, []);
+    }, [setInput]);
 
     useEffect(() => {
         const fill = (event: Event) => {
@@ -153,7 +150,7 @@ export function useChatSession({
         };
         window.addEventListener(FILL_EVENT, fill);
         return () => window.removeEventListener(FILL_EVENT, fill);
-    }, []);
+    }, [setInput]);
 
     useEffect(() => {
         const restore = (event: Event) => {
@@ -162,35 +159,8 @@ export function useChatSession({
         };
         window.addEventListener(RESTORE_EVENT, restore);
         return () => window.removeEventListener(RESTORE_EVENT, restore);
-    }, []);
+    }, [setInput]);
 
-    const [loadedDraftKey, setLoadedDraftKey] = useState(draftKey);
-    if (loadedDraftKey !== draftKey) {
-        // The debounced write below is cancelled by the switch, so the text typed just before it is kept here.
-        writeLocalStorage(loadedDraftKey, input);
-        setLoadedDraftKey(draftKey);
-        setInput(localStorage.getItem(draftKey) || "");
-    }
-
-    useEffect(() => {
-        const handle = setTimeout(() => {
-            writeLocalStorage(draftKey, input);
-        }, 300);
-        return () => clearTimeout(handle);
-    }, [input, draftKey]);
-
-    const latestDraft = useRef({ key: draftKey, value: input });
-    useEffect(() => {
-        latestDraft.current = { key: draftKey, value: input };
-    }, [input, draftKey]);
-    useEffect(() => {
-        const latest = latestDraft;
-        return () => {
-            writeLocalStorage(latest.current.key, latest.current.value);
-        };
-    }, []);
-
-    const [attachedFiles, setAttachedFiles] = useState<Attachment[]>([]);
     const [fileErrors, setFileErrors] = useState<string[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
     const [micState, setMicState] = useState<"idle" | "recording" | "loading" | "transcribing">("idle");
@@ -201,6 +171,8 @@ export function useChatSession({
     const [caret, setCaret] = useState<number | null>(null);
     const [lastSlashQuery, setLastSlashQuery] = useState<string | null>(null);
     const recorderRef = useRef<Recorder | null>(null);
+    /** The chat the recording was started in, which its words go to. */
+    const recordingChat = useRef(chat.id);
 
     const [probedModel, setProbedModel] = useState<{ model: string; info: ModelInfo | null }>({
         model,
@@ -237,6 +209,18 @@ export function useChatSession({
         return () => recorderRef.current?.cancel();
     }, []);
 
+    const openChat = useRef(chat.id);
+    useEffect(() => {
+        openChat.current = chat.id;
+    }, [chat.id]);
+
+    /** Puts a result that took a while into the draft it was started for, whichever chat is open by now. */
+    const deliver = (chatId: string, change: Parameters<typeof updateDraft>[1]) => {
+        const key = draftKeyOfChat(chatId);
+        updateDraft(key, change);
+        if (key !== draftKeyOfChat(openChat.current)) setNotice(t("addedToEarlierChat"));
+    };
+
     const handleMicClick = async () => {
         if (micState === "loading" || micState === "transcribing") return;
 
@@ -261,7 +245,7 @@ export function useChatSession({
                     },
                 });
                 if (text) {
-                    setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+                    deliver(recordingChat.current, ({ text: before }) => ({ text: before.trim() ? `${before.trim()} ${text}` : text }));
                 }
             } catch (err) {
                 logRendererError("chat", "voice transcription failed", err);
@@ -273,6 +257,7 @@ export function useChatSession({
             return;
         }
 
+        recordingChat.current = chat.id;
         try {
             recorderRef.current = await startRecording();
             setMicAnalyser(recorderRef.current.analyser);
@@ -481,14 +466,14 @@ export function useChatSession({
         return { accepted, rejected };
     };
 
-    const attach = (accepted: Attachment[], rejected: string[]) => {
-        if (accepted.length > 0) setAttachedFiles((prev) => [...prev, ...accepted]);
+    const attach = (chatId: string, accepted: Attachment[], rejected: string[]) => {
+        if (accepted.length > 0) deliver(chatId, ({ files }) => ({ files: [...files, ...accepted] }));
         setFileErrors(withVisionNote(accepted, rejected));
     };
 
     const processFiles = async (files: File[]) => {
         const { accepted, rejected } = await readFiles(files);
-        attach(accepted, rejected);
+        attach(chat.id, accepted, rejected);
     };
 
     /** The native picker hands over paths, so a video of any size is copied by the backend, never read here.
@@ -516,7 +501,7 @@ export function useChatSession({
             }
         }
         const read = await readFiles(files);
-        attach([...videos, ...read.accepted], [...rejected, ...read.rejected]);
+        attach(chat.id, [...videos, ...read.accepted], [...rejected, ...read.rejected]);
     };
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);
