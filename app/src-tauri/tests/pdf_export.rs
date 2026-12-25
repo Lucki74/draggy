@@ -443,6 +443,12 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
             ),
             (
+                // If the box in the middle lost its height, all would fit on one page.
+                "a chart that fills the rest of the window",
+                "<style>body{margin:20px}main{height:100vh;display:flex;flex-direction:column}div{flex:1}</style><main><h1>Title.</h1><div></div><p>Legend.</p></main>".to_owned(),
+                expect(2..=2, vec!["Title.---Page2---Legend.".to_owned()]),
+            ),
+            (
                 // A line cut in two at the edge of a sheet would be there twice.
                 "paragraphs stacked by a flex layout",
                 format!(
@@ -564,6 +570,14 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
             ),
             (
+                "a page that scrolls inside a box with a message waiting below it",
+                format!(
+                    "<style>div{{position:relative;height:100vh;display:flex;overflow:hidden}}main{{overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
                 // It stays cut off as on a screen, and so does not cover what follows.
                 "a list that scrolls inside a panel",
                 format!(
@@ -585,6 +599,14 @@ mod export {
                 "text that appears as the page scrolls",
                 format!(
                     "<style>@keyframes show{{to{{opacity:1}}}}p{{opacity:0;animation:show linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that leaves as the page scrolls",
+                format!(
+                    "<style>@keyframes hide{{to{{opacity:0}}}}p{{animation:hide linear forwards;animation-timeline:view();animation-range:exit}}</style>{}",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
