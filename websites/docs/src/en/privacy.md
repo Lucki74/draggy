@@ -58,6 +58,10 @@ Draggy moves the key there by itself, once the keyring is unlocked. Until then t
 
 Switch off **Use the system keyring** in **Settings > Data** to write the key to `secrets.key` again. Do this before you reset the keyring or go back to an older version of Draggy, which can't read the key from the keyring.
 
+If your computer signs you in by itself, the keyring usually stays locked after every start, and Draggy can't use your saved keys until you unlock it. To avoid that, unlock it once and then switch the setting off.
+
+`draggy acp` never asks you to unlock the keyring. In a session without a desktop, such as SSH, it can't read keys that have moved unless the keyring is already open there.
+
 If the keyring is gone for good, the saved keys are too. Close Draggy and delete `secrets.key`. Draggy then makes a new key, keeps the old `secrets.bin` under another name, and you enter your keys again.
 
 ## Uninstalling

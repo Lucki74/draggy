@@ -58,6 +58,10 @@ Draggy y déplace la clé de lui-même, dès que le trousseau est déverrouillé
 
 Désactivez **Utiliser le trousseau du système** dans **Paramètres > Données** pour réécrire la clé dans `secrets.key`. Faites-le avant de réinitialiser le trousseau ou de revenir à une version plus ancienne de Draggy, qui ne sait pas lire la clé dans le trousseau.
 
+Si votre ordinateur ouvre votre session tout seul, le trousseau reste en général verrouillé après chaque démarrage, et Draggy ne peut pas utiliser vos clés enregistrées tant que vous ne l'avez pas déverrouillé. Pour l'éviter, déverrouillez-le une fois, puis désactivez l'option.
+
+`draggy acp` ne demande jamais de déverrouiller le trousseau. Dans une session sans bureau, par exemple en SSH, il ne peut pas lire les clés déplacées, sauf si le trousseau y est déjà ouvert.
+
 Si le trousseau est définitivement perdu, les clés enregistrées le sont aussi. Fermez Draggy et supprimez `secrets.key`. Draggy crée alors une nouvelle clé, garde l'ancien `secrets.bin` sous un autre nom, et vous saisissez à nouveau vos clés.
 
 ## Désinstaller

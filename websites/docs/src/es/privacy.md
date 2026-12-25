@@ -58,6 +58,10 @@ Draggy traslada la clave por sí solo en cuanto el almacén está desbloqueado. 
 
 Desactiva **Usar el almacén de claves del sistema** en **Ajustes > Datos** para volver a escribir la clave en `secrets.key`. Hazlo antes de restablecer el almacén o de volver a una versión anterior de Draggy, que no sabe leer la clave del almacén.
 
+Si tu equipo inicia la sesión por sí solo, el almacén suele quedar bloqueado después de cada arranque, y Draggy no puede usar tus claves guardadas hasta que lo desbloquees. Para evitarlo, desbloquéalo una vez y luego desactiva la opción.
+
+`draggy acp` nunca pide desbloquear el almacén. En una sesión sin escritorio, como SSH, no puede leer las claves trasladadas, salvo que el almacén ya esté abierto allí.
+
 Si el almacén se ha perdido para siempre, las claves guardadas también. Cierra Draggy y borra `secrets.key`. Draggy crea entonces una clave nueva, conserva el `secrets.bin` anterior con otro nombre, y tú vuelves a introducir tus claves.
 
 ## Desinstalar
