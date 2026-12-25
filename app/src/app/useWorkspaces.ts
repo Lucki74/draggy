@@ -22,7 +22,7 @@ export interface WorkspaceStore {
   /** Asks for a folder, makes a project of it at the given permission mode, and switches to it. */
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
   /** Removes a project and the sessions in it. The folder is left alone. */
-  remove: (id: string) => Promise<{ removed: boolean }>;
+  remove: (id: string) => Promise<{ removed: boolean; error?: string }>;
   /** Makes a task project in a new git worktree of a project, and switches to it. */
   addTask: (parentId: string) => Promise<{ workspace?: Workspace; error?: string }>;
   rename: (id: string, name: string) => Promise<void>;
