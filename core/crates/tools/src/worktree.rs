@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::{GitRun, GitRunner, LIST_CONFIG_HOOKS, SAFE_FLAGS, hooks_off};
+use crate::git::{Git, GitRun, GitRunner, LIST_CONFIG_HOOKS, RepoState, SAFE_FLAGS, hooks_off};
 
 /// Where task worktrees live, relative to the repository's top folder.
 pub const WORKTREES_DIR: &str = ".draggy/worktrees";
@@ -77,6 +77,15 @@ pub enum MergeOutcome {
     Conflicts { files: Vec<String> },
 }
 
+/// What a task holds that is nowhere else, so removing it would lose that work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PendingWork {
+    /// Changed or new files no commit holds.
+    pub uncommitted: bool,
+    /// Commits the base branch does not have.
+    pub unmerged: bool,
+}
+
 /// A worktree call that failed, with git's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeError(pub String);
@@ -127,7 +136,7 @@ pub struct Worktrees<R: GitRunner> {
     runner: R,
 }
 
-impl<R: GitRunner> Worktrees<R> {
+impl<R: GitRunner + Sync> Worktrees<R> {
     pub fn new(runner: R) -> Self {
         Self { runner }
     }
@@ -262,6 +271,34 @@ impl<R: GitRunner> Worktrees<R> {
             return Err(WorktreeError(run.stderr.trim().to_string()));
         }
         Ok(run.stdout)
+    }
+
+    /// Whether removing the task would lose work. An error means nobody knows, which is not the same as no.
+    pub async fn pending(&self, repo: &Path, task: &TaskWorktree) -> Result<PendingWork> {
+        let top = self.top(repo).await?;
+        let not_base = format!("^{}", task.base_branch);
+        let mut tips = vec!["rev-list", "--max-count=1", &task.branch, &not_base];
+        let here = task.path.exists();
+        let uncommitted = if here {
+            // The task may have moved off its own branch, and its commits then hang on HEAD alone.
+            tips.push("HEAD");
+            match Git::with_runner(&self.runner).status(&task.path).await {
+                Ok(RepoState::Repo { status, .. }) => !status.files.is_empty(),
+                Ok(_) => {
+                    return Err(WorktreeError(
+                        "The task's folder is not a repository.".into(),
+                    ));
+                }
+                Err(error) => return Err(WorktreeError(error.to_string())),
+            }
+        } else {
+            false
+        };
+        let ahead = self.ok(if here { &task.path } else { &top }, &tips).await?;
+        Ok(PendingWork {
+            uncommitted,
+            unmerged: !ahead.is_empty(),
+        })
     }
 
     /// Commits what the task left uncommitted, then lands its branch on the base branch: a fast-forward when the

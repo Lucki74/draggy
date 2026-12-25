@@ -2788,6 +2788,8 @@ declare global {
           mode: "squash" | "fastForward",
           message: string,
         ) => Promise<{ success: boolean; error?: string; result?: WorktreeMergeOutcome; parentId?: string }>;
+        /** Whether the task holds work a discard would lose: files no commit holds, commits its base lacks. */
+        pending: (workspaceId: string) => Promise<{ success: boolean; error?: string; pending?: { uncommitted: boolean; unmerged: boolean } }>;
         discard: (workspaceId: string) => Promise<{ success: boolean; error?: string; parentId?: string }>;
         lock: (workspaceId: string, session: string) => Promise<{ success: boolean; error?: string }>;
         release: (workspaceId: string, session: string) => Promise<{ success: boolean }>;
