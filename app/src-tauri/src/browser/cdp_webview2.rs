@@ -12,20 +12,24 @@ use tauri::Webview;
 use tauri::webview::PlatformWebview;
 use tokio::sync::{broadcast, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceivedEventArgs,
+    ICoreWebView2, ICoreWebView2_11, ICoreWebView2DevToolsProtocolEventReceivedEventArgs,
+    ICoreWebView2DevToolsProtocolEventReceivedEventArgs2,
     ICoreWebView2DevToolsProtocolEventReceiver,
 };
 use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
     take_pwstr,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::core::{HSTRING, Interface, PWSTR};
 
 use super::cdp::{Cdp, CdpError};
 
 /// A command the page never answers within this long is reported as a failure.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
-const EVENT_BUFFER: usize = 64;
+/// Room for a burst of paused requests: a dropped one would never be answered.
+const EVENT_BUFFER: usize = 1024;
+/// Where an event from a frame's own session carries that session's id.
+pub const SESSION_KEY: &str = "cdpSessionId";
 
 thread_local! {
     /// WebView2 delivers events to a receiver only while it is alive, and it must live on the UI thread.
@@ -35,6 +39,8 @@ thread_local! {
 pub struct WebView2Cdp {
     webview: Webview,
     events: Mutex<HashMap<String, broadcast::Sender<Value>>>,
+    /// Set for an out-of-process frame, whose calls go to its own session.
+    session: Option<String>,
 }
 
 impl WebView2Cdp {
@@ -42,6 +48,15 @@ impl WebView2Cdp {
         Self {
             webview,
             events: Mutex::new(HashMap::new()),
+            session: None,
+        }
+    }
+
+    /// The same page, speaking to one of its frame sessions.
+    pub fn session(&self, id: &str) -> Self {
+        Self {
+            session: Some(id.to_owned()),
+            ..Self::new(self.webview.clone())
         }
     }
 }
@@ -77,6 +92,7 @@ impl Cdp for WebView2Cdp {
         let (tx, rx) = oneshot::channel();
         let method = method.to_owned();
         let params = params.to_string();
+        let session = self.session.clone();
         let dispatched = on_ui_thread(&self.webview, move |core| {
             let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
                 move |result: windows::core::Result<()>, json: String| {
@@ -89,12 +105,17 @@ impl Cdp for WebView2Cdp {
                 },
             ));
             // A refused call drops the handler, which drops the sender, so the caller sees the failure.
-            let _ = unsafe {
-                core.CallDevToolsProtocolMethod(
-                    &HSTRING::from(method),
-                    &HSTRING::from(params),
-                    &handler,
-                )
+            let (method, params) = (HSTRING::from(method), HSTRING::from(params));
+            let _ = match session {
+                None => unsafe { core.CallDevToolsProtocolMethod(&method, &params, &handler) },
+                Some(id) => core.cast::<ICoreWebView2_11>().and_then(|core| unsafe {
+                    core.CallDevToolsProtocolMethodForSession(
+                        &HSTRING::from(id),
+                        &method,
+                        &params,
+                        &handler,
+                    )
+                }),
             };
         });
         async move {
@@ -123,6 +144,16 @@ impl Cdp for WebView2Cdp {
     }
 }
 
+/// The frame session an event came from. `None` for the page itself.
+fn event_session(args: &ICoreWebView2DevToolsProtocolEventReceivedEventArgs) -> Option<String> {
+    let args = args
+        .cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>()
+        .ok()?;
+    let mut raw = PWSTR::null();
+    unsafe { args.SessionId(&mut raw) }.ok()?;
+    Some(take_pwstr(raw)).filter(|id| !id.is_empty())
+}
+
 fn register_event(core: &ICoreWebView2, name: &str, sender: broadcast::Sender<Value>) {
     let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(
         move |_source: Option<ICoreWebView2>,
@@ -130,8 +161,11 @@ fn register_event(core: &ICoreWebView2, name: &str, sender: broadcast::Sender<Va
             if let Some(args) = args {
                 let mut raw = PWSTR::null();
                 if unsafe { args.ParameterObjectAsJson(&mut raw) }.is_ok()
-                    && let Ok(value) = parse_reply(&take_pwstr(raw))
+                    && let Ok(mut value) = parse_reply(&take_pwstr(raw))
                 {
+                    if let (Some(id), Some(map)) = (event_session(&args), value.as_object_mut()) {
+                        map.insert(SESSION_KEY.to_owned(), id.into());
+                    }
                     let _ = sender.send(value);
                 }
             }

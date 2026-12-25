@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { loadProjectHooks, PROJECT_HOOKS_PATH } from "../agent/projectHooks";
+import { loadProjectHooks, PROJECT_HOOKS_PATH, trustForTask, turnProjectHooks } from "../agent/projectHooks";
 import { hookFileDigest } from "../agent/hooks";
 
 const CONFIG = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "write_file", command: "node check.js" }] } });
@@ -35,6 +35,16 @@ describe("project hooks", () => {
     const untrusted = await loadProjectHooks("/p", undefined);
     expect(untrusted.trusted).toBe(false);
     expect(untrusted.entries.length).toBe(1);
+  });
+
+  it("runs a project's trusted hooks in a task made from it, but not a copy with other text", async () => {
+    const digest = await hookFileDigest(CONFIG);
+    const trust = trustForTask({ p: digest }, "p", "wt-1");
+    fakeFiles(CONFIG);
+    expect(await turnProjectHooks("wt-1", trust["wt-1"])).toMatchObject({ entries: [{ command: "node check.js" }], untrusted: false });
+    fakeFiles(CONFIG + " ");
+    expect(await turnProjectHooks("wt-1", trust["wt-1"])).toMatchObject({ entries: [], untrusted: true });
+    expect(trustForTask({ other: digest }, "p", "wt-1")).toEqual({ other: digest });
   });
 
   it("stops trusting a file that changed since it was trusted", async () => {

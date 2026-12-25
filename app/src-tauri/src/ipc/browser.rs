@@ -36,6 +36,8 @@ use crate::browser::chrome_session::ChromeSession;
 use crate::browser::dialogs::{self, DialogState};
 use crate::browser::elements;
 #[cfg(windows)]
+use crate::browser::guard;
+#[cfg(windows)]
 use crate::browser::input_watch::{self, AgentInput, Input};
 use crate::browser::observe::{self, Fail, Observer};
 use crate::browser::pages;
@@ -266,6 +268,9 @@ async fn open_page(app: &AppHandle, url: &Url) -> Value {
     let Some(webview) = front_webview(app, TabOwner::Agent) else {
         return pages::failure("pane_unavailable", None);
     };
+    if let Err(failed) = guarded(&webview).await {
+        return failed;
+    }
     let (shown, reply) = tokio::join!(show(app, TabOwner::Agent), load(&webview, url));
     if let Err(failed) = shown {
         return failed;
@@ -398,6 +403,9 @@ async fn new_tab(app: &AppHandle, options: &Value) -> Value {
         return failed;
     }
     if let (Some(url), Some(webview)) = (target, front_webview(app, TabOwner::Agent)) {
+        if let Err(failed) = guarded(&webview).await {
+            return failed;
+        }
         let _ = load(&webview, &url).await;
     }
     json!({ "ok": true })
@@ -666,6 +674,10 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     if owner == TabOwner::User {
         watch_new_windows(app, &webview, hook_ran);
     }
+    #[cfg(windows)]
+    if agent_owned {
+        guard::guard_pane(WebView2Cdp::new(webview.clone()));
+    }
     // The trace starts with the tab, as Electron's does, so early console lines are kept.
     trace_of(app, &webview);
     watch_tab(app, &webview);
@@ -908,6 +920,18 @@ async fn load(webview: &Webview, url: &Url) -> Value {
         Ok(()) => json!({ "ok": true, "title": "", "url": url.as_str() }),
         Err(error) => pages::failure("navigation_failed", Some(&error.to_string())),
     }
+}
+
+/// Waits for the request guard before the agent's tab leaves its blank page.
+#[cfg(windows)]
+async fn guarded(webview: &Webview) -> Result<(), Value> {
+    if guard::arm(&WebView2Cdp::new(webview.clone())).await {
+        return Ok(());
+    }
+    Err(pages::failure(
+        "pane_unavailable",
+        Some("The browser's address check could not start, so nothing was loaded."),
+    ))
 }
 
 #[cfg(windows)]

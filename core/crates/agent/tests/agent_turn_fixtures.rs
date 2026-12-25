@@ -711,8 +711,11 @@ struct HostState {
     place_reads: u64,
     check_budget: VecDeque<Option<String>>,
     pass_budget: VecDeque<Option<String>>,
-    /// What the PreToolUse and PostToolUse hooks decide, by event, for a case that sets any.
+    /// What the PreToolUse and PostToolUse hooks decide, by event, for a case that sets any. `tools` names the tools a
+    /// hook matches; without it every tool does.
     tool_hooks: Option<Value>,
+    /// The case logs each SessionStart and Stop hook.
+    lifecycle_hooks: bool,
 }
 
 #[derive(Clone)]
@@ -795,8 +798,21 @@ impl TurnHost for FakeHost {
             .borrow_mut()
             .events
             .push(json!({"type": "hook", "event": event.name(), "tool": tool}));
-        serde_json::from_value(hooks[event.name()].clone())
-            .unwrap_or(HookDecision::Continue { context: None })
+        let hook = &hooks[event.name()];
+        if hook["tools"].is_array() && !strings(&hook["tools"]).iter().any(|name| name == tool) {
+            return HookDecision::Continue { context: None };
+        }
+        serde_json::from_value(hook.clone()).unwrap_or(HookDecision::Continue { context: None })
+    }
+
+    fn run_lifecycle_hook(&mut self, event: HookEvent, _stop_hook_active: bool) -> HookDecision {
+        if self.state.borrow().lifecycle_hooks {
+            self.log
+                .borrow_mut()
+                .events
+                .push(json!({"type": "hook", "event": event.name()}));
+        }
+        HookDecision::Continue { context: None }
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
@@ -989,6 +1005,21 @@ impl TurnHost for ChildHost {
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         self.parent.command_places()
+    }
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        self.parent.run_tool_hook(event, tool, input, response)
+    }
+
+    // Handed on, so a loop that runs these for a child shows them twice.
+    fn run_lifecycle_hook(&mut self, event: HookEvent, stop_hook_active: bool) -> HookDecision {
+        self.parent.run_lifecycle_hook(event, stop_hook_active)
     }
 }
 
@@ -1519,6 +1550,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             check_budget: budget("checkBudget"),
             pass_budget: budget("passBudget"),
             tool_hooks: input.get("toolHooks").cloned(),
+            lifecycle_hooks: flag(input, "lifecycleHooks"),
             places: input["commandPlaces"].as_array().map(|places| {
                 places
                     .iter()

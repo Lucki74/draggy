@@ -1,6 +1,6 @@
 {
   "area": "web",
-  "description": "isFetchableUrl and refusalFor over a table of URLs. Only http and https are allowed, and this machine, its network and the metadata address are refused unless allowPrivate is set. Refused hosts are the /etc/hosts loopback names localhost.localdomain, localhost4, localhost4.localdomain4, localhost6, localhost6.localdomain6, ip6-localhost and ip6-loopback, loopback, unspecified and link-local IPv6, unique-local fc00::/7, IPv4-mapped IPv6 under the IPv4 rules, 0/8, 10/8, 127/8, 172.16/12, 192.168/16, 169.254/16 and 100.64/10, after one trailing dot is dropped and with IPv6 in the URL parser's spelling. Still allowed on purpose: 198.18/15, 64:ff9b::/96 and the deprecated site-local fec0::/10. Refusal text is null when the URL is fetchable.",
+  "description": "isFetchableUrl and refusalFor over a table of URLs. Only http and https are allowed, and this machine, its network and the metadata address are refused unless allowPrivate is set. Refused hosts are the /etc/hosts loopback names localhost.localdomain, localhost4, localhost4.localdomain4, localhost6, localhost6.localdomain6, ip6-localhost and ip6-loopback, loopback, unspecified and link-local IPv6, unique-local fc00::/7, deprecated site-local fec0::/10, every IPv6 form that carries an IPv4 address (IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64 64:ff9b::/96, 6to4 and Teredo) under the IPv4 rules, NAT64 for local use 64:ff9b:1::/48, 0/8, 10/8, 127/8, 172.16/12, 192.168/16, 169.254/16 and 100.64/10, after one trailing dot is dropped and with IPv6 in the URL parser's spelling. Still allowed on purpose: 198.18/15, and 64:ff9b::/96 with a public IPv4 address, which is how an IPv6-only network reaches such a site. Refusal text is null when the URL is fetchable.",
   "cases": [
     {
       "name": "\"https://example.com\"",
@@ -1329,8 +1329,8 @@
         "allowPrivate": false
       },
       "expected": {
-        "fetchable": true,
-        "refusal": null
+        "fetchable": false,
+        "refusal": "Refused: that address is on this machine or its local network, which is not reachable from here. Only public web pages can be read."
       }
     },
     {
@@ -1538,8 +1538,8 @@
         "allowPrivate": false
       },
       "expected": {
-        "fetchable": true,
-        "refusal": null
+        "fetchable": false,
+        "refusal": "Refused: that address is on this machine or its local network, which is not reachable from here. Only public web pages can be read."
       }
     },
     {
@@ -1571,8 +1571,8 @@
         "allowPrivate": false
       },
       "expected": {
-        "fetchable": true,
-        "refusal": null
+        "fetchable": false,
+        "refusal": "Refused: that address is on this machine or its local network, which is not reachable from here. Only public web pages can be read."
       }
     },
     {

@@ -15,4 +15,4 @@ Lancez le serveur, puis appuyez sur **Rechercher**. Draggy essaie le port habitu
 
 ## API locale
 
-Draggy peut aussi servir ses propres modèles à d'autres programmes. Elle est désactivée par défaut, écoute sur `127.0.0.1:11500`, parle le format `/v1/chat/completions` d'OpenAI, demande une clé et répond à deux réponses à la fois. Elle se trouve sous `Paramètres → API locale`.
+Draggy peut aussi servir ses propres modèles à d'autres programmes. Elle est désactivée par défaut, écoute sur `127.0.0.1:11500`, parle les formats d'OpenAI, d'Anthropic et d'Ollama, demande une clé et traite deux requêtes à la fois par défaut. Elle se trouve sous `Paramètres → API`.

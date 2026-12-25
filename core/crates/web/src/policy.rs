@@ -157,7 +157,8 @@ fn check(value: &str, allow_private: bool) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether a hostname is this machine or its local network. Checked literally, so a name that resolves to loopback passes.
+/// Whether a hostname is this machine or its local network. Checked literally, so a name that resolves to loopback passes;
+/// `public_net` checks where a name leads.
 pub fn is_private_hostname(hostname: &str) -> bool {
     let lower = hostname.to_lowercase();
     // A trailing dot names the same host, so one is dropped before any check.
@@ -171,9 +172,6 @@ pub fn is_private_hostname(hostname: &str) -> bool {
     if host.ends_with(".local") || host.ends_with(".localhost") {
         return true;
     }
-    if is_unique_local_ipv6(host) {
-        return true;
-    }
     if let Some(address) = ipv6_literal(host) {
         return ipv6_is_private(address);
     }
@@ -181,11 +179,6 @@ pub fn is_private_hostname(hostname: &str) -> bool {
         return private;
     }
     false
-}
-
-/// `f[cd][0-9a-f]{2}:` at the start of a literal, the IPv6 unique-local range.
-fn is_unique_local_ipv6(host: &str) -> bool {
-    matches!(host.as_bytes(), [b'f', b'c' | b'd', x, y, b':', ..] if x.is_ascii_hexdigit() && y.is_ascii_hexdigit())
 }
 
 /// The address an IPv6 literal names, read by the URL parser so every spelling of one address agrees. `None` otherwise.
@@ -203,17 +196,30 @@ fn ipv6_literal(host: &str) -> Option<Ipv6Addr> {
     }
 }
 
-/// Loopback, unspecified and link-local IPv6, and IPv4-mapped addresses under the IPv4 rules.
+/// Unique-local, link-local and the old site-local IPv6, and every form that carries an IPv4 address, under the IPv4
+/// rules. A NAT64 address of a public site stays public, since that is how an IPv6-only network reaches it.
 fn ipv6_is_private(address: Ipv6Addr) -> bool {
-    if address.is_loopback() || address.is_unspecified() {
-        return true;
+    let carries_private = |high: u16, low: u16| {
+        let [a, b] = high.to_be_bytes();
+        let [c, d] = low.to_be_bytes();
+        ipv4_octets_are_private([a, b, c, d].map(u32::from))
+    };
+    match address.segments() {
+        // The old IPv4-compatible form, which also holds loopback (::1) and unspecified (::), then IPv4-mapped,
+        // IPv4-translated and NAT64.
+        [0, 0, 0, 0, 0, 0 | 0xffff, high, low]
+        | [0, 0, 0, 0, 0xffff, 0, high, low]
+        | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => carries_private(high, low),
+        // NAT64 with a prefix for local use, which is not reachable from the internet.
+        [0x64, 0xff9b, 1, ..] => true,
+        // 6to4.
+        [0x2002, high, low, ..] => carries_private(high, low),
+        // Teredo carries its server, and the client with every bit flipped.
+        [0x2001, 0, server_high, server_low, _, _, high, low] => {
+            carries_private(server_high, server_low) || carries_private(!high, !low)
+        }
+        [first, ..] => first & 0xfe00 == 0xfc00 || first & 0xff80 == 0xfe80,
     }
-    if address.segments()[0] & 0xffc0 == 0xfe80 {
-        return true;
-    }
-    address
-        .to_ipv4_mapped()
-        .is_some_and(|mapped| ipv4_octets_are_private(mapped.octets().map(u32::from)))
 }
 
 /// `Some` for a dotted quad with 1 to 3 digits per part, `None` for anything else.
@@ -247,7 +253,7 @@ fn ipv4_is_private(host: &str) -> Option<bool> {
 pub fn is_private_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => ipv4_octets_are_private(v4.octets().map(u32::from)),
-        IpAddr::V6(v6) => ipv6_is_private(v6) || v6.segments()[0] & 0xfe00 == 0xfc00,
+        IpAddr::V6(v6) => ipv6_is_private(v6),
     }
 }
 

@@ -30,7 +30,7 @@ La extensión **GitHub** pide un token de acceso personal. Con él, el agente ta
 
 ## La carpeta del chat
 
-En Windows, cada conversación de Chat tiene su propia carpeta. Los archivos que crea el modelo se guardan allí, y sus comandos se ejecutan allí, en el [entorno aislado](doc:permissions#sandbox) y sin red cuando ya está preparado. El entorno aislado tiene Python 3, así que los scripts se ejecutan allí sin instalar nada. **Abrir la carpeta del chat** la abre en el Explorador, el panel Archivos muestra lo que contiene, y un archivo se abre en una pestaña de vista previa que puedes editar. La carpeta se elimina con el chat.
+Cada conversación de Chat tiene su propia carpeta. Los archivos que crea el modelo se guardan allí, y sus comandos se ejecutan allí, en el [entorno aislado](doc:permissions#sandbox) y sin red cuando ya está preparado. El entorno aislado tiene Python 3, así que los scripts se ejecutan allí sin instalar nada. **Abrir la carpeta del chat** la abre en tu gestor de archivos, el panel Archivos muestra lo que contiene, y un archivo se abre en una pestaña de vista previa que puedes editar. La carpeta se elimina con el chat.
 
 ## Tus propios documentos
 

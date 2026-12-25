@@ -14,6 +14,8 @@ Click a variant's download button. Two downloads run at a time and the rest wait
 
 Each installed model carries tags: **Chat**, **Code**, **Embedding** or **Images**. Embedding and image models are never offered as a chat model. A model the app cannot run yet, such as speech recognition or text to speech, is hidden from the download list.
 
+Draggy detects whether a model supports tools and thinking. If it finds neither in a model that has them, turn the control on in the message box anyway and answer **Yes**. Draggy remembers that for the model. One that really lacks them may answer badly or return an error.
+
 ## Loading into memory
 
 Draggy loads a model only when you send a prompt. The status line names the phase it is in: starting the engine, loading the model, reading the prompt. A model that has to load again says why, such as for a larger context. A percentage and the time left appear only when the engine reports how far it is.

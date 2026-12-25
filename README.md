@@ -142,7 +142,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Skills, instructions and MCP servers imported from Claude Code and Codex
 - Routines that run a saved prompt on a schedule, with the git tools when the project is a git repository
 - Recipes that bundle a prompt, skills, MCP servers and settings into one `.draggy-recipe` file
-- Remote access from a paired phone or computer, end-to-end encrypted through a relay
+- Remote access from a paired phone or computer to chats, code sessions, files and terminals, end-to-end encrypted through a relay
 - Statistics for cost, speed and plan limits, with local turns priced at OpenRouter rates
 
 </details>
@@ -165,7 +165,7 @@ Packaged builds check for updates at launch and every six hours. Settings, Updat
 <summary><b>The sandbox</b></summary>
 <br/>
 
-In every permission mode but YOLO, the commands the agent runs go to a sandbox that sees only the project folder. The sandbox has no network unless you turn on Network in the sandbox in Code's settings. Even then, commands reach only the public internet, through a proxy Draggy runs on your computer.
+In every permission mode but YOLO, the commands the agent runs go to a sandbox that sees only the project folder. The sandbox has no network unless you turn on Network in the sandbox on the Sandbox page of Settings. Even then, commands reach only the public internet, through a proxy Draggy runs on your computer.
 
 - Windows: a WSL container. A new install sets up WSL, so Windows asks for administrator rights and may need a restart.
 - Linux: a small Debian virtual machine. It needs `/dev/kvm`, open to your user.
