@@ -54,6 +54,83 @@ export function isHtmlContent(content: string): boolean {
   );
 }
 
+/** What the media list of a style may hold. It names a kind of screen, never a file. */
+const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
+
+/** Takes out of a page all that could act rather than show. */
+function clean(node: Element, allowStyles: boolean) {
+  for (const child of [...node.children]) {
+    const tag = child.tagName.toLowerCase();
+
+    if (tag === "style" && allowStyles) {
+      for (const attribute of [...child.attributes]) {
+        const media = attribute.name === "media" && PLAIN_MEDIA.test(attribute.value) && !loadsFiles(attribute.value);
+        if (!media) child.removeAttribute(attribute.name);
+      }
+      continue;
+    }
+
+    if (!ALLOWED_TAGS.has(tag)) {
+      // A <div> wrapper is worth keeping the contents of; a <script> is not.
+      if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
+        child.remove();
+      } else {
+        clean(child, allowStyles);
+        child.replaceWith(...child.childNodes);
+      }
+      continue;
+    }
+
+    for (const attribute of [...child.attributes]) {
+      const name = attribute.name.toLowerCase();
+
+      if (!ALLOWED_ATTRIBUTES.has(name)) {
+        child.removeAttribute(attribute.name);
+        continue;
+      }
+      const value = attribute.value.trim();
+      if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
+        child.removeAttribute(attribute.name);
+        continue;
+      }
+      if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
+        child.removeAttribute(attribute.name);
+      }
+    }
+
+    clean(child, allowStyles);
+  }
+}
+
+/** A style inside a drawing or formula is read as markup again when the page is written out, so none stays. */
+const DRAWN_STYLES = "svg style, math style";
+const MAX_READS = 4;
+
+/** The page as text. Reading drops one line break at the start of these, so one more is written. */
+function write(body: Element): string {
+  for (const element of body.querySelectorAll("pre, textarea")) {
+    if (element.firstChild instanceof Text && element.firstChild.data.startsWith("\n")) element.prepend("\n");
+  }
+  return body.innerHTML;
+}
+
+/** The page as text that reads back as exactly itself, or null. A browser can read written markup differently
+ * from the tree it came from, so what is checked here is what will be shown. */
+function settle(body: Element, allowStyles: boolean): string | null {
+  let page = write(body);
+  for (let read = 0; read < MAX_READS; read++) {
+    const again = new DOMParser().parseFromString(`<!doctype html><body>${page}`, "text/html").body;
+    for (const style of again.querySelectorAll("style")) {
+      if (style.matches(DRAWN_STYLES) || loadsFiles(style.textContent ?? "")) style.remove();
+    }
+    clean(again, allowStyles);
+    const next = write(again);
+    if (next === page) return page;
+    page = next;
+  }
+  return null;
+}
+
 /** The markup with everything that could act rather than show stripped out of it. */
 export function sanitizeHtml(html: string, injectCaret = false, allowStyles = false): string {
   if (typeof window === "undefined" || !window.DOMParser) return "";
@@ -81,62 +158,19 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
   const body = parsed.body;
   if (!body) return "";
 
-  if (allowStyles && parsed.head) {
-    const headStyles = Array.from(parsed.head.querySelectorAll("style"));
-    for (const styleEl of headStyles) {
-      body.insertBefore(styleEl, body.firstChild);
-    }
+  // In their order, as a later rule wins over an earlier one.
+  if (allowStyles) body.prepend(...parsed.head.querySelectorAll("style"));
+
+  for (const styleEl of body.querySelectorAll("style")) {
+    if (!allowStyles || styleEl.matches(DRAWN_STYLES)) styleEl.remove();
+    else styleEl.textContent = scopeCss(styleEl.textContent ?? "");
   }
+  clean(body, allowStyles);
 
-  if (allowStyles) {
-    for (const styleEl of Array.from(body.querySelectorAll("style"))) {
-      const raw = styleEl.textContent || "";
-      styleEl.textContent = scopeCss(raw);
-    }
-  }
-
-  const clean = (node: Element) => {
-    for (const child of [...node.children]) {
-      const tag = child.tagName.toLowerCase();
-
-      // A style inside a drawing is read as markup again when the page is written out, so only a plain one stays.
-      if (tag === "style" && allowStyles && child instanceof HTMLElement) {
-        continue;
-      }
-
-      if (!ALLOWED_TAGS.has(tag)) {
-        // A <div> wrapper is worth keeping the contents of; a <script> is not.
-        if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
-          child.remove();
-        } else {
-          clean(child);
-          child.replaceWith(...child.childNodes);
-        }
-        continue;
-      }
-
-      for (const attribute of [...child.attributes]) {
-        const name = attribute.name.toLowerCase();
-
-        if (!ALLOWED_ATTRIBUTES.has(name)) {
-          child.removeAttribute(attribute.name);
-          continue;
-        }
-        const value = attribute.value.trim();
-        if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
-          child.removeAttribute(attribute.name);
-          continue;
-        }
-        if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
-          child.removeAttribute(attribute.name);
-        }
-      }
-
-      clean(child);
-    }
-  };
-
-  clean(body);
+  const page = settle(body, allowStyles);
+  // No ordinary page needs that many reads. One that does is shown without styles, or not at all.
+  if (page === null) return allowStyles ? sanitizeHtml(html, injectCaret) : "";
+  body.innerHTML = page;
 
   if (injectCaret) {
     const caret = parsed.createElement("span");
@@ -155,5 +189,5 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
     }
   }
 
-  return body.innerHTML;
+  return write(body);
 }

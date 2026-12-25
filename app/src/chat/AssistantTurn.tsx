@@ -443,13 +443,13 @@ export function AssistantTurn({
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
                 <StreamingMarkdown
-                  source={withImageTokens(text, isGenerating)}
+                  source={withImageTokens(withoutControlChars(text), isGenerating)}
                   streaming={isGenerating}
                   animateOnMount={false}
                   components={MARKDOWN_COMPONENTS}
                 />
               ) : (
-                <SettledMarkdown source={withImageTokens(text)} components={MARKDOWN_COMPONENTS} />
+                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={MARKDOWN_COMPONENTS} />
               )}
             </div>
           ) : null,

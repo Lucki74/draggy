@@ -28,7 +28,7 @@ const PATTERN = String.raw`/foo\(bar\)\[0\]/`;
 describe("a whole reply", () => {
   const ignore = () => undefined;
   const reply = (written: string, live: boolean) => {
-    const message: Message = { id: "a1", role: "assistant", content: `Done: \`${PATTERN}\`` };
+    const message: Message = { id: "a1", role: "assistant", content: `Done\u0007: \`${PATTERN}\`` };
     const step = { id: "s1", type: "text" as const, content: written, isComplete: true };
     return render(
       <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={live} isGenerating={live}
@@ -40,6 +40,7 @@ describe("a whole reply", () => {
   it.each([false, true])("keeps its code and an unreadable character (live: %s)", (live) => {
     const root = reply(`Caf\uFFFD, see\n\n\`\`\`js\n${PATTERN}\n\`\`\``, live);
     expect(root.textContent).toContain("Caf\uFFFD, see");
+    expect(root.textContent).toContain("Done: ");
     expect(root.textContent?.split(PATTERN)).toHaveLength(3);
   });
 });

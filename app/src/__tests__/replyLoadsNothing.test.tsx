@@ -125,7 +125,7 @@ describe("a file preview loads nothing from outside", () => {
     expect(cleaned).not.toMatch(/@import|(?<![\w-])(url|src|(-webkit-)?image-set)\(/i);
   });
 
-  it.each(["image-set('X' 1x)", "u\\72l(X)", "url(X)"])("from an inline style with %s", (value) => {
+  it.each(["image-set('X' 1x)", "u\\72l(X)", "u\\72&#13;&#10;l(X)", "image('X')", "image(ltr 'X')", "url(X)"])("from an inline style with %s", (value) => {
     const html = sanitizeHtml(`<p style="background:${value.replace("X", OUTSIDE)}">x</p><svg><rect fill="url(${OUTSIDE}#a)"></rect></svg>`);
     expect(html).not.toContain("outside.example");
   });
@@ -138,6 +138,39 @@ describe("a file preview loads nothing from outside", () => {
     const page = document.createElement("div");
     page.innerHTML = sanitizeHtml(html, false, true);
     expect(page.querySelector("[src], [onerror]")).toBeNull();
+  });
+
+  it("nor runs anything from a style tag, which keeps only the screen it is for", () => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml('<style onload="x()" id="a" class="b" media="print">p{color:red}</style><style media="url(x)"></style><p>x</p>', false, true);
+    expect([...page.querySelectorAll("style")].map((style) => [...style.attributes].map(({ name, value }) => `${name}=${value}`))).toEqual([["media=print"], []]);
+  });
+
+  it.each(["svg><foreignObject", "svg><desc", "svg><title", "math><mtext", "svg><g><foreignObject><p"])("from a style in <%s>, which is read twice", (outer) => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml(`<p>x</p><${outer}><style>p{background:&#117;rl(${OUTSIDE})}</style>`, false, true);
+    expect(page.querySelector("style")).toBeNull();
+    expect(page.querySelector("p")?.textContent).toBe("x");
+  });
+
+  it.each([
+    "<table><style>p{color:red}</style><p>x</p></table>",
+    "<p><center><p>x</p></center></p>",
+    "<svg><p>x</p></svg>",
+    "<ul><li>x<li>y</ul><form><form><p>x</form>",
+  ])("as what it writes for %s reads back as itself", (html) => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml(html, false, true);
+    expect(page.textContent).toContain("x");
+    expect(page.innerHTML).toBe(sanitizeHtml(html, false, true));
+  });
+
+  it("and keeps blank lines at the start of a text, and the order of the styles", () => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml("<style>p{color:red}</style><style>p{color:blue}</style><pre>\n\n  x</pre><textarea>\n\ny</textarea>", false, true);
+    expect(page.querySelector("pre")?.textContent).toBe("\n  x");
+    expect(page.querySelector("textarea")?.textContent).toBe("\ny");
+    expect([...page.querySelectorAll("style")].map((style) => /red|blue/.exec(style.textContent ?? "")?.[0])).toEqual(["red", "blue"]);
   });
 
   it("and keeps ordinary style sheets", () => {
@@ -170,13 +203,23 @@ describe("a diagram loads nothing from outside", () => {
     `flowchart TD\nA-->B\nstyle A background-image:url(${OUTSIDE})`,
     `%%{init: {"themeCSS": "p{background:url(${OUTSIDE})}"}}%%\nflowchart TD\nA-->B`,
     `flowchart TD\nA["<img src='${OUTSIDE}'>"]`,
+    `flowchart TD\nA@%%{x}%%{ img: "${OUTSIDE}", label: "x" }`,
+    `flowchart TD\nA@{ i%%{x}%%mg: "${OUTSIDE}", label: "x" }`,
+    `flowchart TD\nA["<im%%{x}%%g sr%%{x}%%c='${OUTSIDE}'>"]`,
+    `sequenceDiagram\nparticipant A\nprop%%{x}%%erties A: {"icon": "${OUTSIDE}"}\nA->>A: x`,
+    `---\nconfig:\n  themeCSS: "rect{mask:ur\\\n    l(${OUTSIDE})}"\n---\nflowchart TD\nA-->B`,
+    `---\nconfig:\n  themeCSS: "rect{--a:u/**/rl(${OUTSIDE});mask:var(--a)}"\n---\nflowchart TD\nA-->B`,
+    `---\nconfig:\n  themeCSS: "rect{--a:u//\\nrl(${OUTSIDE});mask:var(--a)}"\n---\nflowchart TD\nA-->B`,
+    `%%{init: {"themeCSS": "rect{--a:u/**/rl(${OUTSIDE})}"}}%%\nflowchart TD\nA-->B`,
   ])("%s", async (source) => {
     expect(await renderMermaid(source)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
     expect(requested).toEqual([]);
   });
 
-  it("so one with a detailed shape and the word img anywhere after it is not drawn, as the key can be written in too many ways", () => {
-    expect(loadsFromWeb('flowchart TD\nA@{ shape: cyl }\nA --> img["Pictures"]')).toBe(true);
+  it("while one that only has the word img in it is not taken for a picture", async () => {
+    // Nothing is drawn here without a browser, but the reason is not the web.
+    const result = await renderMermaid('flowchart TD\nA@{ shape: cyl }\nA --> img["Pictures"]');
+    expect(result).not.toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
   });
 
   it("and an ordinary one with addresses, links and shapes is still drawn", () => {
