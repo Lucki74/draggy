@@ -69,12 +69,16 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const set = (element, styles) => {
         for (const [name, value] of Object.entries(styles)) styleOf(element).setProperty(name, value, 'important');
     };
-    const setAll = (styles) => {
+    const addRules = (rules) => {
         const sheet = own(Document, 'createElement')(document, 'style');
         // Of important rules, those in the first layer win over all others.
-        sheet.textContent = `@layer { *, ::before, ::after { ${styles} } }`;
+        sheet.textContent = `@layer { ${rules} }`;
         page.prepend(sheet);
     };
+    const setAll = (styles) => addRules(`*, ::before, ::after { ${styles} }`);
+
+    // Scroll bars that always show, as with a mouse, would leave the page less room than its sheet has.
+    addRules('* { scrollbar-width: none !important; } ::-webkit-scrollbar { display: none !important; }');
 
     // Paper shows how an animation ends, or where it was paused. One without an end leaves no trace.
     const clock = own(Document, 'timeline')(document);
@@ -219,20 +223,9 @@ const COLUMNS: &str = r"(width, height, distance) => {
     if (position === 'absolute' || position === 'fixed') set(body, { position: 'relative', inset: 'auto' });
     set(page, {
         ...plain, display: 'block', position: 'static', float: 'none', margin: '0', padding: '0',
-        zoom: '1', transform: 'none', rotate: 'none', scale: 'none', translate: 'none',
+        // What is fixed to the window gets no layer if it is fixed to a page that is moved, even by nothing.
+        zoom: '1', transform: 'translate(0)', rotate: 'none', scale: 'none', translate: 'none',
     });
-    const ownWidth = sized.scrollWidth;
-    // What is fixed to the window gets no layer if it is fixed to a page that is moved, even by nothing.
-    set(page, { transform: 'translate(0)' });
-    // On macOS 15 the page then grows by what is fixed beside it, such as a closed menu.
-    if (sized.scrollWidth > ownWidth) {
-        const beside = [...body.querySelectorAll('*')].filter((element) => {
-            const { left, right } = boxOf(element);
-            const isBeside = direction === 'rtl' ? right <= width - ownWidth : left >= ownWidth;
-            return isBeside && right > left && getComputedStyle(element).position === 'fixed';
-        });
-        for (const element of beside) set(element, { display: 'none' });
-    }
     if (sized.scrollWidth > width) {
         const pictures = [...page.querySelectorAll('img')]
             .map((picture) => [picture, boxOf(picture).width])
