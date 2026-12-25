@@ -48,6 +48,7 @@ import {
 } from "../skills/skills";
 import { recordSkillUsage } from "../skills/skillDoctor";
 import type { LoadedSkill } from "../types";
+import type { SamplingValues } from "../ai/sampling";
 import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
@@ -392,6 +393,8 @@ export interface AgentRequest {
   resumeResearchRunId?: string;
   /** The chat has No limits on: the prompt leaves Draggy's own content rules out. */
   noLimits?: boolean;
+  /** The chat's sampling preset, sent as top-level request fields. */
+  sampling?: SamplingValues;
   signal: AbortSignal;
 }
 
@@ -1294,6 +1297,7 @@ async function runTurn(
             seed: null,
             compaction: null,
             contextBase: null,
+            sampling: request.sampling,
             signal: childSignal,
           },
           childHost,
@@ -2034,6 +2038,7 @@ async function runTurn(
         stream_options: { include_usage: true },
         options: { num_ctx: numCtx, num_predict: -1 },
         messages: llamaMessages,
+        ...request.sampling,
         ...(!isRemote(model) ? { cache_prompt: true, return_progress: true } : {}),
 
         // llama-server ignores `think`; the template option is what switches the reasoning on or off.

@@ -11,7 +11,8 @@ export function sameGeneration(a: ChatSession["generation"], b: ChatSession["gen
     (a?.effort ?? "") === (b?.effort ?? "") &&
     Boolean(a?.noLimits) === Boolean(b?.noLimits) &&
     (a?.limitedModel ?? "") === (b?.limitedModel ?? "") &&
-    (a?.personaId ?? "") === (b?.personaId ?? "")
+    (a?.personaId ?? "") === (b?.personaId ?? "") &&
+    (a?.preset ?? "") === (b?.preset ?? "")
   );
 }
 

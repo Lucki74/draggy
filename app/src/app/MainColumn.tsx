@@ -96,6 +96,8 @@ export interface MainColumnProps {
     noLimits?: boolean;
     imageReady?: boolean;
     onNoLimits?: (on: boolean) => void;
+    preset?: string;
+    onPreset?: (id: string | undefined) => void;
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
@@ -159,6 +161,8 @@ export function MainColumn({
     noLimits,
     imageReady,
     onNoLimits,
+    preset,
+    onPreset,
     onPermissionMode,
     onOpenDiff,
     dockNode,
@@ -258,6 +262,8 @@ export function MainColumn({
                             noLimits={noLimits}
                             imageReady={imageReady}
                             onNoLimits={onNoLimits}
+                            preset={preset}
+                            onPreset={onPreset}
                             permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}

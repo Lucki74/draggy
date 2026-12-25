@@ -141,6 +141,9 @@ struct SettingsPayload {
     /// The chat has No limits on.
     #[serde(default)]
     no_limits: bool,
+    /// The chat's sampling preset, sent as top-level request fields.
+    #[serde(default)]
+    sampling: Map<String, Value>,
     /// Off stops the model from starting child runs. Unset means on.
     subagents: Option<bool>,
     subagent_concurrency: Option<usize>,
@@ -452,7 +455,7 @@ impl TurnSetup {
                 tools,
                 text: AppText(Arc::new(self.strings)),
                 error_page: self.error_page,
-                sampling: Map::new(),
+                sampling: self.settings.sampling,
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,

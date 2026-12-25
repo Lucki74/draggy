@@ -59,6 +59,8 @@ interface ChatScreenProps {
   noLimits?: boolean;
   imageReady?: boolean;
   onNoLimits?: (on: boolean) => void;
+  preset?: string;
+  onPreset?: (id: string | undefined) => void;
   permissionMode?: PermissionMode;
   workContext?: WorkContext;
   /** A line shown above the composer, such as an interrupted research run to resume. */
@@ -109,6 +111,8 @@ export default function ChatScreen({
   noLimits,
   imageReady,
   onNoLimits,
+  preset,
+  onPreset,
   permissionMode,
   planReturn,
   onPermissionMode,
@@ -317,6 +321,8 @@ export default function ChatScreen({
       noLimits={noLimits}
       imageReady={imageReady}
       onNoLimits={onNoLimits}
+      preset={preset}
+      onPreset={onPreset}
       onPermissionMode={onPermissionMode}
       workContext={workContext}
       onCompact={onCompact}

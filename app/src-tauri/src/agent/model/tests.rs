@@ -67,7 +67,8 @@ fn a_request_is_shaped_as_the_renderer_sends_it() {
             "model": "qwen.gguf",
             "stream": true,
             "stream_options": {"include_usage": true},
-            "options": {"num_ctx": 8192, "num_predict": -1, "temperature": 0.2},
+            "options": {"num_ctx": 8192, "num_predict": -1},
+            "temperature": 0.2,
             "messages": [
                 {"role": "user", "content": [
                     {"type": "text", "text": "Look"},

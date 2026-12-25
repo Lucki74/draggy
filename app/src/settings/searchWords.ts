@@ -58,6 +58,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   imageResolution: ["image size, picture size, aspect ratio, landscape, portrait, 16:9", "taille des images, format, paysage, portrait, 16:9", "tamaño de imagen, proporción, horizontal, vertical, 16:9", "размер картинки, соотношение сторон, альбомная, портретная, 16:9"],
   fixedContextSize: ["context length, context size, num_ctx, long chats, how much it remembers, KV cache", "longueur du contexte, taille du contexte, longues discussions", "longitud del contexto, tamaño del contexto, chats largos", "длина контекста, размер контекста, длинные чаты"],
   compactLimitSetting: ["compact, shorten history, auto compact, summarize long chats, when to compact, old messages", "compacter, raccourcir l'historique, résumé automatique, quand compacter, anciens messages", "compactar, acortar el historial, resumen automático, cuándo compactar, mensajes antiguos", "сжатие истории, сократить историю, автосжатие, когда сжимать, старые сообщения"],
+  samplingPresets: ["temperature, top p, top k, creativity", "température, top p, top k, créativité", "temperatura, top p, top k, creatividad", "температура, top p, top k, креативность"],
   constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls, constrained tool calls", "appel de fonctions, grammaire, JSON, format des outils, appels d'outils contraints", "llamada a funciones, gramática, JSON, formato de herramientas, llamadas restringidas", "вызов функций, грамматика, JSON, формат инструментов"],
 
   // Providers

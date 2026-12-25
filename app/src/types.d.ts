@@ -1005,6 +1005,12 @@ export interface ApiSampling {
   overrideClient?: boolean;
 }
 
+/** A named set of sampling values a chat can switch to. */
+export interface SamplingPreset extends Pick<ApiSampling, "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "seed"> {
+  id: string;
+  name: string;
+}
+
 /** What the API page sets besides the switch, port and mode. Saved checked, so values are already in range. */
 export interface ApiLogEntry {
   time: number;
@@ -1663,7 +1669,7 @@ export interface ChatSession {
   plan?: PlanItem[] | null;
   /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
    * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
-  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string; personaId?: string } | null;
+  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string; personaId?: string; preset?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -2388,6 +2394,7 @@ export interface AppSettings {
   dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
+  samplingPresets?: SamplingPreset[];
 }
 
 export interface ModelLocationCandidate {
