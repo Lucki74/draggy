@@ -76,13 +76,14 @@ const COLUMNS: &str = r"(width, height, distance) => {
         page.prepend(sheet);
     };
 
-    // Paper shows how an animation ends, or where it was paused. One without an end, or one that follows scrolling,
-    // leaves its element as it is without it.
+    // Paper shows how an animation ends, or where it was paused. One without an end leaves no trace.
+    const clock = own(Document, 'timeline')(document);
     for (const animation of own(Document, 'getAnimations')(document)) {
-        const isTimed = animation.timeline === own(Document, 'timeline')(document);
         try {
-            if (isTimed && animation.playState !== 'paused') animation.finish();
-            if (isTimed) animation.commitStyles();
+            // One that follows scrolling has no end of its own.
+            if (animation.timeline !== clock) animation.timeline = clock;
+            if (animation.playState !== 'paused') animation.finish();
+            animation.commitStyles();
         } catch {
             // It has no end, or its target has no styles of its own to keep that in.
         }
@@ -93,6 +94,59 @@ const COLUMNS: &str = r"(width, height, distance) => {
     // So nothing may keep what gives it one: these styles, a fixed or sticky place, scrolling and depth.
     setAll(`animation: none !important; transition: none !important; will-change: auto !important;
         backdrop-filter: none !important;`);
+
+    const widest = 3 * width;
+    const isPlaced = (style) => style.position === 'absolute' || style.position === 'fixed';
+    const isTall = (element) => scrollHeightOf(element) > clientHeightOf(element);
+    const isMovedUp = ({ transform, translate }) => new DOMMatrix(transform).f !== 0 || translate !== 'none';
+    const scrolls = (overflow) => overflow === 'auto' || overflow === 'scroll';
+    const scrollers = [...body.querySelectorAll('*')].filter((element) => {
+        const { overflowX, overflowY } = getComputedStyle(element);
+        return scrolls(overflowX) || scrolls(overflowY);
+    });
+    // One that fills most of the window holds the page itself, so all of it goes on paper. The boxes around it are as
+    // large as the window and grow with it, except for one that already hides something.
+    const main = new Set();
+    const growing = new Map();
+    for (const element of scrollers) {
+        const { left, right } = boxOf(element);
+        const isInSight = left < width && right > 0;
+        if (!isInSight || clientHeightOf(element) <= height / 2 || !isTall(element)) continue;
+        const around = [element];
+        for (let box = parentOf(element); box !== body; box = parentOf(box)) if (!isTall(box)) around.push(box);
+        // One that is centred by a transform would lose its top.
+        if (around.some((box) => isMovedUp(getComputedStyle(box)))) continue;
+        main.add(element);
+        for (const box of around) {
+            const style = getComputedStyle(box);
+            const free = { height: 'auto', 'max-height': 'none', 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
+            // Fixed to the window, it would end with the first sheet.
+            const place = isPlaced(style) ? { position: 'absolute', top: style.top, bottom: 'auto' } : {};
+            growing.set(box, { ...free, ...place });
+        }
+    }
+    const shown = scrollers.map((element) => {
+        const style = getComputedStyle(element);
+        const isWide = scrollWidthOf(element) > clientWidthOf(element);
+        const hasTable = scrolls(style.overflowX) && element.querySelector('table');
+        // Any other one stays cut off as on a screen, except for a table that some sheet has room for.
+        const isWideTable = isWide && hasTable && scrollWidthOf(element) <= widest;
+        if (!main.has(element) && !isWideTable) return [element, { overflow: 'hidden' }, isWide];
+        const change = { overflow: isTall(element) && !main.has(element) ? 'visible clip' : 'visible' };
+        // It still keeps its floats inside, and the text beside a float out.
+        if (style.display === 'block') change.display = 'flow-root';
+        // Only what scrolls may get smaller than its content in a flex layout or a grid.
+        for (const least of ['min-width', 'min-height']) if (style[least] === 'auto') change[least] = '0';
+        return [element, change, isWide];
+    });
+    for (const [element, change] of growing) set(element, change);
+    for (const [element, change, isWide] of shown) {
+        set(element, change);
+        if (!isWide) continue;
+        for (const code of [element, ...element.querySelectorAll('pre, code')]) {
+            if (matches(code, 'pre, code')) set(code, { 'text-wrap-mode': 'wrap' });
+        }
+    }
 
     // Only a plain block at the top left fills columns from there.
     const { direction, position } = getComputedStyle(body);
@@ -105,50 +159,6 @@ const COLUMNS: &str = r"(width, height, distance) => {
         // What is fixed to the window gets no layer if it is fixed to a page that is moved, even by nothing.
         zoom: '1', transform: 'translate(0)', rotate: 'none', scale: 'none', translate: 'none',
     });
-    const widest = 3 * width;
-    const isPlaced = (style) => style.position === 'absolute' || style.position === 'fixed';
-    const isTall = (element) => scrollHeightOf(element) > clientHeightOf(element);
-    const isWide = (element) => scrollWidthOf(element) > clientWidthOf(element);
-    const scrollers = [...body.querySelectorAll('*')].filter((element) => {
-        const { overflowX, overflowY } = getComputedStyle(element);
-        const scrolls = [overflowX, overflowY].some((overflow) => ['auto', 'scroll'].includes(overflow));
-        return scrolls && (isTall(element) || isWide(element));
-    });
-    const grow = (elements) => {
-        const places = elements.map((element) => {
-            const { position, top } = getComputedStyle(element);
-            // Fixed to the window, a box would end with the first sheet.
-            return isPlaced({ position }) ? { position: 'absolute', top, bottom: 'auto' } : {};
-        });
-        const free = { height: 'auto', 'max-height': 'none', 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
-        elements.forEach((element, index) => set(element, { ...free, ...places[index] }));
-    };
-    // Paper does not scroll, so what does on a screen shows all it has, in more lines if it is too wide for one.
-    const rows = scrollers.filter((element) => getComputedStyle(element).flexDirection.startsWith('row'));
-    grow(scrollers);
-    for (const element of rows) set(element, { 'flex-wrap': 'wrap' });
-    for (const element of scrollers) {
-        set(element, { overflow: 'visible' });
-        for (const inner of [element, ...element.querySelectorAll('*')]) set(inner, { 'text-wrap-mode': 'wrap' });
-    }
-    // Still too wide for any sheet, it stays cut off as it is on a screen.
-    const isTooWide = (element) => scrollWidthOf(element) > widest;
-    for (const element of scrollers.filter(isTooWide)) set(element, { overflow: 'hidden' });
-    // The boxes around it are as large as the part on a screen. They would cut it off, or let it cover what follows.
-    const around = new Set();
-    for (const element of scrollers) {
-        for (let box = parentOf(element); box !== body; box = parentOf(box)) around.add(box);
-    }
-    for (let boxes = [...around].filter(isTall); boxes.length > 0; boxes = [...around].filter(isTall)) {
-        grow(boxes);
-        for (const box of boxes) around.delete(box);
-    }
-    for (const element of scrollers) {
-        for (let box = parentOf(element); box !== body; box = parentOf(box)) {
-            if (isWide(box) && !isTooWide(box)) set(box, { overflow: 'visible' });
-        }
-    }
-
     if (sized.scrollWidth > width) {
         const pictures = [...page.querySelectorAll('img')]
             .map((picture) => [picture, boxOf(picture).width])
@@ -208,6 +218,11 @@ const COLUMNS: &str = r"(width, height, distance) => {
     // WebKit ignores a break at the very start or end of a box, so the outermost box it ends gets it. Before or after
     // everything on the page it would only add an empty sheet.
     const broken = { 'break-before': new Set(), 'break-after': new Set() };
+    const isStack = (element) => {
+        const { display, flexDirection, gridTemplateColumns } = getComputedStyle(element);
+        if (display.endsWith('flex')) return flexDirection === 'column';
+        return display.endsWith('grid') && !gridTemplateColumns.includes(' ');
+    };
     const unstack = (parent) => {
         const { rowGap } = getComputedStyle(parent);
         const between = rowGap.endsWith('px') ? parseFloat(rowGap) : 0;
@@ -266,12 +281,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
         if (box === body || isPlaced(getComputedStyle(box))) continue;
         // It also breaks only between plain blocks, so boxes stacked in another way become those, in the same places.
         const parent = parentOf(box);
-        const { display: layout, flexDirection, gridTemplateColumns } = getComputedStyle(parent);
-        const isFlex = layout.endsWith('flex');
-        const isStack = isFlex
-            ? flexDirection === 'column'
-            : layout.endsWith('grid') && !gridTemplateColumns.includes(' ');
-        if (isStack) unstack(parent);
+        if (isStack(parent)) unstack(parent);
         set(box, { [side]: 'column' });
         broken[side].add(box);
     }
@@ -325,6 +335,19 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const wide = isCut ? widest : Math.max(width, needed);
     const tall = Math.floor((height * wide) / width);
 
+    if (wide > width) {
+        // A centred box would move on as the page gets wider, and its table off the page again.
+        const around = new Set();
+        for (const table of body.querySelectorAll('table')) {
+            if (boxOf(table).right <= width) continue;
+            for (let box = table; box !== page; box = parentOf(box)) around.add(box);
+        }
+        const margins = [...around].map((box) => [box, getComputedStyle(box)]).map(([box, style]) => (
+            [box, { 'margin-left': style.marginLeft, 'margin-right': style.marginRight }]
+        ));
+        for (const [box, sides] of margins) set(box, sides);
+    }
+
     const open = { 'min-height': '0', 'max-height': 'none', overflow: 'visible' };
     set(body, { ...open, height: 'auto', direction });
     set(page, {
@@ -358,7 +381,16 @@ const COLUMNS: &str = r"(width, height, distance) => {
     set(page, { direction: 'ltr' });
     if (over > farthest) return JSON.stringify([width, height, 0, 0]);
     const gap = distance + Math.max(2 * over, before);
-    set(page, { height: `${tall}px`, columns: `${wide}px auto`, 'column-gap': `${gap}px`, 'column-fill': 'auto' });
+    // Boxes that lie on or beside each other would come apart as blocks.
+    const isInOrder = (stack) => {
+        const boxes = [...childrenOf(stack)].filter((child) => !isPlaced(getComputedStyle(child))).map(boxOf).filter(isDrawn);
+        return boxes.every((box, index) => index === 0 || box.top > boxes[index - 1].bottom - 1);
+    };
+    const stacks = [body, ...body.querySelectorAll('*')].filter((element) => isStack(element) && isInOrder(element));
+    const setColumns = () => {
+        set(page, { height: `${tall}px`, columns: `${wide}px auto`, 'column-gap': `${gap}px`, 'column-fill': 'auto' });
+    };
+    setColumns();
     // What is placed from the top of the page misses the columns, unless the body carries it along.
     if (sized.scrollHeight > tall) set(body, { position: 'relative' });
 
@@ -366,8 +398,16 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const column = (box) => Math.floor((box.left + gap / 2) / (wide + gap));
     // Each heading that moves, or box that changes, lays the page out again. A very long page has no time for that.
     const isLate = () => performance.now() - started > 15000;
-    // WebKit takes a box's first column across all its sheets before the second, and cuts lines at their edges.
-    const torn = () => [...columned].filter((element) => new Set([...boxesOf(element)].map(column)).size > 1);
+    const goesOn = (element) => new Set([...boxesOf(element)].map(column)).size > 1;
+    // Where a stack goes on to the next sheet, WebKit cuts lines in two or draws one over another.
+    const cut = () => stacks.filter((stack) => isStack(stack) && goesOn(stack));
+    for (let boxes = cut(); boxes.length > 0 && !isLate(); boxes = cut()) {
+        set(page, { height: 'auto', columns: 'auto' });
+        for (const stack of boxes) unstack(stack);
+        setColumns();
+    }
+    // It takes a box's first column across all its sheets before the second, and cuts lines at their edges.
+    const torn = () => [...columned].filter(goesOn);
     for (let boxes = torn(); boxes.length > 0 && !isLate(); boxes = torn()) {
         for (const element of boxes) {
             columned.delete(element);

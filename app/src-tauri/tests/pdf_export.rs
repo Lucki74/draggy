@@ -443,6 +443,15 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
             ),
             (
+                // A line cut in two at the edge of a sheet would be there twice.
+                "paragraphs stacked by a flex layout",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
                 // With the margins of the two overlapping, both would fit on one page.
                 "boxes with margins, stacked by a flex layout",
                 "<style>body{display:flex;flex-direction:column}div{margin:400px 0}</style><div>One.</div><div>Two.</div><h2 style=\"break-before:page\">Three.</h2>"
@@ -555,13 +564,13 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
             ),
             (
-                // The list must not cover what follows its panel, but push it on.
+                // It stays cut off as on a screen, and so does not cover what follows.
                 "a list that scrolls inside a panel",
                 format!(
                     "<style>section{{height:300px;display:flex;flex-direction:column}}ul{{flex:1;overflow:auto}}</style><section><ul>{}</ul></section><p>Next.</p>",
                     each("<li>Item#.</li>", 80).concat()
                 ),
-                expect(2..=2, vec!["Item80.Next.".to_owned()]),
+                expect(1..=1, vec!["Item1.".to_owned(), "Next.".to_owned()]),
             ),
             (
                 // As on a screen, only its left part is there.
@@ -575,18 +584,46 @@ mod export {
             (
                 "text that appears as the page scrolls",
                 format!(
-                    "<style>@keyframes show{{from{{opacity:0}}}}p{{animation:show linear both;animation-timeline:view()}}</style>{}",
+                    "<style>@keyframes show{{to{{opacity:1}}}}p{{opacity:0;animation:show linear forwards;animation-timeline:view()}}</style>{}",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
             ),
             (
-                "a row of cards that scrolls sideways",
+                "a wide table that scrolls sideways on a centred page",
                 format!(
-                    "<div style=\"display:flex;overflow-x:auto\">{}</div>",
-                    each("<div style=\"flex:0 0 300px\">Card#.</div>", 12).concat()
+                    "<style>body{{max-width:600px;margin:0 auto}}div{{overflow-x:auto}}td{{min-width:100px}}</style><div><table><tr>{}</tr></table></div>",
+                    each("<td>Cell#.</td>", 9).concat()
                 ),
-                expect(1..=1, each("Card#.", 12)),
+                expect(1..=1, each("Cell#.", 9)),
+            ),
+            (
+                "a long line of code that scrolls sideways",
+                format!("<pre style=\"overflow-x:auto\">{}End.</pre>", "word ".repeat(60)),
+                expect(1..=1, vec!["End.".to_owned()]),
+            ),
+            (
+                "a dialog that scrolls over the page",
+                format!(
+                    "<style>main{{position:fixed;inset:0;display:flex;align-items:center}}section{{max-height:90vh;display:flex;flex-direction:column}}div{{overflow:auto}}</style><main><section><h1>Title.</h1><div>{}</div></section></main>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [vec!["Title.".to_owned()], each("Line#.", 30)].concat()),
+            ),
+            (
+                // With room for it the page would get wider, and its text smaller on fewer sheets.
+                "a closed menu beside the window",
+                format!(
+                    "<nav style=\"position:fixed;top:0;bottom:0;right:-300px;width:300px;overflow:auto\">{}</nav>{}",
+                    each("<p>Link#.</p>", 60).concat(),
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a float in a box that could scroll",
+                "<div style=\"overflow:auto\"><div style=\"float:left\">Left.</div></div><p>Next.</p>".to_owned(),
+                expect(1..=1, vec!["Left.".to_owned(), "Next.".to_owned()]),
             ),
             (
                 "a heading indented far off a page from right to left",
