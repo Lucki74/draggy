@@ -61,7 +61,22 @@ mod export {
                 failures.push(format!("{name}: {why}"));
             }
         }
+        if let Err(why) = exports_back_to_back(app, folder).await {
+            failures.push(format!("exports back to back: {why}"));
+        }
         failures
+    }
+
+    /// Nothing waits between these, so each window opens while the last one is still closing. Without the wait in
+    /// `write_pdf` one of the first seven failed in every run.
+    async fn exports_back_to_back(app: &AppHandle, folder: &Path) -> Result<(), String> {
+        let path = folder.join("again.pdf");
+        for turn in 1..=20 {
+            write_pdf(app, &path, "# Title")
+                .await
+                .map_err(|error| format!("export {turn}: {error}"))?;
+        }
+        Ok(())
     }
 
     /// Pages that try to reach `{site}` while they are printed.

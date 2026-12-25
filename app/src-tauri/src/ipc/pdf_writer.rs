@@ -6,6 +6,8 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 use std::sync::LazyLock;
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,8 +18,12 @@ use base64::engine::general_purpose::STANDARD;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use tauri::AppHandle;
+#[cfg(target_os = "macos")]
+use tauri::WindowEvent;
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tokio::sync::Notify;
 
 use crate::browser::cdp::Cdp;
 #[cfg(windows)]
@@ -34,6 +40,15 @@ const FOOTER_TEMPLATE: &str = r##"<div style="width:100%; font-family:sans-serif
 
 #[cfg(any(windows, target_os = "macos"))]
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+/// Tauri tells macOS windows apart by address. A window opened before the last one is fully gone can get its address,
+/// and then be closed in its place, so print windows take turns.
+#[cfg(target_os = "macos")]
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long a closing print window may take before the next one opens anyway.
+#[cfg(target_os = "macos")]
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const PRINT_STYLES: &str = r##"
   @page { size: A4; margin: 18mm 16mm 16mm 16mm; }
@@ -459,6 +474,8 @@ pub async fn write_pdf(app: &AppHandle, path: &Path, content: &str) -> Result<()
 /// Prints `html` in a hidden window. The window is destroyed whether or not printing works.
 #[cfg(any(windows, target_os = "macos"))]
 async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "macos")]
+    let _turn = TURN.lock().await;
     let label = format!("pdf-writer-{}", WINDOWS.fetch_add(1, Ordering::Relaxed));
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     // No capability names this label, so the page has no IPC, events or plugins.
@@ -472,6 +489,17 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     #[cfg(target_os = "macos")]
     let window = window.disable_javascript();
     let window = window.build().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let gone = {
+        let gone = Arc::new(Notify::new());
+        let told = gone.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                told.notify_one();
+            }
+        });
+        gone
+    };
 
     let printed = match app.get_webview(&label) {
         #[cfg(windows)]
@@ -481,6 +509,8 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         None => Err("the print window is not available".to_owned()),
     };
     let _ = window.destroy();
+    #[cfg(target_os = "macos")]
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, gone.notified()).await;
     printed
 }
 
