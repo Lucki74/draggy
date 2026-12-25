@@ -47,7 +47,8 @@ impl PublicNet {
             .filter_map(|proxy| Some(proxy.uri().host()?.to_ascii_lowercase()));
         Self {
             proxies: hosts.collect(),
-            ..Self::default()
+            #[cfg(test)]
+            names: Arc::default(),
         }
     }
 
