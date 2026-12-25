@@ -465,6 +465,7 @@ export function useChatSession({
                         type: file.type || "application/octet-stream",
                         content: parsed.text,
                     });
+                    if (parsed.truncated) rejected.push(`${file.name} - ${t("documentCut")}`);
                     continue;
                 }
 

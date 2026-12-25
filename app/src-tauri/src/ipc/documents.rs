@@ -3,7 +3,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use draggy_documents::office_files::{DOCUMENT_TEXT_LIMIT, extract_text};
+use draggy_documents::office_files::document_text;
 use draggy_storage::{SessionImportError, StorageError};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -53,17 +53,12 @@ async fn read_document(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     let Some(bytes) = bytes_arg(args.get(1)) else {
         return Ok(json!({ "success": false, "error": "No document data" }));
     };
-    let outcome = blocking(move || extract_text(&filename, &bytes)).await?;
+    let outcome = blocking(move || document_text(&filename, &bytes)).await?;
     Ok(match outcome {
-        Ok(text) => {
-            let trimmed = text.chars().take(DOCUMENT_TEXT_LIMIT).collect::<String>();
-            let trimmed = trimmed.trim();
-            if trimmed.is_empty() {
-                json!({ "success": false, "error": "No readable text found" })
-            } else {
-                json!({ "success": true, "text": trimmed })
-            }
+        Ok(read) if read.text.is_empty() => {
+            json!({ "success": false, "error": "No readable text found" })
         }
+        Ok(read) => json!({ "success": true, "text": read.text, "truncated": read.truncated }),
         Err(error) => json!({ "success": false, "error": error.to_string() }),
     })
 }
@@ -492,7 +487,7 @@ mod tests {
 
     #[test]
     fn extracts_text_from_unsupported_type_as_error() {
-        let error = extract_text("notes.txt", b"plain").unwrap_err();
+        let error = document_text("notes.txt", b"plain").unwrap_err();
         assert_eq!(error.to_string(), "Unsupported document type");
     }
 }

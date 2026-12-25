@@ -2518,7 +2518,8 @@ declare global {
       readDocument: (
         filename: string,
         data: Uint8Array,
-      ) => Promise<{ success: boolean; text?: string; error?: string }>;
+        /** `truncated` means only the start was read; the text ends by saying so. */
+      ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
       video: {
         /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
         pick: (

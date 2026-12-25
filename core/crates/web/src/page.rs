@@ -661,6 +661,8 @@ pub struct RawPage {
     pub content_type: String,
     pub final_url: String,
     pub bytes: Vec<u8>,
+    /// The body was longer than the limit, so `bytes` is only its start.
+    pub cut: bool,
 }
 
 /// What one request answered: another address to ask, or a body. `Local` was never sent, because the name leads to this
@@ -744,6 +746,13 @@ fn map_error(error: reqwest::Error) -> HttpError {
     }
 }
 
+/// Adds as much of `chunk` as `limit` leaves room for. True when some of it did not fit.
+fn append_within(bytes: &mut Vec<u8>, chunk: &[u8], limit: usize) -> bool {
+    let room = limit - bytes.len();
+    bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    chunk.len() > room
+}
+
 impl PageSource for ReqwestPageSource {
     async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
         if self.net.leads_to_local_network(url).await {
@@ -775,18 +784,19 @@ impl PageSource for ReqwestPageSource {
             MAX_HTML_BYTES
         };
         let mut bytes = Vec::new();
-        while bytes.len() < limit {
+        let mut cut = false;
+        while !cut {
             let Some(chunk) = response.chunk().await.map_err(map_error)? else {
                 break;
             };
-            bytes.extend_from_slice(&chunk);
+            cut = append_within(&mut bytes, &chunk, limit);
         }
-        bytes.truncate(limit);
         Ok(Hop::Page(RawPage {
             status: status.as_u16(),
             content_type,
             final_url: url.to_owned(),
             bytes,
+            cut,
         }))
     }
 }
@@ -877,6 +887,8 @@ struct Stored {
     meta: PageMeta,
     pages: Vec<String>,
     needs_browser: bool,
+    /// What is missing when the body was longer than Draggy downloads. Empty for a whole one.
+    cut_note: String,
     rescue: Option<OaRescue>,
 }
 
@@ -893,6 +905,9 @@ impl Stored {
         } else {
             page_note(index, count)
         };
+        if !self.cut_note.is_empty() {
+            note = format!("{note} {}", self.cut_note).trim_start().to_owned();
+        }
         if self.needs_browser {
             note = if note.is_empty() {
                 BROWSER_NOTE.to_owned()
@@ -924,6 +939,18 @@ impl Stored {
             rescue: self.rescue.clone(),
         }
     }
+}
+
+fn megabytes(bytes: usize) -> usize {
+    bytes / (1024 * 1024)
+}
+
+/// Tells the model the end of the page is missing, since only so much of one is downloaded.
+fn cut_note(read: usize) -> String {
+    format!(
+        "This source is larger than {0} MB. Only its first {0} MB were read, so the end is missing.",
+        megabytes(read)
+    )
 }
 
 /// Tells the model the text is an open-access copy, and which address to cite.
@@ -1012,6 +1039,7 @@ impl PageCache {
             meta,
             pages: split_pages(markdown, PAGE_SIZE),
             needs_browser: false,
+            cut_note: String::new(),
             rescue: Some(rescue),
         };
         let shaped = stored.shape(1);
@@ -1120,7 +1148,13 @@ pub async fn read_page<S: PageSource>(
             Ok(text) => text.trim().to_owned(),
             Err(reason) => {
                 tracing::warn!(target: "read-url", "pdf read failed");
-                let reason = if reason.is_empty() {
+                // A PDF keeps the index of its pages at the end, so a cut one mostly cannot be opened.
+                let reason = if raw.cut {
+                    format!(
+                        "That PDF is larger than {} MB, the most Draggy downloads, so it could not be read.",
+                        megabytes(raw.bytes.len())
+                    )
+                } else if reason.is_empty() {
                     "That PDF could not be read.".to_owned()
                 } else {
                     reason
@@ -1198,6 +1232,11 @@ pub async fn read_page<S: PageSource>(
         meta,
         pages,
         needs_browser,
+        cut_note: if raw.cut {
+            cut_note(raw.bytes.len())
+        } else {
+            String::new()
+        },
         rescue: None,
     };
     let shaped = stored.shape(page);
@@ -1287,7 +1326,77 @@ mod read_tests {
             content_type: content_type.to_owned(),
             final_url: "https://example.com/a".to_owned(),
             bytes: body.to_vec(),
+            cut: false,
         }))
+    }
+
+    /// The start of a longer body, as the production source hands it over.
+    fn cut_page(content_type: &str, body: &str, limit: usize) -> Result<Hop, HttpError> {
+        let mut bytes = body.as_bytes().to_vec();
+        bytes.resize(limit, b' ');
+        Ok(Hop::Page(RawPage {
+            status: 200,
+            content_type: content_type.to_owned(),
+            final_url: "https://example.com/a".to_owned(),
+            bytes,
+            cut: true,
+        }))
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_cut_and_one_that_fits_exactly_is_not() {
+        let mut bytes = Vec::new();
+        assert!(!append_within(&mut bytes, b"abc", 5));
+        assert!(!append_within(&mut bytes, b"de", 5));
+        assert!(!append_within(&mut bytes, b"", 5));
+        assert!(append_within(&mut bytes, b"f", 5));
+        assert_eq!(bytes, b"abcde");
+    }
+
+    #[test]
+    fn every_part_of_a_cut_page_says_its_end_is_missing() {
+        let source = Canned::new(vec![cut_page("text/html", &long_html(), MAX_HTML_BYTES)]);
+        let mut cache = PageCache::new();
+        for part in [1, 2] {
+            let out = run(read_page(
+                &mut cache,
+                &source,
+                "https://example.com/a",
+                Some(part),
+                0,
+                &no_pdf,
+            ));
+            let ReadOutcome::Page(read) = out else {
+                unreachable!("{out:?}")
+            };
+            assert!(
+                read.page_note.contains("Only its first 4 MB were read"),
+                "{}",
+                read.page_note
+            );
+            assert!(read.page_note.starts_with(&format!("Page {part} of")));
+        }
+    }
+
+    #[test]
+    fn a_cut_pdf_is_refused_for_its_size() {
+        let source = Canned::new(vec![cut_page("application/pdf", "%PDF", MAX_PDF_BYTES)]);
+        let reader = |_: &[u8]| Err("Invalid PDF structure.".to_owned());
+        let out = run(read_page(
+            &mut PageCache::new(),
+            &source,
+            "https://example.com/a.pdf",
+            None,
+            0,
+            &reader,
+        ));
+        let ReadOutcome::Blocked(blocked) = out else {
+            unreachable!("{out:?}")
+        };
+        assert_eq!(
+            blocked.reason,
+            "That PDF is larger than 30 MB, the most Draggy downloads, so it could not be read."
+        );
     }
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -1405,6 +1514,7 @@ mod read_tests {
             meta: PageMeta::default(),
             pages: vec![String::new()],
             needs_browser: false,
+            cut_note: String::new(),
             rescue: None,
         };
         for n in 0..30 {
@@ -1422,6 +1532,7 @@ mod read_tests {
             content_type: "application/pdf".to_owned(),
             final_url: "https://example.com/files/Annual%20Report.pdf".to_owned(),
             bytes: b"%PDF".to_vec(),
+            cut: false,
         }));
         let source = Canned::new(vec![hop]);
         let mut cache = PageCache::new();
