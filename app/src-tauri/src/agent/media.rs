@@ -161,12 +161,7 @@ fn js_text(value: &Value) -> String {
 
 /// An argument that JavaScript reads as true: present, and not null, false, 0 or "".
 fn truthy(value: Option<&Value>) -> Option<&Value> {
-    value.filter(|value| match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        _ => true,
-    })
+    value.filter(|value| draggy_js::truthy(*value))
 }
 
 /// `numberArg`: a finite `Number(value)`, with a missing, null or empty value left out.

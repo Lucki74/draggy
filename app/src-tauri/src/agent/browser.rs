@@ -1,6 +1,7 @@
 //! The `browser_*` tools of `app/src/tools/builtin.ts`, run straight on the pane's IPC handlers with the arguments
 //! the window's preload sends.
 
+use draggy_js::truthy;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 
@@ -175,19 +176,6 @@ fn settle(step: &mut SearchStep, done: Done<'_>, result: Option<&Value>, text: &
     step.content = Some(content);
     if let (Done::Screenshot | Done::PageText, Some(url)) = (done, reply.get("url")) {
         step.extra.insert("url".to_owned(), url.clone());
-    }
-}
-
-/// JavaScript truthiness of a reply field.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number
-            .as_f64()
-            .is_some_and(|value| value != 0.0 && !value.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
     }
 }
 
