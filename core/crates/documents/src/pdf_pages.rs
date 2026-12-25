@@ -30,15 +30,19 @@ fn failed(why: impl ToString) -> OfficeError {
     }
 }
 
-/// Binds `captures`, each a PDF of one page, in the order given. Empty ones at the end are left out: a margin below the
-/// last line can reach onto one more sheet.
+/// Binds `captures`, each a PDF of one page, in the order given. Empty ones at the end are left out, because a margin
+/// below the last line can reach onto one more sheet.
 pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, OfficeError> {
     if captures.is_empty() {
         return Err(failed("there is no page to bind"));
     }
+    // One that cannot be read counts as drawn, and says why once it is bound.
+    let backgrounds = backdrop(&captures[0]).map_or_else(|_| Vec::new(), |(fills, _)| fills);
     while let [before @ .., last] = captures
         && !before.is_empty()
-        && is_empty(last)?
+        && backdrop(last).is_ok_and(|(fills, is_all)| {
+            is_all && fills.iter().all(|colour| backgrounds.contains(colour))
+        })
     {
         captures = before;
     }
@@ -83,14 +87,15 @@ pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Of
     Ok(bytes)
 }
 
-/// Whether a capture shows only its background. WebKit paints that over the whole page, and boxes without a size.
-fn is_empty(bytes: &[u8]) -> Result<bool, OfficeError> {
+/// The colours that fill a whole captured page before anything else is drawn, and whether that is all there is. A
+/// pattern is a colour without numbers.
+fn backdrop(bytes: &[u8]) -> Result<(Vec<Vec<f64>>, bool), OfficeError> {
     let capture = Document::load_mem(bytes).map_err(failed)?;
     let page = first_page(&capture)?;
     let dictionary = capture.get_dictionary(page).map_err(failed)?;
     let paper = corners(dictionary, b"MediaBox").map_err(failed)?;
     let content = capture.get_and_decode_page_content(page).map_err(failed)?;
-    let (mut colour, mut outer_colours, mut background) = (Vec::new(), Vec::new(), None);
+    let (mut colour, mut outer_colours, mut fills) = (Vec::new(), Vec::new(), Vec::new());
     let mut path: Vec<[f64; 2]> = Vec::new();
     for operation in content.operations {
         let numbers: Vec<f64> = operation
@@ -103,7 +108,7 @@ fn is_empty(bytes: &[u8]) -> Result<bool, OfficeError> {
             ("Q", _) => colour = outer_colours.pop().unwrap_or_default(),
             ("cs" | "ri" | "gs" | "h" | "W" | "W*", _) => {}
             ("n", _) => path.clear(),
-            ("sc" | "g" | "rg", _) => colour = numbers,
+            ("sc" | "scn" | "g" | "rg", _) => colour = numbers,
             ("m" | "l", &[x, y]) => path.push([x, y]),
             ("re", &[x, y, width, height]) => {
                 let (right, top) = (x + width, y + height);
@@ -116,17 +121,17 @@ fn is_empty(bytes: &[u8]) -> Result<bool, OfficeError> {
                     (along.fold(f64::INFINITY, f64::min), end)
                 };
                 let ((left, right), (bottom, top)) = (edges(0), edges(1));
-                let is_whole = path.len() == 4 && [left, bottom, right, top] == paper;
-                let is_background = is_whole && *background.get_or_insert(colour.clone()) == colour;
-                if left < right && bottom < top && !is_background {
-                    return Ok(false);
+                if path.len() == 4 && [left, bottom, right, top] == paper {
+                    fills.push(colour.clone());
+                } else if left < right && bottom < top {
+                    return Ok((fills, false));
                 }
                 path.clear();
             }
-            _ => return Ok(false),
+            _ => return Ok((fills, false)),
         }
     }
-    Ok(true)
+    Ok((fills, true))
 }
 
 fn first_page(capture: &Document) -> Result<ObjectId, OfficeError> {
@@ -407,11 +412,15 @@ mod tests {
     fn only_empty_sheets_at_the_end_are_left_out() {
         // What WebKit writes for a page with nothing on it, and what a page may add.
         let sheet = "0 700 m 400 700 l 400 0 l 0 0 l h f\n";
+        let pattern = format!("/Pattern cs /P2 scn {sheet}");
         let empty = format!("q Q q /Cs1 cs 1 1 1 sc {sheet}-500 700 0 0 re f ");
         let line = "BT /Body 12 Tf (x) Tj ET ";
+        let first = format!("{empty}0 0 1 sc {sheet}/Pattern cs /P1 scn {sheet}{line}Q");
         for (added, count) in [
             (String::new(), 1),
             (sheet.to_owned(), 1),
+            (format!("0 0 1 sc {sheet}"), 1),
+            (pattern.clone(), 1),
             (format!("q 1 0 0 sc Q {sheet}"), 1),
             (format!("1 0 0 sc {sheet}"), 2),
             ("0 0 400 1 re f ".to_owned(), 2),
@@ -420,14 +429,23 @@ mod tests {
             (line.to_owned(), 2),
         ] {
             let last = capture_of(format!("{empty}{added}Q"), false);
-            let bytes = bind_pages(&[capture(1, false), last], &PAPER).expect("a book");
-            let document = Document::load_mem(&bytes).expect("a pdf");
+            let bytes = bind_pages(&[capture_of(first.clone(), false), last], &PAPER);
+            let document = Document::load_mem(&bytes.expect("a book")).expect("a pdf");
             assert_eq!(document.page_iter().count(), count, "{added}");
         }
+        let plain = capture_of(format!("{empty}{line}Q"), false);
+        let last = capture_of(format!("{empty}{pattern}Q"), false);
+        let bytes = bind_pages(&[plain, last], &PAPER).expect("a book");
+        let document = Document::load_mem(&bytes).expect("a pdf");
+        assert_eq!(
+            document.page_iter().count(),
+            2,
+            "a picture as large as the sheet"
+        );
         let blank = || capture_of(format!("{empty}Q"), false);
         for (captures, count) in [
             (vec![blank(), blank()], 1),
-            (vec![blank(), capture(2, false), blank(), blank()], 2),
+            (vec![blank(), capture_of(first, false), blank(), blank()], 2),
         ] {
             let bytes = bind_pages(&captures, &PAPER).expect("a book");
             let document = Document::load_mem(&bytes).expect("a pdf");
