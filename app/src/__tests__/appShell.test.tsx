@@ -95,6 +95,43 @@ describe("the app shell", () => {
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
   });
 
+  it("puts the app behind Settings out of reach, and gives the focus back on closing", async () => {
+    render(<App />);
+    const overlay = await settingsOverlay();
+    const composer = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>("form textarea");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    act(() => composer.focus());
+    // From the palette, so that its own field isn't mistaken for where the user was.
+    fireEvent.keyDown(composer, { key: "k", ctrlKey: true });
+    const palette = await screen.findByRole("combobox", { name: translations.en.commandPalettePlaceholder });
+    expect(document.activeElement).toBe(palette);
+    fireEvent.change(palette, { target: { value: `${translations.en.settings}: ${translations.en.appearance}` } });
+    await act(async () => void fireEvent.keyDown(palette, { key: "Enter" }));
+
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
+    expect(composer.closest("[inert]")).toBeTruthy();
+    expect(document.querySelector("[data-region='sidebar']")?.closest("[inert]")).toBeTruthy();
+    expect(overlay?.closest("[inert]")).toBeNull();
+    expect(overlay?.contains(document.activeElement)).toBe(true);
+
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
+    expect(overlay?.getAttribute("aria-hidden")).toBe("true");
+    expect(composer.closest("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("doesn't open Settings behind a dialog", async () => {
+    render(<App />);
+    const overlay = await settingsOverlay();
+    fireEvent.keyDown(document.body, { key: "/", ctrlKey: true });
+    await screen.findByRole("dialog", { name: translations.en.keyboardShortcuts });
+    fireEvent.keyDown(document.activeElement!, { key: ",", ctrlKey: true });
+    expect(overlay?.getAttribute("aria-hidden")).toBe("true");
+  });
+
   it("registers MCP tools when a server is switched on", async () => {
     render(<App />);
     await screen.findByRole("radio", { name: "Chat" });

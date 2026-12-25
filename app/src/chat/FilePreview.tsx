@@ -8,6 +8,7 @@ import {
   REHYPE_PLUGINS,
 } from "./markdown";
 import { isCodeFile, prismLanguageOf } from "../canvas/drafts";
+import { HtmlPage } from "./HtmlPage";
 import { isHtmlContent, sanitizeHtml } from "./htmlPreview";
 import { rehypeCaret } from "./streamReveal";
 import { EmberCaret } from "../ui";
@@ -419,7 +420,7 @@ export function FilePreview({
         ref={containerRef}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
+        className={`contain-paint overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
       >
         {asHtml !== null ? (
           <div
@@ -470,21 +471,14 @@ export function FilePreview({
 
   if (isWebPage) {
     return (
+      // The page can restyle everything in its shadow root, even the element that holds it, but not this box around it.
       <div
         ref={containerRef}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`chrome-html-canvas p-6 bg-white text-[#1f1f1f] font-sans overflow-y-auto ${
-          fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"
-        } text-[0.875rem] leading-normal`}
+        className={`contain-paint bg-white overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"}`}
       >
-        {asHtml !== null ? (
-          <div dangerouslySetInnerHTML={{ __html: asHtml }} />
-        ) : content.trim().length === 0 && isWriting ? (
-          <span className="ember-caret" aria-hidden="true" />
-        ) : (
-          <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(content, isWriting, true) }} />
-        )}
+        <HtmlPage html={asHtml ?? ""} />
       </div>
     );
   }

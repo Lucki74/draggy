@@ -367,15 +367,7 @@ fn refresh_remote_catalog(app: &AppHandle) {
 }
 
 fn instance_uses(app: &AppHandle) -> Vec<InstanceUse> {
-    store(app)
-        .list()
-        .into_iter()
-        .map(|view| InstanceUse {
-            provider_type: view.provider_type,
-            kind: view.kind,
-            enabled: view.enabled,
-        })
-        .collect()
+    store(app).uses()
 }
 
 /// The provider rows the diagnostics bundle carries: type, kind, protocol, enabled and hasKey. No keys.

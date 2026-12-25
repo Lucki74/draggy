@@ -669,7 +669,7 @@ fn container_names(listed: &str) -> Vec<(String, u32)> {
 }
 
 /// System32 as Windows reports it. SystemRoot is the user's to change, and the UAC prompt must name the real `wsl.exe`.
-fn system_dir() -> PathBuf {
+pub(crate) fn system_dir() -> PathBuf {
     #[cfg(windows)]
     if let Some(dir) = known_folders::get_known_folder_path(known_folders::KnownFolder::System) {
         return dir;

@@ -1,6 +1,8 @@
 //! Tool runtime: process spawning, shell commands, file tools, git and skills.
 
 pub mod app_data;
+#[cfg(any(windows, test))]
+pub mod elevated;
 pub mod files;
 pub mod fs_guard;
 pub mod git;

@@ -39,6 +39,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 base64 = "0.22"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
+# The desktop's keyring over D-Bus, in Rust alone: no libdbus and no OpenSSL.
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+tokio = { version = "1", features = ["rt", "time"] }
+
 # Runs ioreg for the Mac's hardware UUID through the hidden-spawn helpers.
 [target.'cfg(target_os = "macos")'.dependencies]
 draggy-tools = { path = "../tools" }
@@ -46,5 +51,6 @@ draggy-tools = { path = "../tools" }
 [dev-dependencies]
 base64 = "0.22"
 draggy-testkit = { path = "../testkit" }
+draggy-tools = { path = "../tools" }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

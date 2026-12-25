@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
+import { KeyringGroup } from "./Keyring";
 import { useConfirm } from "./useConfirm";
 import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
@@ -288,6 +289,8 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
           </div>
         </section>
       )}
+
+      <KeyringGroup t={t} />
 
       <Group title={t("eraseData")} danger>
         <Row label={t("clearChats")} description={t("clearChatsHint")}>

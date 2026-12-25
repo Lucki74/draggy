@@ -348,6 +348,11 @@ fn needs_system_heap(current: Option<std::ffi::OsString>) -> bool {
     current.is_none()
 }
 
+/// The app's Tauri context, made in one place because a binary may embed it only once.
+pub fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     if needs_system_heap(std::env::var_os("Malloc")) {
@@ -359,7 +364,7 @@ pub fn run() {
     adopt_login_path();
     // The port must be known before the window, so the CSP can name the gateway's origin.
     child_job::install();
-    let mut context = tauri::generate_context!();
+    let mut context = context();
     let listener = match chat_gateway::bind() {
         Ok(listener) => listener,
         Err(error) => startup_failed(&format!("The local chat gateway could not start: {error}")),
@@ -487,12 +492,9 @@ pub fn run() {
                 #[cfg(not(windows))]
                 browser::chrome_session::sweep_stale_process(&leftovers).await;
             });
-            ipc::api_server::apply_saved(app.handle());
+            ipc::keyring::start(app.handle());
             ipc::research::prune_at_start(app.handle());
-            ipc::mcp::adopt_stored_credentials(app.handle());
             ipc::providers::start_auto_refresh(app.handle());
-            ipc::web::keys::forget_telegram(app.handle());
-            ipc::remote::start_saved(app.handle());
             tray::install(app.handle());
             #[cfg(unix)]
             quit_on_signals(app.handle());

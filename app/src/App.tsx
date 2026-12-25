@@ -45,7 +45,7 @@ export default function App() {
   const isSplashMode = window.location.search.includes("splash=true");
   // Main loads the page this way only for a new install; finishing drops it, so a reload opens the app.
   const [onboarding, setOnboarding] = useState(() => window.location.search.includes("onboarding=true"));
-  const [settings, setSettings, settingsLoaded] = useSettings(isSplashMode, onboarding);
+  const [settings, setSettings, settingsLoaded, settingsProblem, dismissSettingsProblem] = useSettings(isSplashMode, onboarding);
 
   // A rebuilt database that came back empty opens the setup, so what happened to the chats is said before it.
   const [setupNotice, setSetupNotice] = useState<ChatStorageProblem | null>(null);
@@ -246,6 +246,8 @@ export default function App() {
         openSettingsOn={openSettingsOn}
         settings={settings}
         onUpdateSettings={setSettings}
+        settingsProblem={settingsProblem}
+        onDismissSettingsProblem={dismissSettingsProblem}
         onSelectModel={handleModelReady}
         startDownloads={takeOver}
         arrivingModel={waitingFor ? firstDownload : undefined}

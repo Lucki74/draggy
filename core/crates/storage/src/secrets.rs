@@ -4,6 +4,9 @@
 #[cfg(windows)]
 pub mod dpapi;
 pub mod key_file;
+pub mod keyring;
+#[cfg(target_os = "linux")]
+mod linux_keyring;
 #[cfg(windows)]
 mod local_state;
 mod read_only;
@@ -23,6 +26,7 @@ use sha1::Sha1;
 
 use crate::js::{is_truthy, js_text, key_order, parse_any};
 
+pub use keyring::KeyringError;
 pub use read_only::{ReadOnlyError, SavedKeys, open_saved_keys, read_saved_keys};
 pub use vault::WindowsVault;
 
@@ -112,15 +116,36 @@ impl SafeStorageScheme {
 }
 
 /// The AES key for `secrets.bin`, created on first use. On Windows it sits in `Local State` under DPAPI, so an
-/// Electron rollback still reads it; elsewhere it comes from `secrets.key` and the machine id.
-pub fn load_or_create_key(user_data: &Path) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+/// Electron rollback still reads it; elsewhere it comes from `secrets.key` or the keyring, and the machine id.
+/// `ask` says whether a locked keyring may ask the user.
+pub fn load_or_create_key(
+    user_data: &Path,
+    ask: keyring::Ask,
+) -> Result<zeroize::Zeroizing<[u8; 32]>, KeyError> {
     #[cfg(windows)]
     {
-        local_state::load_or_create(user_data)
+        let _ = ask;
+        Ok(local_state::load_or_create(user_data)?)
     }
     #[cfg(not(windows))]
     {
-        key_file::load_or_create(user_data)
+        key_file::load_or_create(user_data, ask)
+    }
+}
+
+/// Why there is no key for `secrets.bin`. The message never holds a value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeyError {
+    /// The keyring did not give out the key, or did not take it.
+    #[error("the key is kept in the system keyring, and {0}")]
+    Keyring(#[from] KeyringError),
+    #[error("{0}")]
+    File(String),
+}
+
+impl From<String> for KeyError {
+    fn from(reason: String) -> Self {
+        Self::File(reason)
     }
 }
 
@@ -662,7 +687,8 @@ pub fn set_saved_field(
     value: &str,
 ) -> Result<(), String> {
     let _lock = locked(user_data)?;
-    let key = load_or_create_key(user_data)?;
+    let key =
+        load_or_create_key(user_data, keyring::Ask::Never).map_err(|error| error.to_string())?;
     save_field(
         SecretStore::new(user_data, WindowsVault::new(key)),
         owner,

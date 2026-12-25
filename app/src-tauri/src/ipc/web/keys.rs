@@ -1,9 +1,11 @@
 //! Keys for the search sources, kept in the keystore. The renderer only
 //! writes a key and reads back whether one is set.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use draggy_diagnostics::Diagnostics;
+use draggy_storage::secrets::KeyError;
+use draggy_storage::secrets::keyring::Ask;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -27,8 +29,10 @@ pub static KNOWLEDGE_STORE: Slot = Slot::new("knowledge:store");
 /// The private key remote access answers devices with.
 pub static REMOTE: Slot = Slot::new("remote:identity");
 
-/// Opened on first use. `None` when the keystore cannot start, so keys last for this run only.
-static STORE: OnceLock<Option<Mutex<Keystore>>> = OnceLock::new();
+type Opened = Result<Keystore, KeyError>;
+
+/// Opened on first use. While it cannot be opened, keys last for this run only.
+static STORE: Mutex<Option<Opened>> = Mutex::new(None);
 
 impl Slot {
     const fn new(owner: &'static str) -> Self {
@@ -98,29 +102,68 @@ pub(crate) fn with_store<T>(
     app: &AppHandle,
     use_store: impl FnOnce(&mut Keystore) -> T,
 ) -> Option<T> {
-    let store = STORE.get_or_init(|| open(app)).as_ref()?;
-    let mut guard = store.lock().unwrap_or_else(PoisonError::into_inner);
-    Some(use_store(&mut guard))
+    let mut held = held();
+    let opened = held.get_or_insert_with(|| off_the_workers(|| open(app, Ask::Never)));
+    opened.as_mut().ok().map(use_store)
 }
 
-fn open(app: &AppHandle) -> Option<Mutex<Keystore>> {
-    let diag = diag(app);
-    let Ok(dir) = crate::paths::data_dir(std::env::var_os("APPDATA")) else {
-        diag.warn("settings.secrets", "keystore unavailable", None);
-        return None;
-    };
-    let sink = Arc::clone(&diag);
-    match Keystore::open(&dir, move |value: &str| sink.register_secret(value)) {
-        Ok(store) => Some(Mutex::new(store)),
-        Err(error) => {
-            diag.warn(
-                "settings.secrets",
-                "keystore unavailable",
-                Some(json!({ "error": error.to_string() })),
-            );
-            None
-        }
+fn held() -> MutexGuard<'static, Option<Opened>> {
+    match STORE.try_lock() {
+        Ok(held) => held,
+        Err(_) => off_the_workers(|| STORE.lock().unwrap_or_else(PoisonError::into_inner)),
     }
+}
+
+/// The first use may wait seconds for the system's keyring. The async runtime goes on with its other work.
+fn off_the_workers<T>(wait: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(wait)
+        }
+        _ => wait(),
+    }
+}
+
+/// Why the keystore is not open. `None` when it is.
+pub(crate) fn problem(app: &AppHandle) -> Option<KeyError> {
+    with_store(app, |_| ());
+    held().as_ref()?.as_ref().err().cloned()
+}
+
+/// Tries again to open a keystore that did not open, and lets the system's keyring ask the user. Says whether it
+/// opened now.
+pub(crate) fn unlock(app: &AppHandle) -> bool {
+    if problem(app).is_none() {
+        return false;
+    }
+    // Nothing is held while the user answers, so the rest of the app keeps running without the keys.
+    let opened = open(app, Ask::User);
+    let mut held = held();
+    if matches!(*held, Some(Ok(_))) {
+        return false;
+    }
+    let now_open = opened.is_ok();
+    *held = Some(opened);
+    now_open
+}
+
+fn open(app: &AppHandle, ask: Ask) -> Opened {
+    let diag = diag(app);
+    let opened = crate::paths::data_dir(std::env::var_os("APPDATA"))
+        .map_err(|_| KeyError::File("there is no data folder".to_owned()))
+        .and_then(|dir| {
+            let sink = Arc::clone(&diag);
+            Keystore::open(&dir, ask, move |value: &str| sink.register_secret(value))
+        });
+    if let Err(error) = &opened {
+        diag.warn(
+            "settings.secrets",
+            "keystore unavailable",
+            Some(json!({ "error": error.to_string() })),
+        );
+    }
+    opened
 }
 
 /// The key kept under an owner with no slot of its own, such as a provider's. Empty when none is kept.

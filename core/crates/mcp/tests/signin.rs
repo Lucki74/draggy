@@ -4,6 +4,7 @@
 mod support;
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use draggy_mcp::definition::RemoteCredentials;
 use draggy_mcp::http::Transport;
@@ -449,7 +450,7 @@ fn a_401_is_answered_by_one_refresh_and_the_call_is_sent_again_with_the_new_toke
     );
     let mut transport = Transport::new(http.clone(), SERVER_URL, credentials);
 
-    let answer = block_on(transport.send("initialize", Some(json!({}))));
+    let answer = block_on(transport.send("initialize", Some(json!({})), Duration::from_secs(60)));
 
     assert_eq!(answer.ok(), Some(json!({"ok": true})));
     let requests = http.requests();
@@ -498,7 +499,7 @@ fn a_second_401_is_an_error_and_not_a_loop() {
     );
     let mut transport = Transport::new(http.clone(), SERVER_URL, credentials);
 
-    let answer = block_on(transport.send("initialize", Some(json!({}))));
+    let answer = block_on(transport.send("initialize", Some(json!({})), Duration::from_secs(60)));
 
     assert!(answer.is_err(), "{answer:?}");
     assert_eq!(
