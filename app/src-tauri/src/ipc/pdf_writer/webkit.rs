@@ -152,6 +152,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
     // large as the window and grow with it.
     const main = new Set();
     const growing = new Map();
+    const freeRows = { 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
     for (const element of scrollers) {
         let { top, bottom } = boxOf(element);
         const { left, right } = boxOf(element);
@@ -168,9 +169,11 @@ const COLUMNS: &str = r"(width, height, distance) => {
         // One that is centred by a transform would lose its top.
         if (around.some((box) => isMovedUp(getComputedStyle(box)))) continue;
         main.add(element);
+        // The page's own rows may be as high as the window too.
+        growing.set(body, freeRows);
         for (const box of around) {
             const style = getComputedStyle(box);
-            const free = { height: 'auto', 'max-height': 'none', 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
+            const free = { height: 'auto', 'max-height': 'none', ...freeRows };
             // Fixed to the window, it would end with the first sheet.
             const place = isPlaced(style) ? { position: 'absolute', top: style.top, bottom: 'auto' } : {};
             // From nothing it would only grow into the room that the window gave it.
@@ -185,8 +188,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
         const hasTable = scrolls(style.overflowX) && element.querySelector('table');
         // Any other one stays cut off as on a screen, except for a table that some sheet has room for.
         const isWideTable = isWide && hasTable && scrollWidthOf(element) <= widest;
-        // One that lets nothing out at its sides still does not. As high as its content, it cuts off nothing below.
-        const isShut = main.has(element) ? !scrolls(style.overflowX) : !isWideTable;
+        // One opened for a page break alone still lets nothing out at its sides. All of its text is within it.
+        const isShut = main.has(element) ? !isTall(element) && !scrolls(style.overflowX) : !isWideTable;
         if (isShut) return [element, { overflow: 'hidden' }, isWide];
         const change = { overflow: isTall(element) && !main.has(element) ? 'visible clip' : 'visible' };
         // It still keeps its floats inside, and the text beside a float out.

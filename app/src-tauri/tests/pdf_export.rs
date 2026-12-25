@@ -622,6 +622,29 @@ mod export {
                 expect(2..=2, vec!["One.".to_owned(), "---Page2---Two.".to_owned()]),
             ),
             (
+                // The table is too wide for the box, but not for a sheet that is scaled down.
+                "a wide table in a page that scrolls only downwards",
+                format!(
+                    "<style>div{{height:100vh;display:flex}}nav{{width:180px}}main{{flex:1;overflow-x:hidden;overflow-y:auto}}td{{min-width:100px}}</style><div><nav>Menu.</nav><main><table><tr>{}</tr></table>{}</main></div>",
+                    each("<td>Cell#.</td>", 8).concat(),
+                    paragraphs.concat()
+                ),
+                expect(2..=5, [each("Cell#.", 8), each("Line#.", 30)].concat()),
+            ),
+            (
+                "a page that scrolls in a row of a grid",
+                format!(
+                    "<style>body{{margin:0;display:grid;grid-template-rows:50px calc(100vh - 90px) 40px}}main{{overflow-x:hidden;overflow-y:auto}}</style><header>Head.</header><main>{}</main><footer>Foot.</footer>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Foot.".to_owned()]].concat()),
+            ),
+            (
+                "a page break in a row of a grid",
+                "<style>body{margin:0;display:grid;grid-template-rows:50px calc(100vh - 50px)}main{overflow:auto}h2{break-before:page}</style><header>Head.</header><main><p>One.</p><h2>Two.</h2></main>".to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
                 "a page that scrolls inside a box with a message waiting below it",
                 format!(
                     "<style>div{{position:relative;height:100vh;display:flex;flex-direction:column;overflow:hidden}}main{{flex:1 1 0;overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
