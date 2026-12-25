@@ -35,7 +35,7 @@ fn is_denied_file(lower: &str) -> bool {
             .iter()
             .any(|kind| rest.starts_with(kind))
     });
-    let secret_extension = [".pem", ".pfx", ".p12", ".keystore"]
+    let secret_extension = [".pem", ".pfx", ".p12", ".key", ".keystore"]
         .iter()
         .any(|ext| lower.ends_with(ext));
     let exact = [
@@ -532,6 +532,8 @@ mod tests {
         assert!(is_denied_name(".env.production"));
         assert!(is_denied_name("id_ed25519"));
         assert!(is_denied_name("server.PEM"));
+        assert!(is_denied_name("server.key"));
+        assert!(!is_denied_name("keyboard.keys"));
         assert!(is_denied_name("credentials"));
         assert!(!is_denied_name(".envrc"));
         assert!(!is_denied_name("App.tsx"));

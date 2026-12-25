@@ -79,7 +79,7 @@ export function Transcript({
     if (prevGenerating.current && !chat.isGenerating && chat.messages.length > 0) {
       // A failed or cut reply says so in its own alert or status line.
       const last = chat.messages[chat.messages.length - 1];
-      setTurnAnnouncement(last.failed || last.cut ? "" : t("turnComplete"));
+      setTurnAnnouncement(last.failed || last.cut || last.ending ? "" : t("turnComplete"));
     }
     prevGenerating.current = chat.isGenerating;
   }, [chat.isGenerating, chat.messages, t]);

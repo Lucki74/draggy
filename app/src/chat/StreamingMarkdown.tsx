@@ -3,7 +3,7 @@ import { MermaidStreamingContext } from "./mermaidStreaming";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import { OpenCodeFence } from "./CodeBlock";
-import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
+import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS, UNFINISHED_REMARK_PLUGINS } from "./markdown";
 import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
 
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
@@ -65,11 +65,14 @@ interface StreamingMarkdownProps {
 /** One top-level block. A finished one renders once; only the one being written renders again. */
 const MarkdownBlock = memo(function MarkdownBlock({
   source,
+  unfinished,
   caret,
   fade,
   components,
 }: {
   source: string;
+  /** More of this block is still to be shown. */
+  unfinished: boolean;
   /** The block being written, which carries the ember caret. */
   caret: boolean;
   /** Words fade in as they are added. Set for the last blocks only, to keep the tree small. */
@@ -88,7 +91,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
 
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={unfinished ? UNFINISHED_REMARK_PLUGINS : REMARK_PLUGINS}
       rehypePlugins={rehypePlugins as never}
       components={components}
     >
@@ -109,7 +112,7 @@ export default function StreamingMarkdown({
   source: latest,
   streaming,
   animateOnMount,
-  components,
+  components = PLAIN_COMPONENTS,
 }: StreamingMarkdownProps) {
   const [parsed, setParsed] = useState<Blocks>(() => ({ source: latest, starts: blockStarts(latest) }));
   const tailStart = parsed.starts.at(-1) ?? 0;
@@ -272,6 +275,7 @@ export default function StreamingMarkdown({
             ) : (
               <MarkdownBlock
                 source={block}
+                unfinished={growing && isLast}
                 caret={streaming && isLast}
                 fade={animate && index >= parts.length - 2 && block.length <= FADE_MAX_CHARS}
                 components={components}

@@ -89,6 +89,16 @@ describe("starting a compare", () => {
     ]);
   });
 
+  it("keeps a column read only while its cut reply goes on, and lets go of it at the end", () => {
+    const { entries, contexts } = started(["qwen.gguf"]);
+    const { chatId } = entries[0];
+    const context = contexts.get(chatId)!;
+    context.onEnded!(chatId, { aborted: false, failed: false, continuing: true });
+    expect(contexts.get(chatId)?.permission?.mode).toBe("plan");
+    context.onEnded!(chatId, { aborted: false, failed: false, continuing: false });
+    expect(contexts.get(chatId)).toBeNull();
+  });
+
   it("runs each column in the source chat's project, whichever is on screen later", () => {
     const { entries, contexts } = started(["@cloud/a", "qwen.gguf"], chat({ workspaceId: "trip" }));
     for (const entry of entries) expect(contexts.get(entry.chatId)).toMatchObject({ workspaceId: "trip", environment: { projectRoot: "/trip" } });

@@ -16,6 +16,7 @@ use draggy_agent::agent_loop::{
 use draggy_agent::context_fit::read_overflow;
 use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_channel::read_arguments;
 use draggy_agent_tools::TextLookup;
 use draggy_providers::gateway::{GatewayRequest, ReplySink};
 use draggy_providers::http::TransportError;
@@ -732,10 +733,7 @@ impl SseDecoder {
             .map(|call| ToolCall {
                 id: (!call.id.is_empty()).then_some(call.id),
                 name: call.name,
-                arguments: serde_json::from_str::<Value>(&call.args)
-                    .ok()
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| json!({})),
+                arguments: read_arguments(&call.args),
             })
             .collect()
     }

@@ -105,11 +105,12 @@ function ProjectFiles({
 
   const remove = useCallback(async () => {
     const api = window.draggy?.files;
-    if (!api || !selected) return;
+    if (!api || !selected) return false;
 
     const result = await api.remove(workspaceId, selected.path);
 
     if (result?.success) changed();
+    return Boolean(result?.success);
   }, [workspaceId, selected, changed]);
 
   return (

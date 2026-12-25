@@ -248,6 +248,48 @@
         ]
       },
       "expected": false
+    },
+    {
+      "name": "arguments that are an object are read",
+      "input": {
+        "op": "readArguments",
+        "text": "{\"path\": \"a.txt\"}"
+      },
+      "expected": {
+        "path": "a.txt"
+      }
+    },
+    {
+      "name": "no arguments are an empty object",
+      "input": {
+        "op": "readArguments",
+        "text": " "
+      },
+      "expected": {}
+    },
+    {
+      "name": "null arguments are an empty object",
+      "input": {
+        "op": "readArguments",
+        "text": "null"
+      },
+      "expected": {}
+    },
+    {
+      "name": "arguments cut off mid-way keep their text",
+      "input": {
+        "op": "readArguments",
+        "text": "{\"path\": \"a.t"
+      },
+      "expected": "{\"path\": \"a.t"
+    },
+    {
+      "name": "a list is no arguments and keeps its text",
+      "input": {
+        "op": "readArguments",
+        "text": "[\"a.txt\"]"
+      },
+      "expected": "[\"a.txt\"]"
     }
   ]
 }

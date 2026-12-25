@@ -1,6 +1,6 @@
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defaultClientConditions, defineConfig } from "vite";
 import type { PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
@@ -19,9 +19,17 @@ const ORT_DIR = path.resolve(
     ORT_CANDIDATES[0],
 );
 
-const ORT_FILES = existsSync(ORT_DIR)
-  ? readdirSync(ORT_DIR).filter((name) => /^ort-wasm.*[.](wasm|mjs)$/.test(name))
-  : [];
+/** The two builds the workers import: `onnxruntime-web` and `onnxruntime-web/webgpu`. Each names the one runtime it
+ * loads; the package holds others, which nothing asks for. */
+const ORT_BUILDS = ["ort.min.mjs", "ort.webgpu.min.mjs"];
+
+const ORT_FILES = [
+  ...new Set(
+    ORT_BUILDS.map((build) => path.join(ORT_DIR, build))
+      .filter((build) => existsSync(build))
+      .flatMap((build) => readFileSync(build, "utf8").match(/ort-wasm[\w.-]+(?=\.mjs)/g) ?? []),
+  ),
+].flatMap((name) => [`${name}.mjs`, `${name}.wasm`]);
 
 if (ORT_FILES.length === 0) {
   throw new Error(
@@ -100,6 +108,8 @@ export default defineConfig({
   /** One React copy for every window. The splash and the main window load different entry URLs, and
    * a late re-optimization gives them different pre-bundle hashes, which is an "Invalid hook call". */
   resolve: {
+    /** onnxruntime-web without its runtime inside, or Vite ships a second copy of each file in `ort/`. */
+    conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
     dedupe: ["react", "react-dom"],
   },
   optimizeDeps: {

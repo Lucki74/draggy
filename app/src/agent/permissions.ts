@@ -245,7 +245,7 @@ function gitArgsReadOnly(sub: string, rest: string[]): boolean {
 /** Names the file tools refuse (fs_guard.rs): credentials and key folders. A command that names one asks first. */
 const SECRET_FOLDER = /^(\.ssh|\.aws|\.gnupg|\.gpg|\.docker|\.kube|\.password-store|keychains|credentials\.d)$/i;
 const SECRET_FILE =
-  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|keystore)|\.netrc|\.npmrc|\.pypirc|credentials|\.git-credentials)$/i;
+  /^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|key|keystore)|\.netrc|\.npmrc|\.pypirc|credentials|\.git-credentials)$/i;
 /** Commands that print what a file holds, where a wildcard could pick up a credential file. */
 const CONTENT_READERS = new Set(["cat", "type", "head", "tail", "more", "get-content"]);
 /** Commands that take patterns or search files, where only some wildcards could pick up a credential file. */
@@ -285,7 +285,7 @@ function globsSecret(word: string): boolean {
     if (!/[*?[]/.test(part) || /^\[{1,2}[\w.-]+\]{1,2}$/.test(part)) return false;
     if (at < parts.length - 1) return /^\.|\[/.test(part);
     const kinds = /^[\w*?-][\w.*?-]*\.(\w+|\{\w+(?:,\w+)*\})$/.exec(part)?.[1];
-    return !kinds || kinds.replace(/[{}]/g, "").split(",").some((kind) => /^(pem|pfx|p12|keystore|env|local)$/i.test(kind));
+    return !kinds || kinds.replace(/[{}]/g, "").split(",").some((kind) => /^(pem|pfx|p12|key|keystore|env|local)$/i.test(kind));
   });
 }
 

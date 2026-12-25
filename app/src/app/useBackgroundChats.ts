@@ -93,6 +93,8 @@ export function useBackgroundChats(input: Input) {
         unattended: true,
         endsWithTurn: true,
         onEnded: (endedChat, outcome) => {
+          // A cut reply goes on in a bigger window, still under this routine's permission.
+          if (outcome.continuing) return;
           running.current.delete(id);
           runs.setChatContext(endedChat, null);
           const failed = outcome.failed || outcome.aborted;

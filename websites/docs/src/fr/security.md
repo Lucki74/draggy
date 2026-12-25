@@ -23,8 +23,10 @@ La lecture ne demande jamais, dans aucun mode. Le tableau complet est sur la pag
 Draggy les refuse quel que soit le mode.
 
 - Les dossiers comme `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.password-store`
-- Les fichiers comme `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
+- Les fichiers comme `.env`, `id_rsa`, `.pem`, `.pfx`, `.key`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Toute lecture de plus de 2 Mo
+
+C'est ce que refusent les outils de fichiers. Une commande qui nomme un de ces fichiers ou dossiers vous demande d'abord, sauf en **YOLO** ou si vous avez déjà autorisé cette commande. Les présentations Keynote se terminent aussi par `.key` et sont donc traitées de la même façon.
 
 Les types de fichiers exécutables et de scripts sont refusés lors de la création d'un document ou à l'ouverture d'un fichier. Les scripts et installateurs s'ouvrent dans leur dossier au lieu de s'exécuter. **Ouvrir** n'accepte que les fichiers du projet du chat ou des dossiers de Draggy ; un dossier, ou un fichier sans extension marqué comme exécutable, est lui aussi montré dans son dossier. Des exemples sont sur la page [Projets](doc:projects#ce-qui-reste-refusé), et [Outils et capacités](doc:tools#créer-des-fichiers) couvre les documents.
 

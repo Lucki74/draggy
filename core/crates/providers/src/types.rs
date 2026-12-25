@@ -270,6 +270,8 @@ pub enum ErrorKind {
     UnknownError,
     #[serde(rename = "provider-unreachable")]
     Unreachable,
+    #[serde(rename = "provider-silent")]
+    Silent,
     #[serde(rename = "account-runtime-unavailable")]
     AccountRuntimeUnavailable,
     #[serde(rename = "account-signed-out")]

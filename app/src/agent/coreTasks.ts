@@ -96,7 +96,7 @@ export interface CoreFoldDone {
 /** `TasksEvent` of `protocol.rs`, on `agent:tasks`. */
 export type CoreTasksEvent =
   | { type: "running"; chats: string[] }
-  | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; idle: boolean }
+  | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; continuing: boolean; idle: boolean }
   | { type: "saveFailed"; chatId: string; reason: string }
   | { type: "folded"; chatId: string; outcome: CompactOutcome }
   | ({ type: "setupRequest"; requestId: string } & CoreSetupRequest)

@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useNow } from "../clock";
 import { SettledMarkdown } from "./SettledMarkdown";
 import StreamingMarkdown from "./StreamingMarkdown";
-import { normalizeMath } from "../utils";
 import { Icon, Spark } from "../ui";
 import type { SearchStep } from "../types";
 import { useTranscriptView, useViewOverride } from "./transcriptView";
@@ -60,9 +59,9 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
       return <div className="thought thought-brief">{excerpt(step.content)}</div>;
     }
     const prose = live && thinking ? (
-      <StreamingMarkdown source={normalizeMath(step.content)} streaming={isGenerating} animateOnMount={isGenerating} />
+      <StreamingMarkdown source={step.content} streaming={isGenerating} animateOnMount={isGenerating} />
     ) : (
-      <SettledMarkdown source={normalizeMath(step.content)} />
+      <SettledMarkdown source={step.content} />
     );
     if (view === "normal") return <ThoughtTail>{prose}</ThoughtTail>;
     return (
@@ -109,12 +108,12 @@ export function ThinkingRow({ step, live, isGenerating, inline = false, t }: Thi
       <div className="mt-1 ps-4 border-s-2 border-rule text-text-secondary text-[0.875rem] leading-6 markdown-body [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
         {live ? (
           <StreamingMarkdown
-            source={normalizeMath(step.content)}
+            source={step.content}
             streaming={isGenerating && thinking}
             animateOnMount={isGenerating && thinking}
           />
         ) : (
-          <SettledMarkdown source={normalizeMath(step.content)} />
+          <SettledMarkdown source={step.content} />
         )}
       </div>
     </details>

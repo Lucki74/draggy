@@ -3,6 +3,8 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { Element, Root } from "hast";
+import { visit } from "unist-util-visit";
+import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a streamed reply is shown: a word at a time, at a pace set by how much is waiting.
  * The timing lives here, apart from React, so it can be tested. */
@@ -104,7 +106,20 @@ export function readOpenFence(block: string): OpenFence | null {
   return { language: opening[2].trim().split(/\s/)[0], code: block.slice(opening[0].length) };
 }
 
-const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkTexMath);
+const unfinishedParser = blockParser().use(remarkUnfinishedCode);
+
+/** Where the code in a Markdown text is, so a rewrite of the text can leave it alone. */
+export function codeRanges(source: string, unfinished: boolean): { start: number; end: number }[] {
+  if (!/[`~\t]| {4}/.test(source)) return [];
+  const ranges: { start: number; end: number }[] = [];
+  visit((unfinished ? unfinishedParser : blockParser).parse(source), (node) => {
+    const { position } = node;
+    const isCode = node.type === "code" || node.type === "inlineCode" || (node.type === "text" && node.data?.unfinishedCode);
+    if (isCode && position) ranges.push({ start: position.start.offset ?? 0, end: position.end.offset ?? source.length });
+  });
+  return ranges;
+}
 
 /** Where each top-level block starts. A finished block never changes, so only the last is rendered
  * again as the stream grows. */

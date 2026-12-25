@@ -23,8 +23,10 @@ Reading never asks, in any mode. The full table is on the [Permissions](doc:perm
 Draggy refuses these whatever the mode.
 
 - Folders such as `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.password-store`
-- Files such as `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
+- Files such as `.env`, `id_rsa`, `.pem`, `.pfx`, `.key`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Any single read over 2 MB
+
+This is what the file tools refuse. A command that names one of these files or folders asks you first, except in **YOLO** or when you have already allowed that command. Keynote presentations end in `.key` too, so they are treated the same way.
 
 Executable and script file types are refused when a document is made or a file is opened. Names ending in a dot, a space or a stream suffix count too, and scripts and installers open in their folder instead of running. **Open** on a file takes only files in the chat's project or in Draggy's own folders; a folder, or a file with no extension marked as executable, is shown in its folder too. Examples are on the [Projects](doc:projects#what-is-refused-anyway) page, and [Tools and capabilities](doc:tools#making-files) covers documents.
 

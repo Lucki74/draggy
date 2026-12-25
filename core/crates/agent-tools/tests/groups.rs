@@ -393,6 +393,7 @@ impl FakeWeb {
                 content_type: content_type.to_owned(),
                 final_url: url.to_owned(),
                 bytes,
+                cut: false,
             },
         );
         self

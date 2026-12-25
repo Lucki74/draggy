@@ -87,6 +87,27 @@
       "expected": true
     },
     {
+      "name": "server.key",
+      "input": {
+        "name": "server.key"
+      },
+      "expected": true
+    },
+    {
+      "name": "TLS.KEY",
+      "input": {
+        "name": "TLS.KEY"
+      },
+      "expected": true
+    },
+    {
+      "name": "key.ts",
+      "input": {
+        "name": "key.ts"
+      },
+      "expected": false
+    },
+    {
       "name": "store.keystore",
       "input": {
         "name": "store.keystore"

@@ -1,6 +1,7 @@
 import "./platform/bridge";
 import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "framer-motion";
 import "@fontsource-variable/geologica/full.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "@fontsource-variable/jetbrains-mono/wght-italic.css";
@@ -60,10 +61,10 @@ createRoot(document.getElementById("root")!).render(
         <ComponentGallery />
       </Suspense>
     ) : (
-      <>
+      <MotionConfig reducedMotion="user">
         <ReadySignal />
         <App />
-      </>
+      </MotionConfig>
     )}
   </StrictMode>,
 );

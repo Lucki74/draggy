@@ -1,7 +1,7 @@
 //! Builds a model with its refusals removed, using Heretic, when no prebuilt variant exists.
 //!
 //! Everything lives in `heretic/` under the data folder: a pinned uv, the Python it manages, a venv with Heretic and
-//! the llama.cpp converter at the engine's own tag. The result lands in the models folder as a GGUF.
+//! a pinned llama.cpp converter. The result lands in the models folder as a GGUF.
 
 use std::ffi::OsString;
 use std::fs;
@@ -17,12 +17,16 @@ use regex::Regex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::colibri::{allowed_url, download_verified};
+use super::colibri::download_verified;
 use super::host_platform;
 
 pub const HERETIC_VERSION: &str = "2.1.0";
 const UV_VERSION: &str = "0.13.17";
 const PYTHON_VERSION: &str = "3.12";
+/// The llama.cpp build the converter comes from, and the SHA-256 of GitHub's source archive for its tag. The two change
+/// together, and a model family newer than this build needs a newer pin.
+const CONVERTER_TAG: &str = "b13665";
+const CONVERTER_SHA256: &str = "9027122252ad2776cae16922313b1fb538e5f1ad364a173a1508e0ed20a18254";
 const READY_FILE: &str = ".draggy-ready";
 
 static REPO: LazyLock<Regex> = LazyLock::new(|| {
@@ -397,26 +401,28 @@ async fn ensure_uv<D: Downloader, X: Extractor>(
     Ok(())
 }
 
-/// Downloads the llama.cpp sources at the engine's tag for the converter.
+/// Where the converter lives. Older versions kept an unchecked copy in `llama-<tag>`, which is not used again.
+fn converter_dir(root: &Path) -> PathBuf {
+    root.join(format!("converter-{CONVERTER_TAG}"))
+}
+
+/// Downloads the pinned llama.cpp sources for the converter, and removes the copies of other builds.
 async fn ensure_sources<D: Downloader, X: Extractor>(
     layout: &Layout,
     net: &D,
     extractor: &X,
-    tag: &str,
 ) -> Result<PathBuf, String> {
-    let src = layout.root.join(format!("llama-{tag}"));
+    let src = converter_dir(&layout.root);
     if src.join("convert_hf_to_gguf.py").exists() {
         return Ok(src);
     }
-    let url = format!("https://github.com/ggml-org/llama.cpp/archive/refs/tags/{tag}.tar.gz");
-    if !allowed_url(&url) {
-        return Err("URL refused by outbound security policy".into());
-    }
+    let url =
+        format!("https://github.com/ggml-org/llama.cpp/archive/refs/tags/{CONVERTER_TAG}.tar.gz");
     let archive = layout
         .root
         .join("downloads")
-        .join(format!("llama-{tag}.tar.gz"));
-    net.download(&url, &archive, &|_| {}).await.map_err(text)?;
+        .join(format!("llama-{CONVERTER_TAG}.tar.gz"));
+    download_verified(net, &url, &archive, CONVERTER_SHA256, &|_| {}).await?;
     let staging = layout.root.join("llama-staging");
     fresh_dir(&staging)?;
     extractor.extract(&archive, &staging).await.map_err(text)?;
@@ -428,7 +434,9 @@ async fn ensure_sources<D: Downloader, X: Extractor>(
         .map_err(text)?
         .filter_map(Result::ok)
     {
-        if entry.file_name().to_string_lossy().starts_with("llama-b") {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("llama-b") || name.starts_with("converter-") {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -438,18 +446,17 @@ async fn ensure_sources<D: Downloader, X: Extractor>(
     Ok(src)
 }
 
-/// Sets up uv, Python, Heretic and the converter, once per Heretic version and engine tag.
+/// Sets up uv, Python, Heretic and the converter, once per Heretic version and converter build.
 async fn ensure_env<D: Downloader, X: Extractor>(
     layout: &Layout,
     net: &D,
     extractor: &X,
-    tag: &str,
     job: &Job,
     progress: &(dyn Fn(Value) + Sync),
 ) -> Result<PathBuf, String> {
     let marker = layout.env.join(READY_FILE);
-    let stamp = format!("{HERETIC_VERSION} {tag}");
-    let src = layout.root.join(format!("llama-{tag}"));
+    let stamp = format!("{HERETIC_VERSION} converter-{CONVERTER_TAG}");
+    let src = converter_dir(&layout.root);
     if fs::read_to_string(&marker).is_ok_and(|text| text.trim() == stamp) && src.exists() {
         return Ok(src);
     }
@@ -478,7 +485,7 @@ async fn ensure_env<D: Downloader, X: Extractor>(
         .run(job, &layout.uv, &install, &layout.root, &detail)
         .await?;
     progress(json!({ "stage": "converter" }));
-    let src = ensure_sources(layout, net, extractor, tag).await?;
+    let src = ensure_sources(layout, net, extractor).await?;
     job.check()?;
     let mut gguf = args(["pip", "install", "--python"]);
     gguf.push(layout.env.clone().into_os_string());
@@ -509,7 +516,7 @@ pub async fn build<D: Downloader, X: Extractor>(
     }
     let layout = Layout::new(user_data);
     fs::create_dir_all(&layout.root).map_err(text)?;
-    let src = ensure_env(&layout, net, extractor, tag, job, progress).await?;
+    let src = ensure_env(&layout, net, extractor, job, progress).await?;
 
     fresh_dir(&layout.work)?;
     let model_dir = layout.work.join("model");
@@ -599,7 +606,68 @@ pub async fn build<D: Downloader, X: Extractor>(
 
 #[cfg(test)]
 mod tests {
+    use draggy_engine::binary_manager::BinaryError;
+
     use super::*;
+
+    /// Answers every download with the same bytes, and notes what was asked for.
+    struct FakeNet {
+        body: &'static [u8],
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Downloader for FakeNet {
+        async fn get_text(&self, _url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
+            unreachable!("the converter reads no text")
+        }
+
+        async fn download(
+            &self,
+            url: &str,
+            dest: &Path,
+            _on_bytes: &(dyn Fn(u64) + Sync),
+        ) -> Result<(), BinaryError> {
+            self.asked.lock().unwrap().push(url.to_owned());
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, self.body).unwrap();
+            Ok(())
+        }
+    }
+
+    /// Unpacks anything into a folder with a converter in it.
+    struct FakeExtract;
+
+    impl Extractor for FakeExtract {
+        async fn extract(&self, _archive: &Path, dest: &Path) -> Result<(), BinaryError> {
+            let inner = dest.join("llama.cpp");
+            fs::create_dir_all(&inner).unwrap();
+            fs::write(inner.join("convert_hf_to_gguf.py"), "unpacked").unwrap();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_converter_that_does_not_match_its_checksum_is_not_unpacked() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        // What a version before the checksum left behind.
+        let unchecked = layout.root.join(format!("llama-{CONVERTER_TAG}"));
+        fs::create_dir_all(&unchecked).unwrap();
+        fs::write(unchecked.join("convert_hf_to_gguf.py"), "unchecked").unwrap();
+        let net = FakeNet {
+            body: b"something else",
+            asked: Mutex::default(),
+        };
+
+        let error = ensure_sources(&layout, &net, &FakeExtract)
+            .await
+            .unwrap_err();
+
+        assert!(error.starts_with("Checksum mismatch"), "{error}");
+        assert!(net.asked.lock().unwrap()[0].ends_with(&format!("/{CONVERTER_TAG}.tar.gz")));
+        assert!(!converter_dir(&layout.root).exists());
+        assert!(!layout.root.join("llama-staging").exists());
+    }
 
     #[test]
     fn a_request_keeps_only_safe_names() {

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use draggy_tools::git::{GitRunner, SpawnRunner};
-use draggy_tools::worktree::{MergeMode, MergeOutcome, Worktrees};
+use draggy_tools::worktree::{MergeMode, MergeOutcome, PendingWork, Worktrees};
 
 async fn git(cwd: &Path, args: &[&str]) -> String {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
@@ -134,6 +134,44 @@ async fn an_untouched_task_has_nothing_to_merge() {
         MergeOutcome::Nothing
     );
     assert!(trees.create(root, "Bad Id").await.is_err());
+}
+
+#[tokio::test]
+async fn a_task_names_the_work_that_removing_it_would_lose() {
+    let Some(dir) = repo().await else { return };
+    let root = dir.path();
+    let trees = Worktrees::new(SpawnRunner);
+    let task = trees.create(root, "work").await.unwrap();
+    let work = |uncommitted, unmerged| PendingWork {
+        uncommitted,
+        unmerged,
+    };
+    assert_eq!(
+        trees.pending(root, &task).await.unwrap(),
+        work(false, false)
+    );
+
+    fs::write(task.path.join("new.txt"), "new\n").unwrap();
+    assert_eq!(trees.pending(root, &task).await.unwrap(), work(true, false));
+
+    git(&task.path, &["add", "."]).await;
+    git(&task.path, &["commit", "-q", "-m", "new file"]).await;
+    assert_eq!(trees.pending(root, &task).await.unwrap(), work(false, true));
+
+    git(root, &["merge", "-q", "--ff-only", &task.branch]).await;
+    assert_eq!(
+        trees.pending(root, &task).await.unwrap(),
+        work(false, false)
+    );
+
+    // Commits made off the task's branch go with the worktree too.
+    git(&task.path, &["switch", "-q", "--detach"]).await;
+    fs::write(task.path.join("new.txt"), "newer\n").unwrap();
+    git(&task.path, &["commit", "-q", "-a", "-m", "off the branch"]).await;
+    assert_eq!(trees.pending(root, &task).await.unwrap(), work(false, true));
+
+    git(root, &["branch", "-m", "main", "trunk"]).await;
+    assert!(trees.pending(root, &task).await.is_err());
 }
 
 #[cfg(unix)]

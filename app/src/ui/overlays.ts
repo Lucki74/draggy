@@ -3,7 +3,14 @@
 
 type Area = () => DOMRect | null;
 
-const layers = new Set<Area>();
+interface Layer {
+    area: Area;
+    /** The element drawn in this layer, when what it holds may still answer keys. */
+    content?: () => Element | null;
+}
+
+/** In the order they opened, so the last one is on top. */
+const layers = new Set<Layer>();
 const listeners = new Set<() => void>();
 let queued = false;
 
@@ -20,9 +27,9 @@ function notify() {
 }
 
 /** Registers an open layer by the area it covers. Returns the call that unregisters it. */
-export function registerOverlay(area: Area): () => void {
+export function registerOverlay(area: Area, content?: Layer["content"]): () => void {
     // Its own entry per call: two layers can pass the same function, and closing one must keep the other.
-    const entry: Area = () => area();
+    const entry: Layer = { area, content };
     layers.add(entry);
     notify();
     return () => {
@@ -36,6 +43,30 @@ export function escapeIsFree(event: KeyboardEvent): boolean {
     return !event.defaultPrevented && layers.size === 0;
 }
 
+/** Whether a press lands in a field that takes text, where a letter or a digit is only ever typed. */
+export const isTyping = (target: EventTarget | null): boolean =>
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+
+/** Whether a layer is open on top of this element, rather than around it as the subagent view is. */
+export function underLayer(element: Element | null): boolean {
+    const top = [...layers].at(-1);
+    return top !== undefined && !top.content?.()?.contains(element);
+}
+
+/** Whether the user can see every one of these elements: no layer is open on top, and nothing covers or
+ * clips their middle. A card reads this before a key answers it. */
+export function inPlainView(...elements: (Element | null)[]): boolean {
+    return elements.every((element) => {
+        if (!element || underLayer(element)) return false;
+        // jsdom lays nothing out and has no hit test, so there only the open layers count.
+        if (typeof document.elementFromPoint !== "function") return true;
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+        return hit !== null && element.contains(hit);
+    });
+}
+
 export function subscribeOverlays(listener: () => void): () => void {
     listeners.add(listener);
     return () => {
@@ -47,7 +78,7 @@ export function subscribeOverlays(listener: () => void): () => void {
 export const wholeWindow = () => new DOMRect(0, 0, window.innerWidth, window.innerHeight);
 
 export function overlapsOverlay(rect: { left: number; top: number; right: number; bottom: number }): boolean {
-    for (const area of layers) {
+    for (const { area } of layers) {
         const box = area();
         if (!box || box.width === 0 || box.height === 0) continue;
         if (box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top) return true;

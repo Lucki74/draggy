@@ -1025,7 +1025,7 @@
           "loops": 2,
           "exhausted": false,
           "aborted": false,
-          "outOfContext": true,
+          "outOfContext": false,
           "toolCalls": {},
           "steps": [
             {
@@ -1052,7 +1052,7 @@
           },
           {
             "type": "outOfContext",
-            "value": true
+            "value": false
           },
           {
             "type": "patch",

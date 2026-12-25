@@ -40,7 +40,8 @@ use draggy_agent::task_manager::{
     TurnOutcome, TurnPatch, TurnResult,
 };
 use draggy_agent::tool_channel::{
-    ToolDefinition, choose_channel, looks_like_call, read_repair, repair_prompt, repair_schema,
+    ToolDefinition, choose_channel, looks_like_call, read_arguments, read_repair, repair_prompt,
+    repair_schema,
 };
 use draggy_testkit::{cases, files, load};
 use serde::de::DeserializeOwned;
@@ -397,6 +398,7 @@ fn tool_channel(input: &Value) -> Value {
             let definitions: Vec<ToolDefinition> = typed(&input["definitions"], "definitions");
             repair_schema(&definitions)
         }
+        "readArguments" => read_arguments(input["text"].as_str().unwrap_or("")),
         "repairPrompt" => json!(repair_prompt(input["broken"].as_str().unwrap_or(""))),
         "readRepair" => to_value(&read_repair(input["raw"].as_str().unwrap_or(""))),
         "looksLikeCall" => {
@@ -495,6 +497,9 @@ fn project_session(session: &ChatSession, detail: bool) -> Value {
                     "label": steps.iter().find(|step| step.kind == "loading").and_then(|step| step.content.clone()),
                 });
                 extend(&mut projected, fields);
+                if let Some(ending) = &message.ending {
+                    projected["ending"] = json!(ending);
+                }
             }
             projected
         })
@@ -611,6 +616,7 @@ struct Outbox {
     answers: BTreeMap<String, String>,
     recorded: Vec<Value>,
     finished: Vec<String>,
+    endings: Vec<Value>,
     folds: Vec<Value>,
 }
 
@@ -643,11 +649,19 @@ impl Outbox {
                     "aborted": row.aborted,
                 }));
             }
+            self.endings.extend(effects.ended.iter().map(|ended| {
+                json!({
+                    "chatId": ended.chat_id,
+                    "aborted": ended.aborted,
+                    "failed": ended.failed,
+                    "continuing": ended.continuing,
+                })
+            }));
             self.finished.extend(
                 effects
                     .ended
                     .into_iter()
-                    .filter(|ended| !ended.aborted)
+                    .filter(|ended| !ended.aborted && !ended.continuing)
                     .map(|ended| ended.chat_id),
             );
             self.folds.extend(
@@ -967,6 +981,10 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             .collect();
         state["started"] = json!(started);
         state["finished"] = json!(out.finished);
+        // Every turn here ends a routine's or compare column's context, which is who the window tells.
+        if input["endings"] == true {
+            state["endings"] = json!(out.endings);
+        }
         state["folds"] = json!(out.folds);
     }
     state

@@ -22,6 +22,7 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
+import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -505,6 +506,7 @@ export default function AppShell({
       e.stopPropagation();
       runs.forget(chatId);
       store.deleteSession(chatId);
+      forgetDraft(chatId);
       setSelectedChatId((current) => (current === chatId ? null : current));
     },
     [runs, store],
@@ -621,7 +623,9 @@ export default function AppShell({
         (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
 
       for (const session of store.sessions) {
-        if (inSide(session)) runs.forget(session.id);
+        if (!inSide(session)) continue;
+        runs.forget(session.id);
+        forgetDraft(session.id);
       }
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
@@ -638,11 +642,7 @@ export default function AppShell({
   const followUpResearch = useCallback(
     (target: FollowUp) => {
       if (target.kind === "chat") return selectChat(target.id);
-      try {
-        localStorage.setItem("draft_new_chat", target.draft);
-      } catch (error) {
-        logSwallow("app", error, "the new chat opens without the question");
-      }
+      updateDraft(draftKeyFor({ id: "", messages: [] }, "chat"), () => ({ text: target.draft }));
       enterMode("chat");
       handleNewChat();
     },
@@ -731,7 +731,10 @@ export default function AppShell({
       const { removed } = await workspaces
         .remove(id)
         .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
-      if (!removed) for (const session of forgotten) store.addSession(session);
+      for (const session of forgotten) {
+        if (removed) forgetDraft(session.id);
+        else store.addSession(session);
+      }
       setSelectedChatId(null);
     },
     [workspaces, store, runs],
@@ -852,13 +855,8 @@ export default function AppShell({
       const title = t("forkTitle").replace("{title}", session.title);
       const fork = forkAt(session, index, newId, title, generateId);
       if (!fork) return;
-      if (fork.draft !== undefined) {
-        try {
-          localStorage.setItem(`draft_${newId}`, fork.draft);
-        } catch (error) {
-          logSwallow("app", error, "the forked chat opens without the wording");
-        }
-      }
+      const draft = fork.draft;
+      if (draft !== undefined) updateDraft(draftKeyFor(fork.session, "chat"), () => ({ text: draft }));
       store.addSession({ ...fork.session, workspaceId: fork.session.workspaceId ?? active.id });
       selectChat(newId);
     },

@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_web::policy::UrlPolicy;
-use draggy_web::public_net::{PublicNet, leads_to_local_network};
+use draggy_web::public_net::PublicNet;
 use tokio::sync::{broadcast, watch};
 use tracing::{debug, error, info, warn};
 use url::Url;
@@ -142,7 +142,7 @@ impl Env for SystemEnv {
 pub struct ReqwestClient {
     client: reqwest::Client,
     /// Set for addresses a page or a public name gave, which may not lead to this machine or its network.
-    public_only: bool,
+    public_only: Option<PublicNet>,
 }
 
 impl ReqwestClient {
@@ -152,7 +152,7 @@ impl ReqwestClient {
             .build()?;
         Ok(Self {
             client,
-            public_only: false,
+            public_only: None,
         })
     }
 
@@ -160,13 +160,14 @@ impl ReqwestClient {
     /// local network.
     pub fn public() -> Result<Self, reqwest::Error> {
         let builder = draggy_web::tls::platform_roots(reqwest::Client::builder());
-        let client = PublicNet::system()
+        let net = PublicNet::system();
+        let client = net
             .guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             client,
-            public_only: true,
+            public_only: Some(net),
         })
     }
 }
@@ -187,7 +188,9 @@ impl HttpClient for ReqwestClient {
         headers: &[(String, String)],
         stall: Option<Duration>,
     ) -> Result<Reply<ReqwestBody>, TransportError> {
-        if self.public_only && leads_to_local_network(url).await {
+        if let Some(net) = &self.public_only
+            && net.leads_to_local_network(url).await
+        {
             return Err(TransportError {
                 message: "the address leads to this machine or its local network".to_owned(),
                 timed_out: false,

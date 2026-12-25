@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import QuestionCard from "../chat/QuestionCard";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { PLAN_TOOLS } from "../tools/plan";
+import { registerOverlay, wholeWindow } from "../ui/overlays";
 import type { ToolContext } from "../tools/registry";
 import type { SearchStep, UserQuestion, UserReply } from "../types";
 
@@ -132,6 +133,25 @@ describe("the question card", () => {
     const answer = show(step({}));
     fireEvent.keyDown(document.body, { key: "1" });
     expect(answer).toHaveBeenCalledWith("q1", { choices: ["SQLite"], text: "" });
+  });
+
+  it("leaves its keys alone while a layer is open on top", () => {
+    const answer = show(step({}));
+    const close = registerOverlay(wholeWindow);
+    fireEvent.keyDown(document.body, { key: "1" });
+    close();
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("does not send the picks when Enter lands on another button", () => {
+    const answer = show(step({ multiple: true }));
+    const postgres = screen.getByRole("checkbox", { name: /Postgres/ });
+    fireEvent.click(postgres);
+    // fireEvent returns true while nobody took the key, so the button still gets its press.
+    expect(fireEvent.keyDown(screen.getByRole("button", { name: "questionSkip" }), { key: "Enter" })).toBe(true);
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.keyDown(postgres, { key: "Enter" });
+    expect(answer).toHaveBeenCalledWith("q1", { choices: ["Postgres"], text: "" });
   });
 
   it("collects several picks and sends them with Enter", () => {
