@@ -1,5 +1,5 @@
 //! Writes a PDF from Markdown or HTML. The webview lays the document out in a hidden window with no
-//! capabilities and scripts switched off: WebView2 prints it, WKWebView captures it. The Markdown
+//! capabilities and scripts switched off: WebView2 and WebKitGTK print it, WKWebView captures it. The Markdown
 //! converter is a line walk.
 // Off Windows only the tests reach the CDP printing code.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -7,7 +7,6 @@
 use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
-#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -16,7 +15,6 @@ use base64::engine::general_purpose::STANDARD;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use tauri::AppHandle;
-#[cfg(any(windows, target_os = "macos"))]
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 use crate::browser::cdp::Cdp;
@@ -24,7 +22,7 @@ use crate::browser::cdp::Cdp;
 use crate::browser::cdp_webview2::WebView2Cdp;
 
 /// How long Chromium is given to lay out and to print one document.
-const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Inches. A4 is 8.27 by 11.69 in.
 const PAPER_WIDTH: f64 = 8.27;
@@ -32,7 +30,6 @@ const PAPER_HEIGHT: f64 = 11.69;
 
 const FOOTER_TEMPLATE: &str = r##"<div style="width:100%; font-family:sans-serif; font-size:8px; color:#888; text-align:center; margin:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>"##;
 
-#[cfg(any(windows, target_os = "macos"))]
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
 
 const PRINT_STYLES: &str = r##"
@@ -451,7 +448,6 @@ pub async fn write_pdf(app: &AppHandle, path: &Path, content: &str) -> Result<()
 }
 
 /// Prints `html` in a hidden window. The window is destroyed whether or not printing works.
-#[cfg(any(windows, target_os = "macos"))]
 async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String> {
     let label = format!("pdf-writer-{}", WINDOWS.fetch_add(1, Ordering::Relaxed));
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
@@ -468,16 +464,12 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         Some(webview) => print(&WebView2Cdp::new(webview), html).await,
         #[cfg(target_os = "macos")]
         Some(webview) => webkit::print(&webview, html).await,
+        #[cfg(target_os = "linux")]
+        Some(webview) => super::pdf_webkitgtk::print(&webview, html).await,
         None => Err("the print window is not available".to_owned()),
     };
     let _ = window.destroy();
     printed
-}
-
-/// WebKitGTK has no PDF capture the app can reach yet.
-#[cfg(not(any(windows, target_os = "macos")))]
-async fn print_in_window(_app: &AppHandle, _html: &str) -> Result<Vec<u8>, String> {
-    Err("Exporting a PDF is not available on Linux yet.".to_owned())
 }
 
 /// WKWebView has no DevTools Protocol, so the page is loaded and captured through WebKit itself.
