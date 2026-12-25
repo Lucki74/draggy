@@ -239,6 +239,9 @@ describe("a diagram loads nothing from outside", () => {
     `classDiagram\nclass A {\n+b $$x$$ ~img s\\rc='${OUTSIDE}'~\n}`,
     `flowchart TD\nA@{ label: "\\u0024\\u0024x\\x24$ \\u003cimg alt='>' s\\x72c='${OUTSIDE}'>" }`,
     `architecture-beta\nservice a "<img alt='>' s#114;c='${OUTSIDE}'>"[A]`,
+    `classDiagram\nclass A["$$x$$ &lt;<b$$></b$$>img alt='>' s#114;c='${OUTSIDE}'>"]`,
+    formula("$$x$$ <b title='x'>y</b>"),
+    formula("$$a<b=c$$ <i/title=x>"),
     `eventmodeling\ntf 01 evt Start { <img alt='>' s#114;c='${OUTSIDE}'> }`,
   ])("nor while its labels are measured: %s", async (source) => {
     const render = vi.spyOn(mermaid, "render");
@@ -249,6 +252,9 @@ describe("a diagram loads nothing from outside", () => {
   it.each([
     formula("$$a < b$$<br/>$$c = d$$"),
     formula("$$a<b$$"),
+    formula("$$a<b=c$$"),
+    formula("$$a<b = c$$"),
+    `sequenceDiagram\nA->>A: $$a<b$$\nNote over A: $$c=d$$`,
     formula("$$x = \\frac{1}{2}$$ costs $5"),
     `classDiagram\nclass A["$$x = y$$"] {\n+items List~int~\n}`,
     'architecture-beta\nservice a "DB"[A]',

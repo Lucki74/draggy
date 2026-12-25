@@ -82,12 +82,15 @@ function loadMermaid(): Promise<MermaidApi> {
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const ANY_COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*\n?/g;
 
+/** Attributes that name a file. */
+const LOADING_ATTRIBUTE = /\b(?:src|srcset|href|poster|background|style)\s*=/i;
+
 /** Whether text in a drawing could fetch something. Mermaid drops CSS comments, which can join a name, so they are left out too. */
 export function loadsFromWeb(text: string): boolean {
   if ([text, text.replace(BLOCK_COMMENT, ""), text.replace(ANY_COMMENT, "")].some(loadsFiles)) return true;
   // Up to the end of the text, as a ">" may be part of a value and end no tag.
   const tag = text.search(/<[a-z]/i);
-  if (tag >= 0 && /\b(?:src|srcset|href|poster|background|style)\s*=/i.test(text.slice(tag))) return true;
+  if (tag >= 0 && LOADING_ATTRIBUTE.test(text.slice(tag))) return true;
   return /\bsequenceDiagram\b/i.test(text) && /\bproperties\b[^\n]*\{/i.test(text);
 }
 
@@ -105,6 +108,11 @@ function withoutEntities(text: string): string {
   return new DOMParser().parseFromString(`<!doctype html><body>${entities.replace(/</g, "&lt;")}`, "text/html").body.textContent ?? "";
 }
 
+/** The start of a tag, or of what looks like one. A class diagram turns "~" into the brackets of a type. */
+const TAG_START = /[<~][a-z/!?]/i;
+/** A tag name ends only in a space, "/" or ">". So the "<b=c" and "<b$$" of a formula cannot have attributes. */
+const WHOLE_TAG_NAME = /[<~](?:[!?]|\/?[a-z][\w:-]*[\s/>"'~])/i;
+
 /** Whether a label could put an element with an attribute into the page. Mermaid does that while it measures, so the
  * finished drawing is too late to look at. Without a value no element names a file, so tags are not told apart. */
 function writesElements(text: string, kind: string): boolean {
@@ -114,9 +122,10 @@ function writesElements(text: string, kind: string): boolean {
   if (!HTML_KINDS.has(kind) && !forms.some((form) => form.split("$").length > 4)) return false;
   return forms.some((form) => {
     const plain = form.replace(/<br\s*\/?>/gi, " ");
-    // A class diagram turns "~" into the brackets of a type.
-    const tag = plain.search(/[<~][a-z/!?]/i);
-    return tag >= 0 && plain.includes("=", tag);
+    const start = plain.search(TAG_START);
+    if (start >= 0 && LOADING_ATTRIBUTE.test(plain.slice(start))) return true;
+    const tag = WHOLE_TAG_NAME.exec(plain);
+    return tag !== null && /[^\s=]\s*=/.test(plain.slice(tag.index + tag[0].length));
   });
 }
 
@@ -144,6 +153,16 @@ const OWN_PARTS = /url\(\s*["']?#[^"')]*["']?\s*\)/gi;
 /** Mermaid writes links as xlink:href without saying what xlink is, and such an SVG shows nothing. */
 const withLinkNames = (svg: string): string =>
   svg.includes("xlink:") && !/<svg\b[^>]*\sxmlns:xlink=/.test(svg) ? svg.replace(/<svg\b/, '$& xmlns:xlink="http://www.w3.org/1999/xlink"') : svg;
+
+/** Mermaid can leave HTML's spelling in a drawing, like `&nbsp;` or an open `<br>`, and such an SVG shows nothing.
+ * Read as HTML and written out again it is valid, and only then it is checked. */
+function withSvgSpelling(svg: string): string {
+  if (!new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror")) return svg;
+  const drawing = new DOMParser().parseFromString(svg, "text/html").querySelector("svg");
+  // The serializer names the namespaces itself, and some then write one twice.
+  drawing?.querySelectorAll("[xmlns]").forEach((element) => element.removeAttribute("xmlns"));
+  return drawing ? new XMLSerializer().serializeToString(drawing) : svg;
+}
 
 /** Whether a finished drawing still names a file, read as the page reads it, with entities and escapes resolved. */
 export function drawingLoads(svg: string): boolean {
@@ -248,7 +267,7 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
       configured = theme;
     }
     if (await drawsFromWeb(mermaid, source)) throw new Error(uiText("mermaidLoadsFromWeb"));
-    const svg = withLinkNames((await mermaid.render(id, source)).svg);
+    const svg = withSvgSpelling(withLinkNames((await mermaid.render(id, source)).svg));
     if (!SVG_ROOT.test(svg)) throw new Error(uiText("mermaidUnsafe"));
     if (drawingLoads(svg)) throw new Error(uiText("mermaidLoadsFromWeb"));
     remember(key, svg);
