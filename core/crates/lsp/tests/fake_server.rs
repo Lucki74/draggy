@@ -444,6 +444,35 @@ async fn a_file_the_server_has_open_is_read_again_when_it_changed_on_disk() {
     assert_eq!(check(&client, &main, CLEAN).await, Some(0), "removed");
 }
 
+#[tokio::test]
+async fn a_late_answer_does_not_count_for_a_file_that_was_deleted_and_created_again() {
+    // The empty list for the closed file has no version; the other one is about the deleted file.
+    for late in [Value::Null, json!(1)] {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let main = folder.path().join("main.go");
+        let other = folder.path().join("other.go");
+        std::fs::write(&main, CLEAN).expect("write");
+        std::fs::write(&other, CLEAN).expect("write");
+        let (client_out, _server_in) = tokio::io::duplex(1 << 16);
+        let (mut server_out, client_in) = tokio::io::duplex(1 << 16);
+        let client = Client::over(server("gopls"), Box::new(client_out), client_in);
+        let soon = || Instant::now() + Duration::from_millis(300);
+        client
+            .check(&[&(main.clone(), CLEAN.to_owned())], soon())
+            .await;
+
+        std::fs::remove_file(&main).expect("remove");
+        client.check(&[&(other, CLEAN.to_owned())], soon()).await;
+
+        std::fs::write(&main, BROKEN).expect("write");
+        let (found, ()) = tokio::join!(check(&client, &main, BROKEN), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            write(&mut server_out, json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": path_uri(&main), "version": late, "diagnostics": []}})).await;
+        });
+        assert_eq!(found, None, "version {late}");
+    }
+}
+
 /// Checks a file with rust-analyzer after `status`, which answers with the diagnostics `items`.
 async fn after_status(status: Value, items: Value) -> Checked {
     let (client_out, server_in) = tokio::io::duplex(1 << 16);

@@ -52,7 +52,8 @@ struct Shared {
 struct Open {
     path: PathBuf,
     version: i32,
-    text: String,
+    /// None once the file was deleted and closed. The version still counts on when it is created again.
+    text: Option<String>,
     synced: Instant,
     /// Closed and opened again. Servers publish an empty list without a version for a closed file.
     reopened: bool,
@@ -430,7 +431,7 @@ impl Client {
         let (same, new): (Vec<_>, Vec<_>) = files.iter().copied().partition(|(path, text)| {
             lock(&self.open)
                 .get(&uri_key(&path_uri(path)))
-                .is_some_and(|entry| entry.text == *text)
+                .is_some_and(|entry| entry.text.as_ref() == Some(text))
         });
         for (path, text) in new.into_iter().chain(same) {
             if self.sync(path, text).await.is_ok() {
@@ -476,7 +477,7 @@ impl Client {
         let open = lock(&self.open)
             .values()
             .filter(|entry| !checked.contains(&entry.path))
-            .map(|entry| (entry.path.clone(), entry.text.clone()))
+            .filter_map(|entry| Some((entry.path.clone(), entry.text.clone()?)))
             .collect();
         let root = lock(&self.project).root.clone();
         let (differing, project) = self.on_disk(root, open).await?;
@@ -507,7 +508,9 @@ impl Client {
             if let Some(text) = text {
                 self.sync(&path, &text).await?;
             } else {
-                lock(&self.open).remove(&uri_key(&path_uri(&path)));
+                if let Some(entry) = lock(&self.open).get_mut(&uri_key(&path_uri(&path))) {
+                    entry.text = None;
+                }
                 self.close(&path).await?;
             }
         }
@@ -528,28 +531,29 @@ impl Client {
         *lock(&self.last_used) = Instant::now();
         let uri = path_uri(path);
         let asked = *lock(&self.way) != Way::Published;
-        let (version, same) = {
+        let (opens, same, version) = {
             let mut open = lock(&self.open);
             let before = open.get(&uri_key(&uri));
-            let same = before.is_some_and(|entry| entry.text == text);
+            let same = before.is_some_and(|entry| entry.text.as_deref() == Some(text));
             if same && asked {
                 return Ok(());
             }
+            let opens = same || before.is_none_or(|entry| entry.text.is_none());
             let version = before.map_or(1, |entry| entry.version + 1);
             let entry = Open {
                 path: path.to_path_buf(),
                 version,
-                text: text.to_owned(),
+                text: Some(text.to_owned()),
                 synced: Instant::now(),
-                reopened: same || before.is_some_and(|entry| entry.reopened),
+                reopened: before.is_some_and(|entry| opens || entry.reopened),
             };
             open.insert(uri_key(&uri), entry);
-            (version, same)
+            (opens, same, version)
         };
         if same {
             self.close(path).await?;
         }
-        if version == 1 || same {
+        if opens {
             self.notify(
                 "textDocument/didOpen",
                 json!({"textDocument": {
