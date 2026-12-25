@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { MAX_RUNS, addRun, runResult } from "../routines/history";
 import { cronMatches, nextRun, parseSchedule } from "../routines/schedule";
 import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
 import { sanitizeRoutines, type Routine } from "../routines/store";
+import type { Message } from "../types";
 
 const cronOf = (text: string) => {
   const parsed = parseSchedule(text);
@@ -165,5 +167,29 @@ describe("missed runs", () => {
 
   it("goes back ten runs at most", () => {
     expect(dueSlot(daily({ catchUp: "all" }), at(30, 12))).toBe(at(21));
+  });
+});
+
+describe("run history", () => {
+  const reply = (content: string, costMicros?: number) =>
+    ({ id: content, role: "assistant", content, metrics: costMicros === undefined ? null : { cost: { costMicros, kind: "billed" } } }) as unknown as Message;
+
+  it("keeps the newest runs", () => {
+    let history = addRun(undefined, { chatId: "0", startedAt: 0, status: "done" });
+    for (let i = 1; i <= MAX_RUNS; i++) history = addRun(history, { chatId: String(i), startedAt: i, status: "done" });
+    expect(history).toHaveLength(MAX_RUNS);
+    expect(history[0].chatId).toBe(String(MAX_RUNS));
+  });
+
+  it("takes the last reply and adds up the cost", () => {
+    const result = runResult([reply("first", 100), reply("last", 50)]);
+    expect(result.excerpt).toBe("last");
+    expect(result.cost?.costMicros).toBe(150);
+    expect(runResult([reply("local")]).cost).toBeUndefined();
+  });
+
+  it("reads a run the app closed on as failed", () => {
+    const [routine] = sanitizeRoutines([{ id: "r", history: [{ chatId: "c", startedAt: 1, status: "running" }, { status: "done" }] }]);
+    expect(routine.history).toEqual([{ chatId: "c", startedAt: 1, status: "failed" }]);
   });
 });

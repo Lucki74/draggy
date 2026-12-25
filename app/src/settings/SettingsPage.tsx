@@ -284,6 +284,7 @@ export default function SettingsPage(props: SettingsPageProps) {
                 model={props.chatModel}
                 onRunNow={props.onRunRoutine ?? (() => undefined)}
                 onOpenChat={props.onOpenChat ?? (() => undefined)}
+                sessions={props.sessions}
                 t={t}
               />
             )}

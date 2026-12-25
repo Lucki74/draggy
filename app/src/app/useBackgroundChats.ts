@@ -9,7 +9,8 @@ import { narrowPermission } from "../chat/agentPolicy";
 import { rulesFor } from "../agent/permissionRules";
 import { generateId } from "../utils";
 import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
-import type { Routine } from "../routines/store";
+import type { Routine, RoutineRun } from "../routines/store";
+import { addRun, runResult } from "../routines/history";
 
 interface Input {
   store: SessionStore;
@@ -58,6 +59,15 @@ export function useBackgroundChats(input: Input) {
     latest.current.updateSettings({ routines: next });
   }, []);
 
+  const finishRun = useCallback(
+    (id: string, chatId: string, status: "done" | "failed") => {
+      const history = routinesRef.current.find((one) => one.id === id)?.history;
+      const result = runResult(latest.current.store.getSession(chatId)?.messages ?? []);
+      patchRoutine(id, { lastStatus: status, history: history?.map((run): RoutineRun => (run.chatId === chatId ? { ...run, ...result, status } : run)) });
+    },
+    [patchRoutine],
+  );
+
   const startRoutine = useCallback(
     /** `slot` is the scheduled time this run answers; absent for a run the user asked for. */
     async (id: string, slot?: number) => {
@@ -69,7 +79,8 @@ export function useBackgroundChats(input: Input) {
       // A run by hand leaves the missed slots waiting.
       const counted = routine.catchUp === "all" ? { caughtUpTo: slot ?? routine.caughtUpTo ?? routine.lastRunAt ?? routine.createdAt } : {};
       if (!workspace || !routine.prompt.trim()) {
-        patchRoutine(id, { ...counted, lastRunAt: now, lastStatus: "failed" });
+        const history = addRun(routine.history, { chatId: null, startedAt: now, status: "failed" });
+        patchRoutine(id, { ...counted, lastRunAt: now, lastStatus: "failed", history });
         return;
       }
       const chatId = generateId();
@@ -82,7 +93,8 @@ export function useBackgroundChats(input: Input) {
         isGenerating: false,
       });
       running.current.add(id);
-      patchRoutine(id, { ...counted, lastStatus: "running", lastChatId: chatId, lastRunAt: now });
+      const history = addRun(routine.history, { chatId, startedAt: now, status: "running" });
+      patchRoutine(id, { ...counted, lastStatus: "running", lastChatId: chatId, lastRunAt: now, history });
       const git = workspace.rootPath
         ? await window.draggy?.git?.status(workspace.id).catch(swallowed("app", "without an answer the routine runs without the git tools"))
         : undefined;
@@ -101,13 +113,13 @@ export function useBackgroundChats(input: Input) {
           running.current.delete(id);
           runs.setChatContext(endedChat, null);
           const failed = outcome.failed || outcome.aborted;
-          patchRoutine(id, { lastStatus: failed ? "failed" : "done" });
+          finishRun(id, endedChat, failed ? "failed" : "done");
           void window.draggy?.notifyShow(routine.name, t(failed ? "routineRunFailed" : "routineRunDone"))?.catch(swallowed("app", "a notification that did not show changes nothing"));
         },
       });
       runs.send(chatId, routine.prompt);
     },
-    [patchRoutine],
+    [patchRoutine, finishRun],
   );
 
   // One timer, on the minute. The first tick also catches up what was missed, as each routine asks.
