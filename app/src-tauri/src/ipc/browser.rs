@@ -851,13 +851,18 @@ fn follow_load(app: &AppHandle, webview: &Webview, step: LoadStep) -> bool {
     if with_load(webview, |load| load.step(step)).is_none() {
         return false;
     }
+    send_load(app, webview);
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn send_load(app: &AppHandle, webview: &Webview) {
     let app = app.clone();
     let webview = webview.clone();
     tauri::async_runtime::spawn(async move {
         broadcast_state(&app, &webview).await;
         emit_user_tabs(&app).await;
     });
-    true
 }
 
 /// Runs `act` on the state of a tab's load, if the tab is open and its loads are watched.
@@ -871,14 +876,13 @@ fn with_load<T>(webview: &Webview, act: impl FnOnce(&mut PageLoad) -> T) -> Opti
 /// bring back the page before the address that the tab still waits for, so that address is asked for again.
 #[cfg(target_os = "macos")]
 pub(crate) fn load_again(webview: &Webview) {
-    let done = match missing_address(webview) {
+    let repeat = with_load(webview, PageLoad::repeat).flatten();
+    let done = match repeat.and_then(|address| Url::parse(&address).ok()) {
         Some(url) => begin_load(webview, &url),
         None => {
-            let ended = LoadStep::Stopped {
-                request: None,
-                loading: false,
-            };
-            follow_load(webview.app_handle(), webview, ended);
+            if with_load(webview, PageLoad::leave).is_some() {
+                send_load(webview.app_handle(), webview);
+            }
             webview.reload()
         }
     };

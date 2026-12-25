@@ -17,13 +17,13 @@ pub enum LoadStep {
     },
     Finished,
     /// A load ended without a page and without a fault: it was stopped, or became something else. `loading` tells if
-    /// another one is under way.
+    /// another one began since.
     Stopped {
         request: Option<u64>,
         loading: bool,
     },
-    /// Nothing is loaded for this request, so WebKit reports nothing about it. Any other load goes on.
-    NothingToLoad {
+    /// This request only moved the page on screen to another part of it. A load of another page may still go on.
+    Moved {
         request: u64,
     },
     Failed {
@@ -55,6 +55,8 @@ pub struct PageLoad {
     /// WebKit is loading a page, whoever asked for it.
     under_way: bool,
     shown: String,
+    /// The number of the request that repeats one whose page's process ended.
+    repeat: Option<u64>,
 }
 
 impl PageLoad {
@@ -102,9 +104,10 @@ impl PageLoad {
                 }
                 self.under_way = loading;
             }
-            LoadStep::NothingToLoad { request } => {
+            LoadStep::Moved { request } => {
                 if self.awaits(request) {
                     self.request = Request::Over;
+                    self.shown.clone_from(&self.asked);
                 }
             }
             LoadStep::Failed {
@@ -128,6 +131,14 @@ impl PageLoad {
     pub fn leave(&mut self) {
         self.request = Request::Over;
         self.under_way = false;
+    }
+
+    /// The address to ask for again after the page's process ended, and its load with it. Only once, because the page
+    /// asked for may be what ends the process.
+    pub fn repeat(&mut self) -> Option<String> {
+        let repeats = self.is_pending() && self.repeat != Some(self.requests);
+        self.repeat = repeats.then_some(self.requests + 1);
+        repeats.then(|| self.asked.clone())
     }
 
     pub fn loading(&self) -> bool {
@@ -296,24 +307,45 @@ mod tests {
     }
 
     #[test]
-    fn a_request_with_nothing_to_load_leaves_everything_else_as_it_was() {
+    fn a_move_within_the_page_ends_at_once_and_leaves_another_load_alone() {
         let mut still = on_a_page();
         let request = still.ask("https://old.test/#part");
         assert!(still.awaits(request));
-        still.step(LoadStep::NothingToLoad { request });
+        still.step(LoadStep::Moved { request });
         assert_eq!(state(&still), (false, "current", None));
 
-        // Another page was on its way, and still replaces this one.
+        // A page of another site is on its way, and still replaces this one.
         let mut moving = on_a_page();
         let slow = moving.ask(NEW);
         moving.step(started(slow, OLD));
         let request = moving.ask("https://old.test/#part");
-        moving.step(LoadStep::NothingToLoad { request });
-        assert_eq!(state(&moving), (true, OLD, None));
+        moving.step(LoadStep::Moved { request });
+        assert_eq!(state(&moving), (true, "https://old.test/#part", None));
+        // A page of the same site is not: WebKit drops it for the move.
+        let mut dropped = moving.clone();
+        dropped.step(stopped(None, false));
+        assert_eq!(state(&dropped), (false, "current", None));
+
         moving.step(shown(NEW));
         assert_eq!(state(&moving), (true, NEW, None));
         moving.step(LoadStep::Finished);
         assert_eq!(state(&moving), (false, "current", None));
+    }
+
+    #[test]
+    fn an_address_is_asked_for_again_once_when_the_process_ends() {
+        let mut load = on_a_page();
+        assert_eq!(load.repeat(), None);
+        for _ in 0..2 {
+            load.ask(NEW);
+            assert_eq!(load.repeat().as_deref(), Some(NEW));
+            let request = load.ask(NEW);
+            load.step(started(request, OLD));
+            assert_eq!(load.repeat(), None);
+        }
+        let request = load.ask(NEW);
+        load.step(failed(request, NEW));
+        assert_eq!(load.repeat(), None);
     }
 
     #[test]
