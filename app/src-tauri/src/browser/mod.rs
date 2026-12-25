@@ -15,6 +15,7 @@ pub mod chrome_sandbox;
 pub mod chrome_session;
 pub mod dialogs;
 pub mod elements;
+pub mod guard;
 pub mod input_watch;
 pub mod keys;
 pub mod observe;
