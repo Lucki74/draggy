@@ -248,4 +248,28 @@ describe("copying an export from the chat menu in the app", () => {
     await waitFor(() => expect(bridge.exportSession).toHaveBeenCalledWith({ chatId: "c1", defaultName: "Refactor" }));
     expect(writeText).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["Markdown", "exportChat"],
+    ["HTML", "exportChat"],
+    [en.exportSessionFile, "exportSession"],
+  ])("says why a %s export was not saved", async (name, channel) => {
+    bridge[channel] = vi.fn(async () => {
+      throw new Error("Permission denied (os error 13)");
+    });
+    const dialog = await openExport();
+    const format = within(dialog).queryByRole("radio", { name });
+    if (format) fireEvent.click(format);
+    fireEvent.click(within(dialog).getByRole("button", { name: format ? en.save : name }));
+    expect(await screen.findByText(en.exportFailed.replace("{reason}", "Permission denied (os error 13)"))).toBeTruthy();
+  });
+
+  it("says nothing when the save dialog was cancelled", async () => {
+    bridge.exportChat = vi.fn(async () => ({ saved: false }));
+    const dialog = await openExport();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Markdown" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: en.save }));
+    await waitFor(() => expect(bridge.exportChat).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

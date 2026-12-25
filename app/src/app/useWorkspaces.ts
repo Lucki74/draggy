@@ -119,12 +119,12 @@ export function useWorkspaces(): WorkspaceStore {
     [select],
   );
 
-  const remove = useCallback(async (id: string) => {
+  const remove = useCallback(async (id: string): Promise<{ removed: boolean; error?: string }> => {
     const api = window.draggy?.workspaces;
     if (!api || id === DEFAULT_WORKSPACE_ID) return { removed: false };
 
     const result = await api.remove(id);
-    if (!result?.success) return { removed: false };
+    if (!result?.success) return { removed: false, error: result?.error };
 
     setWorkspaces((prev) => prev.filter((one) => one.id !== id));
     setActiveId((current) => {

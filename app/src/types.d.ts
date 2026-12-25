@@ -2600,7 +2600,7 @@ declare global {
           error?: string;
         }>;
         get: (key: string) => Promise<{ success: boolean; value?: string | null }>;
-        set: (key: string, value: string) => Promise<{ success: boolean }>;
+        set: (key: string, value: string) => Promise<{ success: boolean; error?: string }>;
         importSessions: (sessions: unknown[]) => Promise<{ success: boolean; imported?: number }>;
         stats: () => Promise<{ success: boolean; stats?: StorageStats }>;
       };

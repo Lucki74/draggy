@@ -123,6 +123,9 @@ interface AppShellProps {
   model: string;
   settings: AppSettings;
   onUpdateSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+  /** Why the settings could not be saved. */
+  settingsProblem?: string | null;
+  onDismissSettingsProblem?: () => void;
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
@@ -138,6 +141,8 @@ export default function AppShell({
   model,
   settings,
   onUpdateSettings,
+  settingsProblem,
+  onDismissSettingsProblem,
   onSelectModel,
   startDownloads,
   arrivingModel,
@@ -492,6 +497,12 @@ export default function AppShell({
     runs.send(chatId, t("planProceedPrompt"));
   }, [permissionMode, runs, t]);
 
+  const exportFailed = (error: unknown) => {
+    logSwallow("chat", error, "the export was not saved");
+    const reason = error instanceof Error ? error.message : String(error);
+    store.setStorageWarning(t("exportFailed").replace("{reason}", () => reason));
+  };
+
   const handleDeleteChat = useCallback(
     (e: React.MouseEvent, chatId: string) => {
       e.stopPropagation();
@@ -720,13 +731,16 @@ export default function AppShell({
 
       // Its chats go first, so no save of theirs can land after the database drops them.
       const forgotten = await store.forgetWorkspace(id);
-      const { removed } = await workspaces
+      const { removed, error } = await workspaces
         .remove(id)
-        .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
-      if (!removed) for (const session of forgotten) store.addSession(session);
+        .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
+      if (!removed) {
+        for (const session of forgotten) store.addSession(session);
+        store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => error ?? t("databaseNoResult")));
+      }
       setSelectedChatId(null);
     },
-    [workspaces, store, runs],
+    [workspaces, store, runs, t],
   );
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
@@ -1570,6 +1584,14 @@ export default function AppShell({
           title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 
+        {/* It waits for the other two, which take the same place and often have the same cause. */}
+        <Toast
+          open={Boolean(settingsProblem) && !store.chatStorageProblem && !store.storageWarning}
+          onClose={onDismissSettingsProblem}
+          tone="danger"
+          title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => settingsProblem) : undefined}
+        />
+
         <Toast
           open={Boolean(viewToast)}
           onClose={() => setViewToast(null)}
@@ -1615,25 +1637,25 @@ export default function AppShell({
                 ?.export({ recipe })
                 .then((result) => {
                   if (result.success && result.saved) setViewToast(t("recipeExported"));
-                  else if (!result.success) setViewToast(result.error ?? t("recipeExportFailed"));
+                  else if (!result.success) store.setStorageWarning(result.error ?? t("recipeExportFailed"));
                 })
-                .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
+                .catch((error: unknown) => {
+                  logSwallow("chat", error, "the recipe was not saved");
+                  store.setStorageWarning(t("recipeExportFailed"));
+                });
               return;
             }
             if (format === "session") {
               window.draggy
                 ?.exportSession({ chatId: id, defaultName: session.title })
-                ?.catch((error: unknown) => {
-                  logSwallow("chat", error, "the session archive was not saved");
-                  store.setStorageWarning(String(error));
-                });
+                ?.catch(exportFailed);
               return;
             }
             const now = new Date();
             const content = transcriptText(session, format === "md" ? "md" : "html", { now, ...choices });
             window.draggy
               ?.exportChat({ defaultName: transcriptFilename(session, format, now), content, ext: format })
-              ?.catch((error: unknown) => logSwallow("chat", error, "the export was not saved"));
+              ?.catch(exportFailed);
           }}
           onCopyChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);

@@ -185,6 +185,16 @@ async function readChat(id: string, preview: boolean): Promise<ChatPreview | nul
   return result.chat ? { session: settleSession(result.chat), whole: !result.attachmentsLeftOut } : null;
 }
 
+/** The database answers a refused write with `success: false` and does not throw, so the answer has to be read. */
+function requireSuccess(result: { success: boolean; error?: string } | undefined): void {
+  if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
+}
+
+/** `written` is what a write to the window's own storage answered: false once that is full. */
+export function requireLocalWrite(written: boolean): void {
+  if (!written) throw new Error(uiText("windowStorageFull"));
+}
+
 const sqliteBackend: StorageBackend = {
   kind: "sqlite",
 
@@ -226,11 +236,11 @@ const sqliteBackend: StorageBackend = {
   },
 
   async deleteSession(id) {
-    await window.draggy!.db.deleteChat(id);
+    requireSuccess(await window.draggy!.db.deleteChat(id));
   },
 
   async clearSessions() {
-    await window.draggy!.db.clearChats();
+    requireSuccess(await window.draggy!.db.clearChats());
   },
 
   async searchSessions(query) {
@@ -251,7 +261,7 @@ const sqliteBackend: StorageBackend = {
   },
 
   async saveSettings(settings) {
-    await window.draggy!.db.set(SETTINGS_KEY, JSON.stringify(settings));
+    requireSuccess(await window.draggy!.db.set(SETTINGS_KEY, JSON.stringify(settings)));
   },
 };
 
@@ -293,12 +303,12 @@ const localStorageBackend: StorageBackend = {
     const ok = writeLocalSessions([session, ...sessions]);
     return {
       ok,
-      reason: ok ? "" : "browser storage is full (no database available)",
+      reason: ok ? "" : uiText("windowStorageFull"),
     };
   },
 
   async deleteSession(id) {
-    writeLocalSessions(readLocalSessions().filter((entry) => entry.id !== id));
+    requireLocalWrite(writeLocalSessions(readLocalSessions().filter((entry) => entry.id !== id)));
   },
 
   async clearSessions() {
@@ -338,7 +348,7 @@ const localStorageBackend: StorageBackend = {
   },
 
   async saveSettings(settings) {
-    writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
+    requireLocalWrite(writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings)));
   },
 };
 
