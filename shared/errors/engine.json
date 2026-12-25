@@ -24,6 +24,7 @@
     "colibri-unsupported": { "slug": "colibri-unsupported-model", "key": "engineColibriUnsupported" },
     "colibri-blocked": { "slug": "colibri-blocked-by-windows", "key": "engineColibriBlocked" },
     "provider-unreachable": { "slug": "provider-unreachable", "key": "providerUnreachable" },
+    "provider-silent": { "slug": "provider-silent", "key": "providerSilent" },
     "provider-invalid-key": { "slug": "provider-invalid-key", "key": "providerInvalidKey" },
     "provider-no-credit": { "slug": "provider-no-credit", "key": "providerNoCredit" },
     "provider-rate-limited": { "slug": "provider-rate-limited", "key": "providerRateLimited" },

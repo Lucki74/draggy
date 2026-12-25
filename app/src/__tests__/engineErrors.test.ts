@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { engineFailure, engineUnreachable, errorPage } from "../ai/engineErrors";
+import { classifyTurnError, isTransient } from "../agent/turnHistory";
 import { failureOf } from "../ai/llamaStream";
 import { languages, translations } from "../translations";
 
@@ -164,6 +165,16 @@ describe("a provider's failure", () => {
     expect(said).toContain("turn off Tools for it in Settings → Providers, in My vLLM's list of models");
     expect(said).toContain("tools param requires --jinja flag");
     expect(said).toContain("/error#provider-tools-unsupported");
+  });
+
+  it("says that a silent provider was given up, and does not send the message again by itself", () => {
+    const said = engineFailure(failureOf({ kind: "provider-silent", message: "Nothing arrived for 600 seconds.", provider: "OpenRouter" }));
+    expect(said).toContain("OpenRouter sent nothing for a long time");
+    expect(said).toContain("/error#provider-silent");
+    for (const language of ["en", "fr", "es", "ru"]) {
+      speak(language);
+      expect(isTransient(classifyTurnError(engineFailure(failureOf({ kind: "provider-silent" }))))).toBe(false);
+    }
   });
 
   it("says who when no instance was named, in the reader's language", () => {
