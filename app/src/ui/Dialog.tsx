@@ -35,7 +35,7 @@ export function Dialog({ open, onClose, title, description, children, actions, c
         const box = boxRef.current;
         const first = box?.querySelector<HTMLElement>("[data-autofocus]") ?? box?.querySelector<HTMLElement>(FOCUSABLE);
         (first ?? box)?.focus();
-        const unregister = registerOverlay(wholeWindow);
+        const unregister = registerOverlay(wholeWindow, () => boxRef.current);
 
         const onKey = (event: KeyboardEvent) => {
             if (event.key === "Escape") {

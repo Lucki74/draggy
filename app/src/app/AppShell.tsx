@@ -22,7 +22,7 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
-import { draftKeyFor, updateDraft } from "../chat/composerDrafts";
+import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -498,6 +498,7 @@ export default function AppShell({
       e.stopPropagation();
       runs.forget(chatId);
       store.deleteSession(chatId);
+      forgetDraft(chatId);
       setSelectedChatId((current) => (current === chatId ? null : current));
     },
     [runs, store],
@@ -614,7 +615,9 @@ export default function AppShell({
         (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
 
       for (const session of store.sessions) {
-        if (inSide(session)) runs.forget(session.id);
+        if (!inSide(session)) continue;
+        runs.forget(session.id);
+        forgetDraft(session.id);
       }
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
@@ -720,7 +723,10 @@ export default function AppShell({
       const { removed } = await workspaces
         .remove(id)
         .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
-      if (!removed) for (const session of forgotten) store.addSession(session);
+      for (const session of forgotten) {
+        if (removed) forgetDraft(session.id);
+        else store.addSession(session);
+      }
       setSelectedChatId(null);
     },
     [workspaces, store, runs],

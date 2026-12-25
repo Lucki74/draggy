@@ -1,5 +1,6 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useRef, type MouseEvent } from "react";
 import { Button, Icon } from "../ui";
+import { inPlainView, isTyping, underLayer } from "../ui/overlays";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
@@ -57,10 +58,6 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
   return { why, body: setUp?.body ?? null, choices };
 }
 
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
@@ -76,10 +73,11 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const onRail = useContext(RailContext);
   const approvalId = approval?.id;
   const firstChoice = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLParagraphElement>(null);
 
-  // Focus the first action only if the user is not actively typing in an input.
+  // Focus the first action only if the user is not typing and no layer is on top: behind one, Enter would approve unseen.
   useEffect(() => {
-    if (pending && !isTyping(document.activeElement)) {
+    if (pending && !isTyping(document.activeElement) && !underLayer(firstChoice.current)) {
       firstChoice.current?.focus({ preventScroll: false });
     }
   }, [pending, approvalId]);
@@ -88,9 +86,10 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
     if (!pending || !approvalId) return;
     const onKey = (event: KeyboardEvent) => {
       // A digit an open menu, a question or an earlier card took is not an answer here.
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
       const index = Number(event.key) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
+      if (!inPlainView(heading.current, firstChoice.current)) return;
       event.preventDefault();
       onAnswer?.(approvalId, answers[index]);
     };
@@ -101,6 +100,12 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   }, [pending, approvalId, answers.join(), onAnswer]);
 
   if (!approval) return null;
+  /** A press of a button. One made with a key counts only while the button is in view, else it is brought there. */
+  const press = (event: MouseEvent<HTMLButtonElement>, answer: ApprovalAnswer) => {
+    const byKey = event.detail === 0;
+    if (byKey && !inPlainView(event.currentTarget)) event.currentTarget.scrollIntoView({ block: "nearest" });
+    else onAnswer?.(approval.id, answer);
+  };
   const target = approval.target ? plainly(approval.target) : null;
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
@@ -136,7 +141,9 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
 
   return (
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4">
-      <p className="text-[0.8125rem] text-warn">{t("approvalNeeded")}</p>
+      <p ref={heading} className="text-[0.8125rem] text-warn">
+        {t("approvalNeeded")}
+      </p>
 
       {command ? (
         <>
@@ -173,7 +180,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
             variant={choice.primary ? "primary" : "secondary"}
             size="dense"
             aria-keyshortcuts={String(index + 1)}
-            onClick={() => onAnswer?.(approval.id, choice.answer)}
+            onClick={(event) => press(event, choice.answer)}
           >
             {labelFor(choice)}
             {digit(index + 1)}
@@ -185,7 +192,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
           size="dense"
           className="!text-danger"
           aria-keyshortcuts={String(offered.length + 1)}
-          onClick={() => onAnswer?.(approval.id, "no")}
+          onClick={(event) => press(event, "no")}
         >
           {t("approvalNo")}
           {digit(offered.length + 1)}

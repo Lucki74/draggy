@@ -23,8 +23,10 @@ Leer nunca pregunta, en ningún modo. La tabla completa está en la página [Per
 Draggy los rechaza sea cual sea el modo.
 
 - Carpetas como `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.password-store`
-- Archivos como `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
+- Archivos como `.env`, `id_rsa`, `.pem`, `.pfx`, `.key`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Cualquier lectura de más de 2 MB
+
+Esto es lo que rechazan las herramientas de archivos. Un comando que nombra uno de estos archivos o carpetas te pregunta antes, salvo en **YOLO** o cuando ya has permitido ese comando. Las presentaciones de Keynote también terminan en `.key`, así que reciben el mismo trato.
 
 Los tipos de archivo ejecutables y de script se rechazan al crear un documento o al abrir un archivo. Los scripts e instaladores se abren en su carpeta en lugar de ejecutarse. **Abrir** solo acepta archivos del proyecto del chat o de las carpetas de Draggy; una carpeta, o un archivo sin extensión marcado como ejecutable, también se muestra en su carpeta. Hay ejemplos en la página [Proyectos](doc:projects#lo-que-se-rechaza-de-todos-modos), y [Herramientas y capacidades](doc:tools#crear-archivos) trata los documentos.
 

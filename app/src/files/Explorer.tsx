@@ -106,10 +106,11 @@ function ProjectFiles({
 
   const remove = useCallback(async () => {
     const api = window.draggy?.files;
-    if (!api || !selected) return;
+    if (!api || !selected) return false;
 
     const gone = await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path));
     if (gone) changed();
+    return gone;
   }, [workspaceId, selected, changed, act]);
 
   return (

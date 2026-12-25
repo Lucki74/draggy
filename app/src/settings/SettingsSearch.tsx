@@ -122,7 +122,7 @@ export default function SettingsSearch({
           aria-activedescendant={showing && results[current] ? `${id}-${current}` : undefined}
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
+          className="min-w-0 flex-1 self-stretch bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
 

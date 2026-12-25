@@ -151,5 +151,8 @@ describe("Explorer component", () => {
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })));
     expect(screen.getByRole("alert").textContent).toContain("main.ts was not deleted: the file is in use");
     expect(screen.getByLabelText("main.ts")).toBeTruthy();
+    // The file is still there, so it is still saved.
+    fireEvent.change(screen.getByLabelText("main.ts"), { target: { value: "mine\n" } });
+    await vi.waitFor(() => expect(files.write).toHaveBeenCalledWith(workspace.id, "C:\\project\\main.ts", "mine\n"), 3000);
   });
 });

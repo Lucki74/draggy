@@ -9,6 +9,13 @@ afterEach(cleanup);
 const t = (key: string) => translations.en[key] || key;
 
 describe("CompactLimitField", () => {
+  it("names its switch", () => {
+    const onChange = vi.fn();
+    render(<CompactLimitField limit={null} onChange={onChange} t={t} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Compaction limit: Automatic" }));
+    expect(onChange).toHaveBeenCalledWith(32_000);
+  });
+
   it("displays formatted limit and updates when limit prop changes externally", () => {
     const onChange = vi.fn();
     const { rerender } = render(
