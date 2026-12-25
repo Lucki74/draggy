@@ -1,6 +1,6 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId, useRef } from "react";
 import { IconButton } from "./IconButton";
-import { registerOverlay, wholeWindow } from "./overlays";
+import { useModal } from "./modal";
 
 export interface DialogProps {
     open: boolean;
@@ -16,53 +16,13 @@ export interface DialogProps {
     scrimCloses?: boolean;
 }
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 /** Modal layer over a scrim. Focus moves in, Tab stays inside, Escape closes, and focus goes back
  * to whatever had it before the dialog opened. */
 export function Dialog({ open, onClose, title, description, children, actions, closeLabel, width = 440, scrimCloses = true }: DialogProps) {
     const titleId = useId();
     const descId = useId();
     const boxRef = useRef<HTMLDivElement>(null);
-    const latestClose = useRef(onClose);
-    useEffect(() => {
-        latestClose.current = onClose;
-    });
-
-    useEffect(() => {
-        if (!open) return;
-        const opener = document.activeElement as HTMLElement | null;
-        const box = boxRef.current;
-        const first = box?.querySelector<HTMLElement>("[data-autofocus]") ?? box?.querySelector<HTMLElement>(FOCUSABLE);
-        (first ?? box)?.focus();
-        const unregister = registerOverlay(wholeWindow);
-
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key === "Escape") {
-                event.stopPropagation();
-                latestClose.current();
-                return;
-            }
-            if (event.key !== "Tab" || !box) return;
-            const nodes = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE));
-            if (!nodes.length) return;
-            const head = nodes[0];
-            const tail = nodes[nodes.length - 1];
-            if (event.shiftKey && document.activeElement === head) {
-                event.preventDefault();
-                tail.focus();
-            } else if (!event.shiftKey && document.activeElement === tail) {
-                event.preventDefault();
-                head.focus();
-            }
-        };
-        document.addEventListener("keydown", onKey, true);
-        return () => {
-            unregister();
-            document.removeEventListener("keydown", onKey, true);
-            opener?.focus?.();
-        };
-    }, [open]);
+    useModal(open, boxRef, onClose);
 
     if (!open) return null;
 

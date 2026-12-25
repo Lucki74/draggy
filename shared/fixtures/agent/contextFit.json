@@ -1095,6 +1095,42 @@
           }
         ]
       }
+    },
+    {
+      "name": "a cloud reply far below the window reached its own output limit",
+      "input": {
+        "op": "windowFilled",
+        "used": 40000,
+        "window": 200000
+      },
+      "expected": false
+    },
+    {
+      "name": "a cloud reply at the window filled it",
+      "input": {
+        "op": "windowFilled",
+        "used": 199000,
+        "window": 200000
+      },
+      "expected": true
+    },
+    {
+      "name": "a cloud reply without a count reached its output limit",
+      "input": {
+        "op": "windowFilled",
+        "used": 0,
+        "window": 200000
+      },
+      "expected": false
+    },
+    {
+      "name": "a cloud reply in an unknown window reached its output limit",
+      "input": {
+        "op": "windowFilled",
+        "used": 40000,
+        "window": null
+      },
+      "expected": false
     }
   ]
 }

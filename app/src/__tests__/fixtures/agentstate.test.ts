@@ -42,6 +42,7 @@ import type { PromptParts } from "../../agent/contextBreakdown";
 import { FALLBACK_CHARS_PER_TOKEN, charsPerToken } from "../../agent/contextFit";
 import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation } from "../../agent/resume";
 import type { SearchStep } from "../../types";
+import { readArguments } from "../../ai/llamaStream";
 import { chooseChannel, looksLikeCall, readRepair, repairPrompt, repairSchema } from "../../agent/toolChannel";
 import type { ToolDefinition } from "../../tools/registry";
 import { getLiveTurn, setLiveTurn } from "../../agent/liveTurn";
@@ -401,6 +402,8 @@ function toolChannelCase(input: Json): unknown {
       return chooseChannel((input.capabilities ?? undefined) as string[] | undefined);
     case "repairSchema":
       return repairSchema(input.definitions as ToolDefinition[]);
+    case "readArguments":
+      return readArguments(input.text as string);
     case "repairPrompt":
       return repairPrompt(input.broken as string);
     case "readRepair":
@@ -553,6 +556,7 @@ function projectSession(session: ChatSession, detail: boolean) {
             errorKind: message.errorKind ?? null,
             stopped: Boolean(message.stopped),
             cut: Boolean(message.cut),
+            ...(message.ending ? { ending: message.ending } : {}),
             interrupted: Boolean(message.interrupted),
             toolResults: message.toolResults ?? null,
             typedText: message.typedText ?? null,
@@ -588,6 +592,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   const returned: unknown[] = [];
   const steered: { chatId: string; notes: string[] }[] = [];
   const children: { chatId: string; model: string; ended: () => void }[] = [];
+  const endings: Json[] = [];
   // Queued ids are random, so an op names a queued message by its place in the chat's queue.
   const queuedId = (op: TaskOp) => manager.queues()[op.chatId as string]?.[op.at as number]?.id ?? "missing";
 
@@ -624,7 +629,12 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             unattended: context.unattended as boolean | undefined,
             permission: context.permissionMode ? { mode: context.permissionMode as PermissionMode, grants: [] } : undefined,
             // As a routine or compare column does: the context goes when its turn ends.
-            onEnded: context.endsWithTurn ? () => manager.setChatContext(op.chatId as string, null) : undefined,
+            onEnded: context.endsWithTurn
+              ? (chatId, { aborted, failed, continuing = false }) => {
+                  endings.push({ chatId, aborted, failed, continuing });
+                  if (!continuing) manager.setChatContext(chatId, null);
+                }
+              : undefined,
           },
         );
         break;
@@ -826,6 +836,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           };
         }),
         finished,
+        ...(input.endings ? { endings } : {}),
         folds: planned.map((fold) => ({ chatId: owners.get(fold.messages as Message[]) ?? null, manual: fold.manual })),
       }
     : {};

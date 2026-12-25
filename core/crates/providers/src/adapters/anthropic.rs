@@ -191,6 +191,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -690,6 +691,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers,
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 

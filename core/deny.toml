@@ -1,4 +1,4 @@
-# Licence and advisory policy for the Rust core, checked by `cargo deny check` in core.yml.
+# Licence and advisory policy for every Rust lockfile (core, app/src-tauri, app/sandbox), checked in core.yml.
 
 [graph]
 all-features = true
@@ -17,6 +17,9 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no drop-in replacement yet; draggy-engine only parses and formats release dates" },
     { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained but sound, and runs only at build time; tokenizers and the gemm kernels of xn pull it in for the local voice" },
     { id = "RUSTSEC-2025-0057", reason = "fxhash is unmaintained but sound; only tokenizers pulls it in through tk-encode and ptr_hash for the risk model" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant moved into zbus 6; Tauri's notification, opener and single instance plugins still use zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names moved into zbus 6; same Tauri plugins" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive moved into zbus 6; same Tauri plugins" },
 ]
 
 [licenses]
@@ -34,6 +37,8 @@ allow = [
     "BSL-1.0",
     "CDLA-Permissive-2.0",
 ]
+# The desktop app's file watcher.
+exceptions = [{ crate = "notify", allow = ["CC0-1.0"] }]
 
 [bans]
 multiple-versions = "warn"

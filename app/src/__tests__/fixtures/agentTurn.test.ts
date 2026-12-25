@@ -81,7 +81,8 @@ function passEvents(pass: FixturePass): unknown[] {
   const deltas = calls.map((call, index) => ({
     index,
     ...(call.id === undefined ? {} : { id: call.id }),
-    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+    // Arguments given as text arrive as they are, which is how a case sends broken ones.
+    function: { name: call.name, arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments) },
   }));
   // A failing pass's calls are still arriving when the error comes.
   if (pass.error !== undefined) {
@@ -124,6 +125,11 @@ function passBody(pass: FixturePass, stop: () => void, onServe: () => void): Rea
     },
     new CountQueuingStrategy({ highWaterMark: 0 }),
   );
+}
+
+/** Each language's JSON parser words an error its own way, so the cases only pin that its words are there. */
+function withoutParserWords(outcome: Json): Json {
+  return JSON.parse(JSON.stringify(outcome).replaceAll(/Parse error: .+?(?=\\n)/g, "Parse error: (parser)")) as Json;
 }
 
 /** A call as both loops send it: the id when there is one, the name and the parsed arguments. */
@@ -474,6 +480,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         exhausted: result.exhausted,
         aborted: result.aborted,
         outOfContext: result.outOfContext,
+        ...(result.ending ? { ending: result.ending } : {}),
         toolCalls: result.toolCalls,
         steps: result.steps.map((step) => ({
           ...stepShape(step),
@@ -516,7 +523,7 @@ describe("agentturn golden fixtures", () => {
     describe.skipIf(fixture.rustOnly !== undefined)(file, () => {
       for (const testCase of fixture.cases) {
         it(testCase.name, async () => {
-          const { error, ...actual } = await driveTurn(testCase.input);
+          const { error, ...actual } = withoutParserWords(await driveTurn(testCase.input));
           const { errorContains, ...expected } = testCase.expected;
           // The Rust host logs what a child was given and its status; this loop starts its children itself.
           if (testCase.input.subagent) {

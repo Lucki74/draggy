@@ -133,11 +133,12 @@ export interface ChatContext {
   unattended?: boolean;
   /** A call waits on an answer. The answer comes back through `answerApproval` like any other. */
   onApproval?: (approval: ApprovalRequest, chatId: string) => void;
-  /** The turn is over, stopped or not. */
+  /** The turn is over, stopped or not, or could not start for want of a model. `continuing` says the cut reply goes
+   * straight on in a bigger window, under this same context. */
   onEnded?: (chatId: string, outcome: { aborted: boolean; failed: boolean; continuing?: boolean }) => void;
   /** The chat's last queued message was taken back, and no paired device's turn runs or waits here. */
   onQueueCleared?: (chatId: string) => void;
-  /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on. */
+  /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on, unless it is `continuing`. */
   endsWithTurn?: boolean;
 }
 
@@ -613,6 +614,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           errorKind: _kind,
           stopped: _stopped,
           cut: _cut,
+          ending: _ending,
           interrupted: _interrupted,
           ...resumed
         } = isContinuation ? promoteShown(msgs[lastIdx]) : msgs[lastIdx];
@@ -675,6 +677,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     });
   }
 
+  /** A turn with no model never starts. Whoever set the chat's context, such as a routine, hears that it failed. */
+  function endWithoutModel(chatId: string) {
+    const context = chatContexts.get(chatId);
+    if (!context || runs.has(chatId)) return;
+    context.onEnded?.(chatId, { aborted: false, failed: true });
+    host.onFinished?.(chatId);
+  }
+
   async function run(
     chatId: string,
     contextMessages: Message[],
@@ -682,7 +692,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   ) {
     const context = chatContexts.get(chatId);
     const model = turnModel(chatId, options.agent);
-    if (!model) return;
+    if (!model) {
+      endWithoutModel(chatId);
+      return;
+    }
     const permission = permissionOf(chatId);
 
     runs.get(chatId)?.abort();
@@ -1011,7 +1024,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           {
             steps: result.steps,
             textContent: result.textContent,
-            ...(result.outOfContext ? { cut: true } : {}),
+            ...(result.outOfContext || result.ending === "outputLimit" ? { cut: true } : {}),
+            ...(result.ending ? { ending: result.ending } : {}),
             ...(result.providerState && !result.aborted ? { provider_state: result.providerState } : {}),
             // A continuation adds to the tool output the reply already carried.
             ...(result.toolResults?.length
@@ -1094,7 +1108,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         // moment folding is free.
         const othersWaiting = waitingTurn.length > 0;
         if (!controller.signal.aborted) {
-          host.onFinished?.(chatId);
+          if (!continuing) host.onFinished?.(chatId);
           // A reply the context cut resumes at the next window up, ahead of queued messages.
           if (continuing && cutSession && cut && model) {
             growWindow(chatId, model, cut);
@@ -1194,6 +1208,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const messages = (session?.messages ?? []).filter((message) => message.id !== replyId);
     if (!chatContexts.get(chatId)?.model && !host.getModel()) {
       host.updateSession(chatId, (s) => ({ ...s, messages, isGenerating: false }));
+      endWithoutModel(chatId);
       return;
     }
     host.updateSession(chatId, (s) => ({ ...s, messages }));

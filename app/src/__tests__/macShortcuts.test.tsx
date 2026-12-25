@@ -138,8 +138,8 @@ describe("the app's own keys", () => {
   });
 
   const shortcuts: [string, string, () => boolean][] = [
-    ["Mod+K", "k", () => Boolean(screen.queryByRole("textbox", { name: t("commandPalettePlaceholder") }))],
-    ["Mod+Shift+P", "P", () => Boolean(screen.queryByRole("textbox", { name: t("commandPalettePlaceholder") }))],
+    ["Mod+K", "k", () => Boolean(screen.queryByRole("combobox", { name: t("commandPalettePlaceholder") }))],
+    ["Mod+Shift+P", "P", () => Boolean(screen.queryByRole("combobox", { name: t("commandPalettePlaceholder") }))],
     ["Mod+/", "/", () => Boolean(screen.queryByRole("dialog", { name: t("keyboardShortcuts") }))],
     ["Mod+,", ",", () => document.querySelector("[aria-hidden='false'].z-20") !== null],
     ["Mod+Shift+X", "X", () => screen.getByRole("radio", { name: t("codeMode") }).getAttribute("aria-checked") === "true"],

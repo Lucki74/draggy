@@ -339,6 +339,7 @@ export function DiffPane({
 
       {task && (
         <TaskBar
+          key={workspaceId}
           workspaceId={workspaceId}
           task={task}
           t={t}

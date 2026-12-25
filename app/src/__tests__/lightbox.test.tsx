@@ -62,7 +62,7 @@ describe("the image viewer", () => {
     fireEvent.wheel(document.body.querySelector(".cursor-grab") as HTMLElement, { deltaY: -200, clientX: 400, clientY: 300 });
     expect(Number.parseFloat(screen.getByLabelText("Toggle fit and actual size").textContent ?? "0")).toBeGreaterThan(40);
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -78,6 +78,24 @@ describe("the image viewer", () => {
     fireEvent.pointerUp(stage);
     fireEvent.click(stage);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Lightbox and the focus", () => {
+  it("takes the focus and gives it back", () => {
+    const page = (open: boolean) => (
+      <>
+        <button>Behind</button>
+        <Lightbox open={open} src="data:image/png;base64,AA" onClose={() => {}} />
+      </>
+    );
+    const { rerender } = render(page(false));
+    const behind = screen.getByRole("button", { name: "Behind" });
+    behind.focus();
+    rerender(page(true));
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+    rerender(page(false));
+    expect(document.activeElement).toBe(behind);
   });
 });
 
@@ -102,6 +120,7 @@ describe("Lightbox and the agent's Escape", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     document.removeEventListener("keydown", listen);
     expect(onClose).toHaveBeenCalledOnce();
-    expect(seen).toEqual([false, true]);
+    // The viewer keeps the first press to itself, so only the one after it closed is heard.
+    expect(seen).toEqual([true]);
   });
 });

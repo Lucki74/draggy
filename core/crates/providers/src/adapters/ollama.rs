@@ -69,6 +69,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -322,6 +323,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers: conn.headers.clone(),
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -374,6 +376,7 @@ pub fn show_request(conn: &Connection, model_id: &str) -> HttpRequest {
         headers,
         body: Some(json_text(&json!({ "model": model_id }))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 

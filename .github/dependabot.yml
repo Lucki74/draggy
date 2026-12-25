@@ -21,3 +21,17 @@ updates:
     groups:
       codeql-action:
         patterns: ["github/codeql-action/*"]
+
+  - package-ecosystem: cargo
+    directories:
+      - /core
+      - /app/src-tauri
+      - /app/sandbox
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

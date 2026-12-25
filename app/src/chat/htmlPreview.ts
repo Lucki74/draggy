@@ -1,3 +1,5 @@
+import { loadsFiles, withoutLoading } from "./safeCss";
+
 /**
  * Shows the HTML a model wrote for a document, without letting it be a web page.
  *
@@ -24,23 +26,41 @@ const ALLOWED_ATTRIBUTES = new Set([
   "stroke", "stroke-linecap", "stroke-linejoin", "stroke-width", "style", "title",
   "type", "value", "viewbox", "width", "x", "x1", "x2", "xmlns", "y", "y1", "y2",
 ]);
+/** Names that only mean something to a page's own style sheet. Without one, they could only match the app's. */
+const PAGE_NAMES = new Set(["class", "for", "id", "name"]);
 
 const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,)/i;
 /** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
 const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 
-/** A style that fetches or scripts rather than styles. */
-const UNSAFE_STYLE = /url\s*\(|expression\s*\(|(?:javascript|data|vbscript):|@import/i;
+/** A style that scripts rather than styles. */
+const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
+/** Attributes whose value is CSS. */
+const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
+
+/** The braces of a style sheet, and the comments, strings and escapes in which one is only text. */
+const CSS_BRACES = /\\(?:\r\n|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|(["'])(?:\\(?:\r\n|[\s\S])|(?!\1)[^\\\n\r\f])*\1?|[{}]/g;
+
+/** Takes out each closing brace that closes nothing, as it would close the rule put around the style sheet. */
+function withoutExtraBraces(css: string): string {
+  let open = 0;
+  return css.replace(CSS_BRACES, (part) => {
+    if (part === "{") open += 1;
+    if (part !== "}") return part;
+    if (open === 0) return " ";
+    open -= 1;
+    return part;
+  });
+}
 
 function scopeCss(css: string): string {
-  let cleanCss = css
-    .replace(/@import\b[^;]*;?/gi, "")
-    .replace(/url\s*\([^)]*\)/gi, "none")
-    .replace(/expression\s*\([^)]*\)/gi, "")
-    .replace(/(?:javascript|data|vbscript):/gi, "");
-
-  cleanCss = cleanCss.replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope");
-  return `@scope (.chrome-html-canvas) {\n${cleanCss}\n}`;
+  // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
+  const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
+  const cleanCss = withoutLoading(plainCss)
+    .replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope")
+    // Last, whatever came before: no tag may start in here, or the style element could end early.
+    .replace(/<(?=[a-z/!?])/gi, "< ");
+  return `@scope (.chrome-html-canvas) {\n${withoutExtraBraces(cleanCss)}\n}`;
 }
 
 export function isHtmlContent(content: string): boolean {
@@ -49,6 +69,83 @@ export function isHtmlContent(content: string): boolean {
     /^\s*<!doctype\s+html/i.test(trimmed) ||
     /<\s*(?:html|head|style|body|div|p|h[1-6]|table|section|article|ul|ol|span|strong|em)\b/i.test(trimmed)
   );
+}
+
+/** What the media list of a style may hold. It names a kind of screen, never a file. */
+const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
+
+/** Takes out of a page all that could act rather than show. */
+function clean(node: Element, allowStyles: boolean) {
+  for (const child of [...node.children]) {
+    const tag = child.tagName.toLowerCase();
+
+    if (tag === "style" && allowStyles) {
+      for (const attribute of [...child.attributes]) {
+        const media = attribute.name === "media" && PLAIN_MEDIA.test(attribute.value) && !loadsFiles(attribute.value);
+        if (!media) child.removeAttribute(attribute.name);
+      }
+      continue;
+    }
+
+    if (!ALLOWED_TAGS.has(tag)) {
+      // A <div> wrapper is worth keeping the contents of; a <script> is not.
+      if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
+        child.remove();
+      } else {
+        clean(child, allowStyles);
+        child.replaceWith(...child.childNodes);
+      }
+      continue;
+    }
+
+    for (const attribute of [...child.attributes]) {
+      const name = attribute.name.toLowerCase();
+
+      if (!ALLOWED_ATTRIBUTES.has(name) || (!allowStyles && PAGE_NAMES.has(name))) {
+        child.removeAttribute(attribute.name);
+        continue;
+      }
+      const value = attribute.value.trim();
+      if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
+        child.removeAttribute(attribute.name);
+        continue;
+      }
+      if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
+        child.removeAttribute(attribute.name);
+      }
+    }
+
+    clean(child, allowStyles);
+  }
+}
+
+/** A style inside a drawing or formula is read as markup again when the page is written out, so none stays. */
+const DRAWN_STYLES = "svg style, math style";
+const MAX_READS = 4;
+
+/** The page as text. Reading drops one line break at the start of these, so one more is written. */
+function write(body: Element): string {
+  for (const element of body.querySelectorAll("pre, textarea")) {
+    if (element.firstChild instanceof Text && element.firstChild.data.startsWith("\n")) element.prepend("\n");
+  }
+  return body.innerHTML;
+}
+
+/** The page as text that reads back as exactly itself, or null. A browser can read written markup differently
+ * from the tree it came from, so what is checked here is what will be shown. */
+function settle(body: Element, allowStyles: boolean): string | null {
+  let page = write(body);
+  for (let read = 0; read < MAX_READS; read++) {
+    const again = new DOMParser().parseFromString(`<!doctype html><body>${page}`, "text/html").body;
+    for (const style of again.querySelectorAll("style")) {
+      if (style.matches(DRAWN_STYLES) || loadsFiles(style.textContent ?? "")) style.remove();
+    }
+    clean(again, allowStyles);
+    const next = write(again);
+    if (next === page) return page;
+    page = next;
+  }
+  return null;
 }
 
 /** The markup with everything that could act rather than show stripped out of it. */
@@ -78,60 +175,19 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
   const body = parsed.body;
   if (!body) return "";
 
-  if (allowStyles && parsed.head) {
-    const headStyles = Array.from(parsed.head.querySelectorAll("style"));
-    for (const styleEl of headStyles) {
-      body.insertBefore(styleEl, body.firstChild);
-    }
+  // In their order, as a later rule wins over an earlier one.
+  if (allowStyles) body.prepend(...parsed.head.querySelectorAll("style"));
+
+  for (const styleEl of body.querySelectorAll("style")) {
+    if (!allowStyles || styleEl.matches(DRAWN_STYLES)) styleEl.remove();
+    else styleEl.textContent = scopeCss(styleEl.textContent ?? "");
   }
+  clean(body, allowStyles);
 
-  if (allowStyles) {
-    for (const styleEl of Array.from(body.querySelectorAll("style"))) {
-      const raw = styleEl.textContent || "";
-      styleEl.textContent = scopeCss(raw);
-    }
-  }
-
-  const clean = (node: Element) => {
-    for (const child of [...node.children]) {
-      const tag = child.tagName.toLowerCase();
-
-      if (tag === "style" && allowStyles) {
-        continue;
-      }
-
-      if (!ALLOWED_TAGS.has(tag)) {
-        // A <div> wrapper is worth keeping the contents of; a <script> is not.
-        if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
-          child.remove();
-        } else {
-          child.replaceWith(...child.childNodes);
-        }
-        continue;
-      }
-
-      for (const attribute of [...child.attributes]) {
-        const name = attribute.name.toLowerCase();
-
-        if (!ALLOWED_ATTRIBUTES.has(name)) {
-          child.removeAttribute(attribute.name);
-          continue;
-        }
-        const value = attribute.value.trim();
-        if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
-          child.removeAttribute(attribute.name);
-          continue;
-        }
-        if (name === "style" && UNSAFE_STYLE.test(attribute.value)) {
-          child.removeAttribute(attribute.name);
-        }
-      }
-
-      clean(child);
-    }
-  };
-
-  clean(body);
+  const page = settle(body, allowStyles);
+  // No ordinary page needs that many reads. One that does is shown without styles, or not at all.
+  if (page === null) return allowStyles ? sanitizeHtml(html, injectCaret) : "";
+  body.innerHTML = page;
 
   if (injectCaret) {
     const caret = parsed.createElement("span");
@@ -150,5 +206,5 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
     }
   }
 
-  return body.innerHTML;
+  return write(body);
 }

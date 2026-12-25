@@ -224,6 +224,7 @@ impl<H: HttpClient> Discovery<H> {
             headers: Default::default(),
             body: None,
             timeout_ms: Some(TIMEOUT_MS),
+            silence_ms: None,
         };
         match self.http.open(&request) {
             Err(_) => Probe::Refused,

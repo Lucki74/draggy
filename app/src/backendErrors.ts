@@ -61,6 +61,18 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "The chat database is not open.": "backendDatabaseClosed",
   "That chat is not saved yet.": "backendChatNotSaved",
   "The models folder needs a full path": "backendModelsPath",
+  "There is no such change to undo.": "backendNoUndo",
+  "There is no skill called \"{0}\".": "backendSkillMissing",
+  "There is no {name}.": "backendFileMissing",
+  "That folder does not exist.": "backendFolderMissing",
+  "That path is outside the folder this conversation can reach.": "backendOutsideReach",
+  "That is Draggy's own storage, which is not yours to edit.": "backendOwnStorage",
+  "That file holds credentials, so Draggy does not open it. Tell the user what you need and let them do it.": "backendCredentials",
+  "That is inside .git, where a change can make git run a program. Tell the user what you need and let them do it.": "backendGitFolder",
+  "Something is already there.": "backendAlreadyThere",
+  "Draggy does not delete folders. Name the files instead.": "backendNoFolderDelete",
+  "That file is not text.": "backendNotText",
+  "That file is {} KB, over the {} KB a single read allows. Ask for part of it instead.": "backendFileTooLarge",
 };
 
 const SLOT = /\\\{(\w*)\\\}/g;

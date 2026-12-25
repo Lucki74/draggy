@@ -35,7 +35,7 @@ export interface AnswerDependencies {
 export const AGENT_MODEL = "draggy-agent";
 
 /** The model a request gets. A client configured for OpenAI sends "gpt-4o" by default; that means
- * "whatever you have", not a download. */
+ * "whatever you have", not a download. The server has already refused any other unknown name. */
 export function pickModel(
   requested: string,
   current: string | null,
@@ -138,5 +138,6 @@ export async function answerApiRequest(
       promptTokens: result.metrics?.promptTokens ?? 0,
       responseTokens: result.metrics?.responseTokens ?? 0,
     },
+    finishReason: result.outOfContext || result.exhausted ? "length" : "stop",
   };
 }

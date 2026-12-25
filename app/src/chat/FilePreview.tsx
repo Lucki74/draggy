@@ -419,7 +419,7 @@ export function FilePreview({
         ref={containerRef}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
+        className={`contain-paint overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
       >
         {asHtml !== null ? (
           <div
@@ -470,21 +470,24 @@ export function FilePreview({
 
   if (isWebPage) {
     return (
-      <div
-        ref={containerRef}
-        onScroll={handleContainerScroll}
-        onWheel={handleContainerWheel}
-        className={`chrome-html-canvas p-6 bg-white text-[#1f1f1f] font-sans overflow-y-auto ${
-          fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"
-        } text-[0.875rem] leading-normal`}
-      >
-        {asHtml !== null ? (
-          <div dangerouslySetInnerHTML={{ __html: asHtml }} />
-        ) : content.trim().length === 0 && isWriting ? (
-          <span className="ember-caret" aria-hidden="true" />
-        ) : (
-          <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(content, isWriting, true) }} />
-        )}
+      // The page's own styles reach the box inside, so what keeps it in its place is on this one.
+      <div className={`contain-paint ${fullHeight ? "h-full flex-1 min-h-0" : ""}`}>
+        <div
+          ref={containerRef}
+          onScroll={handleContainerScroll}
+          onWheel={handleContainerWheel}
+          className={`chrome-html-canvas p-6 bg-white text-[#1f1f1f] font-sans overflow-y-auto ${
+            fullHeight ? "h-full" : "max-h-80"
+          } text-[0.875rem] leading-normal`}
+        >
+          {asHtml !== null ? (
+            <div dangerouslySetInnerHTML={{ __html: asHtml }} />
+          ) : content.trim().length === 0 && isWriting ? (
+            <span className="ember-caret" aria-hidden="true" />
+          ) : (
+            <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(content, isWriting, true) }} />
+          )}
+        </div>
       </div>
     );
   }

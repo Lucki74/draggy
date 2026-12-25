@@ -76,8 +76,10 @@ struct FakeTranscriber {
 impl Transcriber for FakeTranscriber {
     fn transcribe(&mut self, audio: &[f32]) -> Result<String, EngineError> {
         self.busy.alone(|| {
+            // Read before the clip shows: a test that sees the clip may set the next transcript at once.
+            let transcript = self.transcript.lock().unwrap().clone();
             self.clips.lock().unwrap().push(audio.len());
-            self.transcript.lock().unwrap().clone().map(str::to_owned)
+            transcript.map(str::to_owned)
         })
     }
 

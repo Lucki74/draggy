@@ -9,7 +9,7 @@ import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
-import { registerOverlay, wholeWindow } from "../ui/overlays";
+import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
 import { ConfirmDialog } from "../settings/Controls";
@@ -22,6 +22,7 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
+import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -49,6 +50,7 @@ import { trustForTask } from "../agent/projectHooks";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
+import { useSettingsFocus } from "./useSettingsFocus";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -105,6 +107,7 @@ import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
+import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
@@ -124,6 +127,9 @@ interface AppShellProps {
   model: string;
   settings: AppSettings;
   onUpdateSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+  /** Why the settings could not be saved. */
+  settingsProblem?: string | null;
+  onDismissSettingsProblem?: () => void;
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
@@ -139,6 +145,8 @@ export default function AppShell({
   model,
   settings,
   onUpdateSettings,
+  settingsProblem,
+  onDismissSettingsProblem,
   onSelectModel,
   startDownloads,
   arrivingModel,
@@ -158,7 +166,10 @@ export default function AppShell({
   useEffect(() => {
     logBreadcrumb(`screen:${viewMode}`);
   }, [viewMode]);
-  useEffect(() => (viewMode === "settings" ? registerOverlay(wholeWindow) : undefined), [viewMode]);
+  const settingsOpen = viewMode === "settings";
+  useEffect(() => (settingsOpen ? registerOverlay(wholeWindow) : undefined), [settingsOpen]);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  useSettingsFocus(settingsOpen, settingsRef);
   // Read again on leaving settings, where an engine or a model may have been installed.
   const imageEngine = useImageEngine(viewMode);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({
@@ -239,7 +250,7 @@ export default function AppShell({
     rightPaneWidth,
     dockOverlay,
     observeWorkArea,
-    startResizeRightPane,
+    paneResize,
   } = useShellLayout({ canvasPath });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
@@ -493,11 +504,17 @@ export default function AppShell({
     runs.send(chatId, t("planProceedPrompt"));
   }, [permissionMode, runs, t]);
 
+  const exportFailed = (error: unknown) => {
+    logSwallow("chat", error, "the export was not saved");
+    store.setStorageWarning(t("exportFailed").replace("{reason}", () => backendError(error)));
+  };
+
   const handleDeleteChat = useCallback(
     (e: React.MouseEvent, chatId: string) => {
       e.stopPropagation();
       runs.forget(chatId);
       store.deleteSession(chatId);
+      forgetDraft(chatId);
       setSelectedChatId((current) => (current === chatId ? null : current));
     },
     [runs, store],
@@ -593,7 +610,8 @@ export default function AppShell({
         handleNewChat();
       } else if (e.key === "," && !e.shiftKey) {
         e.preventDefault();
-        openSettings("general");
+        // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
+        if (!topModal()) openSettings("general");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -614,7 +632,9 @@ export default function AppShell({
         (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
 
       for (const session of store.sessions) {
-        if (inSide(session)) runs.forget(session.id);
+        if (!inSide(session)) continue;
+        runs.forget(session.id);
+        forgetDraft(session.id);
       }
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
@@ -631,11 +651,7 @@ export default function AppShell({
   const followUpResearch = useCallback(
     (target: FollowUp) => {
       if (target.kind === "chat") return selectChat(target.id);
-      try {
-        localStorage.setItem("draft_new_chat", target.draft);
-      } catch (error) {
-        logSwallow("app", error, "the new chat opens without the question");
-      }
+      updateDraft(draftKeyFor({ id: "", messages: [] }, "chat"), () => ({ text: target.draft }));
       enterMode("chat");
       handleNewChat();
     },
@@ -721,13 +737,19 @@ export default function AppShell({
 
       // Its chats go first, so no save of theirs can land after the database drops them.
       const forgotten = await store.forgetWorkspace(id);
-      const { removed } = await workspaces
+      const { removed, error } = await workspaces
         .remove(id)
-        .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
-      if (!removed) for (const session of forgotten) store.addSession(session);
+        .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
+      for (const session of forgotten) {
+        if (removed) forgetDraft(session.id);
+        else store.addSession(session);
+      }
+      if (!removed) {
+        store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
+      }
       setSelectedChatId(null);
     },
-    [workspaces, store, runs],
+    [workspaces, store, runs, t],
   );
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
@@ -845,13 +867,8 @@ export default function AppShell({
       const title = t("forkTitle").replace("{title}", session.title);
       const fork = forkAt(session, index, newId, title, generateId);
       if (!fork) return;
-      if (fork.draft !== undefined) {
-        try {
-          localStorage.setItem(`draft_${newId}`, fork.draft);
-        } catch (error) {
-          logSwallow("app", error, "the forked chat opens without the wording");
-        }
-      }
+      const draft = fork.draft;
+      if (draft !== undefined) updateDraft(draftKeyFor(fork.session, "chat"), () => ({ text: draft }));
       store.addSession({ ...fork.session, workspaceId: fork.session.workspaceId ?? active.id });
       selectChat(newId);
     },
@@ -1075,7 +1092,7 @@ export default function AppShell({
       e.preventDefault();
       const regions = ["sidebar", "transcript", "composer", "dock"]
         .map((r) => document.querySelector<HTMLElement>(`[data-region="${r}"]`))
-        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.hasAttribute("inert")));
+        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.closest("[inert]")));
 
       if (regions.length === 0) return;
       const activeEl = document.activeElement;
@@ -1481,6 +1498,7 @@ export default function AppShell({
         onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
+      <KeyringNotice t={t} />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
         {compare !== undefined && (
@@ -1571,6 +1589,14 @@ export default function AppShell({
           title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 
+        {/* It waits for the other two, which take the same place and often have the same cause. */}
+        <Toast
+          open={Boolean(settingsProblem) && !store.chatStorageProblem && !store.storageWarning}
+          onClose={onDismissSettingsProblem}
+          tone="danger"
+          title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => backendError(settingsProblem)) : undefined}
+        />
+
         <Toast
           open={Boolean(viewToast)}
           onClose={() => setViewToast(null)}
@@ -1579,6 +1605,7 @@ export default function AppShell({
         />
 
         <Sidebar
+          covered={settingsOpen}
           mode={mode}
           codeHome={codeHome}
           activeWorkspaceId={active.id}
@@ -1616,25 +1643,25 @@ export default function AppShell({
                 ?.export({ recipe })
                 .then((result) => {
                   if (result.success && result.saved) setViewToast(t("recipeExported"));
-                  else if (!result.success) setViewToast(backendError(result.error) || t("recipeExportFailed"));
+                  else if (!result.success) store.setStorageWarning(backendError(result.error) || t("recipeExportFailed"));
                 })
-                .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
+                .catch((error: unknown) => {
+                  logSwallow("chat", error, "the recipe was not saved");
+                  store.setStorageWarning(t("recipeExportFailed"));
+                });
               return;
             }
             if (format === "session") {
               window.draggy
                 ?.exportSession({ chatId: id, defaultName: session.title })
-                ?.catch((error: unknown) => {
-                  logSwallow("chat", error, "the session archive was not saved");
-                  store.setStorageWarning(backendError(error));
-                });
+                ?.catch(exportFailed);
               return;
             }
             const now = new Date();
             const content = transcriptText(session, format === "md" ? "md" : "html", { now, ...choices });
             window.draggy
               ?.exportChat({ defaultName: transcriptFilename(session, format, now), content, ext: format })
-              ?.catch((error: unknown) => logSwallow("chat", error, "the export was not saved"));
+              ?.catch(exportFailed);
           }}
           onCopyChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
@@ -1758,7 +1785,7 @@ export default function AppShell({
               rootPath={dockRootPath}
               gitStatus={gitStatus}
               t={t}
-              onStartResize={startResizeRightPane}
+              resize={paneResize}
               onPlanChange={(items: PlanItem[]) =>
                 store.updateSession(currentChatId!, (session) => ({
                   ...session,
@@ -1794,6 +1821,7 @@ export default function AppShell({
         />
 
         <div
+          ref={settingsRef}
           className={
             viewMode === "settings"
               ? "absolute inset-0 z-20 flex flex-col bg-[var(--bg-base)]"

@@ -13,6 +13,8 @@ import { MarkdownBlockquote } from "./MarkdownAlert";
 import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
+import { rehypeSafeStyle } from "./safeCss";
+import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a reply is rendered. rehypeSanitize sits between rehypeRaw and the page, and that order
  * is all that stops HTML a model wrote from running. */
@@ -54,14 +56,24 @@ export const REMARK_PLUGINS = [
   remarkGfm,
   remarkMath,
   remarkFixCurrencyMath,
+  remarkTexMath,
   remarkBreaks,
 ];
 
+/** For the block still being written, where a code span may not be closed yet. */
+export const UNFINISHED_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkUnfinishedCode];
+
 const SANITIZE_SCHEMA = {
   ...defaultSchema,
+  // A <source> picks its own address, past the image component that waits for a click.
+  tagNames: defaultSchema.tagNames?.filter((name) => name !== "picture" && name !== "source"),
   attributes: {
     ...defaultSchema.attributes,
-    "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", "style", "align"],
+    // Only what the plugins write: any other class would be one of the app's own. No space, or one could hide behind a language.
+    code: [["className", /^language-\S+$/, "math-inline", "math-display"]],
+    div: [...(defaultSchema.attributes?.div ?? []), ["className", "math-display"]],
+    span: [["className", "math-inline", "math-display"]],
+    "*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "align"],
   },
   protocols: {
     ...defaultSchema.protocols,
@@ -111,12 +123,17 @@ function rehypeCitations() {
 export const REHYPE_PLUGINS = [
   rehypeRaw,
   [rehypeSanitize, SANITIZE_SCHEMA],
+  rehypeSafeStyle,
   rehypeKatex,
   rehypeCitations,
 ] as never;
 
+/** For plain Markdown without the chat's code blocks. A web picture still waits for a click. */
+export const PLAIN_COMPONENTS = { img: AnswerImage };
+
 /** Markdown rendered inside a line of prose, where a paragraph would break it. */
 export const INLINE_COMPONENTS = {
+  ...PLAIN_COMPONENTS,
   p: (props: React.HTMLAttributes<HTMLElement>) => <span {...props} />,
 };
 

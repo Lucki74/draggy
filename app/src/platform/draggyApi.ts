@@ -147,6 +147,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     setSearchConfig: (config) => ipc.invoke("set-search-config", config),
     setServiceKey: (id, key) => ipc.invoke("search:set-service-key", id, key),
     serviceKeyStatus: (id) => ipc.invoke("search:service-key-status", id),
+    keyring: {
+      status: () => ipc.invoke("keyring:status"),
+      unlock: () => ipc.invoke("keyring:unlock"),
+      use: (on) => ipc.invoke("keyring:use", on),
+    },
     readUrl: (url, page) => ipc.invoke("get-page-content", url, page),
 
     browserNavigate: (url) => ipc.invoke("browser-navigate", url),
@@ -296,6 +301,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       create: (parentId, label, session) => ipc.invoke("worktree:create", parentId, label, session),
       diff: (workspaceId) => ipc.invoke("worktree:diff", workspaceId),
       merge: (workspaceId, mode, message) => ipc.invoke("worktree:merge", workspaceId, mode, message),
+      pending: (workspaceId) => ipc.invoke("worktree:pending", workspaceId),
       discard: (workspaceId) => ipc.invoke("worktree:discard", workspaceId),
       lock: (workspaceId, session) => ipc.invoke("worktree:lock", workspaceId, session),
       release: (workspaceId, session) => ipc.invoke("worktree:release", workspaceId, session),

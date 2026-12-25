@@ -25,7 +25,7 @@ all = { level = "warn", priority = -1 }
 tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-adblock = { version = "0.13.5", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "0.13.5", default-features = false, features = ["content-blocking", "embedded-domain-resolver", "full-regex-handling"] }
 axum = "0.8"
 base64 = "0.22"
 notify = "8"
@@ -66,6 +66,7 @@ tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 portable-pty = "0.9"
 regex = "1"
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-util = "0.7"
@@ -75,7 +76,7 @@ trash = "5"
 tauri-plugin-updater = "2.14"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "3"
+webkit2gtk = { version = "3", features = ["v2_24"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
@@ -85,8 +86,9 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "block2", "WKPDFConfiguration", "WKWebView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "block2", "WKContentRuleList", "WKContentRuleListStore", "WKPDFConfiguration", "WKUserContentController", "WKWebView"] }
 
 [dev-dependencies]
 tempfile = "3"

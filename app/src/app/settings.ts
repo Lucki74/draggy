@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSettings } from "../types";
-import { SETTINGS_KEY, storageBackend } from "../storage";
+import { SETTINGS_KEY, requireLocalWrite, storageBackend } from "../storage";
 import { safeJsonParse, writeLocalStorage } from "../utils";
-import { swallowed } from "../logger";
+import { logRendererEvent, swallowed } from "../logger";
 import { DEFAULT_ACCENT, applyAccent } from "./accent";
 import { applyTheme, colorTheme } from "./themes";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
@@ -309,13 +309,29 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     };
   }, [hydrated]);
 
+  /** Why the last change was not saved. Said once until a save works again, since every change saves. */
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const saveFailing = useRef(false);
+  const dismissSaveProblem = useCallback(() => setSaveProblem(null), []);
+
   useEffect(() => {
     if (isSplashMode || !hydrated) return;
 
-    writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
+    // The window starts from its own copy and Rust reads the database, so both have to take the change.
+    const keptHere = writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
     storageBackend()
       .saveSettings(settings)
-      .catch(swallowed("app", "best effort, the screen works without it"));
+      .then(() => {
+        requireLocalWrite(keptHere);
+        saveFailing.current = false;
+        setSaveProblem(null);
+      })
+      .catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error);
+        logRendererEvent("storage", "ERROR", "settings not saved", { reason });
+        if (!saveFailing.current) setSaveProblem(reason);
+        saveFailing.current = true;
+      });
   }, [settings, isSplashMode, hydrated]);
 
   useEffect(() => {
@@ -390,5 +406,5 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     document.documentElement.style.fontSize = rootFontSize(settings.textSize);
   }, [settings.textSize, settings.language]);
 
-  return [settings, setSettings, hydrated] as const;
+  return [settings, setSettings, hydrated, saveProblem, dismissSaveProblem] as const;
 }

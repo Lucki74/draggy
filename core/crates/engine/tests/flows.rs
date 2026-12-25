@@ -26,6 +26,7 @@ use draggy_engine::platform::{Arch, Env, Files, Os, Platform};
 use draggy_engine::vram_probe::{VideoHost, detect_video_memory_gb};
 use draggy_tools::spawn::CancelToken;
 use draggy_web::policy::UrlPolicy;
+use tokio::sync::Notify;
 
 /// A process runner that answers from a table: the first entry whose key is in the command line wins.
 struct ScriptedRunner {
@@ -74,6 +75,8 @@ struct FakeNet {
     texts: AtomicUsize,
     /// A download that never finishes after its first bytes, like one cut off when the app quits.
     hangs: bool,
+    /// Told once a download hangs.
+    hanging: Notify,
     /// A download that fails transiently with a transfer error.
     fail_download: bool,
 }
@@ -91,6 +94,7 @@ impl FakeNet {
             on_list: None,
             texts: AtomicUsize::new(0),
             hangs: false,
+            hanging: Notify::new(),
             fail_download: false,
         }
     }
@@ -130,6 +134,7 @@ impl Downloader for FakeNet {
         // A real transfer gives way while it waits, which lets two installs overlap.
         tokio::task::yield_now().await;
         if self.hangs {
+            self.hanging.notify_one();
             std::future::pending::<()>().await;
         }
         Ok(())
@@ -2195,13 +2200,12 @@ async fn a_model_start_cut_off_mid_download_leaves_nothing_installed_and_the_nex
     let mut stalled = FakeNet::new(&settled_listing(), b"abc");
     stalled.hangs = true;
 
-    let cut = tokio::time::timeout(
-        Duration::from_millis(200),
-        start_with(&stalled, user_data.path()),
-    )
-    .await;
+    // The first start is dropped here, in the middle of its download.
+    tokio::select! {
+        started = start_with(&stalled, user_data.path()) => panic!("the stalled download ended: {started:?}"),
+        () = stalled.hanging.notified() => {}
+    }
 
-    assert!(cut.is_err(), "the stalled download should still be running");
     assert_eq!(stalled.downloads.load(Ordering::Relaxed), 1);
     assert!(!llama.exists());
 

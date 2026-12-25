@@ -20,10 +20,10 @@ use super::cdp_ws::{WsConnection, WsSession};
 use super::chrome_install::{install_root, installed_binary, profile_dir};
 use super::chrome_sandbox;
 use super::dialogs::{self, DialogState};
-use super::guard::{HostCheck, guard_requests};
+use super::guard::{HostCheck, guard_requests, landed_private};
+use super::pages;
 use super::pane::Tabs;
 use super::trace::{self, Trace};
-use super::{pages, policy};
 
 const PID_FILE: &str = "agent-chrome.pid";
 const STARTUP_WAIT: Duration = Duration::from_secs(15);
@@ -79,21 +79,15 @@ fn guard_responses(page: WsSession, conn: Arc<WsConnection>, target_id: String) 
     tokio::spawn(async move {
         loop {
             match responses.recv().await {
-                Ok(params) => {
-                    let remote = params["response"]["remoteIPAddress"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim();
-                    let bare = remote.trim_start_matches('[').trim_end_matches(']');
-                    if !bare.is_empty() && policy::is_private_host(bare) {
-                        tracing::warn!(target: SCOPE, "closing target after response from private IP");
-                        conn.forget_session(&page.session_id);
-                        let _ = conn
-                            .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
-                            .await;
-                        break;
-                    }
+                Ok(params) if landed_private(&params) => {
+                    tracing::warn!(target: SCOPE, "closing target after response from private IP");
+                    conn.forget_session(&page.session_id);
+                    let _ = conn
+                        .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
+                        .await;
+                    break;
                 }
+                Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(target: SCOPE, skipped, "network response events lagged");
                 }

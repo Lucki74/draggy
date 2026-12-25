@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
+import { ConfirmDialog } from "../settings/Controls";
 import { logRendererError } from "../logger";
 import type { TaskWorktree } from "../types";
 import { backendError } from "../backendErrors";
@@ -22,6 +23,8 @@ export function TaskBar({ workspaceId, task, t, onDone, onOpenParent, onSendMess
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<string[]>([]);
+  /** What the discard question says is lost, one sentence each. Null while nothing is asked. */
+  const [losses, setLosses] = useState<string[] | null>(null);
 
   const settle = async (run: () => Promise<{ success: boolean; error?: string } | undefined>, onSuccess: () => void) => {
     setBusy(true);
@@ -49,7 +52,25 @@ export function TaskBar({ workspaceId, task, t, onDone, onOpenParent, onSendMess
     );
   };
 
-  const discard = () => void settle(async () => window.draggy?.worktree.discard(workspaceId), onDone);
+  const askToDiscard = async () => {
+    setBusy(true);
+    setProblem(null);
+    const reply = await window.draggy?.worktree.pending(workspaceId).catch((error: unknown) => {
+      logRendererError("diff", "task worktree check failed", error);
+      return undefined;
+    });
+    setBusy(false);
+    const pending = reply?.success ? reply.pending : undefined;
+    const lost = pending
+      ? [pending.uncommitted && t("worktreeUncommitted"), pending.unmerged && t("worktreeUnmerged")]
+      : [t("worktreeUnchecked")];
+    setLosses(lost.filter((line) => line !== false));
+  };
+
+  const discard = () => {
+    setLosses(null);
+    void settle(async () => window.draggy?.worktree.discard(workspaceId), onDone);
+  };
 
   return (
     <div data-testid="task-bar" className="px-2 py-1.5 flex flex-col gap-1.5 border-b border-rule bg-surface-base flex-shrink-0 text-xs">
@@ -66,7 +87,7 @@ export function TaskBar({ workspaceId, task, t, onDone, onOpenParent, onSendMess
         <Button size="dense" variant="secondary" disabled={busy} onClick={() => merge("fastForward")}>
           {t("worktreeFastForward")}
         </Button>
-        <Button size="dense" variant="ghost" disabled={busy} onClick={discard}>
+        <Button size="dense" variant="ghost" disabled={busy} onClick={() => void askToDiscard()}>
           <Icon name="trash" size={14} />
           {t("worktreeDiscard")}
         </Button>
@@ -77,6 +98,19 @@ export function TaskBar({ workspaceId, task, t, onDone, onOpenParent, onSendMess
           </Button>
         )}
       </div>
+      {losses && (
+        <ConfirmDialog
+          title={t("worktreeDiscardTitle")}
+          body={[...losses, t("worktreeDiscardBody")]
+            .join(" ")
+            .replaceAll("{branch}", () => task.branch)
+            .replaceAll("{base}", () => task.baseBranch)}
+          confirmLabel={t("worktreeDiscard")}
+          cancelLabel={t("cancel")}
+          onConfirm={discard}
+          onCancel={() => setLosses(null)}
+        />
+      )}
       {problem && <div className="text-danger">{problem}</div>}
       {conflicts.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-text-secondary">
