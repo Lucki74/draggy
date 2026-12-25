@@ -471,6 +471,16 @@ mod export {
                 expect(2..=2, vec!["Title.---Page2---Author.Text.".to_owned()]),
             ),
             (
+                // Measured from a wrapper without a box of its own, the text after it would start on a new sheet.
+                "a stack with a wrapper that has no box",
+                format!(
+                    "{}<section style=\"display:flex;flex-direction:column\"><div style=\"display:contents\"><p>In.</p></div>{}</section>",
+                    paragraphs[..8].concat(),
+                    each("<p>After#.</p>", 40).concat()
+                ),
+                expect(3..=3, vec!["In.After1.".to_owned()]),
+            ),
+            (
                 // The chart moves on to the second sheet, and must take what follows along.
                 "a chart in a column with a height of its own",
                 "<style>main{height:1500px;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main><p>Next.</p>".to_owned(),
@@ -601,6 +611,15 @@ mod export {
                 "a page break in a box that has nothing to scroll",
                 "<style>div{height:100vh;overflow:hidden}main{height:100%;overflow:auto}h2{break-before:page}</style><div><main><p>One.</p><h2>Two.</h2></main></div>".to_owned(),
                 expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                // Let out at the side, the row would be too wide for any sheet.
+                "a page break in a box that cuts off a wide row",
+                format!(
+                    "<style>main{{overflow-x:hidden}}div{{width:2400px}}h2{{break-before:page}}</style><main><div>One.</div>{}<h2>Two.</h2></main>",
+                    paragraphs[..8].concat()
+                ),
+                expect(2..=2, vec!["One.".to_owned(), "---Page2---Two.".to_owned()]),
             ),
             (
                 "a page that scrolls inside a box with a message waiting below it",
