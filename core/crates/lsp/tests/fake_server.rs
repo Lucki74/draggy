@@ -1,6 +1,7 @@
 //! The client against a fake language server over in-memory pipes: it answers `initialize`, asks for settings,
-//! and publishes a type error for any text that assigns a string to `n`.
+//! and publishes a type error for any text that assigns a string to `n`, in a file or in the `shared` one beside it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -37,8 +38,11 @@ async fn write(writer: &mut DuplexStream, message: Value) {
 /// How the fake server tells what it found.
 #[derive(Clone, Copy, PartialEq)]
 enum Tells {
-    /// Publishes after every change, as gopls, pyright and clangd do.
+    /// Publishes after every change and an empty list for a closed file, as clangd does. It reads other files from the
+    /// disk each time.
     Always,
+    /// The same, as gopls and pyright do: it keeps its copy of other files until it is told that they changed.
+    FromMemory,
     /// As rust-analyzer does: publishes only a changed result, answers `textDocument/diagnostic`, with an empty report
     /// until it has loaded the project, and cancels the first request after that.
     WhenPulled,
@@ -65,7 +69,7 @@ const MISMATCH: &str = "Type 'string' is not assignable to type 'number'.";
 
 fn capabilities(tells: Tells) -> Value {
     match tells {
-        Tells::Always => json!({}),
+        Tells::Always | Tells::FromMemory => json!({}),
         Tells::WhenPulled => json!({"diagnosticProvider": {"interFileDependencies": true}}),
         Tells::WhenAsked => {
             json!({"executeCommandProvider": {"commands": ["typescript.tsserverRequest"]}})
@@ -83,6 +87,8 @@ fn fake(
         let mut reader = BufReader::new(from_client);
         let mut seen = Vec::new();
         let mut text = String::new();
+        let mut open: HashMap<String, String> = HashMap::new();
+        let mut copies: HashMap<PathBuf, String> = HashMap::new();
         let mut last: Option<Vec<Value>> = None;
         let mut pulls = 0;
         while let Some(message) = read(&mut reader).await {
@@ -107,14 +113,43 @@ fn fake(
                         .or(message["params"]["contentChanges"][0]["text"].as_str())
                         .unwrap_or_default()
                         .to_owned();
-                    let found = errors(&text);
+                    let file = path_of(&uri);
+                    open.insert(path_uri(&file), text.clone());
+                    let shared = file
+                        .with_file_name("shared")
+                        .with_extension(file.extension().expect("a source file"));
+                    let on_disk = || std::fs::read_to_string(&shared).unwrap_or_default();
+                    let beside = if tells == Tells::FromMemory {
+                        open.get(&path_uri(&shared)).cloned().unwrap_or_else(|| {
+                            copies.entry(shared.clone()).or_insert_with(on_disk).clone()
+                        })
+                    } else {
+                        on_disk()
+                    };
+                    let mut found = errors(&text);
+                    if shared != file {
+                        found.extend(errors(&beside));
+                    }
                     let same = last.as_ref() == Some(&found);
                     last = Some(found.clone());
                     if tells == Tells::WhenPulled || (tells == Tells::WhenAsked && same) {
                         continue;
                     }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    write(&mut to_client, json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}})).await;
+                    // Opening a file again builds it anew, long after the empty list for the closed one went out.
+                    let version = &message["params"]["textDocument"]["version"];
+                    let again = method == "textDocument/didOpen" && *version != 1;
+                    tokio::time::sleep(Duration::from_millis(if again { 400 } else { 50 })).await;
+                    write(&mut to_client, json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "version": version, "diagnostics": found}})).await;
+                }
+                "textDocument/didClose" => {
+                    let uri = message["params"]["textDocument"]["uri"].clone();
+                    open.remove(&path_uri(&path_of(&uri)));
+                    write(&mut to_client, json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})).await;
+                }
+                "workspace/didChangeWatchedFiles" => {
+                    for change in message["params"]["changes"].as_array().expect("changes") {
+                        copies.remove(&path_of(&change["uri"]));
+                    }
                 }
                 "textDocument/diagnostic" => {
                     pulls += 1;
@@ -162,6 +197,11 @@ fn fake(
     })
 }
 
+fn path_of(uri: &Value) -> PathBuf {
+    let uri = url::Url::parse(uri.as_str().expect("a uri")).expect("a valid uri");
+    uri.to_file_path().expect("a file")
+}
+
 fn server(id: &str) -> &'static Server {
     SERVERS
         .iter()
@@ -170,10 +210,11 @@ fn server(id: &str) -> &'static Server {
 }
 
 /// What a check of one file finds: how many errors, or None when the server gave no answer.
-async fn check(client: &Client, file: &PathBuf, text: &str) -> Option<usize> {
-    client.sync(file, text).await.expect("sent");
+async fn check(client: &Client, file: &Path, text: &str) -> Option<usize> {
     let soon = Instant::now() + Duration::from_millis(1500);
-    let found = client.diagnostics(std::slice::from_ref(file), soon).await;
+    let found = client
+        .check(&[&(file.to_path_buf(), text.to_owned())], soon)
+        .await;
     found
         .unanswered
         .is_empty()
@@ -343,13 +384,121 @@ async fn a_server_that_is_silent_when_nothing_changed_is_asked() {
 }
 
 #[tokio::test]
-async fn the_same_text_keeps_the_answer_of_a_server_that_only_publishes() {
+async fn a_server_that_only_publishes_checks_the_same_text_again() {
     let (client_out, server_in) = tokio::io::duplex(1 << 16);
     let (server_out, client_in) = tokio::io::duplex(1 << 16);
     let _seen = fake(server_out, server_in, Tells::Always);
     let client = Client::over(server("gopls"), Box::new(client_out), client_in);
     client.initialize(&project()).await.expect("initialized");
     answers_when_nothing_changed(&client).await;
+}
+
+const CLEAN: &str = "let n: number = 1;\n";
+const BROKEN: &str = "n = \"two\";\n";
+
+/// Starts a publishing server on a real folder with the files `main` and `shared`, both clean.
+async fn with_shared_file(
+    id: &str,
+    tells: Tells,
+    extension: &str,
+) -> (std::sync::Arc<Client>, tempfile::TempDir, PathBuf, PathBuf) {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let main = folder.path().join("main").with_extension(extension);
+    let shared = folder.path().join("shared").with_extension(extension);
+    std::fs::write(&main, CLEAN).expect("write");
+    std::fs::write(&shared, CLEAN).expect("write");
+    let (client_out, server_in) = tokio::io::duplex(1 << 16);
+    let (server_out, client_in) = tokio::io::duplex(1 << 16);
+    fake(server_out, server_in, tells);
+    let client = Client::over(server(id), Box::new(client_out), client_in);
+    client.initialize(folder.path()).await.expect("initialized");
+    (client, folder, main, shared)
+}
+
+const PUBLISHING: [(&str, Tells, &str); 3] = [
+    ("clangd", Tells::Always, "h"),
+    ("gopls", Tells::FromMemory, "go"),
+    ("pyright", Tells::FromMemory, "py"),
+];
+
+#[tokio::test]
+async fn an_unchanged_file_hears_of_a_change_in_a_file_it_uses() {
+    for (id, tells, extension) in PUBLISHING {
+        let (client, _folder, main, shared) = with_shared_file(id, tells, extension).await;
+        assert_eq!(check(&client, &main, CLEAN).await, Some(0), "{id}");
+        std::fs::write(&shared, BROKEN).expect("write");
+        assert_eq!(check(&client, &main, CLEAN).await, Some(1), "{id}: new");
+        std::fs::write(&shared, CLEAN).expect("write");
+        assert_eq!(check(&client, &main, CLEAN).await, Some(0), "{id}: fixed");
+    }
+}
+
+#[tokio::test]
+async fn a_file_the_server_has_open_is_read_again_when_it_changed_on_disk() {
+    let (client, _folder, main, shared) = with_shared_file("gopls", Tells::FromMemory, "go").await;
+    assert_eq!(check(&client, &shared, CLEAN).await, Some(0));
+    assert_eq!(check(&client, &main, CLEAN).await, Some(0));
+    std::fs::write(&shared, BROKEN).expect("write");
+    assert_eq!(check(&client, &main, CLEAN).await, Some(1), "changed");
+    std::fs::remove_file(&shared).expect("remove");
+    assert_eq!(check(&client, &main, CLEAN).await, Some(0), "removed");
+}
+
+/// Checks a file with rust-analyzer after `status`, which answers with the diagnostics `items`.
+async fn after_status(status: Value, items: Value) -> Checked {
+    let (client_out, server_in) = tokio::io::duplex(1 << 16);
+    let (mut server_out, client_in) = tokio::io::duplex(1 << 16);
+    let client = Client::over(server("rust-analyzer"), Box::new(client_out), client_in);
+    tokio::spawn(async move {
+        let mut asked = BufReader::new(server_in);
+        while let Some(message) = read(&mut asked).await {
+            let result = match message["method"].as_str() {
+                Some("initialize") => json!({"capabilities": capabilities(Tells::WhenPulled)}),
+                Some("textDocument/diagnostic") => json!({"kind": "full", "items": items}),
+                _ => continue,
+            };
+            write(
+                &mut server_out,
+                json!({"jsonrpc": "2.0", "method": "experimental/serverStatus", "params": status}),
+            )
+            .await;
+            write(
+                &mut server_out,
+                json!({"jsonrpc": "2.0", "id": message["id"], "result": result}),
+            )
+            .await;
+        }
+    });
+    client.initialize(&project()).await.expect("initialized");
+    let file = (project().join("main.rs"), "fn main() {}".to_owned());
+    let soon = Instant::now() + Duration::from_millis(1500);
+    client.check(&[&file], soon).await
+}
+
+#[tokio::test]
+async fn a_file_outside_a_cargo_project_is_not_checked() {
+    let warning =
+        |message: &str| json!({"health": "warning", "quiescent": true, "message": message});
+    let no_project = warning("Failed to discover workspace.\nConsider adding the `Cargo.toml`");
+    let found = after_status(no_project.clone(), json!([])).await;
+    assert_eq!(found.unanswered.len(), 1, "no project");
+
+    let syntax = json!([errors(BROKEN)[0]]);
+    let found = after_status(no_project, syntax).await;
+    assert_eq!(
+        (found.diagnostics.len(), found.unanswered.len()),
+        (1, 1),
+        "a syntax error still counts"
+    );
+
+    let range = json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}});
+    let unlinked = json!([{"range": range, "severity": 4, "code": "unlinked-file", "message": "This file is not included in any crates"}]);
+    let found = after_status(json!({"health": "ok", "quiescent": true}), unlinked).await;
+    assert_eq!(found.unanswered.len(), 1, "no crate includes it");
+
+    let limited = warning("Failed to run build scripts of some packages.");
+    let found = after_status(limited, json!([])).await;
+    assert_eq!(found, Checked::default(), "a loaded project with a warning");
 }
 
 #[tokio::test]

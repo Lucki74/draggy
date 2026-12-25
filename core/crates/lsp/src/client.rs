@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, oneshot};
 
-use crate::servers::Server;
+use crate::servers::{Server, Stamps};
 use crate::{Checked, Diagnostic};
 
 /// How long `initialize` may take before the server counts as broken.
@@ -24,6 +24,10 @@ const QUIET: Duration = Duration::from_millis(300);
 const ASK_AGAIN: Duration = Duration::from_millis(100);
 /// The command typescript-language-server passes on to tsserver.
 const TSSERVER_REQUEST: &str = "typescript.tsserverRequest";
+/// How rust-analyzer's status says that it found no Cargo project. Its health is then only a warning.
+const NO_PROJECT: &str = "Failed to discover workspace";
+/// rust-analyzer's code for a file no crate includes, in which it finds syntax errors only.
+const UNLINKED: &str = "unlinked-file";
 
 type Writer = Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Send + Unpin>>>;
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
@@ -31,6 +35,7 @@ type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
 #[derive(Debug, Clone)]
 struct Published {
     at: Instant,
+    version: Option<i64>,
     diagnostics: Vec<Value>,
 }
 
@@ -39,13 +44,28 @@ struct Shared {
     published: Mutex<HashMap<String, Published>>,
     /// Whether a server that reports its state has loaded the project.
     loaded: AtomicBool,
+    /// Whether it said that there is no project to load.
+    no_project: AtomicBool,
     changed: Notify,
 }
 
 struct Open {
+    path: PathBuf,
     version: i32,
     text: String,
     synced: Instant,
+    /// Closed and opened again. Servers publish an empty list without a version for a closed file.
+    reopened: bool,
+}
+
+/// Files whose text on disk is another one than the server has; None for a file that is gone.
+type Differing = Vec<(PathBuf, Option<String>)>;
+
+/// The project folder, and the files a server that doesn't watch the disk was last told about.
+#[derive(Clone, Default)]
+struct Project {
+    root: PathBuf,
+    stamps: Stamps,
 }
 
 /// How a server says what it found. rust-analyzer and typescript-language-server publish nothing when a change leaves
@@ -79,6 +99,7 @@ pub struct Client {
     pending: Pending,
     shared: Arc<Shared>,
     open: Mutex<HashMap<String, Open>>,
+    project: Mutex<Project>,
     way: Mutex<Way>,
     last_used: Mutex<Instant>,
     child: Mutex<Option<Child>>,
@@ -200,14 +221,20 @@ fn from_tsserver(raw: &Value) -> Value {
     })
 }
 
-/// What the server published for a file since its text last changed.
+/// What the server published for a file since it was last sent.
 fn current<'a>(
     open: &HashMap<String, Open>,
     published: &'a HashMap<String, Published>,
     key: &str,
 ) -> Option<&'a Published> {
-    let synced = open.get(key)?.synced;
-    published.get(key).filter(|found| found.at >= synced)
+    let entry = open.get(key)?;
+    published
+        .get(key)
+        .filter(|found| found.at >= entry.synced)
+        .filter(|found| match found.version {
+            Some(version) => version == i64::from(entry.version),
+            None => !entry.reopened,
+        })
 }
 
 impl Client {
@@ -247,6 +274,7 @@ impl Client {
             pending: Pending::default(),
             shared: Arc::new(Shared::default()),
             open: Mutex::new(HashMap::new()),
+            project: Mutex::default(),
             way: Mutex::default(),
             last_used: Mutex::new(Instant::now()),
             child: Mutex::new(None),
@@ -274,6 +302,7 @@ impl Client {
                             uri_key(uri),
                             Published {
                                 at: Instant::now(),
+                                version: params["version"].as_i64(),
                                 diagnostics,
                             },
                         );
@@ -282,6 +311,10 @@ impl Client {
                     (Some("experimental/serverStatus"), None) => {
                         let status = &message["params"];
                         let loaded = status["quiescent"] == true && status["health"] != "error";
+                        let no_project = status["message"]
+                            .as_str()
+                            .is_some_and(|message| message.contains(NO_PROJECT));
+                        shared.no_project.store(no_project, Ordering::Relaxed);
                         shared.loaded.store(loaded, Ordering::Relaxed);
                         shared.changed.notify_waiters();
                     }
@@ -351,6 +384,8 @@ impl Client {
     }
 
     pub async fn initialize(&self, root: &Path) -> Result<(), String> {
+        let (_, project) = self.on_disk(root.to_path_buf(), Vec::new()).await?;
+        *lock(&self.project) = project;
         let uri = path_uri(root);
         let name = root
             .file_name()
@@ -380,27 +415,141 @@ impl Client {
         self.notify("initialized", json!({})).await
     }
 
-    /// Sends a file's text: `didOpen` the first time, a whole-text `didChange` when it is another text. The same text
-    /// is not sent again, so what the server said about it still counts.
+    /// Checks the files as they are now, against everything else as it is on disk.
+    pub async fn check(&self, files: &[&(PathBuf, String)], deadline: Instant) -> Checked {
+        let all: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).collect();
+        if self.catch_up(&all).await.is_err() {
+            return Checked {
+                diagnostics: Vec::new(),
+                unanswered: all,
+            };
+        }
+        let mut checked = Checked::default();
+        let mut sent = Vec::new();
+        // New texts go first, so that a file opened again for a fresh answer is checked against them.
+        let (same, new): (Vec<_>, Vec<_>) = files.iter().copied().partition(|(path, text)| {
+            lock(&self.open)
+                .get(&uri_key(&path_uri(path)))
+                .is_some_and(|entry| entry.text == *text)
+        });
+        for (path, text) in new.into_iter().chain(same) {
+            if self.sync(path, text).await.is_ok() {
+                sent.push(path.clone());
+            } else {
+                checked.unanswered.push(path.clone());
+            }
+        }
+        let answer = self.diagnostics(&sent, deadline).await;
+        checked.diagnostics.extend(answer.diagnostics);
+        checked.unanswered.extend(answer.unanswered);
+        checked
+    }
+
+    /// Which of the `open` texts differ on disk, and the project's files as they are now.
+    async fn on_disk(
+        &self,
+        root: PathBuf,
+        open: Vec<(PathBuf, String)>,
+    ) -> Result<(Differing, Project), String> {
+        let server = self.server;
+        tokio::task::spawn_blocking(move || {
+            let mut differing = Vec::new();
+            for (path, text) in open {
+                match std::fs::read_to_string(&path) {
+                    Ok(now) if now != text => differing.push((path, Some(now))),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        differing.push((path, None));
+                    }
+                    _ => {}
+                }
+            }
+            let stamps = server.stamps(&root);
+            (differing, Project { root, stamps })
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
+    /// Tells the server what changed on disk since the last check, such as through a command. It would otherwise use
+    /// its old copy of every file but the `checked` ones.
+    async fn catch_up(&self, checked: &[PathBuf]) -> Result<(), String> {
+        let open = lock(&self.open)
+            .values()
+            .filter(|entry| !checked.contains(&entry.path))
+            .map(|entry| (entry.path.clone(), entry.text.clone()))
+            .collect();
+        let root = lock(&self.project).root.clone();
+        let (differing, project) = self.on_disk(root, open).await?;
+        let before = std::mem::replace(&mut *lock(&self.project), project.clone());
+        let mut changes = Vec::new();
+        for (path, stamp) in &project.stamps {
+            match before.stamps.get(path) {
+                None => changes.push(json!({"uri": path_uri(path), "type": 1})),
+                Some(old) if old != stamp => {
+                    changes.push(json!({"uri": path_uri(path), "type": 2}));
+                }
+                Some(_) => {}
+            }
+        }
+        for path in before.stamps.keys() {
+            if !project.stamps.contains_key(path) {
+                changes.push(json!({"uri": path_uri(path), "type": 3}));
+            }
+        }
+        if !changes.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": changes}),
+            )
+            .await?;
+        }
+        for (path, text) in differing {
+            if let Some(text) = text {
+                self.sync(&path, &text).await?;
+            } else {
+                lock(&self.open).remove(&uri_key(&path_uri(&path)));
+                self.close(&path).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn close(&self, path: &Path) -> Result<(), String> {
+        self.notify(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": path_uri(path)}}),
+        )
+        .await
+    }
+
+    /// Sends a file's text: `didOpen` the first time, a whole-text `didChange` when it is another text. For the same
+    /// text a server that only publishes gets the file closed and opened again, since another file may have changed.
     pub async fn sync(&self, path: &Path, text: &str) -> Result<(), String> {
         *lock(&self.last_used) = Instant::now();
         let uri = path_uri(path);
-        let version = {
+        let asked = *lock(&self.way) != Way::Published;
+        let (version, same) = {
             let mut open = lock(&self.open);
-            let version = match open.get(&uri_key(&uri)) {
-                Some(entry) if entry.text == text => return Ok(()),
-                Some(entry) => entry.version + 1,
-                None => 1,
-            };
+            let before = open.get(&uri_key(&uri));
+            let same = before.is_some_and(|entry| entry.text == text);
+            if same && asked {
+                return Ok(());
+            }
+            let version = before.map_or(1, |entry| entry.version + 1);
             let entry = Open {
+                path: path.to_path_buf(),
                 version,
                 text: text.to_owned(),
                 synced: Instant::now(),
+                reopened: same || before.is_some_and(|entry| entry.reopened),
             };
             open.insert(uri_key(&uri), entry);
-            version
+            (version, same)
         };
-        if version == 1 {
+        if same {
+            self.close(path).await?;
+        }
+        if version == 1 || same {
             self.notify(
                 "textDocument/didOpen",
                 json!({"textDocument": {
@@ -439,6 +588,12 @@ impl Client {
                 checked.unanswered.push(path.clone());
                 continue;
             };
+            // Outside a project the syntax errors count, but finding none says nothing about the types.
+            if self.shared.no_project.load(Ordering::Relaxed)
+                || found.iter().any(|raw| raw["code"] == UNLINKED)
+            {
+                checked.unanswered.push(path.clone());
+            }
             checked.diagnostics.extend(
                 found
                     .iter()
@@ -514,8 +669,8 @@ impl Client {
         Some(found)
     }
 
-    /// Waits until the server published for every file since its text last changed and then went quiet, or until the
-    /// deadline. What it published before that is about older text, so that file counts as unanswered.
+    /// Waits until the server published for every file since it was last sent and then went quiet, or until the
+    /// deadline. What it published before that may be out of date, so that file counts as unanswered.
     async fn published(&self, paths: &[PathBuf], deadline: Instant) -> Checked {
         let keys: Vec<(PathBuf, String)> = paths
             .iter()

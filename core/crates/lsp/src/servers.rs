@@ -1,10 +1,25 @@
 //! The language servers Draggy starts when it finds them on PATH, one per language, and how each is told to stay
 //! away from the project's own code where it can.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
+use draggy_tools::files::SKIPPED_DIRS;
 use serde_json::{Value, json};
+
+/// Files with when each was last changed and its size.
+pub type Stamps = HashMap<PathBuf, (Option<SystemTime>, u64)>;
+
+/// Files other than sources that decide how gopls and pyright read a project.
+const PROJECT_FILES: [&str; 5] = [
+    "go.mod",
+    "go.sum",
+    "go.work",
+    "pyproject.toml",
+    "pyrightconfig.json",
+];
 
 /// One language server: the program to find on PATH, its arguments and the files it checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +119,42 @@ impl Server {
     /// Whether the server says when it has loaded the project. Until then its answers are empty, whatever is in the file.
     pub fn reports_loading(&self) -> bool {
         self.id == "rust-analyzer"
+    }
+
+    /// The files under `root` the server has to be told about when they change: gopls and pyright leave watching the
+    /// disk to the editor. Empty for the others, which watch it themselves or read it again for each check.
+    pub fn stamps(&self, root: &Path) -> Stamps {
+        let mut found = Stamps::new();
+        if matches!(self.id, "gopls" | "pyright") {
+            self.walk(root, &mut found);
+        }
+        found
+    }
+
+    fn walk(&self, folder: &Path, found: &mut Stamps) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => {
+                    if !SKIPPED_DIRS.contains(&&*name) {
+                        self.walk(&path, found);
+                    }
+                }
+                Ok(kind) if kind.is_file() => {
+                    let ours = PROJECT_FILES.contains(&&*name)
+                        || Self::for_path(&path).is_some_and(|server| server.id == self.id);
+                    if ours && let Ok(about) = entry.metadata() {
+                        found.insert(path, (about.modified().ok(), about.len()));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Variables for the server's process. gopls keeps to the installed Go, downloads nothing and builds no cgo.

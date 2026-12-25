@@ -261,15 +261,7 @@ impl Manager {
                     .extend(files.iter().map(|(path, _)| path.clone()));
                 continue;
             };
-            let mut paths = Vec::new();
-            for (path, text) in files {
-                if client.sync(path, text).await.is_ok() {
-                    paths.push(path.clone());
-                } else {
-                    checked.unanswered.push(path.clone());
-                }
-            }
-            let answer = client.diagnostics(&paths, deadline).await;
+            let answer = client.check(&files, deadline).await;
             checked.diagnostics.extend(answer.diagnostics);
             checked.unanswered.extend(answer.unanswered);
         }
