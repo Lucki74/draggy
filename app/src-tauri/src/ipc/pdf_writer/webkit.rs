@@ -101,15 +101,31 @@ const COLUMNS: &str = r"(width, height, distance) => {
         style.cssText = before;
         return [target, after];
     });
-    const visibility = (element) => {
-        const style = getComputedStyle(element);
-        return style.visibility === 'visible' ? Number(style.opacity) : 0;
+    const look = (element) => {
+        const { visibility, opacity, clipPath } = getComputedStyle(element);
+        const box = boxOf(element);
+        const isShown = visibility === 'visible' && box.width > 0 && box.height > 0;
+        return { shown: isShown ? Number(opacity) : 0, isClipped: clipPath !== 'none' };
     };
+    // A look after each change would lay the page out every time, so the first animations of all elements go together,
+    // then the second ones.
+    const rounds = [];
+    const counts = new Map();
     for (const [target, after] of ends) {
-        const style = styleOf(target);
-        const [shown, before] = [visibility(target), style.cssText];
-        style.cssText = after;
-        if (visibility(target) <= shown) style.cssText = before;
+        const count = counts.get(target) ?? 0;
+        counts.set(target, count + 1);
+        (rounds[count] ??= []).push([target, after]);
+    }
+    for (const round of rounds) {
+        const before = round.map(([target]) => ({ ...look(target), styles: styleOf(target).cssText }));
+        for (const [target, after] of round) styleOf(target).cssText = after;
+        const now = round.map(([target]) => look(target).shown);
+        round.forEach(([target], index) => {
+            const { shown, isClipped, styles } = before[index];
+            if (now[index] < shown || (now[index] === shown && !isClipped)) styleOf(target).cssText = styles;
+            // Even one that cuts off nothing in the end does so where its element goes on to the next sheet.
+            else if (isClipped) set(target, { 'clip-path': 'none' });
+        });
     }
     // WebKit does not divide a layer of its own among columns, and what is on it goes missing after the first sheet.
     // So nothing may keep what gives it one: these styles, a fixed or sticky place, scrolling and depth.
@@ -148,7 +164,10 @@ const COLUMNS: &str = r"(width, height, distance) => {
             const free = { height: 'auto', 'max-height': 'none', 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
             // Fixed to the window, it would end with the first sheet.
             const place = isPlaced(style) ? { position: 'absolute', top: style.top, bottom: 'auto' } : {};
-            growing.set(box, { ...free, ...place });
+            // From nothing it would only grow into the room that the window gave it.
+            const isInColumn = getComputedStyle(parentOf(box)).flexDirection.startsWith('column');
+            const basis = isInColumn ? { 'flex-basis': 'auto' } : {};
+            growing.set(box, { ...free, ...place, ...basis });
         }
     }
     const shown = scrollers.map((element) => {
@@ -249,8 +268,12 @@ const COLUMNS: &str = r"(width, height, distance) => {
         if (display.endsWith('flex')) return flexDirection === 'column';
         return display.endsWith('grid') && !gridTemplateColumns.includes(' ');
     };
+    // What takes its height as a part of the box around it.
+    const shares = [...body.querySelectorAll('*')].filter(
+        (element) => element.computedStyleMap?.().get('height')?.unit === 'percent',
+    );
     const unstack = (parent) => {
-        const { rowGap } = getComputedStyle(parent);
+        const { rowGap, overflowY } = getComputedStyle(parent);
         const between = rowGap.endsWith('px') ? parseFloat(rowGap) : 0;
         const frame = boxOf(parent);
         const rows = [];
@@ -266,11 +289,14 @@ const COLUMNS: &str = r"(width, height, distance) => {
                 width: style.width,
                 height: style.height,
                 isCut: style.overflowY !== 'visible',
+                shares: shares.filter((share) => child.contains(share)).map((share) => [share, boxOf(share).height]),
                 isWider: right - left > frame.right - frame.left + 1,
                 isCentred: Math.abs(left - frame.left - (frame.right - right)) < 1,
             });
         }
         set(parent, { display: 'flow-root' });
+        // What moves on to the next sheet needs more room, or it would cover what follows.
+        if (overflowY === 'visible') set(parent, { height: 'auto', 'max-height': 'none' });
         rows.forEach(({ child, display, above }, index) => {
             set(child, { display });
             if (index === 0) return;
@@ -284,10 +310,14 @@ const COLUMNS: &str = r"(width, height, distance) => {
             ({ child, width: drawn }) => Math.abs(parseFloat(getComputedStyle(child).width) - parseFloat(drawn)) > 0.5,
         );
         for (const { child, width: drawn } of resized) set(child, { width: drawn, 'max-width': '100%' });
-        // One that was stretched keeps its height too, and so does one that cuts off what it has no room for.
-        for (const { child, height: drawn, isCut } of rows) {
-            const change = parseFloat(getComputedStyle(child).height) - parseFloat(drawn);
-            if (change < -0.5 || (isCut && change > 0.5)) set(child, { height: drawn });
+        for (const { child, height: drawn, isCut, shares: before } of rows) {
+            const [now, then] = [parseFloat(getComputedStyle(child).height), parseFloat(drawn)];
+            // One that cuts off what it has no room for still does.
+            if (isCut && now > then + 0.5) set(child, { height: drawn });
+            // One that was stretched shrinks, and a chart in it too. Kept on one sheet, nothing in it can outgrow it.
+            const hasShrunk = before.some(([share, size]) => boxOf(share).height < size - 0.5);
+            if (!hasShrunk || now >= Math.min(then, height)) continue;
+            set(child, { height: `${Math.min(then, height)}px`, 'break-inside': 'avoid' });
         }
         // Boxes are measured as drawn, and styles before any zoom.
         const zoom = frame.width / parent.offsetWidth || 1;

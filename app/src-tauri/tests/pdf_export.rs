@@ -445,8 +445,22 @@ mod export {
             (
                 // If the box in the middle lost its height, all would fit on one page.
                 "a chart that fills the rest of the window",
-                "<style>body{margin:20px}main{height:100vh;display:flex;flex-direction:column}div{flex:1}</style><main><h1>Title.</h1><div></div><p>Legend.</p></main>".to_owned(),
+                "<style>body{margin:20px}main{height:100vh;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main>".to_owned(),
                 expect(2..=2, vec!["Title.---Page2---Legend.".to_owned()]),
+            ),
+            (
+                "a footer below a page with a side bar",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column;min-height:100vh}}main{{flex:1}}aside{{height:100%}}</style><main><aside>Side.</aside>{}<p>Tail.</p></main><footer>Foot.</footer>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, vec!["Tail.Foot.".to_owned()]),
+            ),
+            (
+                // The chart moves on to the second sheet, and must take what follows along.
+                "a chart in a column with a height of its own",
+                "<style>main{height:1500px;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main><p>Next.</p>".to_owned(),
+                expect(3..=3, vec!["Legend.Next.".to_owned()]),
             ),
             (
                 // A line cut in two at the edge of a sheet would be there twice.
@@ -572,7 +586,7 @@ mod export {
             (
                 "a page that scrolls inside a box with a message waiting below it",
                 format!(
-                    "<style>div{{position:relative;height:100vh;display:flex;overflow:hidden}}main{{overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
+                    "<style>div{{position:relative;height:100vh;display:flex;flex-direction:column;overflow:hidden}}main{{flex:1 1 0;overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
@@ -607,6 +621,14 @@ mod export {
                 "text that leaves as the page scrolls",
                 format!(
                     "<style>@keyframes hide{{to{{opacity:0}}}}p{{animation:hide linear forwards;animation-timeline:view();animation-range:exit}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that grows as the page scrolls",
+                format!(
+                    "<style>@keyframes grow{{to{{transform:none}}}}p{{transform:scale(0);animation:grow linear forwards;animation-timeline:view()}}</style>{}",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
