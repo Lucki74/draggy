@@ -25,6 +25,8 @@ struct Watched {
     report: Box<dyn Fn(LoadStep)>,
     /// WebKit's own object for the load asked for last, and the number of that request.
     asked: RefCell<Option<(Retained<WKNavigation>, u64)>>,
+    /// The load that began last, whoever asked for it.
+    begun: RefCell<Option<Retained<WKNavigation>>>,
     /// The request that WebKit seemed to be doing nothing for when last looked at.
     idle: Cell<Option<u64>>,
 }
@@ -84,6 +86,10 @@ extern "C-unwind" fn started(
     view: &WKWebView,
     navigation: Option<&WKNavigation>,
 ) {
+    if let Some(watcher) = watcher_of(view) {
+        let begun = navigation.map(Message::retain);
+        watcher.ivars().begun.replace(begun);
+    }
     report(view, navigation, |request| LoadStep::Started {
         request,
         left: page_on_screen(view),
@@ -144,9 +150,12 @@ extern "C-unwind" fn broke_off(
     ended(view, navigation);
 }
 
+/// The view's own `isLoading` cannot tell what goes on after this load: a request that will load nothing counts too.
 fn ended(view: &WKWebView, navigation: Option<&WKNavigation>) {
-    // SAFETY: a read-only property.
-    let loading = unsafe { view.isLoading() };
+    let loading = watcher_of(view).is_some_and(|watcher| {
+        let begun = watcher.ivars().begun.borrow();
+        begun.as_deref().map(ptr::from_ref) != navigation.map(ptr::from_ref)
+    });
     report(view, navigation, |request| LoadStep::Stopped {
         request,
         loading,
@@ -206,6 +215,7 @@ pub fn watch(
             let watcher = Watcher::alloc().set_ivars(Watched {
                 report: Box::new(on_step),
                 asked: RefCell::default(),
+                begun: RefCell::default(),
                 idle: Cell::default(),
             });
             let watcher: Retained<Watcher> = msg_send![super(watcher), init];
@@ -228,19 +238,23 @@ pub fn load(webview: &Webview, url: &Url, request: u64) -> tauri::Result<()> {
     webview.with_webview(move |platform| {
         // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
         let view = unsafe { &*platform.inner().cast::<WKWebView>() };
-        let is_part = page_load::is_part_of(&address, &page_on_screen(view));
-        // SAFETY: a plain call with an owned argument.
-        let navigation = NSURL::URLWithString(&NSString::from_str(&address))
-            .and_then(|url| unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) });
         let Some(watcher) = watcher_of(view) else {
             return;
         };
         let watched = watcher.ivars();
-        let is_loading = navigation.is_some() && !is_part;
+        // Two requests made at once may get here in the other order.
+        let last = watched.asked.borrow().as_ref().map(|(_, last)| *last);
+        if last > Some(request) {
+            return;
+        }
+        let is_part = page_load::is_part_of(&address, &page_on_screen(view));
+        // SAFETY: a plain call with an owned argument.
+        let navigation = NSURL::URLWithString(&NSString::from_str(&address))
+            .and_then(|url| unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) });
         let asked = navigation.map(|navigation| (navigation, request));
         watched.asked.replace(asked);
-        if !is_loading {
-            (watched.report)(LoadStep::NothingToLoad { request });
+        if is_part {
+            (watched.report)(LoadStep::Moved { request });
         }
     })
 }
