@@ -137,10 +137,14 @@ static HTML_TAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DOCTYPE_OR_HTML: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<!doctype\b|<html\b").expect("regex"));
-static HEAD_OPEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<head\b[^>]*>").expect("regex"));
 static SCRIPT_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?script)\b").expect("regex"));
+static LINK_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<link\b").expect("regex"));
+
+/// Goes before all of a document, so no markup in it can hide the policy. Browsers look hosts up in advance despite
+/// a policy, and once that is turned off a later tag cannot turn it on again.
+const OFFLINE: &str = r##"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;" />
+<meta http-equiv="x-dns-prefetch-control" content="off" />"##;
 
 /// Escapes the five HTML-significant characters.
 pub fn escape_html(value: &str) -> String {
@@ -414,27 +418,29 @@ fn strip_scripts(html: &str) -> String {
     SCRIPT_TAG.replace_all(&current, "&lt;$1").into_owned()
 }
 
-/// The full page handed to the printer. Its policy blocks every network fetch; scripts are off too.
+/// Turns each link element, which can open a connection despite the policy, into the obsolete `basefont`. Browsers
+/// ignore that one and parse it the same way, so the rest of the page stays as it was.
+fn disarm_links(html: &str) -> String {
+    LINK_TAG.replace_all(html, "<basefont").into_owned()
+}
+
+/// The full page handed to the printer. Its policy blocks every network fetch; the window refuses to leave the page.
 pub fn build_document(content: &str, title: &str) -> String {
     let safe_title = escape_html(if title.is_empty() { "Document" } else { title });
-    let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\" />";
 
     if is_html(content) {
-        let raw = strip_scripts(content);
+        let raw = disarm_links(&strip_scripts(content));
         if DOCTYPE_OR_HTML.is_match(&raw) {
-            if let Some(head) = HEAD_OPEN.find(&raw) {
-                let insert = format!("\n{csp}\n<style>{PRINT_STYLES}</style>");
-                return format!("{}{insert}{}", &raw[..head.end()], &raw[head.end()..]);
-            }
-            return format!("{csp}\n<style>{PRINT_STYLES}</style>\n{raw}");
+            // The parser drops the document's own doctype and head tag, and keeps what they hold and its html tag.
+            return format!("<!doctype html>\n{OFFLINE}\n<style>{PRINT_STYLES}</style>\n{raw}");
         }
         return format!(
-            "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{csp}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{raw}\n</body>\n</html>"
+            "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{OFFLINE}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{raw}\n</body>\n</html>"
         );
     }
 
     format!(
-        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{csp}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{}\n</body>\n</html>",
+        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{OFFLINE}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{}\n</body>\n</html>",
         markdown_to_html(content)
     )
 }
@@ -460,8 +466,12 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         .visible(false)
         .focused(false)
         .inner_size(794.0, 1123.0)
-        .build()
-        .map_err(|error| error.to_string())?;
+        // The policy does not cover the page sending itself elsewhere, as a refresh tag does.
+        .on_navigation(|url| url.scheme() == "about");
+    // On Windows the printing code switches scripts off itself, through the DevTools Protocol.
+    #[cfg(target_os = "macos")]
+    let window = window.disable_javascript();
+    let window = window.build().map_err(|error| error.to_string())?;
 
     let printed = match app.get_webview(&label) {
         #[cfg(windows)]
@@ -654,5 +664,50 @@ mod tests {
         assert!(page.contains("<p>hi</p>"));
         assert!(!page.to_ascii_lowercase().contains("<script>x"));
         assert!(page.contains("Content-Security-Policy"));
+    }
+
+    #[test]
+    fn the_policy_comes_before_anything_a_document_says() {
+        for document in [
+            "<!doctype html><html><head></head><body>x</body></html>",
+            "<!doctype html><!-- <head> --><html><head></head><body>x</body></html>",
+            "<html><head title=\"> \"></head><body>x</body></html>",
+            "<html><img src=\"https://x.test/a\"><head></head></html>",
+            "<p>x</p>",
+            "# Markdown",
+        ] {
+            let page = build_document(document, "t");
+            let policy = page.find(OFFLINE).expect("the policy");
+            let before = page[..policy].replace("<meta charset=\"utf-8\" />", "");
+            let tags: Vec<&str> = before.split_whitespace().collect();
+            assert!(
+                matches!(
+                    tags[..],
+                    ["<!doctype", "html>"] | ["<!doctype", "html>", "<html>", "<head>"]
+                ),
+                "{document}: {tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_document_keeps_its_language_title_and_styles() {
+        let document = "<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><title>T</title><style>p{color:red}</style></head><body>x</body></html>";
+        let page = build_document(document, "t");
+        assert!(page.ends_with(document));
+        // The document's own styles come after the print styles, so they win.
+        assert!(page.find("size: A4") < page.find("p{color:red}"));
+    }
+
+    #[test]
+    fn no_link_element_is_left_to_open_a_connection() {
+        for link in [
+            "<link rel=preconnect href=//x.test>",
+            "<LINK\nrel=dns-prefetch href=//x.test>",
+            "<li<link>nk rel=preconnect href=//x.test>",
+        ] {
+            let page = build_document(&format!("<p>x</p>{link}"), "t").to_ascii_lowercase();
+            assert!(!page.contains("<link"), "{link}");
+        }
     }
 }

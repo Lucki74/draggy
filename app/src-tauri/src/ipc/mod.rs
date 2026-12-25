@@ -50,7 +50,7 @@ pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
-pub(crate) mod pdf_writer;
+pub mod pdf_writer;
 pub mod pending;
 mod pricing;
 pub(crate) mod providers;
