@@ -26,6 +26,8 @@ const ALLOWED_ATTRIBUTES = new Set([
   "stroke", "stroke-linecap", "stroke-linejoin", "stroke-width", "style", "title",
   "type", "value", "viewbox", "width", "x", "x1", "x2", "xmlns", "y", "y1", "y2",
 ]);
+/** Names that only mean something to a page's own style sheet. Without one, they could only match the app's. */
+const PAGE_NAMES = new Set(["class", "for", "id", "name"]);
 
 const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,)/i;
 /** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
@@ -84,7 +86,7 @@ function clean(node: Element, allowStyles: boolean) {
     for (const attribute of [...child.attributes]) {
       const name = attribute.name.toLowerCase();
 
-      if (!ALLOWED_ATTRIBUTES.has(name)) {
+      if (!ALLOWED_ATTRIBUTES.has(name) || (!allowStyles && PAGE_NAMES.has(name))) {
         child.removeAttribute(attribute.name);
         continue;
       }

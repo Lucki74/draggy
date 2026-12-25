@@ -69,7 +69,11 @@ const SANITIZE_SCHEMA = {
   tagNames: defaultSchema.tagNames?.filter((name) => name !== "picture" && name !== "source"),
   attributes: {
     ...defaultSchema.attributes,
-    "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", "style", "align"],
+    // Only what the plugins write: any other class would be one of the app's own. No space, or one could hide behind a language.
+    code: [["className", /^language-\S+$/, "math-inline", "math-display"]],
+    div: [...(defaultSchema.attributes?.div ?? []), ["className", "math-display"]],
+    span: [["className", "math-inline", "math-display"]],
+    "*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "align"],
   },
   protocols: {
     ...defaultSchema.protocols,
