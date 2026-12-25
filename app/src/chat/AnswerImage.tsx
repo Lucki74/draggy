@@ -148,7 +148,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
       </button>
       {origin && (
         <ImageViewer
-          image={{ src: shown, title: name, host: web ? hostnameOf(wanted) : undefined, path: tracked?.path }}
+          image={{ src: shown, title: name, host: web ? hostnameOf(wanted) : undefined, path: tracked?.path, recipe: tracked?.origin === "generated" ? { prompt: tracked.label, seed: tracked.seed, width: tracked.width, height: tracked.height } : undefined }}
           origin={origin}
           onClose={() => setOrigin(null)}
           t={uiText}
