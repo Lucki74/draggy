@@ -152,7 +152,11 @@ const COLUMNS: &str = r"(width, height, distance) => {
     // large as the window and grow with it.
     const main = new Set();
     const growing = new Map();
-    const freeRows = { 'grid-template-rows': 'none', 'grid-auto-rows': 'auto' };
+    // The rows stay, because a sidebar may be placed by counting them from the end.
+    const freeRowsOf = (box) => {
+        const rows = getComputedStyle(box).gridTemplateRows;
+        return { 'grid-template-rows': rows.replace(/[\d.]+px/g, 'auto'), 'grid-auto-rows': 'auto' };
+    };
     for (const element of scrollers) {
         let { top, bottom } = boxOf(element);
         const { left, right } = boxOf(element);
@@ -170,10 +174,10 @@ const COLUMNS: &str = r"(width, height, distance) => {
         if (around.some((box) => isMovedUp(getComputedStyle(box)))) continue;
         main.add(element);
         // The page's own rows may be as high as the window too.
-        growing.set(body, freeRows);
+        growing.set(body, freeRowsOf(body));
         for (const box of around) {
             const style = getComputedStyle(box);
-            const free = { height: 'auto', 'max-height': 'none', ...freeRows };
+            const free = { height: 'auto', 'max-height': 'none', ...freeRowsOf(box) };
             // Fixed to the window, it would end with the first sheet.
             const place = isPlaced(style) ? { position: 'absolute', top: style.top, bottom: 'auto' } : {};
             // From nothing it would only grow into the room that the window gave it.
