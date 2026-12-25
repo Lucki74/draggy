@@ -4,6 +4,7 @@ import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { isCodeFile, isImageFile, isMarkdownFile } from "../canvas/drafts";
 import type { DirectoryEntry, GitChange, GitChangeKind, GitStatus } from "../types";
+import { useConfirm } from "../settings/useConfirm";
 import { swallowed } from "../logger";
 import { OpenOutsideContext } from "../chat/openFileContext";
 
@@ -108,13 +109,14 @@ export default function FileTree({
     }
   };
 
-  const removeEntry = async (entry: DirectoryEntry) => {
-    const api = window.draggy?.files;
-    if (!api) return;
-    const message = `${t("deleteFileTitle").replace("{name}", entry.name)}\n${t("deleteFileBody")}`;
-    if (!window.confirm(message)) return;
-    await api.remove(workspaceId, entry.path);
-  };
+  const { ask, dialog: confirmDialog } = useConfirm(t);
+  const removeEntry = (entry: DirectoryEntry) =>
+    ask({
+      title: t("deleteFileTitle").replace("{name}", () => entry.name),
+      body: t("deleteFileBody"),
+      confirmLabel: t("delete"),
+      onConfirm: () => void window.draggy?.files?.remove(workspaceId, entry.path),
+    });
 
   const gitChangeMap = useMemo(() => {
     const map = new Map<string, GitChange>();
@@ -162,7 +164,7 @@ export default function FileTree({
       id: "delete",
       label: t("delete"),
       icon: <Icon name="trash" size={14} />,
-      onSelect: () => void removeEntry(entry),
+      onSelect: () => removeEntry(entry),
     },
   ];
   };
@@ -414,6 +416,7 @@ export default function FileTree({
 
       {open.has(root) && renderLevel(root, 1)}
 
+      {confirmDialog}
       {contextMenu && (
         <Menu
           open

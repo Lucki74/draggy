@@ -1023,6 +1023,8 @@ export interface ApiCompletionResult {
   model: string;
   content: string;
   usage: { promptTokens: number; responseTokens: number };
+  /** `length` when the reply was cut off before the model was done. */
+  finishReason: "stop" | "length";
 }
 
 /** One finished turn, as the statistics page counts it. Never leaves this machine. */
@@ -2516,7 +2518,8 @@ declare global {
       readDocument: (
         filename: string,
         data: Uint8Array,
-      ) => Promise<{ success: boolean; text?: string; error?: string }>;
+        /** `truncated` means only the start was read; the text ends by saying so. */
+      ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
       video: {
         /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
         pick: (
@@ -2788,6 +2791,8 @@ declare global {
           mode: "squash" | "fastForward",
           message: string,
         ) => Promise<{ success: boolean; error?: string; result?: WorktreeMergeOutcome; parentId?: string }>;
+        /** Whether the task holds work a discard would lose: files no commit holds, commits its base lacks. */
+        pending: (workspaceId: string) => Promise<{ success: boolean; error?: string; pending?: { uncommitted: boolean; unmerged: boolean } }>;
         discard: (workspaceId: string) => Promise<{ success: boolean; error?: string; parentId?: string }>;
         lock: (workspaceId: string, session: string) => Promise<{ success: boolean; error?: string }>;
         release: (workspaceId: string, session: string) => Promise<{ success: boolean }>;

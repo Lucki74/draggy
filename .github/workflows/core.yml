@@ -1,6 +1,7 @@
 name: Core
 
-# Format, lint, test and licence checks for the shared Rust core, on the three OS families it ships on.
+# Format, lint and test for the shared Rust core on the three OS families it ships on, and licence and advisory
+# checks for every Rust lockfile.
 on:
   push:
     branches: [main]
@@ -10,6 +11,11 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "rust-toolchain.toml"
+      - "app/src-tauri/Cargo.toml"
+      - "app/src-tauri/Cargo.lock"
+      - "app/sandbox/Cargo.toml"
+      - "app/sandbox/Cargo.lock"
   pull_request:
     paths:
       - "core/**"
@@ -17,15 +23,24 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "rust-toolchain.toml"
+      - "app/src-tauri/Cargo.toml"
+      - "app/src-tauri/Cargo.lock"
+      - "app/sandbox/Cargo.toml"
+      - "app/sandbox/Cargo.lock"
+  # New advisories appear without any change here, so the lockfiles are also checked weekly.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 # The jobs only read the repository.
 permissions:
   contents: read
 
-# A newer push to the same ref makes the older run pointless.
+# A newer push to a pull request makes the older run pointless. Each commit on main keeps its own run, since
+# the release workflow checks it before publishing.
 concurrency:
-  group: core-${{ github.ref }}
+  group: core-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,6 +49,8 @@ env:
 jobs:
   test:
     name: Format, clippy and test (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    timeout-minutes: 40
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -50,7 +67,7 @@ jobs:
           persist-credentials: false
 
       # The runners ship rustup; the workspace needs a toolchain with edition 2024.
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup toolchain install
 
       - run: cargo fmt --all --check
 
@@ -63,6 +80,8 @@ jobs:
 
   fixtures:
     name: Fixtures in vitest
+    if: github.event_name != 'schedule'
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -88,20 +107,21 @@ jobs:
       - run: npx vitest run src/__tests__/fixtures
 
   deny:
-    name: Licences and advisories
+    name: Licences and advisories (${{ matrix.workspace }})
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: [core, app/src-tauri, app/sandbox]
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
-
-    defaults:
-      run:
-        working-directory: core
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
 
       - run: cargo install cargo-deny --locked --version 0.20.2
 
-      - run: cargo deny check
+      - run: cargo deny --manifest-path ${{ matrix.workspace }}/Cargo.toml --config core/deny.toml check

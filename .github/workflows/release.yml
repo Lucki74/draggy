@@ -53,6 +53,7 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -98,6 +99,7 @@ jobs:
   sandbox-plan:
     needs: prepare
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -178,6 +180,7 @@ jobs:
     needs: [sandbox-plan, sandbox-image, sandbox-krun, sandbox-vz]
     if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -206,6 +209,7 @@ jobs:
     needs: [prepare, sandbox-pins]
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' && needs.prepare.outputs.channel == 'dev' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -247,6 +251,7 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: read
     defaults:
@@ -263,7 +268,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -334,11 +339,22 @@ jobs:
           node scripts/cargo-version.mjs "$VERSION"
           printf '%s\n' "$NOTES" > build/release-notes.md
 
+      # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
+        run: npm run tauri:build -- --no-sign
+
+      - name: Sign the update files
+        shell: pwsh
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri:build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($setup in Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter '*-setup.exe') {
+            npx tauri signer sign --app-version $env:VERSION $setup.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Could not sign $($setup.Name)" }
+          }
 
       # Renames the NSIS setup, then writes the Tauri updater feed and the bridge latest.yml the Electron copies read.
       - name: Name the installer and write the update feeds
@@ -357,7 +373,7 @@ jobs:
           $setup = Get-ChildItem -LiteralPath $nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw "No NSIS setup found in $nsis" }
           $sigPath = "$($setup.FullName).sig"
-          if (-not (Test-Path -LiteralPath $sigPath)) { throw 'No updater signature next to the setup; createUpdaterArtifacts is off' }
+          if (-not (Test-Path -LiteralPath $sigPath)) { throw 'No updater signature next to the setup; the signing step wrote none' }
           $out = Join-Path $PWD 'dist-tauri'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $installer = Join-Path $out "draggy_${version}_setup.exe"
@@ -465,6 +481,7 @@ jobs:
   macos:
     needs: prepare
     runs-on: macos-15
+    timeout-minutes: 150
     permissions:
       contents: read
     defaults:
@@ -481,7 +498,9 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: rustup toolchain install
+
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -531,27 +550,18 @@ jobs:
         working-directory: app/sandbox
         run: cargo build --release
 
+      # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+        run: npx tauri build --no-sign --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
 
       - name: Rust tests
         working-directory: app/src-tauri
         run: cargo test -q
 
-      # The ad hoc signature changes the bundle, so the updater archive is rebuilt and signed again afterwards.
-      - name: Sign ad hoc, package and write the update feed
+      # The ad hoc signature changes the bundle, so the updater archive is rebuilt here and signed in the next step.
+      - name: Sign ad hoc and package
         env:
-          N: ${{ needs.prepare.outputs.n }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          BUILD: ${{ needs.prepare.outputs.build }}
-          NOTES: ${{ needs.prepare.outputs.notes }}
-          REPO: ${{ github.repository }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           version="$VERSION"
           bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
@@ -572,7 +582,24 @@ jobs:
           mkdir -p dist-tauri
           ditto -c -k --keepParent "$app" "dist-tauri/Draggy-$version-macos-universal.zip"
           tar -czf "dist-tauri/Draggy-$version-macos-universal.app.tar.gz" -C "$bundle" Draggy.app
-          npx tauri signer sign "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
+
+      - name: Sign the update archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri signer sign --app-version "$VERSION" "dist-tauri/Draggy-$VERSION-macos-universal.app.tar.gz"
+
+      - name: Write the update feed
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+          REPO: ${{ github.repository }}
+        run: |
+          version="$VERSION"
           node scripts/verify-update-sig.mjs "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
           base="https://github.com/$REPO/releases/download/$TAG"
           tarball="dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
@@ -627,6 +654,7 @@ jobs:
     needs: [prepare, sandbox-plan, sandbox-krun]
     if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     permissions:
       contents: read
     defaults:
@@ -648,7 +676,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file rpm
 
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -694,13 +722,23 @@ jobs:
         working-directory: app/sandbox
         run: cargo build --release
 
+      # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # linuxdeploy's strip cannot read the newer ELF sections on ubuntu-24.04.
           NO_STRIP: "true"
-        run: npx tauri build --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+        run: npx tauri build --no-sign --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+
+      - name: Sign the update files
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bundle="src-tauri/target/release/bundle"
+          for file in "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm "$bundle"/appimage/*.AppImage; do
+            npx tauri signer sign --app-version "$VERSION" "$file"
+          done
 
       - name: Rust tests
         working-directory: app/src-tauri
@@ -724,7 +762,7 @@ jobs:
             local found
             found=$(find "$bundle/$1" -maxdepth 1 -type f -name "$2" | head -1)
             if [ -z "$found" ] || [ ! -f "$found.sig" ]; then
-              echo "::error::No $2 with a .sig in $bundle/$1; createUpdaterArtifacts is off or the bundle failed"
+              echo "::error::No $2 with a .sig in $bundle/$1; the bundle or its signing failed"
               exit 1
             fi
             cp "$found" "dist-tauri/$3"
@@ -801,11 +839,41 @@ jobs:
   # release that installed apps would pick up.
   publish:
     needs: [prepare, windows, macos, linux, sandbox-pins, sandbox-publish]
+    timeout-minutes: 120
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
+      # A dev build starts with the same push as CI, so this waits for it. A run that failed or was cancelled stops
+      # the release, and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran.
+      - name: Require passing CI for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request")][0] // empty | "\(.status) \(.conclusion)"'
+          }
+          for attempt in $(seq 1 180); do
+            if ci=$(latest ci.yml) && core=$(latest core.yml); then
+              for run in "CI: $ci" "Core: $core"; do
+                case "$run" in
+                  *": completed success") ;;
+                  *": completed "*) echo "::error::$run for $GITHUB_SHA, so nothing is published"; exit 1 ;;
+                esac
+              done
+              if [ "$ci" = "completed success" ] && { [ -z "$core" ] || [ "$core" = "completed success" ]; }; then exit 0; fi
+              if [ -z "$ci" ] && [ "$attempt" -ge 20 ]; then
+                echo "::error::CI has no run for $GITHUB_SHA. Run it on main from the Actions tab, then re-run this job."; exit 1
+              fi
+            fi
+            sleep 30
+          done
+          echo "::error::CI did not finish for $GITHUB_SHA in time. Re-run this job once it passes."; exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

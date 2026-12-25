@@ -67,20 +67,11 @@ export const decodeText = (bytes: Uint8Array): string => {
   return new TextDecoder(encoding).decode(bytes);
 };
 
-export function sanitizeContent(content: string): string {
-  if (isBinary(content)) {
-    return "[File content or binary data detected and hidden for clarity]";
-  }
-  return content;
-}
+// eslint-disable-next-line no-control-regex
+const INVISIBLE_CONTROL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
 
-export function normalizeMath(content: string): string {
-  return content
-    .replace(/\\\[/g, "$$")
-    .replace(/\\\]/g, "$$")
-    .replace(/\\\(/g, "$")
-    .replace(/\\\)/g, "$");
-}
+/** Text without its invisible control characters. U+FFFD stays: it is a visible sign the writer may have meant. */
+export const withoutControlChars = (text: string): string => text.replace(INVISIBLE_CONTROL_RE, "");
 
 export interface FileProgressEvent {
   file?: string;

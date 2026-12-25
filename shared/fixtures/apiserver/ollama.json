@@ -255,6 +255,148 @@
     },
     {
       "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "chat with no messages only loads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "model": "m",
+        "response": ""
+      },
+      "input": {
+        "body": {
+          "images": [],
+          "messages": null,
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a load with empty image and message lists is still a load"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "unload",
+        "model": "m",
+        "response": ""
+      },
+      "input": {
+        "body": {
+          "keep_alive": 0,
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive of zero unloads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "unload",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "keep_alive": "0s",
+          "messages": [],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive of zero seconds unloads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "keep_alive": "10m",
+          "messages": [],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive that keeps the model loads it"
+    },
+    {
+      "expected": null,
+      "input": {
+        "body": {
+          "keep_alive": 0,
+          "model": "m",
+          "prompt": "hi"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a prompt with a keep-alive of zero is answered"
+    },
+    {
+      "expected": null,
+      "input": {
+        "body": {
+          "images": [
+            "AAAA"
+          ],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "an image with no prompt is answered"
+    },
+    {
+      "expected": {
         "created_at": "2023-11-14T22:13:20Z",
         "done": true,
         "done_reason": "stop",

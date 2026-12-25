@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { initialize, render } = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
@@ -5,12 +6,14 @@ const { initialize, render } = vi.hoisted(() => ({ initialize: vi.fn(), render: 
 vi.mock("mermaid", () => ({
   default: {
     initialize,
-    parse: async () => {},
+    parse: async () => ({ config: {} }),
+    mermaidAPI: { getDiagramFromText: async (text: string) => ({ text, db: {} }) },
     render,
   },
 }));
 
 import { addGroupBy, renderMermaid } from "../chat/mermaid";
+import { uiText } from "../i18n";
 
 describe("mermaid render with a stubbed library", () => {
   beforeEach(() => {
@@ -51,6 +54,31 @@ describe("mermaid render with a stubbed library", () => {
     expect(idOf(first.svg)).not.toBe(idOf(second.svg));
     const scoped = (svg: string) => svg.includes(`#${idOf(svg)} text`);
     expect(scoped(first.svg) && scoped(second.svg)).toBe(true);
+  });
+
+  it.each([
+    '<image href="https://outside.example/a.png"/>',
+    '<rect fill="u&#114;l(https://outside.example/a.svg#b)"/>',
+    '<rect style="mask:u\\72 l(https://outside.example/a.png)"/>',
+    '<style>rect{mask:&#117;rl(https://outside.example/a.png)}</style>',
+    '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="//outside.example/a.svg#b"/>',
+    "<g>",
+  ])("does not show a finished drawing that holds %s", async (part) => {
+    render.mockResolvedValue({ svg: `<svg>${part}</svg>` });
+    expect(await renderMermaid(`flowchart TD\nA["${part.length}"]`)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
+  });
+
+  it("shows one that only refers to its own parts, or links to a page", async () => {
+    const svg = '<svg><path marker-end="url(#arrow)" style="fill:url(\'#shade\')"/><use href="#a"/><a href="https://example.com"><text>x</text></a></svg>';
+    render.mockResolvedValue({ svg });
+    expect(await renderMermaid("flowchart TD\nOwnA-->OwnB")).toEqual({ ok: true, svg });
+  });
+
+  it("says what xlink is in a drawing with links, which shows nothing otherwise", async () => {
+    render.mockResolvedValue({ svg: '<svg id="x"><a xlink:href="https://example.com"><text>x</text></a></svg>' });
+    const result = await renderMermaid("flowchart TD\nLinkA-->LinkB\nclick LinkA href \"https://example.com\"");
+    if (!result.ok) throw new Error(result.error);
+    expect(new DOMParser().parseFromString(result.svg, "image/svg+xml").querySelector("a")?.textContent).toBe("x");
   });
 
   it("skips the render when the caller is cancelled before it runs", async () => {

@@ -378,6 +378,20 @@ La connexion peut aussi être coupée pendant l'écriture de la réponse. Le tex
 - Pour un serveur personnalisé, vérifiez son **Adresse** sous **Avancé** dans la ligne du fournisseur.
 - Un VPN, un proxy ou un pare-feu peut bloquer un fournisseur et pas les autres. Essayez sans.
 
+### Le fournisseur n'a rien envoyé pendant longtemps {#provider-silent}
+
+Pourquoi Draggy a cessé d'attendre une réponse, et que faire.
+
+#### Ce que cela veut dire
+
+La connexion au fournisseur était ouverte, mais rien n'arrivait. Draggy attend dix minutes pour un fournisseur cloud et une heure pour un serveur à une adresse à vous, comme Ollama ou LM Studio. Au moindre signe de vie, l'attente repart de zéro : un modèle qui réfléchit longtemps n'est donc pas coupé tant que son fournisseur donne des nouvelles. Le texte déjà reçu reste dans le chat.
+
+#### Que faire
+
+- Renvoyez le message. Si cela se reproduit, le fournisseur a peut-être un problème : essayez un autre modèle.
+- Pour un serveur à vous, cherchez une erreur dans sa fenêtre ou son journal, et relancez-le s'il est bloqué.
+- Une longue conversation prend plus de temps à lire sur un ordinateur lent. Un nouveau chat ou un modèle plus petit répond plus vite.
+
 ### Le fournisseur n'a pas accepté la clé d'API {#provider-invalid-key}
 
 Pourquoi un fournisseur refuse la clé envoyée par Draggy, et comment en mettre une qui marche.

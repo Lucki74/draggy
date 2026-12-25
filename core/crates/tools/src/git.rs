@@ -56,6 +56,12 @@ pub trait GitRunner {
     fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send;
 }
 
+impl<R: GitRunner + Sync> GitRunner for &R {
+    fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send {
+        (**self).run(args, cwd)
+    }
+}
+
 /// Runs the git on the PATH, hidden, with a timeout and output cut-off, and with the prompts and locks switched off.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SpawnRunner;

@@ -1,6 +1,6 @@
 /** Lazy Mermaid loader. The library is its own chunk and loads on the first diagram only. */
 import { uiText } from "../i18n";
-
+import { loadsFiles, withoutEscapes } from "./safeCss";
 
 type MermaidApi = typeof import("mermaid").default;
 
@@ -79,6 +79,86 @@ function loadMermaid(): Promise<MermaidApi> {
   return loading;
 }
 
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const ANY_COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*\n?/g;
+
+/** Whether text in a drawing could fetch something. Mermaid drops CSS comments, which can join a name, so they are left out too. */
+export function loadsFromWeb(text: string): boolean {
+  if ([text, text.replace(BLOCK_COMMENT, ""), text.replace(ANY_COMMENT, "")].some(loadsFiles)) return true;
+  // Up to the end of the text, as a ">" may be part of a value and end no tag.
+  const tag = text.search(/<[a-z]/i);
+  if (tag >= 0 && /\b(?:src|srcset|href|poster|background|style)\s*=/i.test(text.slice(tag))) return true;
+  return /\bsequenceDiagram\b/i.test(text) && /\bproperties\b[^\n]*\{/i.test(text);
+}
+
+/** Kinds of diagram that put labels into the page as HTML. The others do so only for a label with a formula, `$$x$$`. */
+const HTML_KINDS = new Set(["architecture", "eventmodeling"]);
+
+/** Text with its entities written out, in Mermaid's spelling (`#lt;`, and how it stores that) as well as in HTML's. */
+function withoutEntities(text: string): string {
+  const entities = text
+    .replace(/ﬂ°°/g, "&#")
+    .replace(/ﬂ°/g, "&")
+    .replace(/¶ß/g, ";")
+    .replace(/#(?=\d+;)/g, "&#")
+    .replace(/#(?=[a-z]\w*;)/gi, "&");
+  return new DOMParser().parseFromString(`<!doctype html><body>${entities.replace(/</g, "&lt;")}`, "text/html").body.textContent ?? "";
+}
+
+/** Whether a label could put an element with an attribute into the page. Mermaid does that while it measures, so the
+ * finished drawing is too late to look at. Without a value no element names a file, so tags are not told apart. */
+function writesElements(text: string, kind: string): boolean {
+  // Read three times over, as a label may be decoded more than once.
+  const forms = [text];
+  for (let read = 0; read < 3; read++) forms.push(withoutEntities(withoutEscapes(forms[read])));
+  if (!HTML_KINDS.has(kind) && !forms.some((form) => form.split("$").length > 4)) return false;
+  return forms.some((form) => {
+    const plain = form.replace(/<br\s*\/?>/gi, " ");
+    // A class diagram turns "~" into the brackets of a type.
+    const tag = plain.search(/[<~][a-z/!?]/i);
+    return tag >= 0 && plain.includes("=", tag);
+  });
+}
+
+/** Reads a diagram as Mermaid does, with its directives, comments and YAML resolved, and says whether drawing it could fetch something. */
+async function drawsFromWeb(mermaid: MermaidApi, source: string): Promise<boolean> {
+  const parsed = await mermaid.parse(source);
+  const texts: string[] = [];
+  JSON.stringify(parsed.config, (key, value: unknown) => {
+    texts.push(key);
+    if (typeof value === "string") texts.push(value);
+    return value;
+  });
+  const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+  if ([diagram.text, ...texts].some(loadsFromWeb)) return true;
+  if ([source, diagram.text, ...texts].some((text) => writesElements(text, parsed.diagramType))) return true;
+  const { nodes } = (diagram.db as { getData?: () => { nodes?: { img?: unknown }[] } }).getData?.() ?? {};
+  // Without a list of nodes, the key of a picture is looked for in the text, escapes and folds aside.
+  return nodes ? nodes.some((node) => Boolean(node.img)) : /@\{.*img/is.test(withoutEscapes(diagram.text).replace(/\s/g, ""));
+}
+
+const ADDRESSES = new Set(["background", "data", "href", "poster", "src", "srcset"]);
+/** A drawing refers to its own arrowheads and gradients by id. */
+const OWN_PARTS = /url\(\s*["']?#[^"')]*["']?\s*\)/gi;
+
+/** Mermaid writes links as xlink:href without saying what xlink is, and such an SVG shows nothing. */
+const withLinkNames = (svg: string): string =>
+  svg.includes("xlink:") && !/<svg\b[^>]*\sxmlns:xlink=/.test(svg) ? svg.replace(/<svg\b/, '$& xmlns:xlink="http://www.w3.org/1999/xlink"') : svg;
+
+/** Whether a finished drawing still names a file, read as the page reads it, with entities and escapes resolved. */
+export function drawingLoads(svg: string): boolean {
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml");
+  if (root.querySelector("parsererror")) return true;
+  const loads = (css: string) => loadsFiles(withoutEscapes(css).replace(OWN_PARTS, ""));
+  return [...root.querySelectorAll("*")].some((element) => {
+    if (element.localName === "style" && loads(element.textContent ?? "")) return true;
+    return [...element.attributes].some(({ localName, value }) =>
+      // A link waits for a click.
+      ADDRESSES.has(localName) ? element.localName !== "a" && !/^\s*(?:#|data:image\/)/i.test(value) : loads(value),
+    );
+  });
+}
+
 export type MermaidResult = { ok: true; svg: string } | { ok: false; error: string };
 
 /** Renders one diagram to SVG text; never throws. Renders run one at a time; results are cached per theme and source.
@@ -139,6 +219,7 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
   const id = `draggy-mermaid-${++counter}`;
   try {
     if (source.length > MAX_SOURCE) throw new Error(uiText("mermaidTooLarge"));
+    if (loadsFromWeb(source)) throw new Error(uiText("mermaidLoadsFromWeb"));
     const mermaid = await loadMermaid();
     if (configured !== theme) {
       mermaid.initialize({
@@ -155,15 +236,21 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
         er: { layout: "dagre" },
         requirement: { layout: "dagre" },
         htmlLabels: false,
+        // A diagram's own settings may not turn HTML labels back on. The rest are Mermaid's defaults.
+        secure: [
+          "secure", "securityLevel", "startOnLoad", "maxTextSize", "suppressErrorRendering", "maxEdges",
+          "htmlLabels", "dompurifyConfig",
+        ],
         suppressErrorRendering: true,
         maxTextSize: MAX_SOURCE,
         maxEdges: 500,
       } as Parameters<MermaidApi["initialize"]>[0]);
       configured = theme;
     }
-    await mermaid.parse(source);
-    const { svg } = await mermaid.render(id, source);
+    if (await drawsFromWeb(mermaid, source)) throw new Error(uiText("mermaidLoadsFromWeb"));
+    const svg = withLinkNames((await mermaid.render(id, source)).svg);
     if (!SVG_ROOT.test(svg)) throw new Error(uiText("mermaidUnsafe"));
+    if (drawingLoads(svg)) throw new Error(uiText("mermaidLoadsFromWeb"));
     remember(key, svg);
     return { ok: true, svg: uniqueId(svg) };
   } catch (error) {

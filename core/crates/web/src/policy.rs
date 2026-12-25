@@ -196,8 +196,8 @@ fn ipv6_literal(host: &str) -> Option<Ipv6Addr> {
     }
 }
 
-/// Unique-local, link-local and the old site-local IPv6, and every form that carries an IPv4 address, under the IPv4
-/// rules. A NAT64 address of a public site stays public, since that is how an IPv6-only network reaches it.
+/// Unique-local, link-local, the old site-local and multicast IPv6, and every form that carries an IPv4 address, under
+/// the IPv4 rules. A NAT64 address of a public site stays public, since that is how an IPv6-only network reaches it.
 fn ipv6_is_private(address: Ipv6Addr) -> bool {
     let carries_private = |high: u16, low: u16| {
         let [a, b] = high.to_be_bytes();
@@ -218,7 +218,7 @@ fn ipv6_is_private(address: Ipv6Addr) -> bool {
         [0x2001, 0, server_high, server_low, _, _, high, low] => {
             carries_private(server_high, server_low) || carries_private(!high, !low)
         }
-        [first, ..] => first & 0xfe00 == 0xfc00 || first & 0xff80 == 0xfe80,
+        [first, ..] => first & 0xfe00 == 0xfc00 || first & 0xff80 == 0xfe80 || first >= 0xff00,
     }
 }
 
@@ -267,6 +267,8 @@ fn ipv4_octets_are_private([a, b, _, _]: [u32; 4]) -> bool {
         || (a == 172 && (16..=31).contains(&b))
         || (a == 169 && b == 254)
         || (a == 100 && (64..=127).contains(&b))
+        // Multicast, the reserved block above it and broadcast. No public site has one of these.
+        || a >= 224
 }
 
 /// Whether the app window may use a browser permission. The microphone is for its own window; clipboard writes only from its

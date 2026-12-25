@@ -8,7 +8,7 @@ section: use
 
 `search_web` lance une requête ; `read_url` récupère une page et en extrait le texte. Les deux n'acceptent que `http` et `https` sur l'internet public, donc on ne peut pas les diriger vers un fichier local. L'outil de navigateur refuse aussi les adresses privées, y compris les noms publics qui pointent vers votre réseau local. <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>B</kbd> ouvre le panneau du navigateur.
 
-Le panneau du navigateur s'ouvre sous Windows, macOS et Linux : vous pouvez naviguer à côté d'une conversation sur les trois. Il utilise WebView2 sous Windows, WKWebView sous macOS et WebKitGTK sous Linux. Sous Windows, son bloqueur de publicités utilise les listes de filtres d'uBlock Origin, EasyList et AdGuard sur le moteur adblock-rust, et vous pouvez désactiver le blocage dans le panneau.
+Le panneau du navigateur s'ouvre sous Windows, macOS et Linux : vous pouvez naviguer à côté d'une conversation sur les trois. Il utilise WebView2 sous Windows, WKWebView sous macOS et WebKitGTK sous Linux. Son bloqueur de publicités utilise les listes de filtres d'uBlock Origin, EasyList et AdGuard, et vous pouvez désactiver le blocage dans le panneau. Sous Windows, le moteur adblock-rust examine chaque requête. Sous macOS et Linux, les listes deviennent des règles de contenu WebKit, qui couvrent moins de types de filtres et peuvent demander un moment de préparation la première fois.
 
 Le panneau a des onglets. **Nouvel onglet** en ouvre un, et **Ouvrir dans le navigateur du système** envoie la page à votre navigateur habituel.
 

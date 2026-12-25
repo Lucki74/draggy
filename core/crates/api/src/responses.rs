@@ -37,9 +37,11 @@ pub fn to_chat_after(body: &Value, prior: &[Value]) -> Result<Value, String> {
     match object.get("input") {
         Some(Value::String(text)) => messages.push(json!({"role": "user", "content": text})),
         Some(Value::Array(items)) => {
+            let mut images = Vec::new();
             for item in items {
-                read_item(item, &mut messages);
+                read_item(item, &mut images, &mut messages)?;
             }
+            show_images(&mut images, &mut messages);
         }
         _ => return Err("input must be a string or an array of items.".to_owned()),
     }
@@ -198,31 +200,67 @@ pub fn assistant_messages(response: &Value) -> Vec<Value> {
     vec![message]
 }
 
-fn read_item(item: &Value, out: &mut Vec<Value>) {
+/// Adds the images that tool outputs held. A tool message carries text only, and outputs must stay together.
+fn show_images(images: &mut Vec<Value>, out: &mut Vec<Value>) {
+    if !images.is_empty() {
+        out.push(json!({"role": "user", "content": std::mem::take(images)}));
+    }
+}
+
+/// Reads one input item. `images` collects those of tool outputs until the last output of a row.
+fn read_item(item: &Value, images: &mut Vec<Value>, out: &mut Vec<Value>) -> Result<(), String> {
+    let kind = item.get("type").and_then(Value::as_str);
+    if kind != Some("function_call_output") {
+        show_images(images, out);
+    }
     if let Value::String(text) = item {
         out.push(json!({"role": "user", "content": text}));
-        return;
+        return Ok(());
     }
-    match item
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("message")
-    {
-        "message" => read_message(item, out),
+    match kind.unwrap_or("message") {
+        "message" => read_message(item, out)?,
         "function_call" => read_call(item, out),
         "function_call_output" => {
             let id = item
                 .get("call_id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            for part in item
+                .get("output")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                images.extend(read_image(part)?);
+            }
             out.push(json!({"role": "tool", "tool_call_id": id, "content": output_text(item.get("output"))}));
         }
         // Reasoning items and tools the model cannot run are dropped.
         _ => {}
     }
+    Ok(())
 }
 
-fn read_message(item: &Value, out: &mut Vec<Value>) {
+/// The chat part for an image, `None` for text, or why the model cannot be given the part.
+fn read_image(part: &Value) -> Result<Option<Value>, String> {
+    match part.get("type").and_then(Value::as_str) {
+        Some("input_image") => {
+            let url = match part.get("image_url") {
+                Some(Value::String(url)) => Some(url.as_str()),
+                Some(other) => other.get("url").and_then(Value::as_str),
+                None => None,
+            };
+            url.map(|url| Some(json!({"type": "image_url", "image_url": {"url": url}})))
+                .ok_or_else(|| "An input_image needs an image_url.".to_owned())
+        }
+        Some("input_file") => {
+            Err("input_file is not supported. Send the file's text instead.".to_owned())
+        }
+        _ => Ok(None),
+    }
+}
+
+fn read_message(item: &Value, out: &mut Vec<Value>) -> Result<(), String> {
     let role = match item.get("role").and_then(Value::as_str) {
         Some("assistant") => "assistant",
         Some("system" | "developer") => "system",
@@ -241,18 +279,12 @@ fn read_message(item: &Value, out: &mut Vec<Value>) {
                         text.push_str(piece);
                         parts.push(json!({"type": "text", "text": piece}));
                     }
-                    Some("input_image") => {
-                        let url = match part.get("image_url") {
-                            Some(Value::String(url)) => Some(url.as_str()),
-                            Some(other) => other.get("url").and_then(Value::as_str),
-                            None => None,
-                        };
-                        if let Some(url) = url {
+                    _ => {
+                        if let Some(image) = read_image(part)? {
                             has_image = true;
-                            parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
+                            parts.push(image);
                         }
                     }
-                    _ => {}
                 }
             }
         }
@@ -263,6 +295,7 @@ fn read_message(item: &Value, out: &mut Vec<Value>) {
     } else if !text.is_empty() || role == "user" {
         out.push(json!({"role": role, "content": text}));
     }
+    Ok(())
 }
 
 fn read_call(item: &Value, out: &mut Vec<Value>) {

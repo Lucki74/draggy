@@ -1012,6 +1012,7 @@ impl PageSource for Routes {
             content_type: js_text(&route["contentType"]),
             final_url: url.to_owned(),
             bytes: js_text(&route["body"]).into_bytes(),
+            cut: false,
         }))
     }
 }
