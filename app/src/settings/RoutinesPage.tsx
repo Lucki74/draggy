@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Block, Button, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
+import { Block, Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
 import { FrequencyDialog } from "./FrequencyDialog";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import PermissionChoice from "./PermissionChoice";
@@ -82,6 +82,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
   const nameOf = (id: string) => workspaceLabel(workspaces.find((one) => one.id === id), t);
 
   const save = (next: Routine[]) => onUpdate({ routines: next });
+  const [deleting, setDeleting] = useState<Routine | null>(null);
 
   const commit = () => {
     if (!draft) return;
@@ -241,7 +242,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
                   {t("routineEdit")}
                 </Button>
                 <Button onClick={() => void exportRecipe(routine)}>{t("recipeExport")}</Button>
-                <Button tone="danger" onClick={() => save(routines.filter((one) => one.id !== routine.id))}>
+                <Button tone="danger" onClick={() => setDeleting(routine)}>
                   {t("routineDelete")}
                 </Button>
               </div>
@@ -273,6 +274,20 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
             });
           }}
           t={t}
+        />
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title={t("deleteServerTitle").replace("{name}", () => deleting.name)}
+          body={t("routineDeleteBody")}
+          confirmLabel={t("routineDelete")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            save(routines.filter((one) => one.id !== deleting.id));
+            setDeleting(null);
+          }}
         />
       )}
 

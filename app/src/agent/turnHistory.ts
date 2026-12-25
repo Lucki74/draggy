@@ -29,6 +29,7 @@ function ownVersion(message: Message): MessageVersion {
   if (message.errorKind) version.errorKind = message.errorKind;
   if (message.stopped) version.stopped = true;
   if (message.cut) version.cut = true;
+  if (message.ending) version.ending = message.ending;
   return version;
 }
 
@@ -53,7 +54,7 @@ export function shownMessage(message: Message): Message {
   const shown: Message = { ...message, ...fields };
   if (message.role === "user") shown.attachments = attachments ?? message.attachments;
   if (message.role === "assistant") {
-    for (const key of ["failed", "error", "errorKind", "stopped", "cut", "toolResults"] as const) {
+    for (const key of ["failed", "error", "errorKind", "stopped", "cut", "ending", "toolResults"] as const) {
       if (version[key] === undefined) delete shown[key];
     }
     delete shown.interrupted;
@@ -110,7 +111,7 @@ export function retryAt(messages: Message[], index: number): Message[] | null {
     steps: [],
     metrics: null,
   };
-  for (const key of ["provider_state", "toolResults", "failed", "error", "errorKind", "stopped", "cut"] as const) delete fresh[key];
+  for (const key of ["provider_state", "toolResults", "failed", "error", "errorKind", "stopped", "cut", "ending"] as const) delete fresh[key];
   return [...messages.slice(0, index), fresh];
 }
 

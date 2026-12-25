@@ -1,13 +1,9 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button, Icon } from "../ui";
-import { escapeIsFree } from "../ui/overlays";
+import { escapeIsFree, inPlainView, isTyping } from "../ui/overlays";
 import { AnswerQuestionContext } from "./questionContext";
 import type { QuestionAnswer, QuestionItem, SearchStep } from "../types";
 import { composing } from "../ui/shortcuts";
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
 const EMPTY: QuestionAnswer = { choices: [], text: "" };
 const given = (answer: QuestionAnswer | undefined) =>
@@ -23,6 +19,8 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
   const [answers, setAnswers] = useState<QuestionAnswer[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [text, setText] = useState("");
+  const asked = useRef<HTMLParagraphElement>(null);
+  const optionList = useRef<HTMLDivElement>(null);
   const pending = Boolean(question && !step.reply && answer);
   const item = items[index];
   const last = index === items.length - 1;
@@ -84,12 +82,15 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
         answer?.(question.id, null);
         return;
       }
-      if (isTyping(event.target)) return;
+      if (event.defaultPrevented || event.repeat || isTyping(event.target) || !inPlainView(asked.current)) return;
       const option = item.options[Number(event.key) - 1];
       if (option) {
         event.preventDefault();
         toggle(option);
       } else if (event.key === "Enter" && hasAnswer) {
+        // Enter on a focused button or link, such as Skip, presses that. An option keeps its focus after a click, so there it sends.
+        const control = event.target instanceof Element ? event.target.closest("button, a, summary, [role='button']") : null;
+        if (control && !optionList.current?.contains(control)) return;
         event.preventDefault();
         advance(picked, text);
       }
@@ -157,10 +158,10 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
       </div>
 
       <div className="p-4">
-        <p className="whitespace-pre-wrap break-words text-[0.9375rem] font-medium text-text-primary">{item.text}</p>
+        <p ref={asked} className="whitespace-pre-wrap break-words text-[0.9375rem] font-medium text-text-primary">{item.text}</p>
 
         {hasOptions && (
-          <div role={item.multiple ? "group" : "radiogroup"} className="mt-3 flex flex-col gap-1.5">
+          <div ref={optionList} role={item.multiple ? "group" : "radiogroup"} className="mt-3 flex flex-col gap-1.5">
             {item.options.map((option, at) => {
               const on = picked.includes(option);
               return (

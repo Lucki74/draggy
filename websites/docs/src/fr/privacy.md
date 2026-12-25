@@ -46,9 +46,23 @@ Le tableau liste les requêtes faites par Draggy. Le blocage des publicités res
 | macOS | `~/Library/Application Support/Draggy` |
 | Linux | `$XDG_DATA_HOME/Draggy`, ou `~/.local/share/Draggy` si cette variable n'est pas définie |
 
-Dedans : `draggy.db` pour les conversations et les paramètres, `library.db` pour l'index des documents, `secrets.bin` pour les clés des fournisseurs et les identifiants d'extensions chiffrés (sur macOS et Linux avec la clé de `secrets.key`), les dossiers de connexion ChatGPT et Claude, et des dossiers pour les fichiers créés, les dossiers de chat (`chats`), les exécutions de code, les modèles vocaux et les serveurs installés.
+Dedans : `draggy.db` pour les conversations et les paramètres, `library.db` pour l'index des documents, `secrets.bin` pour les clés des fournisseurs et les identifiants d'extensions chiffrés (avec la clé dans `secrets.key` sur macOS et dans le trousseau du système sur Linux), les dossiers de connexion ChatGPT et Claude, et des dossiers pour les fichiers créés, les dossiers de chat (`chats`), les exécutions de code, les modèles vocaux et les serveurs installés.
 
 Les données des versions de l'ère Electron sont transférées dans ce dossier au premier lancement, y compris l'ancien dossier `localai`. Copiez le dossier pour sauvegarder ou changer de machine, Draggy fermé. Supprimez-le pour repartir de zéro. Les identifiants de `secrets.bin` sont liés à cette machine et à ce compte : il faudra les ressaisir ailleurs.
+
+## La clé sous Linux {#the-key-on-linux}
+
+La clé qui ouvre `secrets.bin` se trouve dans le trousseau du bureau, comme GNOME Keyring, KWallet ou KeePassXC, et `secrets.key` ne fait que nommer l'entrée. Une copie du dossier de données, une sauvegarde par exemple, n'ouvre alors aucune de vos clés enregistrées. Les programmes lancés sous votre compte peuvent toujours la demander au trousseau.
+
+Draggy y déplace la clé de lui-même, dès que le trousseau est déverrouillé. D'ici là, la clé est dans `secrets.key`, et les sauvegardes antérieures la contiennent encore.
+
+Désactivez **Utiliser le trousseau du système** dans **Paramètres > Données** pour réécrire la clé dans `secrets.key`. Faites-le avant de réinitialiser le trousseau ou de revenir à une version plus ancienne de Draggy, qui ne sait pas lire la clé dans le trousseau.
+
+Si votre ordinateur ouvre votre session tout seul, le trousseau reste en général verrouillé après chaque démarrage, et Draggy ne peut pas utiliser vos clés enregistrées tant que vous ne l'avez pas déverrouillé. Pour l'éviter, déverrouillez-le une fois, puis désactivez l'option.
+
+`draggy acp` ne demande jamais de déverrouiller le trousseau. Dans une session sans bureau, par exemple en SSH, il ne peut pas lire les clés déplacées, sauf si le trousseau y est déjà ouvert.
+
+Si le trousseau est définitivement perdu, les clés enregistrées le sont aussi. Fermez Draggy et supprimez `secrets.key`. Draggy crée alors une nouvelle clé, garde l'ancien `secrets.bin` sous un autre nom, et vous saisissez à nouveau vos clés.
 
 ## Désinstaller
 

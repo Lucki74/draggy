@@ -447,6 +447,20 @@ export interface AppInfo {
   packaged: boolean;
 }
 
+/** Why the key to the saved keys could not be had. `missing` is a keyring that answers and has no such key. */
+export type KeyringProblem = "locked" | "unreachable" | "missing" | "file";
+
+export interface KeyringStatus {
+  /** The user's choice: the system's keyring, or a file. */
+  wanted: boolean;
+  /** Where the key is now. */
+  inKeyring: boolean;
+  /** Set while the saved keys cannot be used. */
+  locked: KeyringProblem | null;
+  /** Set when the last move to the chosen place did not happen. */
+  notMoved: KeyringProblem | null;
+}
+
 export interface StorageStats {
   chats: number;
   messages: number;
@@ -1023,6 +1037,8 @@ export interface ApiCompletionResult {
   model: string;
   content: string;
   usage: { promptTokens: number; responseTokens: number };
+  /** `length` when the reply was cut off before the model was done. */
+  finishReason: "stop" | "length";
 }
 
 /** One finished turn, as the statistics page counts it. Never leaves this machine. */
@@ -1236,11 +1252,16 @@ export interface MessageVersion {
   stopped?: boolean;
   /** The model's length limit ended this reply before it finished. */
   cut?: boolean;
+  ending?: ReplyEnding;
   /** On a user message's earlier wording. */
   attachments?: Attachment[];
   /** The conversation that followed this version, put back when it is shown again. */
   tail?: Message[];
 }
+
+/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
+ * nothing written. */
+export type ReplyEnding = "outputLimit" | "contextFull" | "nothing";
 
 /** Why a turn failed, which decides what the failure offers. */
 export type TurnErrorKind = "engine" | "memory" | "network" | "rate-limit" | "context" | "budget" | "unknown";
@@ -1284,6 +1305,8 @@ export interface Message {
   stopped?: boolean;
   /** The model's length limit ended this reply before it finished. */
   cut?: boolean;
+  /** Why the reply is short of an answer. Absent on a whole reply and on a cut one from an older version. */
+  ending?: ReplyEnding;
   /** The app closed while this reply was being written. */
   interrupted?: boolean;
   /** A note the app sent for the user, such as background tasks ending: shown as a quiet line, not a bubble. */
@@ -2367,7 +2390,7 @@ declare global {
           workspaceId: string,
           paths: string[],
           options: { sandboxed: boolean; tool: boolean },
-        ) => Promise<{ report: string | null; covered: boolean; path?: string; error?: string }>;
+        ) => Promise<{ report: string | null; covered: boolean; answered: boolean; path?: string; error?: string }>;
         servers: () => Promise<LspServer[]>;
         settings: () => Promise<{ warnings: boolean }>;
         setWarnings: (on: boolean) => Promise<{ warnings: boolean }>;
@@ -2410,6 +2433,13 @@ declare global {
        * it past this run, and the status never carries any part of the key. */
       setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean }>;
       serviceKeyStatus: (id: "openalex" | "github") => Promise<{ hasKey: boolean; keystore: boolean }>;
+      /** Where the key to the saved keys is kept. Every call answers null where Draggy uses no system keyring.
+       * `unlock` and `use` may open the keyring's own window and wait for the user. */
+      keyring: {
+        status: () => Promise<KeyringStatus | null>;
+        unlock: () => Promise<KeyringStatus | null>;
+        use: (on: boolean) => Promise<KeyringStatus | null>;
+      };
       readUrl: (url: string, page?: number) => Promise<{
         title: string;
         /** One page of Markdown, about 12,000 characters. */
@@ -2516,7 +2546,8 @@ declare global {
       readDocument: (
         filename: string,
         data: Uint8Array,
-      ) => Promise<{ success: boolean; text?: string; error?: string }>;
+        /** `truncated` means only the start was read; the text ends by saying so. */
+      ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
       video: {
         /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
         pick: (
@@ -2600,7 +2631,7 @@ declare global {
           error?: string;
         }>;
         get: (key: string) => Promise<{ success: boolean; value?: string | null }>;
-        set: (key: string, value: string) => Promise<{ success: boolean }>;
+        set: (key: string, value: string) => Promise<{ success: boolean; error?: string }>;
         importSessions: (sessions: unknown[]) => Promise<{ success: boolean; imported?: number }>;
         stats: () => Promise<{ success: boolean; stats?: StorageStats }>;
       };
@@ -2788,6 +2819,8 @@ declare global {
           mode: "squash" | "fastForward",
           message: string,
         ) => Promise<{ success: boolean; error?: string; result?: WorktreeMergeOutcome; parentId?: string }>;
+        /** Whether the task holds work a discard would lose: files no commit holds, commits its base lacks. */
+        pending: (workspaceId: string) => Promise<{ success: boolean; error?: string; pending?: { uncommitted: boolean; unmerged: boolean } }>;
         discard: (workspaceId: string) => Promise<{ success: boolean; error?: string; parentId?: string }>;
         lock: (workspaceId: string, session: string) => Promise<{ success: boolean; error?: string }>;
         release: (workspaceId: string, session: string) => Promise<{ success: boolean }>;

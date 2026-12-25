@@ -7,6 +7,7 @@ import { hostnameOf } from "../utils";
 import { swallowed } from "../logger";
 import type { TrackedImage } from "../images/imageTracker";
 import { ImageViewer } from "./ImageViewer";
+import { codeRanges } from "./streamReveal";
 import { Icon } from "../ui";
 
 /** A picture the answer placed with {image}img_2|Title{image}, or {image}https://…|Title{image} for one from the web. */
@@ -20,19 +21,29 @@ const MIXED = /!\[[^\]\n]*\]\(<?(https?:\/\/[^\s<>)]+)>?\)\|([^|\n{}]+)$/gm;
 
 const escapeTitle = (title: string) => title.replace(/["\\]/g, "\\$&").replace(/[[\]]/g, "\\$&");
 
+/** Rewrites what the pattern finds, except in code. The text is parsed only when there is something to rewrite. */
+function replaceInProse(text: string, pattern: RegExp, streaming: boolean, rewrite: (...groups: string[]) => string): string {
+  if (text.search(pattern) < 0) return text;
+  const code = codeRanges(text, streaming);
+  return text.replace(pattern, (found: string, ...rest: (string | number)[]) => {
+    const offset = rest.find((value) => typeof value === "number") as number;
+    return code.some(({ start, end }) => offset >= start && offset < end) ? found : rewrite(found, ...(rest as string[]));
+  });
+}
+
 /** Turns each token into a markdown image of its own block, which the img component then draws. */
 export function withImageTokens(text: string, streaming = false): string {
   // A model that mixes the two forms writes ![](url)|Title: the words after the bar are the picture's title.
-  const mixed = text.replace(MIXED, (_, src: string, title: string) => {
+  const mixed = replaceInProse(text, MIXED, streaming, (_, src, title) => {
     const name = escapeTitle(title.trim());
     return `![${name}](<${src}> "${name}")`;
   });
   if (!mixed.includes("{image}")) return mixed;
-  const placed = mixed.replace(TOKEN, (_, src: string, title?: string) => {
+  const placed = replaceInProse(mixed, TOKEN, streaming, (_, src, title?: string) => {
     const name = escapeTitle((title ?? "").trim());
     return `\n\n![${name}](<${src.trim()}>${name ? ` "${name}"` : ""})\n\n`;
   });
-  return streaming ? placed.replace(OPEN_TAIL, "") : placed;
+  return streaming ? replaceInProse(placed, OPEN_TAIL, streaming, () => "") : placed;
 }
 
 const WEB = /^https?:\/\//i;

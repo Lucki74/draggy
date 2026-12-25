@@ -403,6 +403,7 @@ impl<K: KvStore, H: HttpClient> RemoteCatalog<K, H> {
             headers,
             body: None,
             timeout_ms: Some(TIMEOUT_MS),
+            silence_ms: None,
         };
         self.http
             .send(&request)

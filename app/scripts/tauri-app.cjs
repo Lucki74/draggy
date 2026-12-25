@@ -110,22 +110,33 @@ async function launch({ exe, port = 9222, scale = "1", lang = "en-US", extraArgs
     },
     stdio: "ignore",
   });
+  const forceStop = () => {
+    try {
+      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch {
+      // Already gone.
+    }
+  };
   const endpoint = `http://127.0.0.1:${port}`;
-  await waitFor(() => fetch(`${endpoint}/json/version`).then((r) => r.ok).catch(() => false), { label: "the WebView2 debugger" });
-  const browser = await chromium.connectOverCDP(endpoint, { timeout: 60_000 });
-  const page = await waitFor(() => mainPage(browser), { timeout: 300_000, label: "the app window" });
+  let browser;
+  let page;
+  try {
+    await waitFor(() => fetch(`${endpoint}/json/version`).then((r) => r.ok).catch(() => false), { label: "the WebView2 debugger" });
+    browser = await chromium.connectOverCDP(endpoint, { timeout: 60_000 });
+    page = await waitFor(() => mainPage(browser), { timeout: 300_000, label: "the app window" });
+  } catch (error) {
+    // A running child keeps Node alive, so a failed attach would hang the caller instead of reporting.
+    await browser?.close().catch(() => {});
+    forceStop();
+    removeScratch(scratch, dataDir);
+    throw error;
+  }
 
   const close = async () => {
     // Quits through the app's own shutdown first, then force-stops the tree if it is still up.
     await page.evaluate(() => window.draggy?.quitApp?.()).catch(() => {});
     await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeout: 10_000, label: "the app to quit" })
-      .catch(() => {
-        try {
-          execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-        } catch {
-          // Already gone.
-        }
-      });
+      .catch(forceStop);
     await browser.close().catch(() => {});
     removeScratch(scratch, dataDir);
   };

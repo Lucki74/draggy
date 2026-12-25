@@ -11,6 +11,7 @@ use url::Url;
 
 use crate::http::HttpError;
 use crate::policy::{UrlPolicy, refusal_for};
+use crate::public_net::PublicNet;
 use crate::readable;
 use crate::search::DESKTOP_USER_AGENT;
 
@@ -660,13 +661,17 @@ pub struct RawPage {
     pub content_type: String,
     pub final_url: String,
     pub bytes: Vec<u8>,
+    /// The body was longer than the limit, so `bytes` is only its start.
+    pub cut: bool,
 }
 
-/// What one request answered: another address to ask, or a body.
+/// What one request answered: another address to ask, or a body. `Local` was never sent, because the name leads to this
+/// machine or its network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hop {
     Redirect(String),
     Page(RawPage),
+    Local,
 }
 
 /// The network seam for page reads. `fetch` makes one request and never follows a redirect itself.
@@ -674,23 +679,32 @@ pub trait PageSource: Send + Sync {
     fn fetch(&self, url: &str) -> impl Future<Output = Result<Hop, HttpError>> + Send;
 }
 
-/// The production source: no automatic redirects, a cookie jar for the life of the value, and capped bodies.
+/// The production source: no automatic redirects, a cookie jar for the life of the value, capped bodies, and no
+/// connection to this machine or its network.
 #[derive(Debug, Clone)]
 pub struct ReqwestPageSource {
     client: reqwest::Client,
+    net: PublicNet,
 }
 
 impl ReqwestPageSource {
     /// Builds the client. Fails only when the TLS backend cannot start.
     pub fn new() -> Option<Self> {
-        crate::tls::platform_roots(reqwest::Client::builder())
+        Self::with(
+            PublicNet::system(),
+            crate::tls::platform_roots(reqwest::Client::builder()),
+        )
+    }
+
+    fn with(net: PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
+        net.guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
             .user_agent(DESKTOP_USER_AGENT)
             .timeout(FETCH_TIMEOUT)
             .build()
             .ok()
-            .map(|client| Self { client })
+            .map(|client| Self { client, net })
     }
 }
 
@@ -732,8 +746,18 @@ fn map_error(error: reqwest::Error) -> HttpError {
     }
 }
 
+/// Adds as much of `chunk` as `limit` leaves room for. True when some of it did not fit.
+fn append_within(bytes: &mut Vec<u8>, chunk: &[u8], limit: usize) -> bool {
+    let room = limit - bytes.len();
+    bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    chunk.len() > room
+}
+
 impl PageSource for ReqwestPageSource {
     async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
+        if self.net.leads_to_local_network(url).await {
+            return Ok(Hop::Local);
+        }
         let mut request = self.client.get(url).header(reqwest::header::ACCEPT, ACCEPT);
         if is_wikimedia(url) {
             request = request.header(reqwest::header::USER_AGENT, WIKIMEDIA_USER_AGENT);
@@ -760,18 +784,19 @@ impl PageSource for ReqwestPageSource {
             MAX_HTML_BYTES
         };
         let mut bytes = Vec::new();
-        while bytes.len() < limit {
+        let mut cut = false;
+        while !cut {
             let Some(chunk) = response.chunk().await.map_err(map_error)? else {
                 break;
             };
-            bytes.extend_from_slice(&chunk);
+            cut = append_within(&mut bytes, &chunk, limit);
         }
-        bytes.truncate(limit);
         Ok(Hop::Page(RawPage {
             status: status.as_u16(),
             content_type,
             final_url: url.to_owned(),
             bytes,
+            cut,
         }))
     }
 }
@@ -780,7 +805,8 @@ impl PageSource for ReqwestPageSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
     Page(RawPage),
-    /// A redirect led somewhere the URL policy refuses. Holds that address.
+    /// The address or a redirect led somewhere the URL policy refuses, or to this machine or its network. Holds that
+    /// address.
     Refused(String),
     Failed,
 }
@@ -796,6 +822,7 @@ pub async fn fetch_following<S: PageSource>(source: &S, url: &str) -> Fetched {
         match source.fetch(&current).await {
             Err(_) => return Fetched::Failed,
             Ok(Hop::Page(page)) => return Fetched::Page(page),
+            Ok(Hop::Local) => return Fetched::Refused(current),
             Ok(Hop::Redirect(location)) => match resolve_url(&location, &current) {
                 Some(next) if fetchable(&next) => current = next,
                 Some(next) => return Fetched::Refused(next),
@@ -860,6 +887,8 @@ struct Stored {
     meta: PageMeta,
     pages: Vec<String>,
     needs_browser: bool,
+    /// What is missing when the body was longer than Draggy downloads. Empty for a whole one.
+    cut_note: String,
     rescue: Option<OaRescue>,
 }
 
@@ -876,6 +905,9 @@ impl Stored {
         } else {
             page_note(index, count)
         };
+        if !self.cut_note.is_empty() {
+            note = format!("{note} {}", self.cut_note).trim_start().to_owned();
+        }
         if self.needs_browser {
             note = if note.is_empty() {
                 BROWSER_NOTE.to_owned()
@@ -907,6 +939,18 @@ impl Stored {
             rescue: self.rescue.clone(),
         }
     }
+}
+
+fn megabytes(bytes: usize) -> usize {
+    bytes / (1024 * 1024)
+}
+
+/// Tells the model the end of the page is missing, since only so much of one is downloaded.
+fn cut_note(read: usize) -> String {
+    format!(
+        "This source is larger than {0} MB. Only its first {0} MB were read, so the end is missing.",
+        megabytes(read)
+    )
 }
 
 /// Tells the model the text is an open-access copy, and which address to cite.
@@ -995,6 +1039,7 @@ impl PageCache {
             meta,
             pages: split_pages(markdown, PAGE_SIZE),
             needs_browser: false,
+            cut_note: String::new(),
             rescue: Some(rescue),
         };
         let shaped = stored.shape(1);
@@ -1103,7 +1148,13 @@ pub async fn read_page<S: PageSource>(
             Ok(text) => text.trim().to_owned(),
             Err(reason) => {
                 tracing::warn!(target: "read-url", "pdf read failed");
-                let reason = if reason.is_empty() {
+                // A PDF keeps the index of its pages at the end, so a cut one mostly cannot be opened.
+                let reason = if raw.cut {
+                    format!(
+                        "That PDF is larger than {} MB, the most Draggy downloads, so it could not be read.",
+                        megabytes(raw.bytes.len())
+                    )
+                } else if reason.is_empty() {
                     "That PDF could not be read.".to_owned()
                 } else {
                     reason
@@ -1181,6 +1232,11 @@ pub async fn read_page<S: PageSource>(
         meta,
         pages,
         needs_browser,
+        cut_note: if raw.cut {
+            cut_note(raw.bytes.len())
+        } else {
+            String::new()
+        },
         rescue: None,
     };
     let shaped = stored.shape(page);
@@ -1270,7 +1326,77 @@ mod read_tests {
             content_type: content_type.to_owned(),
             final_url: "https://example.com/a".to_owned(),
             bytes: body.to_vec(),
+            cut: false,
         }))
+    }
+
+    /// The start of a longer body, as the production source hands it over.
+    fn cut_page(content_type: &str, body: &str, limit: usize) -> Result<Hop, HttpError> {
+        let mut bytes = body.as_bytes().to_vec();
+        bytes.resize(limit, b' ');
+        Ok(Hop::Page(RawPage {
+            status: 200,
+            content_type: content_type.to_owned(),
+            final_url: "https://example.com/a".to_owned(),
+            bytes,
+            cut: true,
+        }))
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_cut_and_one_that_fits_exactly_is_not() {
+        let mut bytes = Vec::new();
+        assert!(!append_within(&mut bytes, b"abc", 5));
+        assert!(!append_within(&mut bytes, b"de", 5));
+        assert!(!append_within(&mut bytes, b"", 5));
+        assert!(append_within(&mut bytes, b"f", 5));
+        assert_eq!(bytes, b"abcde");
+    }
+
+    #[test]
+    fn every_part_of_a_cut_page_says_its_end_is_missing() {
+        let source = Canned::new(vec![cut_page("text/html", &long_html(), MAX_HTML_BYTES)]);
+        let mut cache = PageCache::new();
+        for part in [1, 2] {
+            let out = run(read_page(
+                &mut cache,
+                &source,
+                "https://example.com/a",
+                Some(part),
+                0,
+                &no_pdf,
+            ));
+            let ReadOutcome::Page(read) = out else {
+                unreachable!("{out:?}")
+            };
+            assert!(
+                read.page_note.contains("Only its first 4 MB were read"),
+                "{}",
+                read.page_note
+            );
+            assert!(read.page_note.starts_with(&format!("Page {part} of")));
+        }
+    }
+
+    #[test]
+    fn a_cut_pdf_is_refused_for_its_size() {
+        let source = Canned::new(vec![cut_page("application/pdf", "%PDF", MAX_PDF_BYTES)]);
+        let reader = |_: &[u8]| Err("Invalid PDF structure.".to_owned());
+        let out = run(read_page(
+            &mut PageCache::new(),
+            &source,
+            "https://example.com/a.pdf",
+            None,
+            0,
+            &reader,
+        ));
+        let ReadOutcome::Blocked(blocked) = out else {
+            unreachable!("{out:?}")
+        };
+        assert_eq!(
+            blocked.reason,
+            "That PDF is larger than 30 MB, the most Draggy downloads, so it could not be read."
+        );
     }
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -1388,6 +1514,7 @@ mod read_tests {
             meta: PageMeta::default(),
             pages: vec![String::new()],
             needs_browser: false,
+            cut_note: String::new(),
             rescue: None,
         };
         for n in 0..30 {
@@ -1405,6 +1532,7 @@ mod read_tests {
             content_type: "application/pdf".to_owned(),
             final_url: "https://example.com/files/Annual%20Report.pdf".to_owned(),
             bytes: b"%PDF".to_vec(),
+            cut: false,
         }));
         let source = Canned::new(vec![hop]);
         let mut cache = PageCache::new();
@@ -1497,5 +1625,86 @@ mod read_tests {
         );
         let sniffed = [b"<meta charset=\"windows-1252\">".as_slice(), &[0xE9]].concat();
         assert!(decode_body(&sniffed, "text/html").ends_with('\u{e9}'));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A server on this machine that counts its visitors and answers each with a small page.
+    async fn local_server() -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let visits = Arc::new(AtomicUsize::new(0));
+        let counter = visits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0_u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+                    .await;
+            }
+        });
+        (port, visits)
+    }
+
+    fn direct() -> ReqwestPageSource {
+        let builder = reqwest::Client::builder().no_proxy();
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
+    }
+
+    fn through_proxy(port: u16) -> ReqwestPageSource {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap();
+        let builder = reqwest::Client::builder().proxy(proxy);
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_name_that_leads_to_this_machine_is_not_read() {
+        let (port, visits) = local_server().await;
+        let url = format!("http://localhost:{port}/");
+        assert_eq!(direct().fetch(&url).await, Ok(Hop::Local));
+        assert_eq!(
+            fetch_following(&direct(), &url).await,
+            Fetched::Refused(url)
+        );
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    /// The check before the request can be answered with another address than the connection gets.
+    #[tokio::test]
+    async fn the_connection_itself_refuses_a_local_address() {
+        let (port, visits) = local_server().await;
+        let url = format!("http://localhost:{port}/");
+        assert!(direct().client.get(url).send().await.is_err());
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_is_not_asked_for_a_name_that_leads_to_this_machine() {
+        let (port, visits) = local_server().await;
+        let source = through_proxy(port);
+        assert_eq!(source.fetch("http://localhost/").await, Ok(Hop::Local));
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_still_carries_public_pages_and_names_only_it_knows() {
+        let (port, visits) = local_server().await;
+        let source = through_proxy(port);
+        for url in ["http://93.184.216.34/", "http://only-the-proxy.invalid/"] {
+            let hop = source.fetch(url).await;
+            assert!(matches!(hop, Ok(Hop::Page(_))), "{url}: {hop:?}");
+        }
+        assert_eq!(visits.load(Ordering::SeqCst), 2);
     }
 }

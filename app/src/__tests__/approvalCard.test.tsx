@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ApprovalCard from "../chat/ApprovalCard";
+import { registerOverlay, wholeWindow } from "../ui/overlays";
 import { translations } from "../translations";
 import type { ApprovalAnswer, SandboxStatus, SearchStep } from "../types";
 
@@ -134,6 +135,71 @@ describe("a call waiting on the user", () => {
     render(<ApprovalCard step={noTarget} t={t} />);
 
     expect(screen.getByText("write_file")).toBeTruthy();
+  });
+});
+
+describe("a key that answers", () => {
+  const allow = () => screen.getByRole("button", { name: "Allow once" });
+  const show = () => {
+    const onAnswer = vi.fn();
+    render(<ApprovalCard step={waiting} t={t} onAnswer={onAnswer} />);
+    return onAnswer;
+  };
+
+  afterEach(() => {
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+  });
+
+  it("takes the number of the answer", () => {
+    const onAnswer = show();
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "task");
+  });
+
+  it("does nothing while a layer such as Settings, the palette or a dialog is open", () => {
+    const close = registerOverlay(wholeWindow);
+    const onAnswer = show();
+    expect(document.activeElement).not.toBe(allow());
+    for (const key of ["1", "2", "3", "4"]) fireEvent.keyDown(document.body, { key });
+    allow().focus();
+    // Enter on a focused button arrives as a click with no pointer behind it.
+    fireEvent.click(allow(), { detail: 0 });
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    close();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
+  });
+
+  it("does nothing while the card is scrolled away or covered", () => {
+    const onAnswer = show();
+    document.elementFromPoint = () => document.body;
+    fireEvent.keyDown(document.body, { key: "1" });
+    fireEvent.click(allow(), { detail: 0 });
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("does nothing while only the buttons are in view and not what they answer", () => {
+    const onAnswer = show();
+    document.elementFromPoint = () => allow();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.click(allow(), { detail: 0 });
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "once");
+  });
+
+  it("does nothing while the user types", () => {
+    const onAnswer = show();
+    const field = document.body.appendChild(document.createElement("textarea"));
+    fireEvent.keyDown(field, { key: "1" });
+    field.remove();
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("answers one card a press, however long the key is held", () => {
+    const onAnswer = show();
+    fireEvent.keyDown(document.body, { key: "1", repeat: true });
+    expect(onAnswer).not.toHaveBeenCalled();
   });
 });
 

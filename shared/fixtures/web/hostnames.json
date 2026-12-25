@@ -343,7 +343,7 @@
       "input": {
         "hostname": "::2"
       },
-      "expected": false
+      "expected": true
     },
     {
       "name": "hostname \"FE80::1\"",
@@ -378,7 +378,7 @@
       "input": {
         "hostname": "fec0::1"
       },
-      "expected": false
+      "expected": true
     },
     {
       "name": "hostname \"fbff::1\"",
@@ -594,6 +594,139 @@
       "name": "hostname \"localhost4.example.com\"",
       "input": {
         "hostname": "localhost4.example.com"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"[64:ff9b::7f00:1]\"",
+      "input": {
+        "hostname": "[64:ff9b::7f00:1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[64:ff9b::c0a8:101]\"",
+      "input": {
+        "hostname": "[64:ff9b::c0a8:101]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[64:ff9b::5db8:d822]\"",
+      "input": {
+        "hostname": "[64:ff9b::5db8:d822]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"[64:ff9b:1::5db8:d822]\"",
+      "input": {
+        "hostname": "[64:ff9b:1::5db8:d822]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[2002:7f00:1::]\"",
+      "input": {
+        "hostname": "[2002:7f00:1::]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[2002:a9fe:a9fe::1]\"",
+      "input": {
+        "hostname": "[2002:a9fe:a9fe::1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[2002:5db8:d822::1]\"",
+      "input": {
+        "hostname": "[2002:5db8:d822::1]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"[::7f00:1]\"",
+      "input": {
+        "hostname": "[::7f00:1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[::ffff:0:a00:1]\"",
+      "input": {
+        "hostname": "[::ffff:0:a00:1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[2001:0:5db8:d822:0:0:80ff:fffe]\"",
+      "input": {
+        "hostname": "[2001:0:5db8:d822:0:0:80ff:fffe]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[2001:0:5db8:d822:0:0:a247:27dd]\"",
+      "input": {
+        "hostname": "[2001:0:5db8:d822:0:0:a247:27dd]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"[2606:2800:220:1::1]\"",
+      "input": {
+        "hostname": "[2606:2800:220:1::1]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"[ff02::1]\"",
+      "input": {
+        "hostname": "[ff02::1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[ff0e::1]\"",
+      "input": {
+        "hostname": "[ff0e::1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[fe00::1]\"",
+      "input": {
+        "hostname": "[fe00::1]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"224.0.0.251\"",
+      "input": {
+        "hostname": "224.0.0.251"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"239.255.255.250\"",
+      "input": {
+        "hostname": "239.255.255.250"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"255.255.255.255\"",
+      "input": {
+        "hostname": "255.255.255.255"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"223.255.255.254\"",
+      "input": {
+        "hostname": "223.255.255.254"
       },
       "expected": false
     }

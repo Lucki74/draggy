@@ -5046,9 +5046,7 @@
             }
           }
         ],
-        "finished": [
-          "a"
-        ],
+        "finished": [],
         "folds": [],
         "sessions": [
           {
@@ -6265,7 +6263,6 @@
           }
         ],
         "finished": [
-          "a",
           "a",
           "a",
           "a",

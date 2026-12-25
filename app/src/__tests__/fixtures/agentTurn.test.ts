@@ -81,7 +81,8 @@ function passEvents(pass: FixturePass): unknown[] {
   const deltas = calls.map((call, index) => ({
     index,
     ...(call.id === undefined ? {} : { id: call.id }),
-    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+    // Arguments given as text arrive as they are, which is how a case sends broken ones.
+    function: { name: call.name, arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments) },
   }));
   // A failing pass's calls are still arriving when the error comes.
   if (pass.error !== undefined) {
@@ -124,6 +125,11 @@ function passBody(pass: FixturePass, stop: () => void, onServe: () => void): Rea
     },
     new CountQueuingStrategy({ highWaterMark: 0 }),
   );
+}
+
+/** Each language's JSON parser words an error its own way, so the cases only pin that its words are there. */
+function withoutParserWords(outcome: Json): Json {
+  return JSON.parse(JSON.stringify(outcome).replaceAll(/Parse error: .+?(?=\\n)/g, "Parse error: (parser)")) as Json;
 }
 
 /** A call as both loops send it: the id when there is one, the name and the parsed arguments. */
@@ -301,6 +307,11 @@ export async function driveTurn(input: Json): Promise<Json> {
   for (const spec of allTools()) if (!before.has(spec.name)) unregisterTool(spec.name);
 
   for (const tool of (input.tools ?? []) as FixtureTool[]) {
+    // A case that sets `subagent` runs its children through the app's own tool.
+    if (input.subagent && tool.name === "run_subagent") {
+      (await import("../../tools/subagent")).registerSubagentTools();
+      continue;
+    }
     const outputs = [...(tool.outputs ?? [])];
     const spec: ToolSpec = {
       name: tool.name,
@@ -388,7 +399,18 @@ export async function driveTurn(input: Json): Promise<Json> {
       ? {
           runHooks: async (event, tool) => {
             events.push({ type: "hook", event, tool });
-            return ((input.toolHooks as Json)[event] as HookDecision | undefined) ?? { action: "continue" };
+            const hook = (input.toolHooks as Json)[event] as (HookDecision & { tools?: string[] }) | undefined;
+            if (!hook || (hook.tools && !hook.tools.includes(tool))) return { action: "continue" };
+            const { tools: _tools, ...decision } = hook;
+            return decision as HookDecision;
+          },
+        }
+      : {}),
+    ...(input.lifecycleHooks
+      ? {
+          runLifecycleHook: async (event) => {
+            events.push({ type: "hook", event });
+            return { action: "continue" };
           },
         }
       : {}),
@@ -458,6 +480,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         exhausted: result.exhausted,
         aborted: result.aborted,
         outOfContext: result.outOfContext,
+        ...(result.ending ? { ending: result.ending } : {}),
         toolCalls: result.toolCalls,
         steps: result.steps.map((step) => ({
           ...stepShape(step),
@@ -500,8 +523,13 @@ describe("agentturn golden fixtures", () => {
     describe.skipIf(fixture.rustOnly !== undefined)(file, () => {
       for (const testCase of fixture.cases) {
         it(testCase.name, async () => {
-          const { error, ...actual } = await driveTurn(testCase.input);
+          const { error, ...actual } = withoutParserWords(await driveTurn(testCase.input));
           const { errorContains, ...expected } = testCase.expected;
+          // The Rust host logs what a child was given and its status; this loop starts its children itself.
+          if (testCase.input.subagent) {
+            expected.events = (expected.events as Json[]).filter((event) => event.type !== "childRun" && event.type !== "subagent");
+            for (const step of (expected.result as { steps: Json[] }).steps) delete step.subagent;
+          }
           if (errorContains !== undefined) expect(String(error)).toContain(errorContains);
           expect(actual).toEqual(expected);
         });

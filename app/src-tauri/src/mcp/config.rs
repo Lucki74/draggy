@@ -60,12 +60,16 @@ pub fn with_enabled(mut ids: Vec<String>, id: &str, enabled: bool) -> Vec<String
     ids
 }
 
-/// Whether an address is https, or plain http to this computer. The check is a prefix match, as the reference's.
+/// Whether an address is https, or plain http to this computer. The host is compared whole, as the request reads it.
 pub fn is_safe_remote(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("https://")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("http://127.0.0.1")
+    let Ok(url) = tauri::Url::parse(url) else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        _ => false,
+    }
 }
 
 /// An npm package name: an optional `@scope/` then a name, letters, digits and `-._~`.
@@ -347,7 +351,22 @@ mod tests {
     fn remote_addresses_must_be_https_or_local() {
         assert!(is_safe_remote("https://example.com/mcp"));
         assert!(is_safe_remote("HTTP://127.0.0.1:8080"));
-        assert!(!is_safe_remote("http://example.com"));
+        assert!(is_safe_remote("http://localhost:3000/mcp"));
+        assert!(is_safe_remote("http://LOCALHOST"));
+        for refused in [
+            "http://example.com",
+            "http://localhost.example.com/mcp",
+            "http://localhost@example.com/mcp",
+            "http://localhost:3000@example.com/mcp",
+            "http://127.0.0.1.example.com/mcp",
+            "http://127.0.0.10/mcp",
+            "https://",
+            "localhost:3000",
+            "",
+        ] {
+            assert!(!is_safe_remote(refused), "{refused}");
+        }
+        assert!(is_safe_remote("http://[::1]:3000/mcp"));
     }
 
     #[test]

@@ -661,6 +661,477 @@
       }
     },
     {
+      "name": "a reply that was cut off says so",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "model": "qwen3:8b",
+          "content": "Hello!",
+          "usage": {
+            "promptTokens": 12,
+            "responseTokens": 2
+          },
+          "finish": "length"
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": null
+        },
+        "body": {
+          "id": "chatcmpl-<random>",
+          "object": "chat.completion",
+          "created": 1700000000,
+          "model": "qwen3:8b",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello!"
+              },
+              "finish_reason": "length"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 2,
+            "total_tokens": 14
+          }
+        }
+      }
+    },
+    {
+      "name": "a streamed reply that was cut off says so",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "announce": "qwen3:8b",
+          "chunks": [
+            "Hel",
+            "lo"
+          ],
+          "model": "qwen3:8b",
+          "content": "Hello",
+          "finish": "length"
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"stream\":true}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": "keep-alive"
+        },
+        "body": "data: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "name": "a whole reply ends before a stop sequence",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "model": "qwen3:8b",
+          "content": "Hello!",
+          "usage": {
+            "promptTokens": 12,
+            "responseTokens": 2
+          }
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"stop\":\"lo\"}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": null
+        },
+        "body": {
+          "id": "chatcmpl-<random>",
+          "object": "chat.completion",
+          "created": 1700000000,
+          "model": "qwen3:8b",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hel"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 2,
+            "total_tokens": 14
+          }
+        }
+      }
+    },
+    {
+      "name": "a whole reply ends at the token limit",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "model": "qwen3:8b",
+          "content": "Hello!",
+          "usage": {
+            "promptTokens": 12,
+            "responseTokens": 2
+          }
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"max_tokens\":1}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": null
+        },
+        "body": {
+          "id": "chatcmpl-<random>",
+          "object": "chat.completion",
+          "created": 1700000000,
+          "model": "qwen3:8b",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hell"
+              },
+              "finish_reason": "length"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 2,
+            "total_tokens": 14
+          }
+        }
+      }
+    },
+    {
+      "name": "a streamed reply ends before a stop sequence split over two chunks",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "announce": "qwen3:8b",
+          "chunks": [
+            "Hel",
+            "lo"
+          ],
+          "model": "qwen3:8b",
+          "content": "Hello"
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"stream\":true,\"stop\":[\"ll\"]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": "keep-alive"
+        },
+        "body": "data: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"He\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "name": "a streamed reply sends text held back for a stop sequence that never came",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "announce": "qwen3:8b",
+          "chunks": [
+            "Hel",
+            "lo"
+          ],
+          "model": "qwen3:8b",
+          "content": "Hello"
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"stream\":true,\"stop\":[\"lox\"]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": "keep-alive"
+        },
+        "body": "data: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"He\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"l\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "name": "a streamed reply ends at the token limit",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "announce": "qwen3:8b",
+          "chunks": [
+            "Hel",
+            "lo"
+          ],
+          "model": "qwen3:8b",
+          "content": "Hello"
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:8b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"stream\":true,\"max_completion_tokens\":1}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": "keep-alive"
+        },
+        "body": "data: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"l\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-<random>\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"qwen3:8b\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+      }
+    },
+    {
+      "name": "a model that is not installed is refused",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "model": "qwen3:8b",
+          "content": "Hello!",
+          "usage": {
+            "promptTokens": 12,
+            "responseTokens": 2
+          }
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"qwen3:9b\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"
+        }
+      },
+      "expected": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": null
+        },
+        "body": {
+          "error": {
+            "message": "Draggy has no model named 'qwen3:9b'. /v1/models lists the ones it has, and an alias in its settings can stand for one.",
+            "type": "invalid_request_error",
+            "param": "model",
+            "code": "model_not_found"
+          }
+        }
+      }
+    },
+    {
+      "name": "a client's default name gets the model in use",
+      "input": {
+        "config": {
+          "port": 11500,
+          "key": "draggy-test-key-0123456789",
+          "models": [
+            "qwen3:8b",
+            "llama3.2:3b"
+          ]
+        },
+        "now": 1700000000,
+        "reply": {
+          "model": "qwen3:8b",
+          "content": "Hello!",
+          "usage": {
+            "promptTokens": 12,
+            "responseTokens": 2
+          }
+        },
+        "request": {
+          "method": "POST",
+          "url": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:11500",
+            "authorization": "Bearer draggy-test-key-0123456789",
+            "content-type": "application/json"
+          },
+          "body": "{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "connection": null
+        },
+        "body": {
+          "id": "chatcmpl-<random>",
+          "object": "chat.completion",
+          "created": 1700000000,
+          "model": "qwen3:8b",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello!"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 2,
+            "total_tokens": 14
+          }
+        }
+      }
+    },
+    {
       "name": "an empty chunk is not sent",
       "input": {
         "config": {

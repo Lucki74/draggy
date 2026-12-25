@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useShowWhenSought } from "./reveal";
 import { onSecond } from "../clock";
 import { Block, Button, FIELD, Group, Page, Row, Toggle } from "./Controls";
+import { useConfirm } from "./useConfirm";
 import { swallowed } from "../logger";
 import type { RemoteStatus } from "../types";
 
@@ -32,6 +33,7 @@ export default function RemoteAccessPage({ t }: RemoteAccessPageProps) {
   const [copied, setCopied] = useState("");
   const [failure, setFailure] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  const { ask, dialog } = useConfirm(t);
 
   useEffect(() => {
     if (!api) return;
@@ -159,19 +161,41 @@ export default function RemoteAccessPage({ t }: RemoteAccessPageProps) {
                 label={device.name}
                 description={device.online ? t("remoteOnline") : t("remotePairedOn").replace("{date}", new Date(device.pairedAt).toLocaleDateString())}
               >
-                <Button tone="danger" onClick={() => run(api.revoke(device.id))}>
+                <Button
+                  tone="danger"
+                  onClick={() =>
+                    ask({
+                      title: t("remoteRevokeTitle").replace("{name}", () => device.name),
+                      body: t("remoteRevokeBody"),
+                      confirmLabel: t("remoteRevoke"),
+                      onConfirm: () => run(api.revoke(device.id)),
+                    })
+                  }
+                >
                   {t("remoteRevoke")}
                 </Button>
               </Row>
             ))}
             <Block>
-              <Button tone="danger" onClick={() => run(api.revokeAll())}>
+              <Button
+                tone="danger"
+                onClick={() =>
+                  ask({
+                    title: t("remoteRevokeAllTitle"),
+                    body: t("remoteRevokeAllBody"),
+                    confirmLabel: t("remoteRevokeAll"),
+                    onConfirm: () => run(api.revokeAll()),
+                  })
+                }
+              >
                 {t("remoteRevokeAll")}
               </Button>
             </Block>
           </>
         )}
       </Group>
+
+      {dialog}
 
       <Button onClick={() => setAdvanced((open) => !open)} expanded={advanced}>
         {t("remoteAdvanced")}

@@ -88,7 +88,7 @@ const runAsAdmin: ToolSpec = {
   name: "run_as_admin",
   group: "shell",
   description:
-    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. Use run_command for everything else.",
+    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. It runs in cmd: one line of at most about 1,500 characters, with & between steps. Use run_command for everything else.",
   parameters: {
     command: { type: "string", description: "The command line to run, as it would be typed in cmd." },
     reason: { type: "string", description: "One line telling the user why administrator rights are needed." },

@@ -6,7 +6,7 @@ use crate::html::is_html;
 use crate::office_docx::write_docx;
 use crate::office_error::OfficeError;
 use crate::office_html;
-use crate::office_pdf::read_pdf;
+use crate::office_pdf::{PAGES_NOT_READ, read_pdf};
 use crate::office_pptx::write_pptx;
 use crate::office_read::{read_docx, read_pptx, read_xlsx};
 use crate::office_xlsx::write_xlsx;
@@ -224,6 +224,35 @@ pub fn extract_text(filename: &str, bytes: &[u8]) -> Result<String, OfficeError>
     result
 }
 
+/// A document as a chat gets it. When `truncated`, some of the document is missing and the text ends by saying so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentText {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// The text of an Office file or PDF, cut to [`DOCUMENT_TEXT_LIMIT`] characters.
+pub fn document_text(filename: &str, bytes: &[u8]) -> Result<DocumentText, OfficeError> {
+    extract_text(filename, bytes).map(|text| cut_to_limit(&text))
+}
+
+fn cut_to_limit(text: &str) -> DocumentText {
+    let text = text.trim();
+    let Some((end, _)) = text.char_indices().nth(DOCUMENT_TEXT_LIMIT) else {
+        return DocumentText {
+            text: text.to_owned(),
+            truncated: text.ends_with(PAGES_NOT_READ),
+        };
+    };
+    DocumentText {
+        text: format!(
+            "{}\n\n--- The document goes on. Only its first {DOCUMENT_TEXT_LIMIT} characters were read ---",
+            text[..end].trim_end()
+        ),
+        truncated: true,
+    }
+}
+
 /// Writes content to a file, chosen by its extension. HTML content goes to the HTML writers, Markdown to the Markdown
 /// ones, and other names get the text as it is.
 pub fn write_generated_file(path: &Path, content: &str) -> Result<(), OfficeError> {
@@ -258,6 +287,34 @@ pub fn write_generated_file(path: &Path, content: &str) -> Result<(), OfficeErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_document_is_cut_and_says_so() {
+        let whole = "é".repeat(DOCUMENT_TEXT_LIMIT);
+        assert_eq!(
+            cut_to_limit(&format!(" {whole}\n")),
+            DocumentText {
+                text: whole.clone(),
+                truncated: false
+            }
+        );
+        let cut = cut_to_limit(&format!("{whole}, and the end"));
+        assert!(cut.truncated);
+        assert!(!cut.text.contains("the end"));
+        let note = cut.text.strip_prefix(&whole).expect("the start is kept");
+        assert_eq!(
+            note.trim(),
+            "--- The document goes on. Only its first 200000 characters were read ---"
+        );
+    }
+
+    #[test]
+    fn a_pdf_with_pages_left_out_counts_as_cut() {
+        assert!(
+            cut_to_limit("--- Page 1 ---\nHi\n\n--- 3 further pages were not read ---").truncated
+        );
+        assert!(!cut_to_limit("--- Page 1 ---\nHi").truncated);
+    }
 
     #[test]
     fn base_name_takes_the_last_part_for_either_slash() {

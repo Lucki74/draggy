@@ -95,7 +95,7 @@ pub struct HostOptions {
     pub tier_profiles: HashMap<String, ModelProfile>,
     /// Where the notes the user adds while the turn runs are read from.
     pub steering: Option<Steering>,
-    /// The turn's hooks, which only a top-level turn runs.
+    /// The turn's hooks. Its subagents' tool calls run them too.
     pub hooks: Option<hooks::HookSetup>,
     /// The research run the turn carries on, shared with the research channels. Without one a run it starts gets a
     /// slot of its own.
@@ -148,9 +148,10 @@ pub fn app_parts(app: &AppHandle, options: HostOptions) -> BuildParts {
             )),
             host: Box::new(AppTurnHost {
                 inbox: Some(task_inbox(&app, &run.chat_id)),
-                hooks: options
-                    .hooks
-                    .map(|setup| turn_hooks(&app, setup, run, options.text.clone())),
+                hooks: options.hooks.map(|setup| {
+                    let runner = HookRunner::new(setup.set.clone());
+                    turn_hooks(&app, setup, runner, run, options.text.clone())
+                }),
                 text: options.text,
                 unattended: options.tools.unattended,
                 prompts: Arc::clone(&run.prompts),
@@ -178,6 +179,7 @@ fn task_inbox(app: &AppHandle, chat_id: &str) -> host::TaskInbox {
 fn turn_hooks(
     app: &AppHandle,
     setup: hooks::HookSetup,
+    runner: HookRunner,
     run: &RunContext,
     text: AppText,
 ) -> TurnHooks {
@@ -190,7 +192,7 @@ fn turn_hooks(
         tauri::async_runtime::block_on(root)
     };
     TurnHooks {
-        runner: HookRunner::new(setup.set),
+        runner,
         root: Box::new(root),
         chat_id: run.chat_id.clone(),
         cwd: setup.cwd,
@@ -205,6 +207,7 @@ fn turn_hooks(
 fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
     let app = app.clone();
     let setup = options.tools.clone();
+    let hooks = options.hooks.clone();
     let text = options.text.clone();
     let sampling = options.sampling.clone();
     let errors = ErrorText {
@@ -220,6 +223,14 @@ fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
                 setup.workspace_id = place.workspace_id.clone();
                 setup.project_root = Some(place.root.clone());
             }
+            // They run in the chat's folder, where their scripts are, and are told the worktree the child works in.
+            let hooks = hooks.clone().map(|mut hooks| {
+                if let Some(place) = place {
+                    hooks.cwd = place.root.to_string_lossy().into_owned();
+                }
+                let runner = HookRunner::for_child(hooks.set.clone());
+                turn_hooks(&app, hooks, runner, run, text.clone())
+            });
             ChildParts {
                 model: Box::new(GatewayModelClient {
                     serve: Arc::clone(&serve),
@@ -241,6 +252,7 @@ fn child_parts(app: &AppHandle, options: &HostOptions) -> subagent::BuildChild {
                 ))),
                 tools: tools::app_registry_for_child(&app, &setup, run, text.clone()),
                 refs: Box::new(AppMessageRefs),
+                hooks,
             }
         },
     )

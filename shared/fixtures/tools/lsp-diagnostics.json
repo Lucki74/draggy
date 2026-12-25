@@ -1,0 +1,66 @@
+{
+  "area": "tools/lsp-diagnostics",
+  "description": "What lsp_diagnostics says about a file, and what an edit's result gains, for each way a language server can answer or stay silent.",
+  "cases": [
+    {
+      "name": "the server found an error",
+      "input": {
+        "path": "/project/app.ts",
+        "found": {
+          "report": "app.ts:2:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)",
+          "covered": true,
+          "answered": true
+        }
+      },
+      "expected": {
+        "tool": "TOOL RESULT (lsp_diagnostics):\napp.ts:2:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)",
+        "edit": "\n\nLanguage server diagnostics for the files just changed:\napp.ts:2:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
+      }
+    },
+    {
+      "name": "the server answered and found nothing",
+      "input": {
+        "path": "/project/app.ts",
+        "found": {
+          "report": null,
+          "covered": true,
+          "answered": true
+        }
+      },
+      "expected": {
+        "tool": "TOOL RESULT (lsp_diagnostics): No problems reported in /project/app.ts.",
+        "edit": ""
+      }
+    },
+    {
+      "name": "the server did not answer",
+      "input": {
+        "path": "/project/app.ts",
+        "found": {
+          "report": null,
+          "covered": true,
+          "answered": false
+        }
+      },
+      "expected": {
+        "tool": "TOOL RESULT (lsp_diagnostics): Not checked. The language server did not answer for /project/app.ts, so it may still have problems.",
+        "edit": "\n\nNot checked for errors: the language server did not answer in time."
+      }
+    },
+    {
+      "name": "no server checks this file",
+      "input": {
+        "path": "/project/app.ts",
+        "found": {
+          "report": null,
+          "covered": false,
+          "answered": false
+        }
+      },
+      "expected": {
+        "tool": "TOOL RESULT (lsp_diagnostics): No language server checks /project/app.ts on this computer.",
+        "edit": ""
+      }
+    }
+  ]
+}

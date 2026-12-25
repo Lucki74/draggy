@@ -13,10 +13,11 @@ use serde_json::json;
 
 use super::super::events::{EventBody, EventSink, KeptEvents, TurnResult};
 use super::super::host::{AppText, AppTurnHost, WindowPlaces};
+use super::super::subagent::{BuildChild, ChildPlace};
 use super::super::tests::{
     Answer, Gateway, build_with, call_reply, child_parts, text_reply, tool_messages, turn_request,
 };
-use super::super::{BrowserHooks, BuildParts, Runs};
+use super::super::{BrowserHooks, BuildParts, RunContext, Runs};
 use super::TurnHooks;
 
 /// Waits out the hooks' own 60 s timeout, since a loaded Windows runner has taken over ten seconds to start a shell.
@@ -39,26 +40,40 @@ fn hook(event: HookEvent, matcher: &str, command: &str, timeout: u32) -> HookEnt
     }
 }
 
-/// The run's real parts with these user hooks, each run in `root`.
+/// The hooks of `run`, each run in `root`.
+fn hooks_of(run: &RunContext, runner: HookRunner, root: &Path) -> TurnHooks {
+    let root = root.to_path_buf();
+    TurnHooks {
+        runner,
+        root: Box::new(move || Ok(root.clone())),
+        chat_id: run.chat_id.clone(),
+        cwd: String::new(),
+        permission_mode: "auto".to_owned(),
+        cancel: run.cancel.clone(),
+        text: AppText::default(),
+        events: run.events.clone(),
+    }
+}
+
+/// The run's real parts, and its children's, with these user hooks, each run in `root`.
 fn hooked(gateway: &Gateway, root: &Path, user: Vec<HookEntry>) -> BuildParts {
-    let inner = build_with(gateway, root, false, child_parts(gateway, root));
+    let set = HookSet {
+        user,
+        ..HookSet::default()
+    };
+    let bare = child_parts(gateway, root);
+    let (child_set, child_root) = (set.clone(), root.to_path_buf());
+    let children: BuildChild = Arc::new(move |run: &RunContext, place: Option<&ChildPlace>| {
+        let mut parts = bare(run, place);
+        let runner = HookRunner::for_child(child_set.clone());
+        parts.hooks = Some(hooks_of(run, runner, &child_root));
+        parts
+    });
+    let inner = build_with(gateway, root, false, children);
     let root = root.to_path_buf();
     Box::new(move |run| {
         let mut parts = inner(run);
-        let root = root.clone();
-        let hooks = TurnHooks {
-            runner: HookRunner::new(HookSet {
-                user,
-                ..HookSet::default()
-            }),
-            root: Box::new(move || Ok(root.clone())),
-            chat_id: run.chat_id.clone(),
-            cwd: String::new(),
-            permission_mode: "auto".to_owned(),
-            cancel: run.cancel.clone(),
-            text: AppText::default(),
-            events: run.events.clone(),
-        };
+        let hooks = hooks_of(run, HookRunner::new(set), &root);
         parts.host = Box::new(AppTurnHost {
             inbox: None,
             hooks: Some(hooks),
@@ -161,6 +176,34 @@ fn a_denying_hook_keeps_a_write_from_running() {
     assert_eq!(turn.ended().content.trim(), "Done.");
     assert!(!turn.file("out.txt").exists());
     assert_eq!(tool_messages(&gateway.bodies()[1]), ["Blocked by hook."]);
+}
+
+#[test]
+fn a_hook_that_keeps_a_write_from_running_keeps_a_subagents_write_from_running() {
+    let gateway = Gateway::new(vec![
+        call_reply(
+            "p1",
+            "run_subagent",
+            &json!({"task": "Write it", "label": "Write it", "tools": "files", "allow_edits": true}),
+        ),
+        write_call(),
+        text_reply("Blocked."),
+        text_reply("Done."),
+    ]);
+    let turn = Turn::start(
+        &gateway,
+        PermissionMode::Auto,
+        vec![
+            hook(HookEvent::PreToolUse, "write_file", "exit 2", 60),
+            hook(HookEvent::Stop, "", "echo stop >> stop.txt", 60),
+        ],
+    );
+    assert_eq!(turn.ended().content.trim(), "Done.");
+    assert!(!turn.file("out.txt").exists());
+    assert_eq!(tool_messages(&gateway.bodies()[2]), ["Blocked by hook."]);
+    let stops = std::fs::read(turn.file("stop.txt")).expect("the turn's own Stop hook ran");
+    let stops = stops.iter().filter(|byte| **byte == b's').count();
+    assert_eq!(stops, 1, "a subagent's end ran the Stop hook too");
 }
 
 #[test]

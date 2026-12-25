@@ -13,6 +13,7 @@ use draggy_agent::agent_loop::{
     MessageRefs, ModelClient, ModelProfile, PlanItem, Ports, TailNotes, ToolAccess, TurnError,
     TurnEvent, TurnHost, TurnObserver, TurnRequest, run_turn,
 };
+use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::{Grant, PermissionMode, rules_in_worktree};
 use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::SkillReader;
@@ -22,9 +23,11 @@ use draggy_agent::subagent::{
 };
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::{TextLookup, ToolRegistry};
+use serde_json::Value;
 
 use super::RunContext;
 use super::events::{EventBody, EventEmitter};
+use super::hooks::TurnHooks;
 use super::host::{AppClock, AppIdSource, AppText, Steering, WindowPlaces};
 use super::prompts::PromptBroker;
 use super::spend::TurnSpend;
@@ -266,6 +269,8 @@ pub struct ChildParts {
     pub skills: Box<dyn SkillReader>,
     pub tools: ToolRegistry,
     pub refs: Box<dyn MessageRefs>,
+    /// The chat's hooks, which the child's tool calls run too; None runs none.
+    pub hooks: Option<TurnHooks>,
 }
 
 /// Builds a child's parts from its own run context, whose cancel is the child's, in its own place when it has one.
@@ -543,6 +548,7 @@ impl ChildThread {
                 steering: self.children.steering.clone(),
                 model: spec.model.clone(),
                 parent_spent: spec.parent_spent.clone(),
+                hooks: parts.hooks,
             },
             ids: AppIdSource {
                 prefix: self.id_prefix.clone(),
@@ -682,6 +688,7 @@ struct ChildTurnHost {
     model: String,
     /// What the parent has spent, with its children's finished same-model turns.
     parent_spent: ParentSpend,
+    hooks: Option<TurnHooks>,
 }
 
 impl ChildTurnHost {
@@ -731,6 +738,19 @@ impl TurnHost for ChildTurnHost {
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
         Some(&mut self.places)
+    }
+
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        match &mut self.hooks {
+            Some(hooks) => hooks.run(event, Some(tool), Some(input), response, None),
+            None => HookDecision::Continue { context: None },
+        }
     }
 
     // The child's passes count with the parent's so far, as `loop.ts` builds the child's `passBudget`.

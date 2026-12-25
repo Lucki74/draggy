@@ -290,15 +290,17 @@ describe("createCoreTaskManager", () => {
     const { manager, host } = await started();
     const onEnded = vi.fn();
     manager.setChatContext("chat-1", { onEnded });
-    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: true, failed: false, idle: false }));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: true, failed: false, continuing: false, idle: false }));
     expect(host.onFinished).not.toHaveBeenCalled();
     expect(host.onIdle).not.toHaveBeenCalled();
-    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, idle: true }));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, continuing: false, idle: true }));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: true, idle: false }));
     expect(host.onFinished).toHaveBeenCalledWith("chat-1");
     expect(host.onIdle).toHaveBeenCalledTimes(1);
     expect(onEnded.mock.calls).toEqual([
-      ["chat-1", { aborted: true, failed: false }],
-      ["chat-1", { aborted: false, failed: true }],
+      ["chat-1", { aborted: true, failed: false, continuing: false }],
+      ["chat-1", { aborted: false, failed: true, continuing: false }],
+      ["chat-1", { aborted: false, failed: false, continuing: true }],
     ]);
   });
 
@@ -353,7 +355,7 @@ describe("createCoreTaskManager", () => {
     try {
       // Rust retries an engine failure quietly itself; a retry here as well would send the turn again.
       act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "failed", message: "fetch failed" } as CoreAgentEvent));
-      act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, idle: true }));
+      act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, continuing: false, idle: true }));
       await vi.advanceTimersByTimeAsync(10_000);
     } finally {
       vi.useRealTimers();
@@ -368,7 +370,7 @@ describe("createCoreTaskManager", () => {
     const onFinished = vi.fn();
     await started({ priceTurn, recordMetrics, onFinished });
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "done", result: { metrics: null } } as unknown as CoreAgentEvent));
-    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, idle: true }));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
     await vi.waitFor(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
     expect(priceTurn).not.toHaveBeenCalled();
     expect(recordMetrics).not.toHaveBeenCalled();
@@ -465,7 +467,7 @@ describe("useAgentRuns", () => {
     await vi.waitFor(() => expect(commands("attach")).toHaveLength(1));
     act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, queue: [] }));
     expect(store.stored).toHaveLength(1);
-    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, idle: true }));
+    act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
     expect(commands("attach")).toHaveLength(1);
   });
 

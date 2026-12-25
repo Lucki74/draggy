@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import Canvas from "../canvas/Canvas";
+import { fileMoved } from "../canvas/unsaved";
 import { translations } from "../translations";
 
 /** The canvas as the user meets it: a file beside the chat that saves through the guarded write,
@@ -133,6 +134,201 @@ describe("saving", () => {
   });
 });
 
+describe("leaving a file with unsaved edits", () => {
+  const OTHER = "C:\\project\\other.md";
+  const type = (value: string) => fireEvent.change(editor(), { target: { value } });
+  /** Opens the file, as its hosts do: another path is another editor. */
+  const show = async (path: string, props: Partial<Parameters<typeof Canvas>[0]> = {}) => {
+    const page = (at: string) => <Canvas key={at} workspaceId="w1" path={at} t={t} onClose={() => undefined} {...props} />;
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(page(path));
+    });
+    return (next: string) => act(async () => view.rerender(page(next)));
+  };
+
+  const saveNow = () => act(async () => void fireEvent.keyDown(editor(), { key: "s", ctrlKey: true }));
+  const confirmDeletion = async () => {
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("delete"))));
+    const dialog = screen.getByRole("dialog");
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: t("delete") })));
+  };
+  /** The next write reaches the disk only when the test says so. */
+  const holdWrite = () => {
+    let land!: () => void;
+    write.mockImplementationOnce(async (_workspace, _path, contents) => {
+      await new Promise<void>((resolve) => (land = resolve));
+      onDisk = contents;
+      return { success: true, path: PATH, checkpointId: 1 };
+    });
+    return () => act(async () => land());
+  };
+
+  it("saves them at once when another file is opened", async () => {
+    const goTo = await show(PATH);
+    type("first\nsecond\n");
+    await goTo(OTHER);
+    expect(write.mock.calls).toEqual([["w1", PATH, "first\nsecond\n"]]);
+  });
+
+  it("writes nothing when nothing was changed", async () => {
+    const goTo = await show(PATH);
+    await goTo(OTHER);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("shows them again when they could not be written", async () => {
+    write.mockResolvedValueOnce({ success: false, error: "The disk is full." } as never);
+    const goTo = await show(PATH);
+    type("mine\n");
+    await goTo(OTHER);
+    await goTo(PATH);
+    expect(editor().value).toBe("mine\n");
+  });
+
+  it("still asks about a change on disk after coming back", async () => {
+    const goTo = await show(PATH);
+    type("mine\n");
+    onDisk = "theirs\n";
+    await announce({ workspaceId: "w1", path: PATH });
+    await goTo(OTHER);
+    expect(write).not.toHaveBeenCalled();
+    await goTo(PATH);
+    expect(editor().value).toBe("mine\n");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByText(t("canvasTakeTheirs"))));
+  });
+
+  it("writes them to the new place of a file that was moved", async () => {
+    const goTo = await show(PATH);
+    type("mine\n");
+    await announce({ workspaceId: "w1", path: OTHER, from: PATH });
+    await goTo(OTHER);
+    expect(write.mock.calls).toEqual([["w1", OTHER, "mine\n"]]);
+  });
+
+  it("saves them before the file gets another name", async () => {
+    const order: string[] = [];
+    write.mockImplementationOnce(async () => {
+      order.push("write");
+      return { success: true, path: PATH, checkpointId: 1 };
+    });
+    await show(PATH, { onRename: () => void order.push("rename") });
+    type("mine\n");
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("rename"))));
+    const field = screen.getByLabelText(t("rename"));
+    fireEvent.change(field, { target: { value: "new.md" } });
+    await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+    expect(order).toEqual(["write", "rename"]);
+  });
+
+  it("does not bring a deleted file back", async () => {
+    const onDelete = vi.fn(async () => true);
+    const goTo = await show(PATH, { onDelete });
+    type("mine\n");
+    await confirmDeletion();
+    expect(onDelete).toHaveBeenCalledOnce();
+    await goTo(OTHER);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("deletes the file only after a save under way", async () => {
+    const land = holdWrite();
+    const onDelete = vi.fn(async () => true);
+    await show(PATH, { onDelete });
+    type("mine\n");
+    await saveNow();
+    await confirmDeletion();
+    expect(onDelete).not.toHaveBeenCalled();
+    await land();
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["fails", async () => false],
+    ["breaks", async () => Promise.reject(new Error("busy"))],
+  ])("still saves the edits when the deletion %s", async (_, onDelete) => {
+    const goTo = await show(PATH, { onDelete });
+    type("mine\n");
+    await confirmDeletion();
+    await goTo(OTHER);
+    expect(onDisk).toBe("mine\n");
+  });
+
+  it("shows the edits again when the deletion fails after the file was closed", async () => {
+    let answer!: (gone: boolean) => void;
+    const goTo = await show(PATH, { onDelete: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+    type("mine\n");
+    await confirmDeletion();
+    await goTo(OTHER);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => answer(false));
+    await goTo(PATH);
+    expect(editor().value).toBe("mine\n");
+  });
+
+  it("keeps the newest text when the file is opened again before it was written", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("older\n");
+    await goTo(OTHER);
+    await goTo(PATH);
+    expect(screen.queryByLabelText("notes.md")).toBeNull();
+    await land();
+    expect(editor().value).toBe("older\n");
+    type("newer\n");
+    await saveNow();
+    expect(onDisk).toBe("newer\n");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps text that was taken back when only the older save reached the disk", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("mine\n");
+    await saveNow();
+    type("first\n");
+    write.mockResolvedValueOnce({ success: false, error: "The disk is full." } as never);
+    await goTo(OTHER);
+    await land();
+    await goTo(PATH);
+    expect(onDisk).toBe("mine\n");
+    expect(editor().value).toBe("first\n");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("writes what is typed during a rename to the new name, also when the news of it comes late", async () => {
+    let renamed!: () => void;
+    const onRename = () => new Promise<void>((resolve) => (renamed = resolve));
+    const goTo = await show(PATH, { onRename });
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("rename"))));
+    const field = screen.getByLabelText(t("rename"));
+    fireEvent.change(field, { target: { value: "other.md" } });
+    await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+    type("mine\n");
+    await saveNow();
+    expect(write).not.toHaveBeenCalled();
+    fileMoved("w1", PATH, OTHER);
+    await goTo(OTHER);
+    await act(async () => renamed());
+    expect(write.mock.calls).toEqual([["w1", OTHER, "mine\n"]]);
+  });
+
+  it("writes what was taken back while a save was under way", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("mine\n");
+    await saveNow();
+    type("first\n");
+    await goTo(OTHER);
+    await land();
+    expect(onDisk).toBe("first\n");
+  });
+});
+
 describe("the model editing the open file", () => {
   it("shows the edit when the user has nothing unsaved", async () => {
     await open();
@@ -250,7 +446,7 @@ describe("preview mode", () => {
 
   it("handles renaming and deleting files via action buttons", async () => {
     const onRename = vi.fn();
-    const onDelete = vi.fn();
+    const onDelete = vi.fn(async () => true);
 
     await open({ onRename, onDelete });
 

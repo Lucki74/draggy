@@ -698,10 +698,11 @@ pub struct ChildTurn<'a> {
 
 /// The host side of one child run: its turns, its inbox and its budget.
 pub trait ChildTurns {
-    /// Runs one child turn with `spec.child_config()`, the spec's permission and loop limit, no hooks, and a turn host
-    /// whose `take_steering` reads this child's inbox. When `spec.model != spec.parent_model`, the host lowers the
-    /// loop limit further if the child's own model is in slow mode. The child's tool registry must not share stateful
-    /// groups (such as a parent research session) with the parent. `on_steps` gets the turn's steps as they change.
+    /// Runs one child turn with `spec.child_config()`, the spec's permission and loop limit, and a turn host that runs
+    /// the parent's tool hooks and whose `take_steering` reads this child's inbox. When `spec.model !=
+    /// spec.parent_model`, the host lowers the loop limit further if the child's own model is in slow mode. The child's
+    /// tool registry must not share stateful groups (such as a parent research session) with the parent. `on_steps`
+    /// gets the turn's steps as they change.
     fn run_turn(
         &mut self,
         turn: ChildTurn<'_>,

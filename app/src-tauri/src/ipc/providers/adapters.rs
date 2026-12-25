@@ -77,11 +77,15 @@ impl Keystore for AppKeys {
 /// Callers run it off the async runtime, since `send` blocks on the request.
 pub struct AppHttp;
 
+/// How long opening a connection may take, from the name lookup to the end of the TLS handshake.
+const CONNECT_LIMIT: Duration = Duration::from_secs(30);
+
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         draggy_web::tls::platform_roots(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_LIMIT)
             .build()
             .unwrap_or_default()
     })
@@ -120,8 +124,8 @@ impl HttpClient for GatewayHttp {
         &self,
         request: &HttpRequest,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
-        let response =
-            tauri::async_runtime::block_on(until_gone(&self.0, start_async(request.clone())))?;
+        let start = unless_silent(request.silence_ms, start_async(request.clone()));
+        let response = tauri::async_runtime::block_on(until_gone(&self.0, start))?;
         let head = HttpHead {
             status: response.status().as_u16(),
             headers: response_headers(response.headers()),
@@ -129,6 +133,7 @@ impl HttpClient for GatewayHttp {
         let body = Streamed {
             response: Some(response),
             gone: Arc::clone(&self.0),
+            silence_ms: request.silence_ms,
         };
         Ok((head, Box::new(body)))
     }
@@ -150,10 +155,24 @@ async fn until_gone<T>(
     }
 }
 
+/// Runs `work`, one wait for the server, and gives up once the server has sent nothing for `limit_ms`.
+async fn unless_silent<T>(
+    limit_ms: Option<u64>,
+    work: impl std::future::Future<Output = Result<T, TransportError>>,
+) -> Result<T, TransportError> {
+    let Some(limit_ms) = limit_ms else {
+        return work.await;
+    };
+    tokio::time::timeout(Duration::from_millis(limit_ms), work)
+        .await
+        .unwrap_or_else(|_| Err(TransportError::silent(limit_ms)))
+}
+
 /// A streamed body. Cancelling, or a reader that has gone, drops the response, which closes the upstream connection.
 struct Streamed {
     response: Option<reqwest::Response>,
     gone: Gone,
+    silence_ms: Option<u64>,
 }
 
 impl ByteStream for Streamed {
@@ -162,6 +181,7 @@ impl ByteStream for Streamed {
             return Ok(None);
         };
         let chunk = async { response.chunk().await.map_err(transport_error) };
+        let chunk = unless_silent(self.silence_ms, chunk);
         let next = tauri::async_runtime::block_on(until_gone(&self.gone, chunk));
         if !matches!(next, Ok(Some(_))) {
             self.response = None;
@@ -326,6 +346,7 @@ mod tests {
             headers: BTreeMap::new(),
             body: None,
             timeout_ms: None,
+            silence_ms: None,
         }
     }
 
@@ -384,6 +405,56 @@ mod tests {
                 let _ = closed.send(());
             }
         })
+    }
+
+    #[test]
+    fn a_server_that_stays_silent_is_given_up() {
+        for head in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            let url = format!("http://{}/", listener.local_addr().expect("addr"));
+            let (closed_tx, closed) = std::sync::mpsc::channel();
+            let server = silent_after_head(listener, head, closed_tx);
+            let request = HttpRequest {
+                silence_ms: Some(300),
+                ..get(url)
+            };
+            let failure = AppHttp
+                .open(&request)
+                .and_then(|(_, mut body)| body.next_chunk())
+                .expect_err("silent");
+            assert!(failure.is_silent(), "{failure}");
+            closed
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .expect("the upstream socket stayed open after the request was given up");
+            server.join().expect("server");
+        }
+    }
+
+    #[test]
+    fn keep_alive_lines_hold_a_slow_answer_open() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        let server = std::thread::spawn(move || {
+            let mut stream = serve_first_chunk(&listener);
+            for _ in 0..6 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                stream.write_all(b"3\r\n:\n\n\r\n").expect("keep-alive");
+            }
+            stream.write_all(b"0\r\n\r\n").expect("finish");
+        });
+        // The whole answer takes longer than the limit; no single wait does.
+        let request = HttpRequest {
+            silence_ms: Some(2_000),
+            ..get(url)
+        };
+        let (_, mut body) = AppHttp.open(&request).expect("open");
+        let mut text = Vec::new();
+        while let Some(chunk) = body.next_chunk().expect("kept open") {
+            text.extend_from_slice(&chunk);
+        }
+        assert_eq!(text, b"hello:\n\n:\n\n:\n\n:\n\n:\n\n:\n\n");
+        server.join().expect("server");
     }
 
     #[test]

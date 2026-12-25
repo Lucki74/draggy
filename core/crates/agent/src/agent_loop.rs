@@ -18,7 +18,7 @@ use crate::compaction::{CompactionState, FALLBACK_CHARS_PER_TOKEN, render_compac
 use crate::context_breakdown::{ContextBreakdown, LoadedSkillPart, PromptParts, measure_breakdown};
 use crate::context_fit::{
     LearnedRatios, MAX_FIT_RETRIES, REPLY_HEADROOM_TOKENS, fit_wire, keep_tool_results,
-    read_overflow, wire_texts,
+    read_overflow, window_filled, wire_texts,
 };
 use crate::effort::{Effort, EffortInput, Surface, effective_effort};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
@@ -55,7 +55,8 @@ use crate::task_inbox::{TaskInboxItem, describe_ended, english_ended};
 use crate::task_manager::{CancelSignal, Message, Seed};
 use crate::token_count::{TokenCache, chars_per_token_of};
 use crate::tool_channel::{
-    RepairedCall, ToolDefinition, looks_like_call, read_repair, repair_prompt, repair_schema,
+    MAX_UNREADABLE_PASSES, RepairedCall, ToolDefinition, looks_like_call, read_repair,
+    repair_prompt, repair_schema, unreadable_arguments,
 };
 use crate::tool_grammar::tool_grammar;
 use crate::video_handle::{TrackedVideo, track_videos, video_handle_line, video_ref_of};
@@ -66,8 +67,6 @@ pub const STREAM_UI_INTERVAL_MS: f64 = 50.0;
 pub const LIVE_INTERVAL_MS: f64 = 250.0;
 /// The reply shown when the loop limit is reached with no answer written.
 pub const EXHAUSTED_MESSAGE: &str = "I apologize, but I reached the maximum number of search steps without finding a definitive final answer.";
-/// How much of a tool result becomes the reply when the model said nothing at all.
-pub const FALLBACK_RESULT_UNITS: usize = 2000;
 /// Sent when the model announced an action and stopped; asked once.
 pub const ACT_ON_ANNOUNCEMENT: &str = "You said what you would do next but did not do it. Make that tool call now, or if you have finished, give your final answer.";
 /// Sent when a reply was cut off, so the model carries on rather than restarting.
@@ -124,7 +123,8 @@ pub struct ProviderState {
     pub state: Value,
 }
 
-/// A tool call the model made, with its arguments already read.
+/// A tool call the model made. Its arguments are the object the model wrote, or a string holding their text when that
+/// is no JSON object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -562,6 +562,16 @@ pub fn is_binary(text: &str) -> bool {
         return non_ascii as f64 > units as f64 * 0.2;
     }
     false
+}
+
+/// The call as a request may carry it back. An engine's chat template parses the arguments, so unreadable ones go as
+/// none.
+fn sendable_call(call: &ToolCall) -> ToolCall {
+    let mut sent = call.clone();
+    if sent.arguments.is_string() {
+        sent.arguments = json!({});
+    }
+    sent
 }
 
 /// `callsText`: native tool calls as the request carries them, JSON with their arguments.
@@ -1226,6 +1236,26 @@ pub struct TurnRequest {
 #[derive(Debug, Clone, Default)]
 pub struct TailNotes(HashMap<String, String>);
 
+/// How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
+/// nothing written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReplyEnding {
+    OutputLimit,
+    ContextFull,
+    Nothing,
+}
+
+impl ReplyEnding {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OutputLimit => "outputLimit",
+            Self::ContextFull => "contextFull",
+            Self::Nothing => "nothing",
+        }
+    }
+}
+
 /// What one turn produced when it ends.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AgentResult {
@@ -1239,6 +1269,8 @@ pub struct AgentResult {
     pub aborted: bool,
     /// How many times the model reached for each tool, refused calls included.
     pub tool_calls: BTreeMap<String, u32>,
+    /// How the reply ended short of an answer, when it did.
+    pub ending: Option<ReplyEnding>,
     /// The last provider state handed back, stored on the reply for its next turn.
     pub provider_state: Option<ProviderState>,
     /// What the tools returned, cut to fit, kept on the reply so later turns see it and not only a recap.
@@ -1784,6 +1816,8 @@ struct Pass {
     pass_chunks: u64,
     last_streaming_len: usize,
     final_counts: Option<FinalCounts>,
+    /// The model stopped at a length limit, the window's or its own.
+    hit_limit: bool,
     pass_state: Option<ProviderState>,
     request_start: f64,
     last_update: f64,
@@ -1828,15 +1862,17 @@ struct Turn<'a> {
     num_ctx: i64,
     full_content: String,
     full_text: String,
-    last_thought: String,
-    last_tool_result: String,
     /// Pictures tools queued during the current pass.
     tool_images: Vec<String>,
     answer_asked: bool,
     action_asked: bool,
     tools_ran: bool,
     turn_state: Option<ProviderState>,
+    /// How the last pass ended: with the window full, or at the most the model may write at once.
     out_of_context: bool,
+    output_limit: bool,
+    /// Passes in a row whose every call had unreadable arguments.
+    unreadable_passes: u32,
     metrics: Option<GenerationMetrics>,
     loop_count: usize,
     finished: bool,
@@ -2091,14 +2127,14 @@ impl<'a> Turn<'a> {
             num_ctx: 0,
             full_content,
             full_text,
-            last_thought: String::new(),
-            last_tool_result: String::new(),
             tool_images: Vec::new(),
             answer_asked: false,
             action_asked: false,
             tools_ran: false,
             turn_state: None,
             out_of_context: false,
+            output_limit: false,
+            unreadable_passes: 0,
             metrics: None,
             loop_count: 0,
             finished: false,
@@ -2187,14 +2223,16 @@ impl<'a> Turn<'a> {
                 self.full_text = EXHAUSTED_MESSAGE.to_string();
             }
             self.sync_steps();
-        } else if trim_js(&self.full_text).is_empty() && !self.ports.cancel.is_aborted() {
-            // A blank bubble reads as a crash; the thought, or failing that the tool output, beats it.
-            self.full_text = if !trim_js(&self.last_thought).is_empty() {
-                trim_js(&self.last_thought).to_string()
-            } else {
-                prefix_units(trim_js(&self.last_tool_result), FALLBACK_RESULT_UNITS).to_string()
-            };
         }
+        // The reasoning and the tool output are no answer, so a reply without one says so instead of showing them.
+        let blank = trim_js(&self.full_text).is_empty() && !self.ports.cancel.is_aborted();
+        let ending = if self.out_of_context {
+            Some(ReplyEnding::ContextFull)
+        } else if self.output_limit {
+            Some(ReplyEnding::OutputLimit)
+        } else {
+            blank.then_some(ReplyEnding::Nothing)
+        };
 
         if !self.ports.cancel.is_aborted() {
             self.patch_now();
@@ -2219,17 +2257,15 @@ impl<'a> Turn<'a> {
         }
 
         debug!(target: "agent.loop", loops = self.loop_count, exhausted, out_of_context = self.out_of_context, "turn complete");
-        Ok(self.result(exhausted))
-    }
-
-    /// Hooks belong to the user's own turn; a subagent's calls run without them.
-    fn hooks_on(&self) -> bool {
-        self.subagent.depth == 0
+        Ok(AgentResult {
+            ending,
+            ..self.result(exhausted)
+        })
     }
 
     /// On the chat's first message, what SessionStart hooks print joins the model's context.
     fn session_start(&mut self) {
-        if !self.first_turn || !self.hooks_on() {
+        if !self.first_turn || self.subagent.depth > 0 {
             return;
         }
         let decision = self
@@ -2264,9 +2300,9 @@ impl<'a> Turn<'a> {
     }
 
     /// A Stop hook that blocks the finish sends the model back, at most `MAX_STOP_CONTINUES` times a turn. The draft
-    /// stays on screen.
+    /// stays on screen. Like SessionStart it belongs to the user's own turn, so a subagent's end runs none.
     fn stop_hook_sends_back(&mut self, pass: &mut Pass) -> bool {
-        if !self.hooks_on() {
+        if self.subagent.depth > 0 {
             return false;
         }
         let decision = self
@@ -2303,13 +2339,13 @@ impl<'a> Turn<'a> {
         true
     }
 
-    /// PreToolUse hooks, before the call is checked or run. A deny, or a hook that never answered, keeps the call from
-    /// running; a hook that failed lets it run and says so.
+    /// PreToolUse hooks, before the call is checked or run, at every depth. A deny, or a hook that never answered, keeps
+    /// the call from running; a hook that failed lets it run and says so.
     fn pre_tool_hook(&mut self, name: &str, args: &Value) -> PreTool {
         // Every call starts here, so what is queued shows before the hook and the call are waited on.
         self.flush_events();
         // A call with no readable name matches no tool, so tool hooks skip it.
-        if !self.hooks_on() || name.is_empty() {
+        if name.is_empty() {
             return PreTool::Run(None);
         }
         let decision = self
@@ -2332,7 +2368,7 @@ impl<'a> Turn<'a> {
 
     /// PostToolUse hooks, after a call ran. A deny adds the hook's words to the result.
     fn post_tool_hook(&mut self, name: &str, args: &Value, output: String) -> String {
-        if !self.hooks_on() || name.is_empty() || self.ports.cancel.is_aborted() {
+        if name.is_empty() || self.ports.cancel.is_aborted() {
             return output;
         }
         match self
@@ -2638,6 +2674,7 @@ impl<'a> Turn<'a> {
 
         // A stopped pass still spent, so it is counted first, as `agentLoop.ts` counts it after catching the abort.
         self.account_for_pass(pass);
+        self.note_limit(pass);
         if self.ports.cancel.is_aborted() {
             // The stop came mid-stream: keep what was written as the reply, or the saved turn is blank.
             self.stop_mid_pass(pass);
@@ -2686,9 +2723,9 @@ impl<'a> Turn<'a> {
             }
         }
 
-        // A call the window cut off mid-way arrives with its arguments lost, so it is not run.
+        // A call a limit cut off mid-way arrives with its arguments lost, so it is not run.
         let has_tool_call = if self.prepared.native_tools {
-            !self.out_of_context && !pass.native_calls.is_empty()
+            !pass.hit_limit && !pass.native_calls.is_empty()
         } else {
             pass.tool_match.is_some()
         };
@@ -2704,9 +2741,6 @@ impl<'a> Turn<'a> {
             pass.thought_time = Some((self.ports.clock.now_ms() - started) / 1000.0);
         }
         self.finish_thinking_step(pass);
-        if !trim_js(&pass.current_thought).is_empty() {
-            self.last_thought = pass.current_thought.clone();
-        }
         self.out_of_context_info = self.out_of_context.then_some(OutOfContextInfo {
             loaded: self.num_ctx,
             model_max: self.max_context,
@@ -2743,8 +2777,24 @@ impl<'a> Turn<'a> {
             self.aborted = true;
             return Ok(());
         }
+        if self.unreadable_passes >= MAX_UNREADABLE_PASSES {
+            return Err(TurnError::Model(self.ports.host.text("toolArgsUnreadable")));
+        }
         self.emit_live(0, None, false);
         Ok(())
+    }
+
+    /// Which limit, if any, ended the pass: a full window or the most the model may write at once.
+    fn note_limit(&mut self, pass: &Pass) {
+        let used = pass
+            .final_counts
+            .as_ref()
+            .filter(|counts| counts.prompt_eval_count > 0.0)
+            .map_or(0.0, |counts| counts.prompt_eval_count + counts.eval_count);
+        // The request sets a local engine no output limit, so only its window can have cut the reply.
+        self.out_of_context =
+            pass.hit_limit && (!self.remote || window_filled(used, self.max_context));
+        self.output_limit = pass.hit_limit && !self.out_of_context;
     }
 
     /// Reads the stream to its end, a loop, a call or a failure, and leaves the file card with all that came in.
@@ -2938,7 +2988,7 @@ impl<'a> Turn<'a> {
         }
         if let Some(counts) = &chunk.done {
             if counts.done_reason.as_deref() == Some("length") {
-                self.out_of_context = true;
+                pass.hit_limit = true;
             }
             pass.final_counts = Some(counts.clone());
         }
@@ -3220,11 +3270,16 @@ impl<'a> Turn<'a> {
                 content: pass.raw.clone(),
                 thinking: kept,
                 provider_state: pass.pass_state.as_ref().map(|state| json!(state)),
-                tool_calls: calls.clone(),
+                tool_calls: calls.iter().map(sendable_call).collect(),
                 ..WireMessage::default()
             });
             self.run_native_calls(&calls);
             self.flush_tool_images();
+            self.unreadable_passes = if calls.iter().all(|call| call.arguments.is_string()) {
+                self.unreadable_passes + 1
+            } else {
+                0
+            };
             return;
         }
 
@@ -3254,7 +3309,6 @@ impl<'a> Turn<'a> {
             let result = self.run_guarded(&call.name, &call.arguments);
             self.ports.observer.on_tool_result(&call, &result);
             self.tools_ran = true;
-            self.last_tool_result = result.clone();
             self.tool_results.push(without_footer(&result).to_string());
             // A text call's result is already a user message, so its pictures ride along on it.
             let images = std::mem::take(&mut self.tool_images);
@@ -3281,6 +3335,9 @@ impl<'a> Turn<'a> {
     /// any other call waits for everything before it, so a write is never reordered past a read.
     fn run_native_calls(&mut self, calls: &[ToolCall]) {
         let groups = partition_calls(calls, |call| {
+            if call.arguments.is_string() {
+                return None;
+            }
             call_lane(
                 &call.name,
                 self.ports.tools.annotations(&call.name),
@@ -3357,7 +3414,13 @@ impl<'a> Turn<'a> {
     /// One native call on its own. False once the turn was stopped.
     fn run_native_call(&mut self, call: &ToolCall) -> bool {
         self.ports.observer.on_tool_call(call);
-        let result = self.run_guarded(&call.name, &call.arguments);
+        let result = match unreadable_arguments(&call.name, &call.arguments) {
+            Some(unreadable) => {
+                self.count_call(&call.name);
+                unreadable
+            }
+            None => self.run_guarded(&call.name, &call.arguments),
+        };
         self.take_native_result(call, result)
     }
 
@@ -3368,7 +3431,6 @@ impl<'a> Turn<'a> {
             return false;
         }
         self.tools_ran = true;
-        self.last_tool_result = result.clone();
         self.tool_results.push(without_footer(&result).to_string());
         self.wire.push(tool_message(call, result));
         true
@@ -4551,6 +4613,7 @@ impl<'a> Turn<'a> {
             exhausted,
             aborted: self.aborted,
             tool_calls: self.tool_calls.clone(),
+            ending: None,
             provider_state: self.turn_state.clone(),
             tool_results: keep_tool_results(&self.tool_results),
             out_of_context_info: self.out_of_context_info,

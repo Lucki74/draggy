@@ -12,7 +12,7 @@ use draggy_agent::command_rules::{
 };
 use draggy_agent::commands::runs_on_host;
 use draggy_agent::context_fit::{
-    LearnedRatios, fit_wire, keep_tool_results, read_overflow, shrink_text,
+    LearnedRatios, fit_wire, keep_tool_results, read_overflow, shrink_text, window_filled,
 };
 use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
@@ -967,6 +967,10 @@ fn context_fit(input: &Value) -> Value {
             }
             json!(ratios.ratio_for(field(input, "model")))
         }
+        "windowFilled" => json!(window_filled(
+            input["used"].as_f64().unwrap_or(0.0),
+            input["window"].as_i64(),
+        )),
         "readOverflow" => json!(read_overflow(field(input, "text"))),
         "shrinkText" => json!(shrink_text(field(input, "text"), number("keep") as usize)),
         "keepToolResults" => json!(keep_tool_results(&string_list(&input["results"]))),

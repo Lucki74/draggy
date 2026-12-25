@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import ResearchRunCard from "../chat/ResearchRunCard";
 import ResearchResumeBanner from "../chat/ResearchResumeBanner";
@@ -191,6 +191,7 @@ describe("resume banner", () => {
     expect(screen.getByText("Research on “Why?” was interrupted.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "researchResumeChat" }));
     fireEvent.click(screen.getByRole("button", { name: "researchDiscard" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "researchDiscard" }));
     expect(onResume).toHaveBeenCalledTimes(1);
     expect(onDiscard).toHaveBeenCalledTimes(1);
   });

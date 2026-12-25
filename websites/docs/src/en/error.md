@@ -378,6 +378,20 @@ The connection can also drop while the reply is being written. The text that alr
 - For a custom server, check its **Address** under **Advanced** in the provider's row.
 - A VPN, proxy or firewall can block one provider and not others. Try without it.
 
+### The provider sent nothing for a long time {#provider-silent}
+
+Why Draggy stopped waiting for a reply, and what to do about it.
+
+#### What it means
+
+The connection to the provider was open, but nothing came through it. Draggy waits ten minutes for a cloud provider and an hour for a server at an address of your own, such as Ollama or LM Studio. Any sign of life starts the wait again, so a model that thinks for a long time is not cut off while its provider reports back. The text that already arrived stays in the chat.
+
+#### What to do
+
+- Send the message again. If it keeps happening, the provider may be having trouble, so try another model.
+- For a server of your own, check its window or log for an error, and restart it if it hangs.
+- A long conversation takes a slow computer longer to read. A new chat or a smaller model answers sooner.
+
 ### The provider did not accept the API key {#provider-invalid-key}
 
 Why a provider turns down the key Draggy sent, and how to put in a working one.

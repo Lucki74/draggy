@@ -8,7 +8,7 @@ section: use
 
 `search_web` ejecuta una búsqueda; `read_url` obtiene una página y extrae su texto. Ambas aceptan `http` y `https` solo en internet público, así que no se pueden dirigir a un archivo local. La herramienta del navegador también rechaza las direcciones privadas, incluidos los nombres públicos que apuntan a tu red local. <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>B</kbd> abre el panel del navegador.
 
-El panel del navegador se abre en Windows, macOS y Linux, así que puedes navegar junto a un chat en los tres. Usa WebView2 en Windows, WKWebView en macOS y WebKitGTK en Linux. En Windows, su bloqueador de anuncios usa listas de filtros de uBlock Origin, EasyList y AdGuard sobre el motor adblock-rust, y puedes desactivar el bloqueo en el panel.
+El panel del navegador se abre en Windows, macOS y Linux, así que puedes navegar junto a un chat en los tres. Usa WebView2 en Windows, WKWebView en macOS y WebKitGTK en Linux. Su bloqueador de anuncios usa listas de filtros de uBlock Origin, EasyList y AdGuard, y puedes desactivar el bloqueo en el panel. En Windows, el motor adblock-rust revisa cada petición. En macOS y Linux, las listas se convierten en reglas de contenido de WebKit, que cubren menos tipos de filtro y pueden tardar un rato en prepararse la primera vez.
 
 El panel tiene pestañas. **Nueva pestaña** abre una, y **Abrir en el navegador del sistema** envía la página a tu navegador habitual.
 

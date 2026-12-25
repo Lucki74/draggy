@@ -19,6 +19,8 @@ export interface ToastProps {
   tone?: "neutral" | "danger" | "ok";
   duration?: number;
   className?: string;
+  /** What the log calls an error whose title names files or quotes a reason: neither belongs in the log. */
+  logAs?: string;
 }
 
 /** Non-modal status message at the window's end edge, one at a time.
@@ -34,6 +36,7 @@ export function Toast({
   tone = "neutral",
   duration,
   className = "",
+  logAs,
 }: ToastProps) {
   useEffect(() => {
     if (!open || !duration || !onClose) return;
@@ -56,7 +59,7 @@ export function Toast({
       "renderer.ui",
       "WARN",
       "error shown",
-      { surface: "toast", text: typeof title === "string" ? title.slice(0, 160) : null },
+      { surface: "toast", text: logAs ?? (typeof title === "string" ? title.slice(0, 160) : null) },
       errorId.current,
     );
     // Only the moment it opens is a new error; a re-render with the same title is not.
