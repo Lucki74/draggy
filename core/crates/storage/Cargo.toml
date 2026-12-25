@@ -51,5 +51,6 @@ draggy-tools = { path = "../tools" }
 [dev-dependencies]
 base64 = "0.22"
 draggy-testkit = { path = "../testkit" }
+draggy-tools = { path = "../tools" }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

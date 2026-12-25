@@ -3,8 +3,8 @@
 
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::process::Command;
 
+use draggy_tools::spawn::spawn_task_blocking;
 use serde_json::{Map, Value};
 
 use super::*;
@@ -330,19 +330,18 @@ fn a_process_that_moves_the_key() {
 
 #[test]
 fn processes_that_move_at_the_same_time_keep_the_key() {
+    let test_binary = std::env::current_exe().expect("test binary");
+    let args = [
+        "--exact",
+        "secrets::key_file::move_tests::a_process_that_moves_the_key",
+    ]
+    .map(str::to_owned);
     for _ in 0..5 {
         let home = Home::new();
         let children: Vec<_> = (0..4)
             .map(|_| {
-                Command::new(std::env::current_exe().expect("test binary"))
-                    .args([
-                        "--exact",
-                        "secrets::key_file::move_tests::a_process_that_moves_the_key",
-                    ])
-                    .env(CHILD, home.root.path())
-                    .stdout(std::process::Stdio::piped())
-                    .spawn()
-                    .expect("child")
+                let env = std::env::vars_os().chain([(CHILD.into(), home.root.path().into())]);
+                spawn_task_blocking(&test_binary, &args, home.root.path(), env).expect("child")
             })
             .collect();
         for child in children {
