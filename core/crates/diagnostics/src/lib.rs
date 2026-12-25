@@ -35,9 +35,9 @@ pub use scrub::{scrub_paths, scrub_secrets};
 pub use stats::Stat;
 pub use thresholds::ipc_slow_ms;
 
+use crate::format::{Head, Record, line, record_line};
 use clock::iso_ms;
 use config::{scope_names, scope_raised};
-use format::{Head, Record, js_string, js_truthy, line, record_line};
 use ingest::{MAX_BATCH, MAX_PER_SECOND, RendererEntry, validate};
 use lifecycle::{
     LEVEL_FILE, SESSION_MARKER, kept_level, level_file_text, marker_text, read_json, remove_file,
@@ -302,7 +302,7 @@ impl Diagnostics {
                 }
                 inner.raised = union(&inner.raised, &kept.scopes);
                 inner.keep = true;
-            } else if js_truthy(&saved) {
+            } else if draggy_js::truthy(&saved) {
                 remove_file(&level_path);
             }
         }
@@ -741,7 +741,7 @@ impl Inner {
         if level == Level::Error {
             self.stats.count_error(context);
         }
-        let cid_text = cid.as_ref().map(js_string);
+        let cid_text = cid.as_ref().map(draggy_js::to_string);
         if scope != "logger" {
             self.recent.push(recent_line(
                 &stamp,
@@ -960,7 +960,7 @@ fn correlation(explicit: Option<&str>, data: Option<&Value>) -> Option<Value> {
     let picked = ["cid", "correlationId"]
         .iter()
         .find_map(|key| data?.get(*key).filter(|found| !found.is_null()))?;
-    js_truthy(picked).then(|| picked.clone())
+    draggy_js::truthy(picked).then(|| picked.clone())
 }
 
 /// The duration a payload reports, rounded to a tenth. `durMs` wins over `durationMs`, as `??` chains do.

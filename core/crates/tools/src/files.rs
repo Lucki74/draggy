@@ -16,7 +16,6 @@ use icu_collator::{CollatorBorrowed, CollatorPreferences};
 use sha2::{Digest, Sha256};
 
 use crate::fs_guard::{self, Guard, MAX_READ_BYTES, ReadError, Refusal, ResolveOptions};
-use crate::js;
 
 pub const MAX_LIST_ENTRIES: usize = 500;
 pub const MAX_SEARCH_FILES: usize = 4_000;
@@ -1240,7 +1239,10 @@ impl Walk<'_> {
                     path: full.clone(),
                     name: name.clone(),
                     line: Some(index + 1),
-                    text: Some(js::take_units(js::trim(line), MAX_LINE_UNITS)),
+                    text: Some(draggy_js::utf16_prefix(
+                        draggy_js::trim(line),
+                        MAX_LINE_UNITS,
+                    )),
                 });
             }
         }

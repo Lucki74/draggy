@@ -17,7 +17,6 @@ use futures_util::future::join_all;
 use tokio::sync::watch;
 
 use crate::http::{HttpClient, HttpRequest, Method};
-use crate::js::{encode_uri_component, js_trim, utf16_prefix};
 use health::{Answer, HealthTable};
 
 pub use parse::{
@@ -131,7 +130,7 @@ const BING_MARKET_COOKIE: &str = "_EDGE_CD=m=en-us&u=en-us; _EDGE_S=mkt=en-us&ui
 
 /// The page an engine is asked for. Every page goes through the scraping client, which holds each hop to the policy.
 pub fn build_request(provider: Provider, term: &str) -> HttpRequest {
-    let query = encode_uri_component(term);
+    let query = draggy_js::encode_uri_component(term);
     let url = match provider {
         Provider::DuckDuckGo => format!("https://html.duckduckgo.com/html/?q={query}"),
         Provider::Startpage => format!("https://www.startpage.com/sp/search?query={query}"),
@@ -367,7 +366,7 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
 
     /// One term: from memory, from an identical search already running, or from the engines.
     async fn run_term(&self, query: &str, config: &SearchConfig) -> Outcome {
-        let term = js_trim(query);
+        let term = draggy_js::trim(query);
         if term.is_empty() {
             return Outcome::nothing(Status::Empty, Vec::new());
         }
@@ -660,12 +659,12 @@ pub fn fuse(lists: &[Vec<SearchResult>]) -> Vec<SearchResult> {
 
 /// The error text a failed engine logs: the query cut out, then at most 120 UTF-16 units.
 pub fn failure_log_text(message: &str, term: &str) -> String {
-    utf16_prefix(&redact_query(message, term), 120).into_owned()
+    draggy_js::utf16_prefix(&redact_query(message, term), 120)
 }
 
 /// Engine error text can echo the request URL, so the query is cut out before it is logged.
 fn redact_query(message: &str, term: &str) -> String {
-    let encoded = encode_uri_component(term);
+    let encoded = draggy_js::encode_uri_component(term);
     let plus = encoded.replace("%20", "+");
     let mut text = message.to_owned();
     // A form equal to an earlier one is cut once; a second pass would wrap the marker again.

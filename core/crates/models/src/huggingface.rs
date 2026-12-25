@@ -13,7 +13,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::download::{Body, HttpClient, Reply, TransportError, read_all};
 use crate::draft_model::draft_companion_name;
-use crate::js::{locale_cmp, round, string_to_number, to_fixed};
+use crate::js::{locale_cmp, round, to_fixed};
 use crate::mmproj::companion_name;
 use crate::shards::{basename, parse_shard};
 
@@ -647,34 +647,6 @@ fn strip_first(pattern: &LazyLock<Option<Regex>>, text: &str) -> String {
     }
 }
 
-/// `String.prototype.trim`, which also strips the line terminators and the byte-order mark.
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
-}
-
-/// `encodeURIComponent`: everything but letters, digits and `-_.!~*'()` becomes UTF-8 percent escapes.
-fn encode_uri_component(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 /// `Number(value)`: a missing value is NaN (`undefined`), null is zero, and a one-item array reads as its item.
 fn js_number(value: Option<&Value>) -> f64 {
     match value {
@@ -682,7 +654,7 @@ fn js_number(value: Option<&Value>) -> f64 {
         Some(Value::Null) => 0.0,
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
         Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => string_to_number(text),
+        Some(Value::String(text)) => draggy_js::string_to_number(text),
         Some(Value::Array(items)) => match items.as_slice() {
             [] => 0.0,
             [Value::Null] => 0.0,
@@ -1112,7 +1084,7 @@ fn first_base_model(item: &Value, repo: &str) -> String {
     let declared = item.get("cardData").and_then(|card| card.get("base_model"));
     let declared: Vec<&Value> = match declared {
         Some(Value::Array(list)) => list.iter().collect(),
-        Some(value) if truthy(value) => vec![value],
+        Some(value) if draggy_js::truthy(value) => vec![value],
         _ => Vec::new(),
     };
     let linked: Vec<&Value> = item
@@ -1130,12 +1102,12 @@ fn first_base_model(item: &Value, repo: &str) -> String {
         .to_owned()
 }
 
-/// The first of the given values that is truthy, read as text.
+/// The first of the given values that is draggy_js::truthy, read as text.
 fn first_truthy_text<'a>(values: &[Option<&'a Value>]) -> &'a str {
     values
         .iter()
         .flatten()
-        .find(|value| truthy(value))
+        .find(|value| draggy_js::truthy(**value))
         .and_then(|value| value.as_str())
         .unwrap_or("")
 }
@@ -1255,7 +1227,7 @@ impl<C: HttpClient> HuggingFace<C> {
 
     /// Searches the hub for GGUF models; an empty query lists the most downloaded ones. Curated matches come first.
     pub async fn search(&self, query: &str, now_ms: u64) -> Vec<LibraryModel> {
-        let term = js_trim(query).to_lowercase();
+        let term = draggy_js::trim(query).to_lowercase();
         if term.is_empty() {
             return self.load_top_models(now_ms).await;
         }
@@ -1275,7 +1247,7 @@ impl<C: HttpClient> HuggingFace<C> {
             .collect();
         let url = format!(
             "{MODELS_API}?search={}&filter=gguf&sort=downloads&direction=-1&limit=20&{EXPAND}",
-            encode_uri_component(&term)
+            draggy_js::encode_uri_component(&term)
         );
         match self.fetch_model_list(&url, SEARCH_TIMEOUT).await {
             Ok(remote) => {
@@ -1884,13 +1856,13 @@ mod tests {
 
     #[test]
     fn js_trim_keeps_next_line_out_of_the_trim() {
-        assert_eq!(js_trim("\u{FEFF} hi \u{A0}"), "hi");
-        assert_eq!(js_trim("\u{85}x"), "\u{85}x");
+        assert_eq!(draggy_js::trim("\u{FEFF} hi \u{A0}"), "hi");
+        assert_eq!(draggy_js::trim("\u{85}x"), "\u{85}x");
     }
 
     #[test]
     fn query_escaping_matches_encode_uri_component() {
-        assert_eq!(encode_uri_component("qwen 2.5"), "qwen%202.5");
-        assert_eq!(encode_uri_component("a&b"), "a%26b");
+        assert_eq!(draggy_js::encode_uri_component("qwen 2.5"), "qwen%202.5");
+        assert_eq!(draggy_js::encode_uri_component("a&b"), "a%26b");
     }
 }

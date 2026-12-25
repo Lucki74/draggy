@@ -9,7 +9,6 @@
 
 pub mod connectivity;
 pub mod http;
-mod js;
 pub mod oa_rescue;
 pub mod page;
 pub mod policy;

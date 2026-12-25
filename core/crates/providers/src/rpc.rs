@@ -414,11 +414,11 @@ impl Rpc {
             return;
         }
         // The reference reads a falsy error as no error at all, so a null or empty one still settles with its result.
-        let result = match object.get("error").filter(|error| truthy(Some(error))) {
+        let result = match object.get("error").filter(|error| truthy(*error)) {
             Some(error) => {
                 let message = error
                     .get("message")
-                    .filter(|text| truthy(Some(text)))
+                    .filter(|text| truthy(*text))
                     .map(to_string)
                     .unwrap_or_else(|| "Request failed".to_owned());
                 debug!(target: "providers.rpc", id, "answer with error");

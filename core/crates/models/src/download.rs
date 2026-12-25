@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, watch};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
-use crate::js::{round, string_to_number, to_fixed_number};
+use crate::js::{round, to_fixed_number};
 use crate::shards::basename;
 
 /// A connection that sends nothing for this long counts as stalled; the partial is kept to continue from.
@@ -467,7 +467,7 @@ fn content_range_total(value: Option<&str>) -> Option<u64> {
 
 /// `Number(header) || 0` for a Content-Length value.
 fn content_length(value: Option<&str>) -> u64 {
-    let number = value.map_or(0.0, string_to_number);
+    let number = value.map_or(0.0, draggy_js::string_to_number);
     if number.is_finite() && number > 0.0 {
         number.min(u64::MAX as f64) as u64
     } else {

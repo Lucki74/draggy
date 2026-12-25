@@ -337,7 +337,7 @@ impl Storage {
         }
         let mut imported = 0;
         for session in sessions {
-            let Some(id) = session.get("id").filter(|id| is_truthy(id)) else {
+            let Some(id) = session.get("id").filter(|id| is_truthy(*id)) else {
                 continue;
             };
             let chat = match import_chat(session) {
@@ -428,7 +428,7 @@ pub(crate) fn stamp(updated_at: f64) -> f64 {
 /// A summary is stored only when it is truthy.
 pub(crate) fn compaction_text(compaction: Option<&Value>) -> Result<Option<String>, StorageError> {
     Ok(compaction
-        .filter(|value| is_truthy(value))
+        .filter(|value| is_truthy(*value))
         .map(serde_json::to_string)
         .transpose()?)
 }
@@ -923,7 +923,7 @@ pub(crate) fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
     let or = |key: &str, fallback: Value| {
         session
             .get(key)
-            .filter(|value| is_truthy(value))
+            .filter(|value| is_truthy(*value))
             .cloned()
             .unwrap_or(fallback)
     };

@@ -578,7 +578,7 @@ pub fn to_wire_message_with_videos(
         provider_state: message
             .provider_state
             .clone()
-            .filter(|state| is_truthy(state) && !signs_thinking(state)),
+            .filter(|state| draggy_js::truthy(state) && !signs_thinking(state)),
         ..WireMessage::default()
     }
 }
@@ -590,17 +590,6 @@ fn signs_thinking(tagged: &Value) -> bool {
         .get("state")
         .and_then(|state| state.get("blocks"))
         .is_some_and(Value::is_array)
-}
-
-/// `toWireMessage` keeps a provider state whenever it is truthy, of whatever shape the provider wrote.
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 /// `isBinary`: control characters and U+FFFD mark binary. Letters outside ASCII are ordinary text, and a data URL is

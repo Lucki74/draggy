@@ -7,8 +7,6 @@ use std::path::{Component, Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::js;
-
 /// How much of a file is worth handing to a model in one go.
 pub const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
 /// The leading bytes searched for a NUL, the way editors guess whether a file is text.
@@ -303,7 +301,7 @@ impl Guard {
         options: ResolveOptions,
     ) -> Result<PathBuf, Refusal> {
         let op = op_or_default(options.op);
-        let asked = js::trim(requested);
+        let asked = draggy_js::trim(requested);
         if asked.is_empty() {
             return Err(refuse(op, "empty", "No file was named."));
         }

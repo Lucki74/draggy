@@ -1298,11 +1298,11 @@ fn tool_state(server_id: &str, tool: &Value) -> ToolState {
         },
         annotations: tool
             .get("annotations")
-            .filter(|value| truthy(Some(value)))
+            .filter(|value| truthy(*value))
             .cloned(),
         input_schema: tool
             .get("inputSchema")
-            .filter(|value| truthy(Some(value)))
+            .filter(|value| truthy(*value))
             .cloned()
             .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
     }
