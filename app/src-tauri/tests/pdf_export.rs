@@ -515,6 +515,71 @@ mod export {
                 expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
             ),
             (
+                "a header fixed to the window",
+                format!(
+                    "<style>header{{position:fixed;top:0}}main{{position:relative}}</style><header>Head.</header><main>{}</main>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Head.".to_owned()]].concat()),
+            ),
+            (
+                "a header that sticks to the window",
+                format!(
+                    "<style>header{{position:sticky;top:0;background:white}}p{{position:relative}}</style><header>Head.</header>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Head.".to_owned()]].concat()),
+            ),
+            (
+                "text with depth",
+                format!(
+                    "<style>p{{transform:translateZ(0)}}p+p{{transform:none;rotate:x 0deg}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that fades in",
+                format!(
+                    "<style>@keyframes show{{to{{opacity:1}}}}p{{opacity:0;animation:show 1s 1s forwards}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a page that scrolls inside a box",
+                format!(
+                    "<style>div{{height:100vh;display:flex}}main{{flex:1;overflow:auto}}</style><div><nav>Menu.</nav><main>{}</main></div>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
+            ),
+            (
+                "a row of cards that scrolls sideways",
+                format!(
+                    "<div style=\"display:flex;overflow-x:auto\">{}</div>",
+                    each("<div style=\"flex:0 0 300px\">Card#.</div>", 12).concat()
+                ),
+                expect(1..=1, each("Card#.", 12)),
+            ),
+            (
+                "a heading indented far off a page from right to left",
+                format!(
+                    "<html dir=\"rtl\"><body><h1 style=\"text-indent:-99999px\">Away.</h1>{}</body></html>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, Vec::new()),
+            ),
+            (
+                // Any narrower than they are drawn, each takes two lines and they need another page.
+                "boxes stacked by a flex layout on a page with a zoom",
+                format!(
+                    "<style>body{{zoom:.8}}main{{display:flex;flex-direction:column;align-items:center}}h2{{break-before:page}}</style><main>{}<h2>End.</h2></main>",
+                    each("<div>A short line of text, number #.</div>", 45).concat()
+                ),
+                expect(2..=2, vec!["number45.---Page2---End.".to_owned()]),
+            ),
+            (
                 "forms named like parts of the page",
                 format!(
                     "{}<div><form style=\"break-after:page\"><input name=\"parentNode\"><input name=\"style\">Form.</form></div>{}",
