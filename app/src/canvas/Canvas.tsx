@@ -22,7 +22,7 @@ import {
   takeTheirs,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
-import { forgetUnsaved, keepUnsaved, reopenState, writeInTurn, writesEnded } from "./unsaved";
+import { forgetUnsaved, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
@@ -80,6 +80,7 @@ export default function Canvas({
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
 
   const isMarkdown = isMarkdownFile(path);
   const isImage = isImageFile(path);
@@ -171,7 +172,7 @@ export default function Canvas({
   }, [api, workspaceId, path, t, onMoved]);
 
   const save = async () => {
-    if (!api || !state || saving || deleting) return;
+    if (!api || !state || saving || deleting || moving) return;
 
     const text = state.draft;
     writingText.current = text;
@@ -248,12 +249,15 @@ export default function Canvas({
   useEffect(() => {
     movedTo.current = null;
     deleted.current = false;
+    takeMove(workspaceId, path);
     return () => {
-      const { state: left, deleting: beingDeleted } = latest.current;
-      if (!api || !left || deleted.current) return;
-      // A save under way may be writing something the user has since taken back.
-      if (!isDirty(left) && (writingText.current ?? left.draft) === left.draft) return;
-      const target = movedTo.current ?? path;
+      const { state: last, deleting: beingDeleted } = latest.current;
+      const target = movedTo.current ?? takeMove(workspaceId, path) ?? path;
+      if (!api || !last || deleted.current) return;
+      const writing = writingText.current;
+      if (!isDirty(last) && (writing ?? last.draft) === last.draft) return;
+      // A save under way decides what will be on disk, also when the user has since taken that text back.
+      const left = writing !== null && writing !== last.draft ? { ...last, saved: writing } : last;
       keepUnsaved(workspaceId, target, left);
       if (left.conflict !== null || beingDeleted) return;
       const earlier = writesEnded(workspaceId, path);
@@ -266,7 +270,7 @@ export default function Canvas({
     };
   }, [api, workspaceId, path]);
 
-  const canAutosave = dirty && state?.conflict === null && !saving && !deleting;
+  const canAutosave = dirty && state?.conflict === null && !saving && !deleting && !moving;
   useEffect(() => {
     if (!canAutosave) return;
     const timer = window.setTimeout(() => void saveRef.current(), AUTOSAVE_MS);
@@ -346,7 +350,13 @@ export default function Canvas({
     // The edits go to disk first, so they move with the file.
     if (canAutosave) await save();
     else if (saving) await writesEnded(workspaceId, path);
-    await onRename(renameDraft);
+    // Until the file has its new name, a save would write to the old one.
+    setMoving(true);
+    try {
+      await onRename(renameDraft);
+    } finally {
+      setMoving(false);
+    }
   };
 
   const deleteFile = async () => {

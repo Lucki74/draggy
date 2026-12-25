@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import CreatedFiles from "../CreatedFiles";
 import Canvas from "../canvas/Canvas";
+import { fileMoved } from "../canvas/unsaved";
 import FileTree from "./FileTree";
 import { baseName, joinPath, parentOf } from "./tree";
 import { useTranslator } from "../i18n";
@@ -98,6 +99,7 @@ function ProjectFiles({
           name: name.trim(),
         });
         setRevision((count) => count + 1);
+        fileMoved(workspaceId, selected.path, target);
       }
     },
     [workspaceId, selected],
