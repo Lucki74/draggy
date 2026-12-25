@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -10,6 +10,7 @@ import { ExtensionList } from "./ExtensionRow";
 import type { InstalledSkill, LoadedSkill } from "../types";
 import { swallowed } from "../logger";
 import { SkillEditor } from "./SkillEditor";
+import { SkillDoctor } from "./SkillDoctor";
 import type { SkillDraft } from "../agent/skillDraft";
 
 interface SkillsTabProps {
@@ -39,6 +40,8 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   const [loaded, setLoaded] = useState<LoadedSkill | null>(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<{ id: string; draft: SkillDraft } | null>(null);
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const doctorId = useId();
 
   const api = window.draggy?.skills;
 
@@ -143,10 +146,26 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
           </>
         )}
         <IconButton name="arrow-clockwise" label={t("refresh")} size="dense" onClick={() => setRevision((count) => count + 1)} />
+        {skills.length > 0 && (
+          <Button
+            variant="secondary"
+            size="dense"
+            aria-expanded={doctorOpen}
+            aria-controls={doctorId}
+            icon={<Icon name="info" size={14} />}
+            onClick={() => setDoctorOpen((prev) => !prev)}
+          >
+            {t("skillDoctorTitle")}
+          </Button>
+        )}
         <Button variant="secondary" size="dense" icon={<Icon name="plus" size={14} />} onClick={() => setAdding(true)}>
           {t("addSkill")}
         </Button>
       </div>
+
+      {doctorOpen && skills.length > 0 && (
+        <SkillDoctor id={doctorId} skills={skills} workspaceId={workspaceId} t={t} />
+      )}
 
       {skills.length === 0 ? (
         <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noSkillsYet")}</p>
