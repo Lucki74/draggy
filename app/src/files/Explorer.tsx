@@ -108,7 +108,8 @@ function ProjectFiles({
     const api = window.draggy?.files;
     if (!api || !selected) return;
 
-    if (await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path))) changed();
+    const gone = await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path));
+    if (gone) changed();
   }, [workspaceId, selected, changed, act]);
 
   return (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import FilesPane from "../files/FilesPane";
 import { appendMention } from "../chat/mentions";
 import { flushLogs } from "../logger";
@@ -121,11 +121,11 @@ describe("what the disk refuses", () => {
 
   it("says why a file was not deleted", async () => {
     files().remove = vi.fn(async () => ({ success: false, error: "the file is in use" }));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
 
     fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     expect((await screen.findByRole("alert")).textContent).toContain("main.ts was not deleted: the file is in use");
   });
 
@@ -133,10 +133,10 @@ describe("what the disk refuses", () => {
     const logBatch = vi.fn();
     Object.assign(window.draggy!, { logBatch });
     files().remove = vi.fn(async () => ({ success: false, error: "the file is in use" }));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { rerender } = render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
     fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await screen.findByRole("alert");
     flushLogs();
     const logged = JSON.stringify(logBatch.mock.calls);

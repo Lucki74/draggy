@@ -60,8 +60,9 @@ const LIGHT_STATUS = { "--ok": "#156435", "--warn": "#755109", "--danger": "#a91
 /** The variables a colour theme lays over the Light or Dark block in index.css. */
 export function themeVars(theme: ColorTheme): Record<string, string> {
   const [canvas, raised, text] = [theme.canvas, theme.raised, theme.text].map(toRgb);
-  const secondary = toHex(faded(text, canvas, raised, 0.36, 4.5));
-  const tertiary = toHex(faded(text, canvas, raised, 0.52, 3));
+  // Labels reach 4.5 as well, so the text above them keeps more, or a light theme would draw both alike.
+  const secondary = toHex(faded(text, canvas, raised, 0.36, 5.5));
+  const tertiary = toHex(faded(text, canvas, raised, 0.52, 4.5));
   return {
     "--surface-canvas": theme.canvas,
     "--surface-base": theme.base,

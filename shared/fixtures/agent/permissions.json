@@ -3834,6 +3834,42 @@
       "expected": false
     },
     {
+      "name": "can do more than read: cat certs/server.key",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat certs/server.key",
+        "shell": "bash"
+      },
+      "expected": false
+    },
+    {
+      "name": "can do more than read: head *.key",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "head *.key",
+        "shell": "bash"
+      },
+      "expected": false
+    },
+    {
+      "name": "can do more than read: grep BEGIN *.key",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "grep BEGIN *.key",
+        "shell": "bash"
+      },
+      "expected": false
+    },
+    {
+      "name": "only reads: cat src/key.ts",
+      "input": {
+        "op": "commandReadOnly",
+        "command": "cat src/key.ts",
+        "shell": "bash"
+      },
+      "expected": true
+    },
+    {
       "name": "can do more than read: grep key *.pem",
       "input": {
         "op": "commandReadOnly",
