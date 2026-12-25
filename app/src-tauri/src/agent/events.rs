@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use draggy_agent::agent_loop::{
-    AgentResult, ApprovalRequest, GenerationMetrics, PlanItem, ProviderState, TurnEvent,
-    TurnObserver,
+    AgentResult, ApprovalRequest, GenerationMetrics, PlanItem, ProviderState, ReplyEnding,
+    TurnEvent, TurnObserver,
 };
 use draggy_agent::auto_continue::OutOfContextInfo;
 use draggy_agent::live_turn::LiveTurn;
@@ -148,6 +148,8 @@ pub struct TurnResult {
     pub exhausted: bool,
     pub aborted: bool,
     pub tool_calls: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ending: Option<ReplyEnding>,
     pub provider_state: Option<ProviderState>,
     pub tool_results: Vec<String>,
     pub out_of_context_info: Option<OutOfContextInfo>,
@@ -167,6 +169,7 @@ impl From<AgentResult> for TurnResult {
             exhausted: result.exhausted,
             aborted: result.aborted,
             tool_calls: result.tool_calls,
+            ending: result.ending,
             provider_state: result.provider_state,
             tool_results: result.tool_results,
             out_of_context_info: result.out_of_context_info,

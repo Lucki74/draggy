@@ -8,7 +8,7 @@ import type { CommandSandbox } from "../tools/registry";
 import type { ResearchPlan } from "../research/run";
 import type { PlanItem } from "../plan/plan";
 import type { ProviderState } from "../ai/providers";
-import type { SearchStep, UserQuestion, UserReply } from "../types";
+import type { ReplyEnding, SearchStep, UserQuestion, UserReply } from "../types";
 
 /** `AgentEvent` of `src-tauri/src/agent/events.rs`: one event of a turn the app runs, named by its run and chat. A
  * write into the chat carries the chat's revision after it and the reply it wrote into. */
@@ -43,6 +43,7 @@ export interface CoreTurnResult {
   exhausted: boolean;
   aborted: boolean;
   toolCalls: Record<string, number>;
+  ending?: ReplyEnding;
   providerState: ProviderState | null;
   toolResults: string[];
   outOfContextInfo: OutOfContextInfo | null;

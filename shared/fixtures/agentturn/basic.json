@@ -450,6 +450,7 @@
           "exhausted": false,
           "aborted": false,
           "outOfContext": true,
+          "ending": "contextFull",
           "toolCalls": {},
           "steps": [],
           "toolRuns": [],

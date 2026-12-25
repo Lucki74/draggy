@@ -22,6 +22,12 @@ pub const KEPT_RESULT_CHARS: usize = 4_000;
 
 pub const DROPPED_NOTE: &str = "[Earlier messages were left out to fit the context window.]\n\n";
 
+/// Whether a provider's reply that stopped at a length limit filled the window, `used` being its prompt and what it
+/// wrote. Short of the window, or with either unknown, the most the model may write at once ended it.
+pub fn window_filled(used: f64, window: Option<i64>) -> bool {
+    window.is_some_and(|window| window > 0 && used >= window as f64 * 0.95)
+}
+
 /// The last real count per model, so the next pass and the fold after it start from it.
 #[derive(Debug, Clone, Default)]
 pub struct LearnedRatios(HashMap<String, f64>);

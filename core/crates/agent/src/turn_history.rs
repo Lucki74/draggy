@@ -14,12 +14,13 @@ type Fields = Map<String, Value>;
 pub const MAX_VERSIONS: usize = 10;
 
 /// The outcome flags a reply version keeps only when it has them.
-const REPLY_FLAGS: [&str; 6] = [
+const REPLY_FLAGS: [&str; 7] = [
     "failed",
     "error",
     "errorKind",
     "stopped",
     "cut",
+    "ending",
     "toolResults",
 ];
 
@@ -116,7 +117,13 @@ fn own_version(message: &Fields) -> Fields {
             version.insert(key.into(), value.clone());
         }
     }
-    for key in ["provider_state", "toolResults", "error", "errorKind"] {
+    for key in [
+        "provider_state",
+        "toolResults",
+        "error",
+        "errorKind",
+        "ending",
+    ] {
         if truthy(message.get(key)) {
             version.insert(key.into(), message[key].clone());
         }

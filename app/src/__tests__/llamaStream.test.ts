@@ -48,7 +48,7 @@ describe("llamaStream tool accumulator", () => {
     expect(finalized[1]).toEqual({ id: "call_b", name: "toolB", args: { b: "hello" } });
   });
 
-  it("gracefully falls back to empty object on invalid JSON arguments", () => {
+  it("keeps the text of arguments that are no JSON object", () => {
     const pending = new Map();
     accumulateToolCalls(pending, [
       { index: 0, function: { name: "brokenTool", arguments: "{incomplete json..." } },
@@ -57,7 +57,7 @@ describe("llamaStream tool accumulator", () => {
     const finalized = finalizeToolCalls(pending);
     expect(finalized).toHaveLength(1);
     expect(finalized[0].name).toBe("brokenTool");
-    expect(finalized[0].args).toEqual({});
+    expect(finalized[0].args).toBe("{incomplete json...");
   });
 });
 
