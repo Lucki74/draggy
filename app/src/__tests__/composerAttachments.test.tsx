@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { useChatSession } from "../chat/useChatSession";
+import { translations } from "../translations";
+import type { AppSettings, ChatSession } from "../types";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete (window as { draggy?: unknown }).draggy;
+});
 
 describe("attachments after a send", () => {
   it("are handed over once and then cleared from the composer", () => {
@@ -26,5 +32,38 @@ describe("attachments after a send", () => {
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     // Verify the image preview comes before the textbox in the DOM
     expect(img.compareDocumentPosition(textbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("a document that is too long to read whole", () => {
+  const attach = async (truncated: boolean) => {
+    (window as { draggy?: unknown }).draggy = { readDocument: vi.fn(async () => ({ success: true, text: "the start", truncated })) };
+    const { result } = renderHook(() =>
+      useChatSession({
+        model: "",
+        chat: { id: "c", title: "", messages: [], updatedAt: 0 } as unknown as ChatSession,
+        surface: "chat",
+        settings: {} as AppSettings,
+        skills: [],
+        onNewChat: () => {},
+        onOpenSettings: () => {},
+        onPatchSettings: () => {},
+        t: (key: string) => translations.en[key] ?? key,
+      }),
+    );
+    await act(() => result.current.processFiles([new File(["%PDF"], "report.pdf", { type: "application/pdf" })]));
+    return result.current;
+  };
+
+  it("is attached, and the user is told its end is missing", async () => {
+    const { attachedFiles, fileErrors } = await attach(true);
+    expect(attachedFiles.map((file) => file.content)).toEqual(["the start"]);
+    expect(fileErrors).toEqual([`report.pdf - ${translations.en.documentCut}`]);
+  });
+
+  it("says nothing when it was read whole", async () => {
+    const { attachedFiles, fileErrors } = await attach(false);
+    expect(attachedFiles).toHaveLength(1);
+    expect(fileErrors).toEqual([]);
   });
 });

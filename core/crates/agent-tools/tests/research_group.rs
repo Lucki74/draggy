@@ -98,6 +98,7 @@ impl PageSource for Pages {
                 content_type: "text/html".to_owned(),
                 final_url: url,
                 bytes: body.into_bytes(),
+                cut: false,
             }))
         }
     }

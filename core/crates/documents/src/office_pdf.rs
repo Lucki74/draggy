@@ -55,7 +55,10 @@ pub fn normalize_page_text(raw: &str) -> String {
     trim(&blanks).to_owned()
 }
 
-/// The text of a PDF, one section per page, up to the text limit and the page limit.
+/// How the text of a PDF ends when some of its pages were not read.
+pub(crate) const PAGES_NOT_READ: &str = "further pages were not read ---";
+
+/// The text of a PDF, one section per page, up to the text limit and the page limit. A last line counts the pages left out.
 pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     // lopdf reports a file it cannot parse in its own words. The reference's generic message covers all of them.
     let options = LoadOptions::with_max_decompressed_size(MAX_PDF_STREAM_BYTES);
@@ -68,23 +71,23 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
 
     let pages_by_number = document.get_pages();
     let total = pages_by_number.len();
-    let pages = total.min(MAX_PDF_PAGES);
+    let mut reached = 0;
     let mut sections = Vec::new();
     let mut length = 0;
     let mut budget = MAX_PDF_DOCUMENT_BYTES;
 
-    for (number, page_id) in pages_by_number.into_iter().take(pages) {
+    for (number, page_id) in pages_by_number.into_iter().take(MAX_PDF_PAGES) {
         if budget == 0 {
             tracing::debug!(target: "files.documents", "pdf inflate budget spent");
             break;
         }
         let text = normalize_page_text(&page_content_text(&document, page_id, &mut budget));
+        reached += 1;
         if text.is_empty() {
             continue;
         }
         sections.push(format!("--- Page {number} ---\n{text}"));
         length += text.encode_utf16().count();
-        // TS quirk: a read stopped by the text limit adds no marker, so the pages it skipped go unreported.
         if length >= DOCUMENT_TEXT_LIMIT {
             break;
         }
@@ -93,13 +96,10 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     if sections.is_empty() {
         return Err(OfficeError::PdfNoText);
     }
-    if total > pages {
-        sections.push(format!(
-            "--- {} further pages were not read ---",
-            total - pages
-        ));
+    if total > reached {
+        sections.push(format!("--- {} {PAGES_NOT_READ}", total - reached));
     }
-    tracing::debug!(target: "files.documents", pages, total, chars = length, "pdf pages read");
+    tracing::debug!(target: "files.documents", pages = reached, total, chars = length, "pdf pages read");
     Ok(sections.join("\n\n"))
 }
 
@@ -328,6 +328,20 @@ mod tests {
         let text = read_pdf(&bytes).expect("reads");
         assert!(text.contains("--- Page 4 ---"));
         assert!(!text.contains("--- Page 5 ---"));
+        assert!(
+            text.ends_with(PAGES_NOT_READ),
+            "{}",
+            &text[text.len() - 80..]
+        );
+    }
+
+    #[test]
+    fn a_read_stopped_by_the_text_limit_counts_the_pages_left() {
+        let line = "x".repeat(DOCUMENT_TEXT_LIMIT / 2);
+        let content = format!("BT /F1 12 Tf 72 720 Td ({line}) Tj ET\n");
+        let bytes = pdf_with_pages(content.into_bytes(), 16, 5);
+        let text = read_pdf(&bytes).expect("reads");
+        assert!(text.ends_with("\n\n--- 3 further pages were not read ---"));
     }
 
     #[test]
