@@ -6,6 +6,7 @@ import { UpdatesGroup } from "./UpdatesGroup";
 import { useConfirm } from "./useConfirm";
 import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
+import { SavedPromptsGroup } from "./SavedPromptsGroup";
 import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
 import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats } from "../types";
@@ -76,6 +77,8 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
       )}
 
       <CommandLineToolRow t={t} />
+
+      <SavedPromptsGroup prompts={settings.savedPrompts} onChange={(savedPrompts) => onUpdate({ savedPrompts })} t={t} />
 
       <Group>
         <Row label={t("onbRunAgain")} description={t("onbRunAgainHint")}>

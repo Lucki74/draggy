@@ -55,6 +55,8 @@ import {
 import { onMac } from "../ui/shortcuts";
 import { decodeText, isBinary } from "../utils";
 import { draftForgotten, draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
+import { blanksOf, insertPrompt } from "./savedPrompts";
+import type { SavedPrompt } from "../types";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
 import type {
     AppSettings,
@@ -310,7 +312,23 @@ export function useChatSession({
     // Filtered once: a custom file named like a built-in or a skill is neither listed nor expanded.
     const customCommands = usableCommands(useCustomCommands(), skills);
 
+    const [filling, setFilling] = useState<SavedPrompt | null>(null);
+
+    const placePrompt = (body: string): number => {
+        const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
+        const next = insertPrompt(input, token, body);
+        setInput(next.text);
+        setCaret(next.caret);
+        setFilling(null);
+        return next.caret;
+    };
+
     const runSlashCommand = (id: string): number | void => {
+        const prompt = slashMatches.some((command) => command.id === id && command.badge === "prompt")
+            ? settings.savedPrompts.find((one) => one.name === id)
+            : undefined;
+        if (prompt) return blanksOf(prompt.body).length > 0 ? setFilling(prompt) : placePrompt(prompt.body);
+
         const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
         if (id === "compact-limit" || id === "image" || skills.some((skill) => skill.id === id) || customCommands.some((command) => command.id === id)) {
             if (!token) {
@@ -330,6 +348,7 @@ export function useChatSession({
         else if (id === "voice") void handleMicClick();
         else if (id === "memory") onProjectMemory?.();
         else if (id === "init") onInitProject?.();
+        else if (id === "prompts") onOpenSettings("general");
     };
 
     useEffect(() => {
@@ -529,7 +548,7 @@ export function useChatSession({
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);
     const slashQuery = slashTokenAt(input, Math.min(caret ?? input.length, input.length))?.query ?? null;
-    const matched = matchSlashCommands(input, { surface, skills, custom: customCommands, caret: caret ?? undefined });
+    const matched = matchSlashCommands(input, { surface, skills, custom: customCommands, prompts: settings.savedPrompts, caret: caret ?? undefined });
     const slashMatches = chat.temporary ? matched.filter((command) => command.id !== "image" && command.id !== "files") : matched;
 
     if (lastSlashQuery !== slashQuery) {
@@ -662,6 +681,9 @@ export function useChatSession({
     });
 
     return {
+        filling,
+        placePrompt,
+        closeFill: () => setFilling(null),
         input,
         setInput,
         attachedFiles,

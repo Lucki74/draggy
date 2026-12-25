@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { Transcript } from "./chat/Transcript";
 import { Composer, type WorkContext } from "./chat/Composer";
+import PromptFillDialog from "./chat/PromptFillDialog";
 import { useChatSession } from "./chat/useChatSession";
 import { usePastedText } from "./chat/usePastedText";
 import { useToollessPlan } from "./chat/useToollessPlan";
@@ -364,6 +365,10 @@ export default function ChatScreen({
       </AnimatePresence>
 
       {chat.temporary && !isHome && <p className="shrink-0 px-4 py-1 text-center text-[0.75rem] text-text-tertiary">{t("temporaryChatOn")}</p>}
+
+      {session.filling && (
+        <PromptFillDialog prompt={session.filling} onInsert={session.placePrompt} onClose={session.closeFill} t={t} />
+      )}
 
       {/* One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent. */}
       <div

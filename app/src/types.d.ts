@@ -2233,7 +2233,14 @@ export interface Persona {
   toolsOff: PersonaTool[];
 }
 
+/** A prompt the user saved, typed as /name. `{blank}` marks what to fill in. */
+export interface SavedPrompt {
+  name: string;
+  body: string;
+}
+
 export interface AppSettings {
+  savedPrompts: SavedPrompt[];
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
