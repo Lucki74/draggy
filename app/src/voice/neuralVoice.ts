@@ -85,6 +85,16 @@ export interface NeuralVoiceOptions extends EngineOptions {
   onProgress?: (progress: NeuralProgress) => void;
 }
 
+/** What the synthesis worker needs before it can speak. */
+export function neuralWorkerInit() {
+  return {
+    type: "init",
+    id: 0,
+    cacheHost: typeof window !== "undefined" && window.draggy ? CACHE_HOST : null,
+    wasmPath: new URL(ORT_ASSET_DIR, document.baseURI).href,
+  };
+}
+
 export async function createNeuralVoice(
   context: AudioContext,
   options: NeuralVoiceOptions,
@@ -253,12 +263,7 @@ export async function createNeuralVoice(
       }
     };
 
-    worker.postMessage({
-      type: "init",
-      id: 0,
-      cacheHost: typeof window !== "undefined" && window.draggy ? CACHE_HOST : null,
-      wasmPath: new URL(ORT_ASSET_DIR, document.baseURI).href,
-    });
+    worker.postMessage(neuralWorkerInit());
   });
 
   try {

@@ -3461,7 +3461,7 @@ declare global {
       exportChat: (request: {
         defaultName: string;
         content: string;
-        ext: "md" | "html" | "pdf" | "svg" | "png";
+        ext: "md" | "html" | "pdf" | "svg" | "png" | "wav";
       }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       /** Saves one chat with its attachments and checkpoint list as a .draggy-session archive. */
       exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;

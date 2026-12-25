@@ -528,6 +528,7 @@ export function AssistantTurn({
         <TurnActions
           idx={idx}
           text={text}
+          speech={settings}
           isGenerating={isGenerating}
           isLast={isLast}
           copiedIndex={copiedIndex}

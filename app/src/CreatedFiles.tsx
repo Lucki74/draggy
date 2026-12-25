@@ -6,12 +6,16 @@ import { formatSize, groupFiles, kindOf, matchesQuery } from "./fileList";
 import type { FileKind } from "./fileList";
 import type { AppSettings, CreatedFile } from "./types";
 import { FilePreview } from "./chat/FilePreview";
+import { SpeechActions } from "./chat/SpeechActions";
 import { WordPreview } from "./chat/WordPreview";
 import { logRendererError, swallowed } from "./logger";
 import { OpenOutsideContext } from "./chat/openFileContext";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
+
+/** Documents worth hearing; code and tables are not. */
+const SPOKEN_EXTENSIONS = new Set(["md", "markdown", "txt", "docx", "pdf"]);
 
 interface CreatedFilesProps {
   settings: AppSettings;
@@ -277,6 +281,11 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                           <p className="p-4 text-[0.8125rem] text-text-secondary">{t("previewUnavailable")}</p>
                         ) : (
                           <div>
+                            {SPOKEN_EXTENSIONS.has(file.extension) && preview.text && (
+                              <div className="flex items-center justify-end gap-x-1 px-2 pt-1">
+                                <SpeechActions text={preview.text} settings={settings} t={t} />
+                              </div>
+                            )}
                             <FilePreview filename={file.name} content={preview.text} t={t} />
                             {preview.truncated && (
                               <p className="px-4 py-2 text-[0.75rem] text-text-secondary border-t border-rule">
