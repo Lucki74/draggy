@@ -398,8 +398,16 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
 }
 
 const SAVE_DELAY_MS = 700;
-/** Text a reply adds can wait longer: a crash loses at most this much of it. */
-const STREAM_SAVE_DELAY_MS = 2000;
+/** Text a reply adds, which a crash loses at most this much of. A save writes the whole reply, so a long one waits
+ * longer. */
+const STREAM_SAVE_DELAY_MS = 500;
+const LONG_STREAM_SAVE_DELAY_MS = 2000;
+const LONG_REPLY_CHARS = 64 * 1024;
+
+function streamSaveDelay(session: ChatSession): number {
+  const isShort = storageBackend().kind === "sqlite" && JSON.stringify(session.messages.at(-1) ?? null).length <= LONG_REPLY_CHARS;
+  return isShort ? STREAM_SAVE_DELAY_MS : LONG_STREAM_SAVE_DELAY_MS;
+}
 
 type SaveFailure = (session: ChatSession, reason: string) => void;
 
@@ -450,9 +458,10 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
 /** Writes the newest version soon after the first unsaved change; `streaming` marks one that only added text.
  * Later changes never push the write back, or a streaming reply would not be saved until it ends. */
 export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure, streaming = false): void {
-  const delay = streaming ? STREAM_SAVE_DELAY_MS : SAVE_DELAY_MS;
-  const dueAt = Date.now() + delay;
   const queued = pending.get(session.id);
+  // The queued save takes the newest text along, so a reply is measured once per save and not once per chunk.
+  const delay = !streaming ? SAVE_DELAY_MS : queued ? LONG_STREAM_SAVE_DELAY_MS : streamSaveDelay(session);
+  const dueAt = Date.now() + delay;
   if (queued && queued.dueAt <= dueAt) {
     pending.set(session.id, { ...queued, session, onFailure });
     return;
