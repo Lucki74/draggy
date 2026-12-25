@@ -149,8 +149,8 @@ export function Sidebar({
   const renameInputRef = useRef<HTMLInputElement>(null);
   // Escape unmounts the field, and the blur that follows must not save what was cancelled.
   const renameCancelled = useRef(false);
-  /** The row that gets the focus back once its name field is gone. */
-  const renamedRow = useRef<string | null>(null);
+  /** The row that takes the focus once the field, dialog, chat or group that had it is gone. */
+  const nextRow = useRef<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -159,18 +159,24 @@ export function Sidebar({
   const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const focusRow = (id: string) =>
-    [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])].find((node) => node.dataset.sessionRow === id)?.focus();
+  const focusRow = (id: string) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])];
+    (rows.find((node) => node.dataset.sessionRow === id) ?? listRef.current?.querySelector("button"))?.focus();
+  };
 
   useEffect(() => {
     if (editingChatId) {
       renameInputRef.current?.focus();
       renameInputRef.current?.select();
-    } else if (renamedRow.current) {
-      focusRow(renamedRow.current);
-      renamedRow.current = null;
     }
   }, [editingChatId]);
+
+  // After every render, since a closing dialog first gives the focus back to a button that may be gone.
+  useEffect(() => {
+    if (nextRow.current === null || editingChatId) return;
+    focusRow(nextRow.current);
+    nextRow.current = null;
+  });
 
   const resizeTo = useCallback((next: number) => {
     setWidth(next);
@@ -379,7 +385,9 @@ export function Sidebar({
             onKeyDown={(e) => {
               if (composing(e)) return;
               if (e.key !== "Enter" && e.key !== "Escape") return;
-              renamedRow.current = session.id;
+              // The focus moves to the row during this press, and Enter would then click it.
+              e.preventDefault();
+              nextRow.current = session.id;
               if (e.key === "Enter") saveRename(session.id);
               else {
                 renameCancelled.current = true;
@@ -445,10 +453,26 @@ export function Sidebar({
     );
   };
 
+  const deleteChat = (e: React.MouseEvent, id: string) => {
+    const index = visibleIds.indexOf(id);
+    nextRow.current = visibleIds[index + 1] ?? visibleIds[index - 1] ?? "";
+    onDeleteChat(e, id);
+  };
+
+  const removeGroup = (id: string) => {
+    nextRow.current = sections?.find((section) => section.customId === id)?.sessions[0]?.id ?? tabStop ?? "";
+    view.removeGroup(id);
+  };
+
+  const closeNewGroup = () => {
+    nextRow.current = newGroupFor;
+    setNewGroupFor(null);
+  };
+
   const createGroup = () => {
     const name = newGroupName.trim();
     if (name && newGroupFor) view.assign(newGroupFor, view.addGroup(name));
-    setNewGroupFor(null);
+    closeNewGroup();
   };
 
   const confirmDelete = sessions.find((s) => s.id === confirmDeleteId);
@@ -513,7 +537,7 @@ export function Sidebar({
                             type="button"
                             onClick={() =>
                               // An empty group is quickly made again, so only one that holds chats asks first.
-                              section.sessions.length ? setDeletingGroup({ id: section.customId!, name: section.label }) : view.removeGroup(section.customId!)
+                              section.sessions.length ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
                             }
                             title={t("deleteGroup")}
                             aria-label={`${t("deleteGroup")} ${section.label}`}
@@ -712,7 +736,7 @@ export function Sidebar({
             <Button
               variant="danger"
               onClick={(e) => {
-                if (confirmDelete) onDeleteChat(e, confirmDelete.id);
+                if (confirmDelete) deleteChat(e, confirmDelete.id);
                 setConfirmDeleteId(null);
               }}
             >
@@ -729,7 +753,7 @@ export function Sidebar({
           cancelLabel={t("cancel")}
           onCancel={() => setDeletingGroup(null)}
           onConfirm={() => {
-            view.removeGroup(deletingGroup.id);
+            removeGroup(deletingGroup.id);
             setDeletingGroup(null);
           }}
         />
@@ -776,6 +800,7 @@ export function Sidebar({
                   aria-pressed={current}
                   onClick={() => {
                     if (moveFor) view.assign(moveFor, current ? null : group.id);
+                    nextRow.current = moveFor;
                     setMoveFor(null);
                   }}
                   className="flex items-center gap-2 h-8 px-2 rounded-sm text-start text-[0.8125rem] text-text-primary hover:bg-surface-raised cursor-pointer"
@@ -790,13 +815,13 @@ export function Sidebar({
       </Dialog>
       <Dialog
         open={newGroupFor !== null}
-        onClose={() => setNewGroupFor(null)}
+        onClose={closeNewGroup}
         title={t("newGroup")}
         closeLabel={t("closeDialog")}
         width={380}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setNewGroupFor(null)}>
+            <Button variant="secondary" onClick={closeNewGroup}>
               {t("cancel")}
             </Button>
             <Button onClick={createGroup} disabled={!newGroupName.trim()}>
@@ -811,7 +836,12 @@ export function Sidebar({
           aria-label={t("groupName")}
           placeholder={t("groupName")}
           onChange={(e) => setNewGroupName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && createGroup()}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || composing(e)) return;
+            // The focus moves to a row during this press, and Enter would then click it.
+            e.preventDefault();
+            createGroup();
+          }}
           className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
         />
       </Dialog>

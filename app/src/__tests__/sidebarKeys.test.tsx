@@ -117,7 +117,7 @@ describe("renaming with the keyboard", () => {
     fireEvent.keyDown(row(title), { key: "F2" });
     const field = screen.getByRole("textbox", { name: "Rename" });
     fireEvent.change(field, { target: { value: to } });
-    fireEvent.keyDown(field, { key });
+    return fireEvent.keyDown(field, { key });
   };
 
   it("saves the next name after one was cancelled", () => {
@@ -129,9 +129,10 @@ describe("renaming with the keyboard", () => {
     expect(onRenameChat).toHaveBeenCalledWith("s2", "Kept");
   });
 
-  it.each(["Enter", "Escape"] as const)("goes back to the chat's row after %s", (key) => {
+  it.each(["Enter", "Escape"] as const)("goes back to the chat's row after %s, without pressing it", (key) => {
     show();
-    rename("Second", key, "Other");
+    // fireEvent returns false once the default is prevented. A browser would click the row otherwise.
+    expect(rename("Second", key, "Other")).toBe(false);
     expect(document.activeElement).toBe(row("Second"));
   });
 
@@ -175,6 +176,76 @@ describe("the sidebar's edge", () => {
     expect(widthAfter("Home")).toBe(220);
     expect(localStorage.getItem("draggy_sidebar_width")).toBe("220");
     localStorage.removeItem("draggy_sidebar_width");
+  });
+});
+
+describe("the focus after something is gone", () => {
+  const groups = [{ id: "g1", name: "Work" }, { id: "g2", name: "Later" }];
+  const grouped = (assignments: Record<string, string>) =>
+    localStorage.setItem("draggy_session_view_chat", JSON.stringify({ groupBy: "custom", sortBy: "activity", groups, assignments }));
+  afterEach(() => localStorage.removeItem("draggy_session_view_chat"));
+
+  const press = (button: HTMLElement) => {
+    act(() => button.focus());
+    fireEvent.click(button);
+  };
+
+  it("goes to the first chat of a deleted group", () => {
+    grouped({ s2: "g1" });
+    show();
+    press(screen.getByRole("button", { name: "Delete group Work" }));
+    press(screen.getByRole("button", { name: "Delete" }));
+    expect(document.activeElement).toBe(row("Second"));
+  });
+
+  it("stays in the sidebar after an empty group", () => {
+    grouped({});
+    const { unmount } = show();
+    press(screen.getByRole("button", { name: "Delete group Later" }));
+    expect(document.activeElement).toBe(row("First"));
+    unmount();
+    show({ sessions: [] });
+    press(screen.getByRole("button", { name: "Delete group Work" }));
+    expect(document.querySelector("aside")?.contains(document.activeElement)).toBe(true);
+  });
+
+  it("goes to the chat below a deleted one", () => {
+    show();
+    act(() => row("First").focus());
+    fireEvent.keyDown(row("First"), { key: "Delete" });
+    press(screen.getByRole("button", { name: "Delete" }));
+    expect(document.activeElement).toBe(row("Second"));
+  });
+
+  const askNewGroup = () => {
+    grouped({ s1: "g1" });
+    show();
+    fireEvent.contextMenu(row("Second"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Move to group/ }));
+    press(screen.getByRole("button", { name: "New group" }));
+    return screen.getByRole("textbox", { name: "Group name" });
+  };
+
+  it("goes back to the chat after a new group, without pressing it", () => {
+    const field = askNewGroup();
+    fireEvent.change(field, { target: { value: "Reading" } });
+    expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
+    expect(screen.getByText("Reading")).toBeTruthy();
+    expect(document.activeElement).toBe(row("Second"));
+  });
+
+  it("goes back to the chat when no group was made", () => {
+    fireEvent.keyDown(askNewGroup(), { key: "Escape" });
+    expect(document.activeElement).toBe(row("Second"));
+  });
+
+  it("follows a chat into the group it was moved to", () => {
+    grouped({ s1: "g1" });
+    show();
+    fireEvent.contextMenu(row("Second"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Move to group/ }));
+    press(screen.getByRole("button", { name: "Work" }));
+    expect(document.activeElement).toBe(row("Second"));
   });
 });
 
