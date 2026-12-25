@@ -1,6 +1,8 @@
 //! Binds pages that WebKit captured one by one into one PDF. Each goes on a sheet of paper, between margins and above
 //! its number, as Chromium prints by itself.
 
+use std::collections::HashSet;
+
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use crate::office_error::OfficeError;
@@ -21,15 +23,18 @@ const NUMBER_GREY: f64 = 0.533;
 const DIGIT_WIDTH: f64 = 0.556;
 const SPACE_WIDTH: f64 = 0.278;
 
-fn failed(error: lopdf::Error) -> OfficeError {
+fn failed(why: impl ToString) -> OfficeError {
     OfficeError::Build {
         format: "pdf",
-        message: error.to_string(),
+        message: why.to_string(),
     }
 }
 
 /// Binds `captures`, each a PDF of one page, in the order given.
 pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, OfficeError> {
+    if captures.is_empty() {
+        return Err(failed("there is no page to bind"));
+    }
     let mut book = Document::with_version("1.7");
     let tree = book.new_object_id();
     let font = book.add_object(dictionary! {
@@ -39,13 +44,13 @@ pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Office
     });
     let mut pages: Vec<Object> = Vec::with_capacity(captures.len());
     for (index, bytes) in captures.iter().enumerate() {
-        let mut capture =
-            Document::load_mem(bytes).map_err(|error| OfficeError::PdfOpen(error.to_string()))?;
+        let mut capture = Document::load_mem(bytes).map_err(failed)?;
+        drop_dead_references(&mut capture);
         capture.renumber_objects_with(book.max_id + 1);
         let page = capture
             .page_iter()
             .next()
-            .ok_or_else(|| OfficeError::PdfOpen("It has no page.".to_owned()))?;
+            .ok_or_else(|| failed("a capture has no page"))?;
         book.max_id = capture.max_id;
         book.objects.append(&mut capture.objects);
 
@@ -77,6 +82,17 @@ pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Office
     let mut bytes = Vec::new();
     book.save_to(&mut bytes)?;
     Ok(bytes)
+}
+
+/// WebKit writes a link within the document as a reference to nothing, and in the bound file that number belongs to
+/// something else.
+fn drop_dead_references(capture: &mut Document) {
+    let known: HashSet<ObjectId> = capture.objects.keys().copied().collect();
+    capture.traverse_objects(|object| {
+        if matches!(object, Object::Reference(id) if !known.contains(id)) {
+            *object = Object::Null;
+        }
+    });
 }
 
 fn rectangle(corners: [f64; 4]) -> Object {
@@ -114,15 +130,23 @@ fn place(
 ) -> lopdf::Result<()> {
     let dictionary = book.get_dictionary(page)?;
     // A page may inherit its resources, and the dictionary lopdf would add for the number would hide them.
-    dictionary.get(b"Resources")?;
-    let [_, _, width, height] = corners(dictionary, b"MediaBox")?;
+    book.dereference(dictionary.get(b"Resources")?)?
+        .1
+        .as_dict()?;
+    let [x_start, y_start, x_end, y_end] = corners(dictionary, b"MediaBox")?;
+    let (width, height) = (x_end - x_start, y_end - y_start);
+    if width <= 0.0 || height <= 0.0 {
+        return Err(lopdf::Error::DictKey("MediaBox".to_owned()));
+    }
     let scale = (paper.width - 2.0 * paper.margin_sides) / width;
-    let left = paper.margin_sides;
-    let bottom = paper.height - paper.margin_ends - height * scale;
+    let left = paper.margin_sides - x_start * scale;
+    let bottom = paper.height - paper.margin_ends - y_end * scale;
 
     // Clipped to the capture, because WebKit may draw past its edge. Fenced in, so nothing the page leaves set
     // moves or colours the number.
-    let open = format!("q {scale} 0 0 {scale} {left} {bottom} cm 0 0 {width} {height} re W n\n");
+    let open = format!(
+        "q {scale} 0 0 {scale} {left} {bottom} cm {x_start} {y_start} {width} {height} re W n\n"
+    );
     let mut contents = vec![book.add_object(Stream::new(Dictionary::new(), open.into_bytes()))];
     contents.extend(book.get_page_contents(page));
     let close = b"\nQ /DraggyNumber Do".to_vec();
@@ -191,6 +215,8 @@ mod tests {
             "Type" => "Annot",
             "Subtype" => "Link",
             "Rect" => rectangle([10.0, 600.0, 110.0, 620.0]),
+            // WebKit's own dead reference, to an object the capture does not have.
+            "Dest" => Object::Reference((12, 0)),
         });
         let links = document.add_object(vec![link.into()]);
         let mut page = dictionary! {
@@ -274,6 +300,7 @@ mod tests {
                 corners(links[0], b"Rect").expect("an area"),
                 [55.0, 390.0, 105.0, 400.0]
             );
+            assert!(links[0].get(b"Dest").is_ok_and(Object::is_null));
         }
     }
 
@@ -306,6 +333,7 @@ mod tests {
 
     #[test]
     fn a_capture_that_cannot_be_placed_is_refused() {
+        assert!(bind_pages(&[], &PAPER).is_err());
         assert!(bind_pages(&[capture(1, true)], &PAPER).is_err());
         assert!(bind_pages(&[capture(1, false), b"not a pdf".to_vec()], &PAPER).is_err());
     }

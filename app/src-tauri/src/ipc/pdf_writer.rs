@@ -1,6 +1,5 @@
-//! Writes a PDF from Markdown or HTML. The webview lays the document out in a hidden window with no
-//! capabilities and scripts switched off: WebView2 prints it, WKWebView captures it page by page. The Markdown
-//! converter is a line walk.
+//! Writes a PDF from Markdown or HTML. The webview lays the document out in a hidden window with no capabilities and
+//! scripts switched off: WebView2 prints it, WKWebView captures it page by page.
 // Off Windows only the tests reach the CDP printing code.
 #![cfg_attr(not(windows), allow(dead_code))]
 
