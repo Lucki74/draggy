@@ -219,9 +219,20 @@ const COLUMNS: &str = r"(width, height, distance) => {
     if (position === 'absolute' || position === 'fixed') set(body, { position: 'relative', inset: 'auto' });
     set(page, {
         ...plain, display: 'block', position: 'static', float: 'none', margin: '0', padding: '0',
-        // What is fixed to the window gets no layer if it is fixed to a page that is moved, even by nothing.
-        zoom: '1', transform: 'translate(0)', rotate: 'none', scale: 'none', translate: 'none',
+        zoom: '1', transform: 'none', rotate: 'none', scale: 'none', translate: 'none',
     });
+    const ownWidth = sized.scrollWidth;
+    // What is fixed to the window gets no layer if it is fixed to a page that is moved, even by nothing.
+    set(page, { transform: 'translate(0)' });
+    // On macOS 15 the page then grows by what is fixed beside it, such as a closed menu.
+    if (sized.scrollWidth > ownWidth) {
+        const beside = [...body.querySelectorAll('*')].filter((element) => {
+            const { left, right } = boxOf(element);
+            const isBeside = direction === 'rtl' ? right <= width - ownWidth : left >= ownWidth;
+            return isBeside && right > left && getComputedStyle(element).position === 'fixed';
+        });
+        for (const element of beside) set(element, { display: 'none' });
+    }
     if (sized.scrollWidth > width) {
         const pictures = [...page.querySelectorAll('img')]
             .map((picture) => [picture, boxOf(picture).width])
