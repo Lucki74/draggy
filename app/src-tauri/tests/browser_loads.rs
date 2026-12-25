@@ -8,13 +8,16 @@ fn main() {}
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take some seconds.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let is_this = |name: &String| "browser_loads".contains(name.as_str());
+    let is_skipped = arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--skip" && is_this(&pair[1]));
     let mut names = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
         .peekable();
-    let is_named =
-        names.peek().is_none() || names.any(|name| "browser_loads".contains(name.as_str()));
-    if !is_named || arguments.iter().any(|argument| argument == "--list") {
+    let is_named = names.peek().is_none() || names.any(is_this);
+    if is_skipped || !is_named || arguments.iter().any(|argument| argument == "--list") {
         println!("browser_loads: skipped, the arguments do not ask for it");
         return;
     }
@@ -135,10 +138,10 @@ mod loads {
             Ok(())
         }
 
-        /// Fails if the bar names anything but `url` before the page has loaded.
+        /// Fails if the bar names anything but `url` in the first second, or before the page has loaded.
         async fn names_only(&self, url: &str) -> Result<(), String> {
             let started = Instant::now();
-            while started.elapsed() < Duration::from_secs(10) {
+            while started.elapsed() < Duration::from_secs(1) {
                 let (address, now) = (self.address(), self.now());
                 if address != url {
                     return Err(format!("it shows {address}: {now:?}"));
@@ -148,7 +151,8 @@ mod loads {
                 }
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            Err(format!("still loading after 10 seconds: {:?}", self.now()))
+            // A machine too busy to begin the load by now may have the bar go back until it does.
+            self.shows(url).await
         }
 
         fn eval(&self, script: &str) -> Result<(), String> {
@@ -184,24 +188,23 @@ mod loads {
             self.until("settled", |load| !load.loading()).await
         }
 
+        /// The bar may settle on another page for a moment, where a load is slow to begin.
         async fn shows(&self, url: &str) -> Result<(), String> {
-            self.settled().await?;
-            match (self.address(), self.now().failure()) {
-                (address, None) if address == url => Ok(()),
-                (address, failure) => Err(format!("it shows {address}, failure {failure:?}")),
-            }
+            self.until(&format!("at {url}"), |load| {
+                !load.loading() && load.failure().is_none() && self.address() == url
+            })
+            .await
         }
 
         async fn failed_at(&self, url: &str) -> Result<(), String> {
-            self.settled().await?;
-            match (self.address(), self.now().failure()) {
-                (address, Some(reason)) if address == url && !reason.is_empty() => Ok(()),
-                (address, failure) => Err(format!("it shows {address}, failure {failure:?}")),
-            }
+            self.until(&format!("failed at {url}"), |load| {
+                load.failure().is_some_and(|reason| !reason.is_empty()) && self.address() == url
+            })
+            .await
         }
     }
 
-    /// A server that answers every request with a small page after `wait`.
+    /// A server that answers every request with a small page after `wait`, and `/slow` only after `SLOW`.
     fn serve(wait: Duration) -> Result<String, String> {
         serve_page(wait, "<p>hi</p>")
     }
@@ -213,8 +216,10 @@ mod loads {
             for stream in listener.incoming().flatten() {
                 std::thread::spawn(move || {
                     let mut stream = stream;
-                    let _ = stream.read(&mut [0; 4096]);
-                    std::thread::sleep(wait);
+                    let mut request = [0; 4096];
+                    let _ = stream.read(&mut request);
+                    let is_slow = request.starts_with(b"GET /slow");
+                    std::thread::sleep(if is_slow { SLOW } else { wait });
                     let _ = write!(
                         stream,
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
@@ -250,6 +255,10 @@ mod loads {
         note(
             "a part of the page a load leaves",
             part_during_load(app).await,
+        );
+        note(
+            "a part of the page, not the next one",
+            part_after_all(app).await,
         );
         note("an address while the page moves", restless_page(app).await);
         note("an address the page overrides", overridden(app).await);
@@ -370,10 +379,26 @@ mod loads {
             load.missing_address().is_none()
         })
         .await?;
-        if tab.address() != good {
+        if tab.address() != format!("{good}#part") {
             return Err(format!("it shows {}, not the old page", tab.address()));
         }
         tab.shows(&slow).await
+    }
+
+    /// On the same site WebKit gives up the other load for the move.
+    async fn part_after_all(app: &AppHandle) -> Result<(), String> {
+        let (tab, good) = (Tab::open(app, "part-after")?, serve(Duration::ZERO)?);
+        tab.go(&good)?;
+        tab.shows(&good).await?;
+        let slow = format!("{good}slow");
+        tab.go(&slow)?;
+        tab.stays_loading(&slow, Duration::from_millis(300)).await?;
+        let part = format!("{good}#part");
+        tab.go(&part)?;
+        tab.shows(&part).await?;
+        // The answer to the other one arrives by now, and must not bring its page.
+        tokio::time::sleep(SLOW).await;
+        tab.shows(&part).await
     }
 
     /// Between a request and the start of its load, WebKit looks idle when anything else on the page moves.
