@@ -20,14 +20,17 @@ pub(crate) fn network(peer: Option<IpAddr>, headers: &HeaderMap, proxies: usize)
         .map(prefix)
 }
 
-/// The address `hop` places from the end of `X-Forwarded-For`.
+/// The address `hop` places from the end of `X-Forwarded-For`. Each entry is read on its own, since a client can claim
+/// bytes that are no text and its proxy adds to the same value.
 fn forwarded(headers: &HeaderMap, hop: usize) -> Option<IpAddr> {
-    let entries: Vec<&str> = headers
+    let entries: Vec<&[u8]> = headers
         .get_all(FORWARDED)
         .iter()
-        .flat_map(|value| value.to_str().unwrap_or_default().split(','))
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
         .collect();
-    let entry = entries.iter().rev().nth(hop)?.trim();
+    let entry = std::str::from_utf8(entries.iter().rev().nth(hop)?)
+        .ok()?
+        .trim();
     let with_port = || entry.parse::<SocketAddr>().map(|address| address.ip());
     entry.parse().or_else(|_| with_port()).ok()
 }
@@ -60,6 +63,7 @@ fn is_local(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::{HeaderName, HeaderValue};
 
     fn from(peer: &str, forwarded: &[&str], proxies: usize) -> Option<String> {
         let mut headers = HeaderMap::new();
@@ -98,6 +102,15 @@ mod tests {
             from("203.0.113.1", &["unknown"], 1).as_deref(),
             Some("203.0.113.1")
         );
+    }
+
+    #[test]
+    fn a_claim_that_is_no_text_does_not_hide_the_proxys_entry() {
+        let value = HeaderValue::from_bytes(b"\xff, 203.0.113.9").unwrap();
+        let headers = HeaderMap::from_iter([(HeaderName::from_static(FORWARDED), value)]);
+        let proxy = "10.0.0.2".parse().ok();
+        assert_eq!(network(proxy, &headers, 1), "203.0.113.9".parse().ok());
+        assert_eq!(network(proxy, &headers, 2), None);
     }
 
     #[test]
