@@ -5,6 +5,7 @@ import Canvas from "../canvas/Canvas";
 import { fileMoved } from "../canvas/unsaved";
 import FileTree from "./FileTree";
 import { baseName, joinPath, parentOf } from "./tree";
+import { useFileAction } from "./useFileAction";
 import { useTranslator } from "../i18n";
 import type { AppSettings, DirectoryEntry, Workspace } from "../types";
 
@@ -62,6 +63,7 @@ function ProjectFiles({
       : null,
   );
   const [revision, setRevision] = useState(0);
+  const { act, notice } = useFileAction(workspaceId, t);
 
   useEffect(() => {
     const api = window.draggy?.files;
@@ -90,9 +92,8 @@ function ProjectFiles({
       }
 
       const target = joinPath(parentOf(selected.path), name.trim());
-      const result = await api.move(workspaceId, selected.path, target);
 
-      if (result?.success) {
+      if (await act("fileNotRenamed", selected.path, () => api.move(workspaceId, selected.path, target))) {
         setSelected({
           ...selected,
           path: target,
@@ -102,21 +103,21 @@ function ProjectFiles({
         fileMoved(workspaceId, selected.path, target);
       }
     },
-    [workspaceId, selected],
+    [workspaceId, selected, act],
   );
 
   const remove = useCallback(async () => {
     const api = window.draggy?.files;
     if (!api || !selected) return false;
 
-    const result = await api.remove(workspaceId, selected.path);
-
-    if (result?.success) changed();
-    return Boolean(result?.success);
-  }, [workspaceId, selected, changed]);
+    const gone = await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path));
+    if (gone) changed();
+    return gone;
+  }, [workspaceId, selected, changed, act]);
 
   return (
     <div className="flex-1 flex min-h-0 bg-surface-canvas">
+      {notice}
       <div className="w-64 flex-shrink-0 overflow-y-auto border-e border-rule bg-surface-canvas">
         <FileTree
           workspaceId={workspaceId}
@@ -124,6 +125,7 @@ function ProjectFiles({
           selected={selected?.path ?? null}
           onSelect={setSelected}
           t={t}
+          act={act}
           revision={revision}
         />
       </div>
