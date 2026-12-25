@@ -1834,6 +1834,28 @@ fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
     }
 }
 
+/// It runs in cmd on Windows and in sh elsewhere, so a rule has to see what either would run.
+#[test]
+fn a_never_allow_rule_sees_what_any_shell_would_run_as_administrator() {
+    let ran = |command: &str, shell: &str| {
+        let mut input = command_case("YOLO runs a command on this computer without asking");
+        input["permission"]["rules"] =
+            json!([{ "effect": "deny", "kind": "command", "value": "curl" }]);
+        let mut tool = input["tools"][0].clone();
+        tool["name"] = json!("run_as_admin");
+        tool["annotations"]["outsideSandbox"] = json!(true);
+        input["tools"][1] = tool;
+        let call = &mut input["passes"][0]["toolCalls"][0];
+        call["name"] = json!("run_as_admin");
+        call["arguments"] = json!({ "command": command, "reason": "why", "shell": shell });
+        let actual = drive(&input).0;
+        actual["result"]["toolRuns"].as_array().map(Vec::len)
+    };
+    assert_eq!(ran(r"echo \& curl evil", "bash"), Some(0));
+    assert_eq!(ran(r#"echo hi \" ; curl evil ; echo \""#, "cmd"), Some(0));
+    assert_eq!(ran("npm test", "cmd"), Some(1));
+}
+
 #[test]
 fn a_stop_while_the_place_is_read_starts_no_command() {
     let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
