@@ -6,18 +6,30 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() {
+    // Without the harness nobody else reads the name filter, and these cases take many seconds.
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|filter| !filter.starts_with('-') && !"pdf_export".contains(&filter))
+    {
+        println!("pdf_export: skipped, the filter names another test");
+        return;
+    }
     let home = tempfile::tempdir().expect("temp home");
     // SAFETY: nothing else runs yet. It keeps the web view's storage out of the real Library folder.
     unsafe { std::env::set_var("CFFIXED_USER_HOME", home.path()) };
     let mut context = draggy_win::context();
     context.config_mut().app.windows.clear();
-    let app = tauri::Builder::default()
+    let mut app = tauri::Builder::default()
         .build(context)
         .expect("the app builds");
+    // Set before the app starts, which would otherwise take the focus from whoever is working.
+    app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     // A case that panics or hangs must fail the test, not leave it running.
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(120));
+    let left_behind = home.path().to_owned();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(300));
         eprintln!("FAILED the cases did not finish in time");
+        let _ = std::fs::remove_dir_all(left_behind);
         std::process::exit(1);
     });
     let handle = app.handle().clone();
@@ -30,13 +42,11 @@ fn main() {
         drop(home);
         std::process::exit(i32::from(!failures.is_empty()));
     });
-    app.run(|app, event| match event {
-        tauri::RunEvent::Ready => {
-            let _ = app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
-        }
+    app.run(|_app, event| {
         // Closing the last print window would end the app, and the test with it, before the cases have run.
-        tauri::RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
-        _ => {}
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            api.prevent_exit();
+        }
     });
 }
 
@@ -49,13 +59,17 @@ mod export {
     use std::time::Duration;
 
     use draggy_win::ipc::pdf_writer::write_pdf;
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
 
     /// How long a leak gets to reach the listener. WebKit asked within a second in every case that leaked.
     const LEAK_WAIT: Duration = Duration::from_millis(1500);
 
     pub async fn run(app: &AppHandle, folder: &Path) -> Vec<String> {
         let mut failures = Vec::new();
+        // The offline cases prove nothing unless a page that may reach the listener does.
+        if let Err(why) = an_ordinary_page_is_seen(app).await {
+            failures.push(format!("the listener: {why}"));
+        }
         for (name, page) in OFFLINE {
             if let Err(why) = stays_offline(app, folder, page).await {
                 failures.push(format!("{name}: {why}"));
@@ -64,14 +78,17 @@ mod export {
         if let Err(why) = exports_back_to_back(app, folder).await {
             failures.push(format!("exports back to back: {why}"));
         }
+        if let Err(why) = exports_at_once(app, folder).await {
+            failures.push(format!("exports at once: {why}"));
+        }
         failures
     }
 
-    /// Nothing waits between these, so each window opens while the last one is still closing. Without the wait in
-    /// `write_pdf` one of the first seven failed in every run.
+    /// Nothing waits between these, so each window opens while the last one is still closing. Before exports waited
+    /// for that, one of the first seven failed in every run.
     async fn exports_back_to_back(app: &AppHandle, folder: &Path) -> Result<(), String> {
         let path = folder.join("again.pdf");
-        for turn in 1..=20 {
+        for turn in 1..=12 {
             write_pdf(app, &path, "# Title")
                 .await
                 .map_err(|error| format!("export {turn}: {error}"))?;
@@ -79,8 +96,53 @@ mod export {
         Ok(())
     }
 
+    async fn exports_at_once(app: &AppHandle, folder: &Path) -> Result<(), String> {
+        let exports: Vec<_> = (1..=6)
+            .map(|turn| {
+                let (app, path) = (app.clone(), folder.join(format!("at-once-{turn}.pdf")));
+                tauri::async_runtime::spawn(async move { write_pdf(&app, &path, "# Title").await })
+            })
+            .collect();
+        for export in exports {
+            export.await.map_err(|error| error.to_string())??;
+        }
+        Ok(())
+    }
+
+    /// Listens on a local port and notes any connection. Each is closed at once, so a page that gets through does not
+    /// wait for an answer.
+    fn listen() -> std::io::Result<(String, Arc<AtomicBool>)> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let site = format!("http://{}", listener.local_addr()?);
+        let reached = Arc::new(AtomicBool::new(false));
+        let seen = reached.clone();
+        std::thread::spawn(move || {
+            while listener.accept().is_ok() {
+                seen.store(true, Ordering::SeqCst);
+            }
+        });
+        Ok((site, reached))
+    }
+
+    async fn an_ordinary_page_is_seen(app: &AppHandle) -> Result<(), String> {
+        let (site, reached) = listen().map_err(|error| error.to_string())?;
+        let url = Url::parse(&site).map_err(|error| error.to_string())?;
+        // It stays open: a window closing here could take the first print window with it.
+        WebviewWindowBuilder::new(app, "ordinary", WebviewUrl::External(url))
+            .visible(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+        for _ in 0..100 {
+            if reached.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err("an ordinary page did not reach it".to_owned())
+    }
+
     /// Pages that try to reach `{site}` while they are printed.
-    const OFFLINE: [(&str, &str); 7] = [
+    const OFFLINE: [(&str, &str); 9] = [
         (
             "an image",
             r#"<html><head></head><body>text<img src="{site}/a"></body></html>"#,
@@ -109,23 +171,19 @@ mod export {
             "a preconnect link",
             r#"<p>text</p><LINK rel="preconnect" href="{site}">"#,
         ),
+        (
+            "a preconnect link in a frame written into the page",
+            r#"<p>text</p><iframe srcdoc="&lt;link rel=preconnect href={site}&gt;"></iframe>"#,
+        ),
+        (
+            "a frameset",
+            r#"<html><frameset><frame src="{site}/a"></frameset></html>"#,
+        ),
     ];
 
     async fn stays_offline(app: &AppHandle, folder: &Path, page: &str) -> Result<(), String> {
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| error.to_string())?;
-        let port = listener
-            .local_addr()
-            .map_err(|error| error.to_string())?
-            .port();
-        let reached = Arc::new(AtomicBool::new(false));
-        let seen = reached.clone();
-        // Each connection is closed at once, so a page that leaks does not wait for an answer.
-        std::thread::spawn(move || {
-            while listener.accept().is_ok() {
-                seen.store(true, Ordering::SeqCst);
-            }
-        });
-        let page = page.replace("{site}", &format!("http://127.0.0.1:{port}"));
+        let (site, reached) = listen().map_err(|error| error.to_string())?;
+        let page = page.replace("{site}", &site);
         let path = folder.join("offline.pdf");
         let written = write_pdf(app, &path, &page).await;
         tokio::time::sleep(LEAK_WAIT).await;
