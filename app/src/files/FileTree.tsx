@@ -265,7 +265,7 @@ export default function FileTree({
     if (visible.length === 0 && folded.length === 0) {
       return (
         <div
-          className="flex items-center h-7 text-xs text-text-tertiary opacity-70"
+          className="flex items-center h-7 text-xs text-text-tertiary"
           style={{ paddingInlineStart: depth * 12 + 8 }}
         >
           {t("emptyFolder")}

@@ -5,7 +5,7 @@ import type { HookEntry } from "../agent/hooks";
 import App from "../App";
 import { defaultSettings } from "../app/settings";
 import { CommandTrustDialog } from "../chat/CommandTrustDialog";
-import { loadCustomCommands } from "../chat/customCommandStore";
+import { clearCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
 import RemoteServers from "../extensions/RemoteServers";
 import FileTree from "../files/FileTree";
@@ -38,6 +38,7 @@ afterEach(() => {
   cleanup();
   expect(window.confirm).not.toHaveBeenCalled();
   delete (window as unknown as { draggy?: unknown }).draggy;
+  vi.restoreAllMocks();
 });
 
 const dialog = () => screen.getByRole("dialog");
@@ -227,17 +228,62 @@ it("asks in the app's own dialog whether a folder's agents may run, once while t
   expect(localStorage.getItem("commandTrust:w1")).toBe("yes");
 });
 
-it("doesn't trust a folder whose question was closed, and doesn't ask again", async () => {
-  const read = vi.fn();
+const ask = async (workspaceId: string, folder: string) => {
+  let load: Promise<unknown> = Promise.resolve();
+  await act(async () => void (load = loadCustomCommands(workspaceId, folder)));
+  return () => act(async () => void (await load));
+};
+
+it.each([
+  ["Escape", () => fireEvent.keyDown(document.activeElement!, { key: "Escape" })],
+  ["the X", () => fireEvent.click(within(dialog()).getByRole("button", { name: t("closeDialog") }))],
+  ["a click beside it", () => fireEvent.click(dialog().previousElementSibling!)],
+])("takes %s as not now: untrusted, and asked again only when the folder is opened again", async (way, close) => {
+  const read = vi.fn(() => later({ success: true, text: "Check." }));
   bridge({ files: { list: () => later({ success: true, entries: [agentFile] }), read } });
   render(<CommandTrustDialog t={t} />);
-  let load: Promise<unknown> = Promise.resolve();
-  await act(async () => void (load = loadCustomCommands("w2", "/work/two")));
-  await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Escape" }));
-  await act(async () => void (await load));
-  await act(async () => void (await loadCustomCommands("w2", "/work/two")));
+  const loaded = await ask(way, "/work/two");
+  await act(async () => void close());
+  await loaded();
+  expect(localStorage.getItem(`commandTrust:${way}`)).toBeNull();
+
+  // The window getting the focus back only reads the folder again.
+  await (await ask(way, "/work/two"))();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(read).not.toHaveBeenCalled();
+
+  act(clearCustomCommands);
+  const again = await ask(way, "/work/two");
+  expect(within(dialog()).getByText("/work/two")).toBeTruthy();
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1000);
+  await act(async () => answer(t("commandTrustNo")));
+  await again();
+  expect(localStorage.getItem(`commandTrust:${way}`)).toBe("no");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("never lets the answer for one folder answer for the next", async () => {
+  bridge({ files: { list: () => later({ success: true, entries: [agentFile] }), read: () => later({ success: true, text: "Check." }) } });
+  render(<CommandTrustDialog t={t} />);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(10_000);
+  await ask("w5", "/work/five");
+  await ask("w6", "/work/six");
+  const trust = within(dialog()).getByRole("button", { name: t("commandTrustYes") });
+  trust.focus();
+  await act(async () => void fireEvent.click(trust));
+  expect(within(dialog()).getByText("/work/six")).toBeTruthy();
+  expect(document.activeElement?.textContent).not.toBe(t("commandTrustYes"));
+
+  // The second click of a double-click lands on the same place.
+  clock.mockReturnValue(10_200);
+  await act(async () => answer(t("commandTrustYes")));
+  expect(within(dialog()).getByText("/work/six")).toBeTruthy();
+  expect(localStorage.getItem("commandTrust:w6")).toBeNull();
+
+  clock.mockReturnValue(11_000);
+  await act(async () => answer(t("commandTrustYes")));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(localStorage.getItem("commandTrust:w6")).toBe("yes");
 });
 
 it("shows that question in the running app", async () => {
