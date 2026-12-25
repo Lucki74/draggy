@@ -42,10 +42,10 @@ struct ServerTool {
     raw: String,
 }
 
-/// The servers of one session. Calls take a handle out of the lock, so one slow tool never holds the others up.
+/// The servers of one session. One slow tool never holds the others up.
 pub struct McpSession {
     runtime: Handle,
-    servers: tokio::sync::Mutex<HostServers>,
+    servers: HostServers,
     specs: Vec<ToolSpec>,
     tools: Vec<ServerTool>,
 }
@@ -80,7 +80,7 @@ impl McpSession {
             clock: Arc::new(SystemClock),
         };
         // Host servers name their own program, so the package launcher's program is never used.
-        let mut started = Servers::new(
+        let started = Servers::new(
             http,
             StdioLauncher::new(PathBuf::new()).without_env(scrub_keys.to_vec()),
             Arc::new(TracingLog),
@@ -104,7 +104,7 @@ impl McpSession {
         }
         let mut session = Self {
             runtime: runtime.clone(),
-            servers: tokio::sync::Mutex::new(started),
+            servers: started,
             specs: Vec::new(),
             tools: Vec::new(),
         };
@@ -168,18 +168,7 @@ impl McpSession {
                 cid: None,
                 widgets: false,
             };
-            let answer = async {
-                let path = self
-                    .servers
-                    .lock()
-                    .await
-                    .call_path(server, raw, &options)
-                    .await;
-                match path {
-                    Ok(link) => link.call_tool(raw, args, &options).await,
-                    Err(refused) => refused,
-                }
-            };
+            let answer = async { self.servers.call_tool(server, raw, args, &options).await };
             tokio::select! {
                 outcome = answer => Some(outcome),
                 () = async {
@@ -206,7 +195,7 @@ impl McpSession {
 /// Every stdio child ends and every HTTP session says goodbye before the session is gone.
 impl Drop for McpSession {
     fn drop(&mut self) {
-        block_on(&self.runtime, self.servers.get_mut().stop_all());
+        block_on(&self.runtime, self.servers.stop_all());
     }
 }
 
