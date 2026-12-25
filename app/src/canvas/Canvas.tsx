@@ -248,8 +248,7 @@ export default function Canvas({
       const target = movedTo.current ?? path;
       keepUnsaved(workspaceId, target, left);
       if (left.conflict !== null) return;
-      void lastWrite.current
-        .catch(() => undefined)
+      void Promise.allSettled([lastWrite.current])
         .then(() => api.write(workspaceId, target, left.draft))
         .then((result) => {
           if (!result?.success) throw new Error(result?.error);
@@ -338,7 +337,7 @@ export default function Canvas({
     if (!onRename || !renameDraft.trim() || renameDraft === baseName(path)) return;
     // The edits go to disk first, so they move with the file.
     if (canAutosave) await save();
-    else if (saving) await lastWrite.current.catch(() => undefined);
+    else if (saving) await Promise.allSettled([lastWrite.current]);
     await onRename(renameDraft);
   };
 
