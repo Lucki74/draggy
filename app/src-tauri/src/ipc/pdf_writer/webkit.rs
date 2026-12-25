@@ -185,7 +185,9 @@ const COLUMNS: &str = r"(width, height, distance) => {
         const hasTable = scrolls(style.overflowX) && element.querySelector('table');
         // Any other one stays cut off as on a screen, except for a table that some sheet has room for.
         const isWideTable = isWide && hasTable && scrollWidthOf(element) <= widest;
-        if (!main.has(element) && !isWideTable) return [element, { overflow: 'hidden' }, isWide];
+        // One that lets nothing out at its sides still does not. As high as its content, it cuts off nothing below.
+        const isShut = main.has(element) ? !scrolls(style.overflowX) : !isWideTable;
+        if (isShut) return [element, { overflow: 'hidden' }, isWide];
         const change = { overflow: isTall(element) && !main.has(element) ? 'visible clip' : 'visible' };
         // It still keeps its floats inside, and the text beside a float out.
         if (style.display === 'block') change.display = 'flow-root';
@@ -295,6 +297,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
             rows.push({
                 child, left, top, bottom,
                 display: style.display === 'block' ? 'flow-root' : style.display,
+                hasPlace: style.display !== 'contents',
                 above: parseFloat(style.marginTop),
                 below: parseFloat(style.marginBottom),
                 width: style.width,
@@ -311,7 +314,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
             const isFixed = parent.computedStyleMap?.().get('height')?.value !== 'auto';
             set(parent, { ...(isFixed ? { 'min-height': drawn } : {}), height: 'auto', 'max-height': 'none' });
         }
-        rows.forEach(({ child, display, above, top }, index) => {
+        rows.forEach(({ child, display, above, top, hasPlace }, index) => {
             set(child, { display });
             const previous = rows[index - 1];
             // Margins of blocks overlap, so the lower one gets all of the distance.
@@ -319,7 +322,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
             if (previous) set(previous.child, { 'margin-bottom': '0' });
             const isBroken = broken['break-before'].has(child) || broken['break-after'].has(previous?.child);
             // The layout may have spread them out, or put them in the middle.
-            if (keepsPlaces && !isBroken) distance = Math.max(distance, (top - (previous?.bottom ?? start)) / zoom);
+            const isPlaceKnown = hasPlace && (previous?.hasPlace ?? true);
+            if (keepsPlaces && isPlaceKnown && !isBroken) distance = Math.max(distance, (top - (previous?.bottom ?? start)) / zoom);
             set(child, { 'margin-top': `${distance}px` });
         });
         // A block fills its parent from side to side. One that did not gets its width back, and then its place.
