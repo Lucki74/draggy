@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { backendError } from "../backendErrors";
 import { Icon } from "../ui/icons/Icon";
 import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
 import type { FileAction } from "./useFileAction";
@@ -266,7 +267,7 @@ export default function FileTree({
     if (!entries && reason !== undefined) {
       return (
         <div role="alert" className="flex flex-col items-start gap-1 py-1 pe-2 text-xs text-danger" style={{ paddingInlineStart: depth * 12 + 8 }}>
-          <span className="max-w-full wrap-anywhere">{t("folderNotRead").replace("{reason}", () => reason)}</span>
+          <span className="max-w-full wrap-anywhere">{t("folderNotRead").replace("{reason}", () => backendError(reason))}</span>
           <Button
             variant="secondary"
             size="dense"
