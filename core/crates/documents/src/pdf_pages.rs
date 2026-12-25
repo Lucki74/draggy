@@ -30,10 +30,17 @@ fn failed(why: impl ToString) -> OfficeError {
     }
 }
 
-/// Binds `captures`, each a PDF of one page, in the order given.
-pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, OfficeError> {
+/// Binds `captures`, each a PDF of one page, in the order given. Empty ones at the end are left out: a margin below the
+/// last line can reach onto one more sheet.
+pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, OfficeError> {
     if captures.is_empty() {
         return Err(failed("there is no page to bind"));
+    }
+    while let [before @ .., last] = captures
+        && !before.is_empty()
+        && is_empty(last)?
+    {
+        captures = before;
     }
     let mut book = Document::with_version("1.7");
     let tree = book.new_object_id();
@@ -76,15 +83,65 @@ pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Office
     Ok(bytes)
 }
 
+/// Whether a capture shows only its background. WebKit paints that over the whole page, and boxes without a size.
+fn is_empty(bytes: &[u8]) -> Result<bool, OfficeError> {
+    let capture = Document::load_mem(bytes).map_err(failed)?;
+    let page = first_page(&capture)?;
+    let dictionary = capture.get_dictionary(page).map_err(failed)?;
+    let paper = corners(dictionary, b"MediaBox").map_err(failed)?;
+    let content = capture.get_and_decode_page_content(page).map_err(failed)?;
+    let (mut colour, mut outer_colours, mut background) = (Vec::new(), Vec::new(), None);
+    let mut path: Vec<[f64; 2]> = Vec::new();
+    for operation in content.operations {
+        let numbers: Vec<f64> = operation
+            .operands
+            .iter()
+            .filter_map(|operand| operand.as_float().ok().map(f64::from))
+            .collect();
+        match (operation.operator.as_str(), numbers.as_slice()) {
+            ("q", _) => outer_colours.push(colour.clone()),
+            ("Q", _) => colour = outer_colours.pop().unwrap_or_default(),
+            ("cs" | "ri" | "gs" | "h" | "W" | "W*", _) => {}
+            ("n", _) => path.clear(),
+            ("sc" | "g" | "rg", _) => colour = numbers,
+            ("m" | "l", &[x, y]) => path.push([x, y]),
+            ("re", &[x, y, width, height]) => {
+                let (right, top) = (x + width, y + height);
+                path.extend([[x, y], [right, y], [right, top], [x, top]]);
+            }
+            ("f" | "f*", _) => {
+                let edges = |axis: usize| {
+                    let along = path.iter().map(|point| point[axis]);
+                    let end = along.clone().fold(f64::NEG_INFINITY, f64::max);
+                    (along.fold(f64::INFINITY, f64::min), end)
+                };
+                let ((left, right), (bottom, top)) = (edges(0), edges(1));
+                let is_whole = path.len() == 4 && [left, bottom, right, top] == paper;
+                let is_background = is_whole && *background.get_or_insert(colour.clone()) == colour;
+                if left < right && bottom < top && !is_background {
+                    return Ok(false);
+                }
+                path.clear();
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn first_page(capture: &Document) -> Result<ObjectId, OfficeError> {
+    capture
+        .page_iter()
+        .next()
+        .ok_or_else(|| failed("a capture has no page"))
+}
+
 /// The page of a capture and what it needs, numbered from `first` on, without the catalog and the page tree around it.
 fn page_alone(bytes: &[u8], first: u32) -> Result<(Document, ObjectId), OfficeError> {
     let mut capture = Document::load_mem(bytes).map_err(failed)?;
     drop_dead_references(&mut capture);
     capture.renumber_objects_with(first);
-    let page = capture
-        .page_iter()
-        .next()
-        .ok_or_else(|| failed("a capture has no page"))?;
+    let page = first_page(&capture)?;
     capture
         .get_object_mut(page)
         .and_then(Object::as_dict_mut)
@@ -208,6 +265,12 @@ mod tests {
 
     /// A page as WebKit captures it, 400 by 700, with the text "Body {number}" and one link.
     fn capture(number: usize, inherits: bool) -> Vec<u8> {
+        // It moves the origin and never moves it back, as a page may.
+        let text = format!("1 0 0 1 50 50 cm BT /Body 12 Tf (Body {number}) Tj ET");
+        capture_of(text, inherits)
+    }
+
+    fn capture_of(content: String, inherits: bool) -> Vec<u8> {
         let mut document = Document::with_version("1.3");
         let tree = document.new_object_id();
         let font = document.add_object(dictionary! {
@@ -219,9 +282,7 @@ mod tests {
         let resources = document.add_object(dictionary! {
             "Font" => dictionary! { "Body" => font },
         });
-        // It moves the origin and never moves it back, as a page may.
-        let text = format!("1 0 0 1 50 50 cm BT /Body 12 Tf (Body {number}) Tj ET");
-        let content = document.add_object(Stream::new(Dictionary::new(), text.into_bytes()));
+        let content = document.add_object(Stream::new(Dictionary::new(), content.into_bytes()));
         let link = document.add_object(dictionary! {
             "Type" => "Annot",
             "Subtype" => "Link",
@@ -340,6 +401,38 @@ mod tests {
             (kinds(b"Catalog"), kinds(b"Pages"), kinds(b"Page")),
             (1, 1, 3)
         );
+    }
+
+    #[test]
+    fn only_empty_sheets_at_the_end_are_left_out() {
+        // What WebKit writes for a page with nothing on it, and what a page may add.
+        let sheet = "0 700 m 400 700 l 400 0 l 0 0 l h f\n";
+        let empty = format!("q Q q /Cs1 cs 1 1 1 sc {sheet}-500 700 0 0 re f ");
+        let line = "BT /Body 12 Tf (x) Tj ET ";
+        for (added, count) in [
+            (String::new(), 1),
+            (sheet.to_owned(), 1),
+            (format!("q 1 0 0 sc Q {sheet}"), 1),
+            (format!("1 0 0 sc {sheet}"), 2),
+            ("0 0 400 1 re f ".to_owned(), 2),
+            ("0 0 1 1 re 399 699 1 1 re f ".to_owned(), 2),
+            ("/Im1 Do ".to_owned(), 2),
+            (line.to_owned(), 2),
+        ] {
+            let last = capture_of(format!("{empty}{added}Q"), false);
+            let bytes = bind_pages(&[capture(1, false), last], &PAPER).expect("a book");
+            let document = Document::load_mem(&bytes).expect("a pdf");
+            assert_eq!(document.page_iter().count(), count, "{added}");
+        }
+        let blank = || capture_of(format!("{empty}Q"), false);
+        for (captures, count) in [
+            (vec![blank(), blank()], 1),
+            (vec![blank(), capture(2, false), blank(), blank()], 2),
+        ] {
+            let bytes = bind_pages(&captures, &PAPER).expect("a book");
+            let document = Document::load_mem(&bytes).expect("a pdf");
+            assert_eq!(document.page_iter().count(), count);
+        }
     }
 
     #[test]

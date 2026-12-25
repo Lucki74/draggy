@@ -8,12 +8,16 @@ fn main() {}
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let is_this = |name: &String| "pdf_export".contains(name.as_str());
+    let is_skipped = arguments
+        .windows(2)
+        .any(|pair| pair[0] == "--skip" && is_this(&pair[1]));
     let mut names = arguments
         .iter()
         .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
         .peekable();
-    let is_named = names.peek().is_none() || names.any(|name| "pdf_export".contains(name.as_str()));
-    if !is_named || arguments.iter().any(|argument| argument == "--list") {
+    let is_named = names.peek().is_none() || names.any(is_this);
+    if is_skipped || !is_named || arguments.iter().any(|argument| argument == "--list") {
         println!("pdf_export: skipped, the arguments do not ask for it");
         return;
     }
@@ -339,6 +343,70 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
             ),
             (
+                // Each across both columns, they need more height than one after another in the first.
+                "headings across the page's own columns",
+                format!(
+                    "<style>h2{{column-span:all}}p{{height:200px;margin:0}}</style><div style=\"columns:2\">{}</div><div style=\"height:280px;break-inside:avoid\">End.</div>",
+                    each("<h2>Head#.</h2><p>Left#.</p><p>Right#.</p>", 3).concat()
+                ),
+                expect(2..=2, vec!["Right3.---Page2---End.".to_owned()]),
+            ),
+            (
+                "columns of the page's own that need several sheets",
+                format!(
+                    "<style>p{{height:400px;margin:0;break-inside:avoid}}</style><div style=\"columns:2\">{}</div>",
+                    each("<p>Item#.</p>", 6).concat()
+                ),
+                expect(
+                    3..=3,
+                    vec!["Item1.Item2.---Page2---Item3.Item4.---Page3---Item5.Item6.".to_owned()],
+                ),
+            ),
+            (
+                "text that a style adds at the end",
+                "<style>body::after{content:'Tail.';display:block}</style><div style=\"height:980px\">Top.</div>"
+                    .to_owned(),
+                expect(2..=2, vec!["Top.---Page2---Tail.".to_owned()]),
+            ),
+            (
+                "empty space that reaches over the foot of the page",
+                "<div style=\"height:900px\">One.</div><div style=\"padding:20px 0 60px;line-height:20px\">Two.</div>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                // Small enough to fit without a cut, all would fit on one page.
+                "a long address in a table",
+                format!(
+                    "{}<table><tr><td>One.</td><td>https://example.com/{}</td></tr></table>",
+                    paragraphs.concat(),
+                    "a1".repeat(200)
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["One.".to_owned()]].concat()),
+            ),
+            (
+                "a bar that the page cuts off at the side",
+                format!(
+                    "<style>body{{overflow-x:hidden}}</style><div style=\"width:400vw;height:4px;background:teal\"></div>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "boxes stacked by a flex layout, far apart",
+                "<style>body{display:flex;flex-direction:column;gap:600px}</style><div>One.</div><div>Two.</div><div>Three.</div><h2 style=\"break-before:page\">Four.</h2>"
+                    .to_owned(),
+                expect(3..=3, vec!["Two.---Page2---Three.---Page3---Four.".to_owned()]),
+            ),
+            (
+                "a heading above a hidden box",
+                format!(
+                    "<div style=\"height:905px\"></div><h2>Head.</h2><div style=\"display:none\">x</div><p>Body. {}</p>",
+                    "word ".repeat(120)
+                ),
+                expect(2..=2, vec!["---Page2---Head.Body.".to_owned()]),
+            ),
+            (
                 "sections that are laid out only when seen",
                 each(
                     &format!("<section style=\"content-visibility:auto\">Line#. {}</section>", "word ".repeat(60)),
@@ -478,7 +546,7 @@ mod export {
     }
 
     /// Pages that would lose something on paper, and what the reason must say.
-    const REFUSED: [(&str, &str, &str); 2] = [
+    const REFUSED: [(&str, &str, &str); 3] = [
         (
             "a page without end",
             "<div style=\"height:30000000px\">text</div>",
@@ -487,6 +555,11 @@ mod export {
         (
             "a box wider than three sheets",
             "<div style=\"width:2100px;text-align:right\">text</div>",
+            "three times as wide",
+        ),
+        (
+            "a box placed four sheets to the right",
+            "<p>One.</p><div style=\"position:absolute;left:400vw\">Two.</div>",
             "three times as wide",
         ),
     ];
