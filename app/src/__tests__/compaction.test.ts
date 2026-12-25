@@ -208,6 +208,12 @@ describe("buildSummaryMessages", () => {
     const [system] = buildSummaryMessages(null, [say("user", "x")]);
     expect(system.content).toMatch(/facts, not narration/i);
   });
+
+  // A small local model writes the facts of an example into its notes as if the user had said them.
+  it("shows the model no example facts", () => {
+    const [system] = buildSummaryMessages(null, [say("user", "x")]);
+    expect(system.content).not.toMatch(/\d/);
+  });
 });
 
 describe("appendSummary", () => {
