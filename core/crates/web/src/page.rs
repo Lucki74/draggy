@@ -11,6 +11,7 @@ use url::Url;
 
 use crate::http::HttpError;
 use crate::policy::{UrlPolicy, refusal_for};
+use crate::public_net::{PublicNet, leads_to_local_network};
 use crate::readable;
 use crate::search::DESKTOP_USER_AGENT;
 
@@ -662,11 +663,13 @@ pub struct RawPage {
     pub bytes: Vec<u8>,
 }
 
-/// What one request answered: another address to ask, or a body.
+/// What one request answered: another address to ask, or a body. `Local` was never sent, because the name leads to this
+/// machine or its network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hop {
     Redirect(String),
     Page(RawPage),
+    Local,
 }
 
 /// The network seam for page reads. `fetch` makes one request and never follows a redirect itself.
@@ -674,7 +677,8 @@ pub trait PageSource: Send + Sync {
     fn fetch(&self, url: &str) -> impl Future<Output = Result<Hop, HttpError>> + Send;
 }
 
-/// The production source: no automatic redirects, a cookie jar for the life of the value, and capped bodies.
+/// The production source: no automatic redirects, a cookie jar for the life of the value, capped bodies, and no
+/// connection to this machine or its network.
 #[derive(Debug, Clone)]
 pub struct ReqwestPageSource {
     client: reqwest::Client,
@@ -683,7 +687,14 @@ pub struct ReqwestPageSource {
 impl ReqwestPageSource {
     /// Builds the client. Fails only when the TLS backend cannot start.
     pub fn new() -> Option<Self> {
-        crate::tls::platform_roots(reqwest::Client::builder())
+        Self::with(
+            &PublicNet::system(),
+            crate::tls::platform_roots(reqwest::Client::builder()),
+        )
+    }
+
+    fn with(net: &PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
+        net.guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
             .user_agent(DESKTOP_USER_AGENT)
@@ -734,6 +745,9 @@ fn map_error(error: reqwest::Error) -> HttpError {
 
 impl PageSource for ReqwestPageSource {
     async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
+        if leads_to_local_network(url).await {
+            return Ok(Hop::Local);
+        }
         let mut request = self.client.get(url).header(reqwest::header::ACCEPT, ACCEPT);
         if is_wikimedia(url) {
             request = request.header(reqwest::header::USER_AGENT, WIKIMEDIA_USER_AGENT);
@@ -780,7 +794,8 @@ impl PageSource for ReqwestPageSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
     Page(RawPage),
-    /// A redirect led somewhere the URL policy refuses. Holds that address.
+    /// The address or a redirect led somewhere the URL policy refuses, or to this machine or its network. Holds that
+    /// address.
     Refused(String),
     Failed,
 }
@@ -796,6 +811,7 @@ pub async fn fetch_following<S: PageSource>(source: &S, url: &str) -> Fetched {
         match source.fetch(&current).await {
             Err(_) => return Fetched::Failed,
             Ok(Hop::Page(page)) => return Fetched::Page(page),
+            Ok(Hop::Local) => return Fetched::Refused(current),
             Ok(Hop::Redirect(location)) => match resolve_url(&location, &current) {
                 Some(next) if fetchable(&next) => current = next,
                 Some(next) => return Fetched::Refused(next),
@@ -1497,5 +1513,86 @@ mod read_tests {
         );
         let sniffed = [b"<meta charset=\"windows-1252\">".as_slice(), &[0xE9]].concat();
         assert!(decode_body(&sniffed, "text/html").ends_with('\u{e9}'));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A server on this machine that counts its visitors and answers each with a small page.
+    async fn local_server() -> (u16, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let visits = Arc::new(AtomicUsize::new(0));
+        let counter = visits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0_u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+                    .await;
+            }
+        });
+        (port, visits)
+    }
+
+    fn direct() -> ReqwestPageSource {
+        let builder = reqwest::Client::builder().no_proxy();
+        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+    }
+
+    fn through_proxy(port: u16) -> ReqwestPageSource {
+        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap();
+        let builder = reqwest::Client::builder().proxy(proxy);
+        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_name_that_leads_to_this_machine_is_not_read() {
+        let (port, visits) = local_server().await;
+        let url = format!("http://localhost:{port}/");
+        assert_eq!(direct().fetch(&url).await, Ok(Hop::Local));
+        assert_eq!(
+            fetch_following(&direct(), &url).await,
+            Fetched::Refused(url)
+        );
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    /// The check before the request can be answered with another address than the connection gets.
+    #[tokio::test]
+    async fn the_connection_itself_refuses_a_local_address() {
+        let (port, visits) = local_server().await;
+        let url = format!("http://localhost:{port}/");
+        assert!(direct().client.get(url).send().await.is_err());
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_is_not_asked_for_a_name_that_leads_to_this_machine() {
+        let (port, visits) = local_server().await;
+        let source = through_proxy(port);
+        assert_eq!(source.fetch("http://localhost/").await, Ok(Hop::Local));
+        assert_eq!(visits.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_still_carries_public_pages_and_names_only_it_knows() {
+        let (port, visits) = local_server().await;
+        let source = through_proxy(port);
+        for url in ["http://93.184.216.34/", "http://only-the-proxy.invalid/"] {
+            let hop = source.fetch(url).await;
+            assert!(matches!(hop, Ok(Hop::Page(_))), "{url}: {hop:?}");
+        }
+        assert_eq!(visits.load(Ordering::SeqCst), 2);
     }
 }

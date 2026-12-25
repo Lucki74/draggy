@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useSyncExternalStore, type SetStateAction } from "react";
+import type { Attachment, ChatSession } from "../types";
+import { logSwallow } from "../logger";
+import { writeLocalStorage } from "../utils";
+
+/** What the user has typed and attached but not sent. It belongs to a chat, not to the composer on screen,
+ * so it stays put when another chat opens. The text survives a restart, the attachments do not. */
+
+export interface Draft {
+  text: string;
+  files: Attachment[];
+}
+
+const SAVE_DELAY_MS = 300;
+
+const drafts = new Map<string, Draft>();
+const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
+const listeners = new Set<() => void>();
+/** The draft key each opened chat last had: a new chat gets its own once a message is sent. */
+const keyOfChat = new Map<string, string>();
+
+/** Where a chat's unsent text is kept. A chat with nothing sent yet shares one key per mode, so a
+ * draft typed on the new chat screen is still there the next time it opens. */
+export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages" | "unloaded">, surface: "chat" | "code"): string {
+  return chat.messages.length === 0 && !chat.unloaded ? `draft_new_${surface}` : `draft_${chat.id}`;
+}
+
+function storedText(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch (error) {
+    logSwallow("chat", error, "without storage a draft starts empty");
+    return "";
+  }
+}
+
+export function readDraft(key: string): Draft {
+  let draft = drafts.get(key);
+  if (!draft) {
+    draft = { text: storedText(key), files: [] };
+    drafts.set(key, draft);
+  }
+  return draft;
+}
+
+function saveText(key: string): boolean {
+  clearTimeout(pendingSaves.get(key));
+  pendingSaves.delete(key);
+  const text = drafts.get(key)?.text;
+  if (text === undefined) return true;
+  if (text) return writeLocalStorage(key, text);
+  localStorage.removeItem(key);
+  return true;
+}
+
+export function updateDraft(key: string, change: (draft: Draft) => Partial<Draft>): void {
+  const before = readDraft(key);
+  const after = { ...before, ...change(before) };
+  drafts.set(key, after);
+  if (after.text !== before.text) {
+    clearTimeout(pendingSaves.get(key));
+    // An emptied draft was sent or cleared, so it may not come back after a restart.
+    if (after.text) pendingSaves.set(key, setTimeout(() => saveText(key), SAVE_DELAY_MS));
+    else saveText(key);
+  }
+  for (const listener of [...listeners]) listener();
+}
+
+/** The draft of a chat that may have been left, or sent its first message, since the key was last looked up. */
+export const draftKeyOfChat = (chatId: string): string => keyOfChat.get(chatId) ?? `draft_${chatId}`;
+
+/** Text that is safely stored need not stay in memory. Attachments have no other place. */
+function releaseDraft(key: string): void {
+  if (saveText(key) && drafts.get(key)?.files.length === 0) drafts.delete(key);
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+const next = <T,>(action: SetStateAction<T>, current: T): T =>
+  typeof action === "function" ? (action as (current: T) => T)(current) : action;
+
+export function useDraft(chatId: string, key: string) {
+  const { text, files } = useSyncExternalStore(subscribe, () => readDraft(key));
+
+  useEffect(() => {
+    keyOfChat.set(chatId, key);
+    return () => releaseDraft(key);
+  }, [chatId, key]);
+
+  const setText = useCallback(
+    (action: SetStateAction<string>) => updateDraft(key, (draft) => ({ text: next(action, draft.text) })),
+    [key],
+  );
+  const setFiles = useCallback(
+    (action: SetStateAction<Attachment[]>) => updateDraft(key, (draft) => ({ files: next(action, draft.files) })),
+    [key],
+  );
+  return { text, files, setText, setFiles };
+}

@@ -1,23 +1,8 @@
 //! Which addresses the browser pane may open. Only public http and https pages; the refusal text is
 //! worded for the model, as the Electron `urlPolicy` was.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
-
+use draggy_web::policy::is_private_hostname;
 use tauri::Url;
-
-const PRIVATE_HOSTNAMES: &[&str] = &[
-    "localhost",
-    "localhost.localdomain",
-    "localhost4",
-    "localhost4.localdomain4",
-    "localhost6",
-    "localhost6.localdomain6",
-    "ip6-localhost",
-    "ip6-loopback",
-    "0.0.0.0",
-    "127.0.0.1",
-    "::1",
-];
 
 /// The URL to load, or the sentence to tell the model why it was refused.
 pub fn check(raw: &str) -> Result<Url, &'static str> {
@@ -53,46 +38,10 @@ pub const PROTOCOL: &str = "Refused: that address scheme cannot be opened. Only 
 pub const NO_HOST: &str = "That address has no host, so there is nothing to fetch.";
 pub const PRIVATE: &str = "Refused: that address is on this machine or its local network, which is not reachable from here. Only public web pages can be read.";
 
-/// True for names and literals on this machine or its network. Checked literally, as Electron did.
+/// True for names and literals on this machine or its network. Checked literally, by the rule the page reader uses;
+/// `draggy_web::public_net` checks where a name leads.
 pub fn is_private_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    let bare = lower
-        .trim_end_matches('.')
-        .trim_start_matches('[')
-        .trim_end_matches(']');
-    if PRIVATE_HOSTNAMES.contains(&lower.as_str()) || PRIVATE_HOSTNAMES.contains(&bare) {
-        return true;
-    }
-    if bare.ends_with(".local") || bare.ends_with(".localhost") {
-        return true;
-    }
-    if let Ok(v4) = bare.parse::<Ipv4Addr>() {
-        return private_v4(v4);
-    }
-    if let Ok(v6) = bare.parse::<Ipv6Addr>() {
-        return match v6.to_ipv4_mapped() {
-            Some(v4) => private_v4(v4),
-            None => private_v6(v6),
-        };
-    }
-    false
-}
-
-fn private_v4(addr: Ipv4Addr) -> bool {
-    let [a, b, ..] = addr.octets();
-    matches!(a, 0 | 10 | 127)
-        || (a == 192 && b == 168)
-        || (a == 172 && (16..=31).contains(&b))
-        || (a == 169 && b == 254)
-        || (a == 100 && (64..=127).contains(&b))
-}
-
-fn private_v6(addr: Ipv6Addr) -> bool {
-    let first = addr.segments()[0];
-    addr.is_loopback()
-        || addr.is_unspecified()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
+    is_private_hostname(host)
 }
 
 #[cfg(test)]
@@ -124,6 +73,8 @@ mod tests {
             "http://[::1]/",
             "http://[fd00::1]/",
             "http://[::ffff:127.0.0.1]/",
+            "http://[64:ff9b::7f00:1]/",
+            "http://[2002:c0a8:1::]/",
             "http://printer.local/",
             "http://app.localhost/",
             "http://localhost./",

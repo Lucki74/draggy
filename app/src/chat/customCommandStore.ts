@@ -106,29 +106,36 @@ export function rememberTrust(workspaceId: string, trusted: boolean): void {
   }
 }
 
-/** Asks the user whether a folder's own commands and agents may run. Shown as a plain prompt. */
-let askTrust: (folder: string) => Promise<boolean> = async (folder) =>
-  typeof window !== "undefined" && typeof window.confirm === "function"
-    ? window.confirm(`Trust the commands and agents in this folder?
+type TrustPrompt = (folder: string) => Promise<boolean>;
 
-${folder}
+/** Asks the user whether a folder's own commands and agents may run. Null while no window is there to ask. */
+let askTrust: TrustPrompt | null = null;
 
-Only say yes to folders you trust. Their agents can set tools, models and permissions.`)
-    : false;
-
-export function setCommandTrustPrompt(prompt: (workspaceId: string) => Promise<boolean>): void {
+export function setCommandTrustPrompt(prompt: TrustPrompt | null): void {
   askTrust = prompt;
 }
+
+/** The questions still open, so a reload while one waits joins it and does not ask again. */
+const openQuestions = new Map<string, Promise<boolean>>();
 
 async function trustedFolder(workspaceId: string, label: string): Promise<boolean> {
   const remembered = rememberedTrust(workspaceId);
   if (remembered !== null) return remembered;
-  const answer = await askTrust(label).catch((error) => {
-    logSwallow("commands", error, "trust prompt failed, folder not trusted");
-    return false;
-  });
-  rememberTrust(workspaceId, answer);
-  return answer;
+  if (!askTrust) return false;
+  const waiting = openQuestions.get(workspaceId);
+  if (waiting) return waiting;
+  const question = askTrust(label)
+    .catch((error) => {
+      logSwallow("commands", error, "trust prompt failed, folder not trusted");
+      return false;
+    })
+    .then((answer) => {
+      openQuestions.delete(workspaceId);
+      rememberTrust(workspaceId, answer);
+      return answer;
+    });
+  openQuestions.set(workspaceId, question);
+  return question;
 }
 
 /** Reads the workspace's folders once the folder is trusted. A folder with no command files is never asked about.
