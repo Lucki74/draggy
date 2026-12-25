@@ -45,6 +45,7 @@ interface ChatScreenProps {
   onStopGeneration: () => void;
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
+  onPickPersona?: (personaId: string) => void;
   onCompare?: () => void;
   onOpenSettings: (tab: SettingsTab, setting?: string) => void;
   onNewChat: () => void;
@@ -93,6 +94,7 @@ export default function ChatScreen({
   onStopGeneration,
   onContinueGeneration,
   onSelectModel,
+  onPickPersona,
   onCompare,
   onOpenSettings,
   onNewChat,
@@ -304,6 +306,7 @@ export default function ChatScreen({
       onSendMessage={onSendMessage}
       onStopGeneration={onStopGeneration}
       onSelectModel={onSelectModel}
+      onPickPersona={onPickPersona}
       onCompare={onCompare}
       onOpenSettings={onOpenSettings}
       onPatchSettings={onPatchSettings}

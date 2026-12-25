@@ -3,6 +3,7 @@ import { Badge, Block, Button, Group, Page, Row, Segmented, Select, Toggle } fro
 import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import InstructionsEditor from "./InstructionsEditor";
+import PersonasGroup from "./PersonasGroup";
 import LibraryPanel from "./LibraryPanel";
 import KnowledgeStackPanel from "./KnowledgeStackPanel";
 import { displayModelName, installedModelDisplayNames } from "../llama";
@@ -107,6 +108,17 @@ export function ChatPreferencesPage({
           />
         </Block>
       </Group>
+
+      <PersonasGroup
+        personas={settings.personas ?? []}
+        onChange={(personas) => onUpdate({ personas })}
+        models={withProviderModels(
+          selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
+          providerGroups,
+          t("draggyEngine"),
+        )}
+        t={t}
+      />
 
     </Page>
   );

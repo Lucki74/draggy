@@ -7,6 +7,8 @@ import { TOOL_BUTTON } from "./toolButton";
 import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
+import PersonaPicker from "./PersonaPicker";
+import { personaIdOf, usePendingPersonas } from "./personas";
 import ModelChoices from "../providers/ModelChoices";
 import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
@@ -127,6 +129,7 @@ export interface ComposerProps {
     onSendMessage: (content: string, attachments?: Attachment[], typedText?: string) => void;
     onStopGeneration: () => void;
     onSelectModel: (name: string) => void;
+    onPickPersona?: (personaId: string) => void;
     onCompare?: () => void;
     onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
@@ -231,7 +234,7 @@ export function Composer({
     t,
     onSendMessage,
     onStopGeneration,
-    onSelectModel,
+    onSelectModel, onPickPersona,
     onCompare,
     onOpenSettings,
     onPatchSettings,
@@ -310,7 +313,11 @@ export function Composer({
 
     const chipLayerRef = useRef<HTMLDivElement>(null);
 
+    usePendingPersonas();
+    const personaId = personaIdOf(chat.id, chat);
+    const webOffByPersona = settings.personas?.find((one) => one.id === personaId)?.toolsOff.includes("web") ?? false;
     const toggleWeb = () => {
+        if (webOffByPersona) return;
         if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
         else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
     };
@@ -515,7 +522,7 @@ export function Composer({
         inputRef.current?.focus();
     };
 
-    const webMode = toolsUnavailable ? "off" : settings.webMode;
+    const webMode = toolsUnavailable || webOffByPersona ? "off" : settings.webMode;
     const showContext = surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT;
     const micBusy = micState === "starting" || micState === "loading" || micState === "transcribing";
     const micLabel =
@@ -639,7 +646,9 @@ export function Composer({
     };
     // Reasons the tab turns to a warning, besides the sandbox, which the tab reads itself.
     const tabWarnings = [unavailable, toolsUnavailable ? t("needsToolModel") : undefined].filter((reason): reason is string => Boolean(reason));
-    const webTitle = toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
+    const webTitle = webOffByPersona
+        ? t("personaWebOff")
+        : toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
 
     return (
         <div data-region="composer" tabIndex={-1} className={variant === "dock" ? "px-4 pb-4 pt-2 bg-surface-canvas z-10" : "w-full"}>
@@ -1032,6 +1041,9 @@ export function Composer({
                                     t={t}
                                 />
                             </div>
+                            {onPickPersona && Boolean(settings.personas?.length) && (
+                                <PersonaPicker personas={settings.personas!} activeId={personaId} onPick={onPickPersona} t={t} />
+                            )}
                             <Popover
                                 label={t(openMenu === "seeing-model" ? "chooseSeeingModel" : "model")}
                                 side="top"

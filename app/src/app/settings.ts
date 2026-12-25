@@ -11,6 +11,7 @@ import { turnPricer } from "../stats/pricing";
 import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
+import { sanitizePersonas } from "../chat/personas";
 import { SEARCH_PROVIDER_IDS } from "../settings/pages";
 import { TRANSCRIPT_VIEWS } from "../chat/transcriptView";
 import { sanitizeOpenPanes } from "./rememberedPanes";
@@ -31,6 +32,7 @@ export const defaultSettings: AppSettings = {
   // already installed, and sizes a model to the graphics card if nothing is.
   modelName: "",
   customInstructions: [],
+  personas: [],
   effort: EFFORT_DEFAULT,
   defaultEffort: EFFORT_DEFAULT,
   allowMaxInChat: true,
@@ -289,6 +291,7 @@ export function loadSettings(): AppSettings {
   }
   if ("openPanes" in parsed) parsed.openPanes = sanitizeOpenPanes(parsed.openPanes);
   if ("dockHidden" in parsed) parsed.dockHidden = parsed.dockHidden === true;
+  if ("personas" in parsed) parsed.personas = sanitizePersonas(parsed.personas);
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
     ? ({ ...defaultSettings, ...parsed } as AppSettings)
