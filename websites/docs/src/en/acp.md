@@ -112,6 +112,8 @@ The modes match the app's [permissions](doc:permissions), except that `yolo` sti
 
 A question offers **Allow once** and **Reject**. For a file inside the project folder it also offers **Always allow this path in this session**. The **Never allow** rules you saved in the app for every project hold here too.
 
+Your [hooks](doc:permissions) run here as well: the ones you added in the app, and the ones in the project's `.draggy/hooks.json` while it is the text you trusted in the app. Draggy skips a file you have not trusted and says so.
+
 > [!IMPORTANT]
 > In every mode, `yolo` included, commands run in the sandbox VM when it is set up. Without the sandbox, every command asks you first, one by one, in every mode but `plan`.
 

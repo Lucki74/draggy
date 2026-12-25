@@ -24,6 +24,8 @@ pub struct Summary {
     pub stop_reason: Outcome,
     pub text: String,
     pub error: Option<String>,
+    /// What the session-start hooks said, kept with the reply so later turns are told it too.
+    pub start_context: Option<String>,
 }
 
 /// One thing a turn did. The turn never copies the key into one; tool output and answers pass as written.
