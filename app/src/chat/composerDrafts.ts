@@ -18,6 +18,7 @@ const pendingSaves = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 /** The draft key each opened chat last had: a new chat gets its own once a message is sent. */
 const keyOfChat = new Map<string, string>();
+const deletedChats = new Set<string>();
 
 /** Where a chat's unsent text is kept. A chat with nothing sent yet shares one key per mode, so a
  * draft typed on the new chat screen is still there the next time it opens. */
@@ -49,7 +50,11 @@ function saveText(key: string): boolean {
   const text = drafts.get(key)?.text;
   if (text === undefined) return true;
   if (text) return writeLocalStorage(key, text);
-  localStorage.removeItem(key);
+  try {
+    localStorage.removeItem(key);
+  } catch (error) {
+    logSwallow("chat", error, "without storage no draft was saved either");
+  }
   return true;
 }
 
@@ -69,6 +74,17 @@ export function updateDraft(key: string, change: (draft: Draft) => Partial<Draft
 /** The draft of a chat that may have been left, or sent its first message, since the key was last looked up. */
 export const draftKeyOfChat = (chatId: string): string => keyOfChat.get(chatId) ?? `draft_${chatId}`;
 
+/** A deleted chat's draft goes with it. A file or dictation still on its way finds no chat to go to. */
+export function forgetDraft(chatId: string): void {
+  const key = `draft_${chatId}`;
+  updateDraft(key, () => ({ text: "", files: [] }));
+  drafts.delete(key);
+  keyOfChat.delete(chatId);
+  deletedChats.add(chatId);
+}
+
+export const draftForgotten = (chatId: string): boolean => deletedChats.has(chatId);
+
 /** Text that is safely stored need not stay in memory. Attachments have no other place. */
 function releaseDraft(key: string): void {
   if (saveText(key) && drafts.get(key)?.files.length === 0) drafts.delete(key);
@@ -87,6 +103,7 @@ export function useDraft(chatId: string, key: string) {
 
   useEffect(() => {
     keyOfChat.set(chatId, key);
+    deletedChats.delete(chatId);
     return () => releaseDraft(key);
   }, [chatId, key]);
 

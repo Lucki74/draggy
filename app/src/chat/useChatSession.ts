@@ -49,7 +49,7 @@ import {
     usableCommands,
 } from "./slashCommands";
 import { decodeText, isBinary } from "../utils";
-import { draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
+import { draftForgotten, draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
 import type {
     AppSettings,
@@ -224,6 +224,7 @@ export function useChatSession({
 
     /** Puts a result that took a while into the draft it was started for, whichever chat is open by now. */
     const deliver = (chatId: string, change: Parameters<typeof updateDraft>[1]) => {
+        if (draftForgotten(chatId)) return;
         const key = draftKeyOfChat(chatId);
         updateDraft(key, change);
         if (key !== draftKeyOfChat(openChat.current)) setNotice(t("addedToEarlierChat"));
