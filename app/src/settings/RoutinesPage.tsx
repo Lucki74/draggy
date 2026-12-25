@@ -7,7 +7,7 @@ import PermissionChoice from "./PermissionChoice";
 import { describeFrequency, readFrequency } from "../routines/frequency";
 import { parseSchedule } from "../routines/schedule";
 import { recipeFromRoutine } from "../routines/recipes";
-import { DEFAULT_ROUTINE_MODE, type Routine } from "../routines/store";
+import { DEFAULT_ROUTINE_MODE, type CatchUp, type Routine } from "../routines/store";
 import { swallowed } from "../logger";
 import { workspaceLabel } from "../workspaces";
 import { generateId } from "../utils";
@@ -52,6 +52,7 @@ interface Draft {
   workspaceId: string;
   permissionMode: PermissionMode;
   enabled: boolean;
+  catchUp: CatchUp;
   /** When the scheduler counts the next run from; a new routine counts from its save. */
   since: number | null;
   /** The recipe the routine came from, kept so it exports again; dropped once its prompt is rewritten. */
@@ -68,6 +69,7 @@ const blank = (workspaceId: string): Draft => ({
   workspaceId,
   permissionMode: DEFAULT_ROUTINE_MODE,
   enabled: true,
+  catchUp: "once",
   since: null,
 });
 
@@ -110,6 +112,11 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
                 workspaceId: draft.workspaceId,
                 permissionMode: draft.permissionMode,
                 enabled: draft.enabled,
+                catchUp: draft.catchUp,
+                // A new choice or schedule starts counting from now, so no old slot comes back.
+                ...(draft.catchUp === "all" && (routine.catchUp !== "all" || routine.cron !== parsed.cron || (draft.enabled && !routine.enabled))
+                  ? { caughtUpTo: Date.now() }
+                  : {}),
               }
             : routine,
         ),
@@ -126,6 +133,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
           workspaceId: draft.workspaceId,
           permissionMode: draft.permissionMode,
           enabled: draft.enabled,
+          catchUp: draft.catchUp,
           createdAt: Date.now(),
           lastRunAt: null,
           lastStatus: null,
@@ -224,7 +232,9 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
                   label={t("routineEnabled")}
                   checked={routine.enabled}
                   disabled={!routine.cron}
-                  onChange={(enabled) => save(routines.map((one) => (one.id === routine.id ? { ...one, enabled } : one)))}
+                  onChange={(enabled) =>
+                    save(routines.map((one) => (one.id === routine.id ? { ...one, enabled, ...(enabled && one.catchUp === "all" ? { caughtUpTo: Date.now() } : {}) } : one)))
+                  }
                 />
                 <Button onClick={() => onRunNow(routine.id)} disabled={routine.lastStatus === "running"}>
                   {t("routineRunNow")}
@@ -239,6 +249,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
                       workspaceId: routine.workspaceId,
                       permissionMode: routine.permissionMode,
                       enabled: routine.enabled,
+                      catchUp: routine.catchUp ?? "once",
                       since: routine.lastRunAt ?? routine.createdAt,
                       recipe: routine.recipe,
                       recipePrompt: routine.prompt,
@@ -350,6 +361,18 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
               locale={appLanguage()}
             />
           )}
+          <Row label={t("routineCatchUp")} description={t("routineCatchUpHint")}>
+            <Select
+              label={t("routineCatchUp")}
+              value={draft.catchUp}
+              options={[
+                { id: "skip", label: t("routineCatchUpSkip") },
+                { id: "once", label: t("routineCatchUpOnce") },
+                { id: "all", label: t("routineCatchUpAll") },
+              ]}
+              onChange={(catchUp) => setDraft({ ...draft, catchUp: catchUp as CatchUp })}
+            />
+          </Row>
           <Row label={t("routineProject")}>
             <Select
               label={t("routineProject")}

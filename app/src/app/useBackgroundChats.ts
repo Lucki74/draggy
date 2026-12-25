@@ -8,7 +8,7 @@ import { isProject } from "./modes";
 import { narrowPermission } from "../chat/agentPolicy";
 import { rulesFor } from "../agent/permissionRules";
 import { generateId } from "../utils";
-import { dueRoutines, msToNextMinute, runTitle } from "../routines/scheduler";
+import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
 import type { Routine } from "../routines/store";
 
 interface Input {
@@ -59,14 +59,17 @@ export function useBackgroundChats(input: Input) {
   }, []);
 
   const startRoutine = useCallback(
-    async (id: string) => {
+    /** `slot` is the scheduled time this run answers; absent for a run the user asked for. */
+    async (id: string, slot?: number) => {
       const { store, runs, workspaces, environment, indexedWorkspaces, settings, t } = latest.current;
       const routine = routinesRef.current.find((one) => one.id === id);
       if (!routine || running.current.has(id)) return;
       const workspace = workspaces.find((one) => one.id === routine.workspaceId);
       const now = Date.now();
+      // A run by hand leaves the missed slots waiting.
+      const counted = routine.catchUp === "all" ? { caughtUpTo: slot ?? routine.caughtUpTo ?? routine.lastRunAt ?? routine.createdAt } : {};
       if (!workspace || !routine.prompt.trim()) {
-        patchRoutine(id, { lastRunAt: now, lastStatus: "failed" });
+        patchRoutine(id, { ...counted, lastRunAt: now, lastStatus: "failed" });
         return;
       }
       const chatId = generateId();
@@ -79,7 +82,7 @@ export function useBackgroundChats(input: Input) {
         isGenerating: false,
       });
       running.current.add(id);
-      patchRoutine(id, { lastStatus: "running", lastChatId: chatId, lastRunAt: now });
+      patchRoutine(id, { ...counted, lastStatus: "running", lastChatId: chatId, lastRunAt: now });
       const git = workspace.rootPath
         ? await window.draggy?.git?.status(workspace.id).catch(swallowed("app", "without an answer the routine runs without the git tools"))
         : undefined;
@@ -107,12 +110,13 @@ export function useBackgroundChats(input: Input) {
     [patchRoutine],
   );
 
-  // One timer, on the minute. The first tick also catches up one run missed while the computer slept.
+  // One timer, on the minute. The first tick also catches up what was missed, as each routine asks.
   useEffect(() => {
     if (!input.ready) return;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      for (const routine of dueRoutines(routinesRef.current, Date.now(), running.current)) void startRoutine(routine.id);
+      const now = Date.now();
+      for (const routine of dueRoutines(routinesRef.current, now, running.current)) void startRoutine(routine.id, dueSlot(routine, now) ?? undefined);
       timer = setTimeout(tick, msToNextMinute(Date.now()));
     };
     tick();

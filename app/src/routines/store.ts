@@ -3,6 +3,9 @@ import { parseSchedule } from "./schedule";
 
 export type RoutineStatus = "running" | "done" | "failed";
 
+/** What to do about runs that fell while the app was closed or the computer slept. */
+export type CatchUp = "skip" | "once" | "all";
+
 export interface Routine {
   id: string;
   name: string;
@@ -20,6 +23,10 @@ export interface Routine {
   lastRunAt: number | null;
   lastStatus: RoutineStatus | null;
   lastChatId: string | null;
+  /** Absent means "once". */
+  catchUp?: CatchUp;
+  /** With "all", the last slot that had its run. Kept apart from `lastRunAt`, which is when a run started. */
+  caughtUpTo?: number;
   /** The recipe the routine was made from, kept so it exports with its parameters, skills and servers. */
   recipe?: Recipe;
 }
@@ -57,6 +64,7 @@ export function sanitizeRoutines(value: unknown): Routine[] {
     const parsed = parseSchedule(schedule);
     const mode = MODES.find((candidate) => candidate === entry.permissionMode) ?? DEFAULT_ROUTINE_MODE;
     const status = STATUSES.find((candidate) => candidate === entry.lastStatus) ?? null;
+    const caughtUpTo = time(entry.caughtUpTo);
     out.push({
       id,
       name: text(entry.name, "Routine").trim() || "Routine",
@@ -70,6 +78,8 @@ export function sanitizeRoutines(value: unknown): Routine[] {
       lastRunAt: time(entry.lastRunAt),
       lastStatus: status === "running" ? "failed" : status,
       lastChatId: typeof entry.lastChatId === "string" ? entry.lastChatId : null,
+      ...(entry.catchUp === "skip" || entry.catchUp === "all" ? { catchUp: entry.catchUp } : {}),
+      ...(caughtUpTo === null ? {} : { caughtUpTo }),
       ...(isRecipe(entry.recipe) ? { recipe: entry.recipe } : {}),
     });
   }
