@@ -441,7 +441,7 @@ async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 async fn checkpoint_list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = args
         .first()
-        .filter(|value| truthy(value))
+        .filter(|value| truthy(*value))
         .map(|value| js_string(Some(value)))
         .unwrap_or_default();
     let empty = json!({ "success": true, "checkpoints": [] });
