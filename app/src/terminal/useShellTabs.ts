@@ -4,6 +4,7 @@ import { onPrefill, onShowTasks, takePrefill, type PrefillRequest } from "./term
 import type { ShellId } from "./shells";
 import { swallowed } from "../logger";
 import { activeSessionId, openSession, prefillSession, selectSession, sessionsFor, shellName } from "./terminalSessions";
+import { backendError } from "../backendErrors";
 
 interface ShellTabsOptions {
   workspaceId: string;
@@ -42,7 +43,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
         const preferred = setting === "auto" ? undefined : setting;
         const outcome = await openSession(workspaceId, shell, preferred);
         if (!outcome.success || !outcome.id) {
-          say(outcome.unavailable ? text("terminalUnavailable") : (outcome.error ?? text("terminalFailed")));
+          say(outcome.unavailable ? text("terminalUnavailable") : backendError(outcome.error) || text("terminalFailed"));
           return null;
         }
         if (!shell && preferred && outcome.shell !== preferred) {

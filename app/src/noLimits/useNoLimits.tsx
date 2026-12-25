@@ -8,6 +8,7 @@ import { ProgressLine } from "../ui/ProgressLine";
 import type { ChatSession, HereticProgress, LibraryModel } from "../types";
 import { noLimitsOf, setPendingNoLimits, usePendingNoLimits, type NoLimitsFlag } from "./chatFlag";
 import { installedVariant, isUnrestricted, pickVariant, variantQueries, type VariantPick } from "./variants";
+import { backendError } from "../backendErrors";
 
 const FIELD =
     "h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -98,7 +99,7 @@ export function useNoLimits({ chatId, session, model, warned, onWarned, selectMo
         apply({ noLimits: true, limitedModel: model });
     };
 
-    const fail = (error: unknown) => setStep({ kind: "failed", message: error instanceof Error ? error.message : String(error) });
+    const fail = (error: unknown) => setStep({ kind: "failed", message: backendError(error) });
 
     const find = async () => {
         if (isRemote(model) || isUnrestricted(model)) return promptOnly();

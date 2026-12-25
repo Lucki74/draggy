@@ -5,6 +5,7 @@ import { Dialog } from "../ui/Dialog";
 import { serverConfig, startingValues } from "../routines/recipes";
 import { swallowed } from "../logger";
 import type { PermissionMode, Recipe } from "../types";
+import { backendError } from "../backendErrors";
 
 type Translate = (key: string) => string;
 
@@ -78,7 +79,7 @@ export function RecipeImportDialog({
     try {
       const rendered = await api.recipes.render(recipe, values);
       if (!rendered.success || rendered.prompt === undefined) {
-        setError(rendered.error ?? t("recipeImportFailed"));
+        setError(backendError(rendered.error) || t("recipeImportFailed"));
         return;
       }
       for (const id of skills) {
@@ -88,7 +89,7 @@ export function RecipeImportDialog({
         if (!servers.has(id)) continue;
         const saved = await api.mcp?.save(id, serverConfig(server));
         if (saved && !saved.success) {
-          setError(saved.error ?? t("recipeImportFailed"));
+          setError(backendError(saved.error) || t("recipeImportFailed"));
           return;
         }
       }

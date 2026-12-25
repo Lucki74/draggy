@@ -11,6 +11,7 @@ import { swallowed } from "../logger";
 import { workspaceLabel } from "../workspaces";
 import { generateId } from "../utils";
 import type { AppSettings, PermissionMode, Recipe, Workspace } from "../types";
+import { backendError } from "../backendErrors";
 
 type Translate = (key: string) => string;
 
@@ -136,7 +137,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
       const opened = await window.draggy?.recipes?.open();
       if (!opened) return;
       if (opened.success && opened.recipe) setImporting(opened.recipe);
-      else if (opened.error) setNotice({ text: opened.error, error: true });
+      else if (opened.error) setNotice({ text: backendError(opened.error), error: true });
     } catch (error) {
       setNotice({ text: swallowed("settings", "the recipe shows as unread", String(error))(error), error: true });
     }
@@ -148,7 +149,7 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
       const result = await window.draggy?.recipes?.export({ recipe: recipeFromRoutine(routine) });
       if (!result) return;
       if (result.success && result.saved) setNotice({ text: t("recipeExported"), error: false });
-      else if (!result.success) setNotice({ text: result.error ?? t("recipeExportFailed"), error: true });
+      else if (!result.success) setNotice({ text: backendError(result.error) || t("recipeExportFailed"), error: true });
     } catch (error) {
       setNotice({ text: swallowed("settings", "the export shows as failed", String(error))(error), error: true });
     }

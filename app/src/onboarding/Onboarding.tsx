@@ -35,6 +35,7 @@ import { fill } from "./text";
 import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import AgentSetupCard, { AgentBrowserUnavailableCard } from "../browser/AgentSetupCard";
 import type { ExtraDownload } from "./useFirstDownload";
+import { backendError } from "../backendErrors";
 
 /** The sidebar's four sections, each over the steps it holds. */
 const SECTIONS: { id: string; label: string; icon: IconName; steps: StepId[] }[] = [
@@ -238,7 +239,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
       if (!bridge) return;
       try {
         const saved = await bridge.set(path);
-        setStoreError(saved.success || saved.error === "has-models" ? null : (saved.error ?? ""));
+        setStoreError(saved.success || saved.error === "has-models" ? null : backendError(saved.error));
         const [location, plan] = await Promise.all([bridge.state(), planFirstDownload(api ?? {})]);
         setSurroundings((current) => {
           if (!current) return current;
@@ -253,7 +254,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         );
       } catch (error) {
         logSwallow("onboarding", error, "model folder unchanged");
-        setStoreError(String(error));
+        setStoreError(backendError(error));
       }
     },
     [api],

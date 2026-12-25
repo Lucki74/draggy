@@ -109,6 +109,7 @@ import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } f
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
+import { backendError } from "../backendErrors";
 
 /** The toast for each reason an archive was refused. */
 const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
@@ -548,7 +549,7 @@ export default function AppShell({
       const result = await window.draggy?.files?.revert(checkpointId);
       if (result?.success) return true;
 
-      store.setStorageWarning(result?.error || t("undoFailed"));
+      store.setStorageWarning(backendError(result?.error) || t("undoFailed"));
       return false;
     },
     [store, t],
@@ -737,7 +738,7 @@ export default function AppShell({
         .addTask(parentId)
         .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
       if (!made.workspace) {
-        setViewToast(made.error || t("worktreeFailed"));
+        setViewToast(backendError(made.error) || t("worktreeFailed"));
         return;
       }
       const taskId = made.workspace.id;
@@ -1615,7 +1616,7 @@ export default function AppShell({
                 ?.export({ recipe })
                 .then((result) => {
                   if (result.success && result.saved) setViewToast(t("recipeExported"));
-                  else if (!result.success) setViewToast(result.error ?? t("recipeExportFailed"));
+                  else if (!result.success) setViewToast(backendError(result.error) || t("recipeExportFailed"));
                 })
                 .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
               return;
@@ -1625,7 +1626,7 @@ export default function AppShell({
                 ?.exportSession({ chatId: id, defaultName: session.title })
                 ?.catch((error: unknown) => {
                   logSwallow("chat", error, "the session archive was not saved");
-                  store.setStorageWarning(String(error));
+                  store.setStorageWarning(backendError(error));
                 });
               return;
             }
@@ -1660,7 +1661,7 @@ export default function AppShell({
               })
               .catch((error: unknown) => {
                 logSwallow("chat", error, "the session archive was not imported");
-                store.setStorageWarning(String(error));
+                store.setStorageWarning(backendError(error));
               });
           }}
           onViewTalk={() => {
