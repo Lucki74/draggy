@@ -40,8 +40,8 @@ const MAX_WAIT_MS: f64 = 60_000.0;
 /// How long a cloud service may send nothing. A reasoning model can think for minutes without a word, so this is the ten
 /// minutes OpenAI's and Anthropic's own clients wait. Any byte starts it again, a keep-alive line included.
 const CLOUD_SILENCE_MS: u64 = 10 * 60_000;
-/// The same for a server at any other address. On the user's own hardware, a long conversation can take most of an hour
-/// to read before the first word.
+/// The same for a local server or one added as Custom. On the user's own hardware, a long conversation can take most of
+/// an hour to read before the first word.
 const OWN_SERVER_SILENCE_MS: u64 = 60 * 60_000;
 // Bodies are re-streamed, so the upstream's framing headers no longer describe what is sent.
 const DROPPED_HEADERS: [&str; 5] = [
@@ -165,12 +165,10 @@ enum Adapter {
     Gemini,
 }
 
-/// How long this instance may stay silent: a cloud service at its own address, or anything else.
+/// How long this instance may stay silent. "custom" is listed as a cloud type, but its address is the user's own.
 fn silence_limit(connection: &InstanceConnection) -> u64 {
-    let cloud = connection.entry.as_ref().is_some_and(|entry| {
-        entry.kind == "cloud" && connection.base_url == entry.base_url.trim_end_matches('/')
-    });
-    if cloud {
+    let entry = connection.entry.as_ref();
+    if entry.is_some_and(|entry| entry.kind == "cloud" && entry.id != "custom") {
         CLOUD_SILENCE_MS
     } else {
         OWN_SERVER_SILENCE_MS
@@ -1432,11 +1430,15 @@ mod tests {
 
     /// Adds one enabled instance of a catalog type and returns its registry and id.
     fn enabled(provider_type: &str) -> (Registry<Kv, Vault>, String) {
+        enabled_at(provider_type, None)
+    }
+
+    fn enabled_at(provider_type: &str, base_url: Option<&str>) -> (Registry<Kv, Vault>, String) {
         let mut registry = Registry::new(Kv::default(), Vault::default(), Catalog::bundled());
         let added = registry
             .add(AddArgs {
                 provider_type: provider_type.to_owned(),
-                base_url: None,
+                base_url: base_url.map(str::to_owned),
                 label: None,
                 headers: None,
             })
@@ -1861,22 +1863,16 @@ mod tests {
 
     #[test]
     fn a_users_own_server_may_stay_silent_for_longer_than_a_cloud_service() {
-        let wait = |registry: &Registry<Kv, Vault>, id: &str| {
-            ask_a_silent_server(registry, &format!("@{id}/m")).1
-        };
-        let (registry, id) = enabled("ollama");
-        assert_eq!(wait(&registry, &id), [Some(OWN_SERVER_SILENCE_MS)]);
-
-        let (mut registry, id) = enabled("openai");
-        assert_eq!(wait(&registry, &id), [Some(CLOUD_SILENCE_MS)]);
-        let own_address = Patch {
-            base_url: Some("http://192.168.1.20:8000/v1".to_owned()),
-            ..Patch::default()
-        };
-        registry
-            .update(&id, own_address)
-            .expect("the address is kept");
-        assert_eq!(wait(&registry, &id), [Some(OWN_SERVER_SILENCE_MS)]);
+        let own_server = Some("http://192.168.1.20:8000/v1");
+        for (provider_type, base_url, limit) in [
+            ("openai", None, CLOUD_SILENCE_MS),
+            ("ollama", None, OWN_SERVER_SILENCE_MS),
+            ("custom", own_server, OWN_SERVER_SILENCE_MS),
+        ] {
+            let (registry, id) = enabled_at(provider_type, base_url);
+            let (_, waits) = ask_a_silent_server(&registry, &format!("@{id}/m"));
+            assert_eq!(waits, [Some(limit)], "{provider_type}");
+        }
     }
 
     #[test]
