@@ -1,9 +1,10 @@
 //! Keeps requests to addresses that a model, a page or a public name gave on the public internet. The URL policy reads
 //! an address as written; this module checks where its name leads.
 //!
-//! A fetch needs both halves. [`leads_to_local_network`] asks before the request, which also covers a request that a proxy
-//! resolves. [`PublicNet::guard`] holds the connection itself to public addresses, so a name that answers differently
-//! the second time gets nowhere. A proxy looks names up itself, so there only the first half applies.
+//! A fetch needs both halves, for its first address and for each redirect. [`PublicNet::leads_to_local_network`] asks
+//! before the request, which also covers a request that a proxy resolves. [`PublicNet::guard`] holds the connection
+//! itself to public addresses, so a name that answers differently the second time gets nowhere. A proxy looks names up
+//! itself, so there only the first half applies.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -18,24 +19,6 @@ use crate::policy::{is_private_hostname, is_private_ip};
 /// answer.
 const LOOKUP_WAIT: Duration = Duration::from_secs(3);
 
-/// Whether an address leads to this machine or its local network, as written or by any address its name has now.
-/// A name nobody here can look up is not refused: without a proxy the request fails, and with one the proxy decides.
-pub async fn leads_to_local_network(url: &str) -> bool {
-    let Ok(url) = Url::parse(url) else {
-        return false;
-    };
-    if url.host_str().is_some_and(is_private_hostname) {
-        return true;
-    }
-    let Some(Host::Domain(name)) = url.host() else {
-        return false;
-    };
-    match tokio::time::timeout(LOOKUP_WAIT, tokio::net::lookup_host((name, 0))).await {
-        Ok(Ok(found)) => any_local(found.map(|address| address.ip())),
-        _ => false,
-    }
-}
-
 fn any_local(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
     addresses.into_iter().any(is_private_ip)
 }
@@ -45,6 +28,9 @@ fn any_local(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct PublicNet {
     proxies: Arc<[String]>,
+    /// Names a test gives an address, since no public name leads to a local one everywhere.
+    #[cfg(test)]
+    names: Arc<[(&'static str, IpAddr)]>,
 }
 
 impl PublicNet {
@@ -61,7 +47,49 @@ impl PublicNet {
             .filter_map(|proxy| Some(proxy.uri().host()?.to_ascii_lowercase()));
         Self {
             proxies: hosts.collect(),
+            #[cfg(test)]
+            names: Arc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_names(names: &[(&'static str, &str)]) -> Self {
+        Self {
+            names: names
+                .iter()
+                .map(|(name, address)| (*name, address.parse().unwrap()))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether an address leads to this machine or its local network, as written or by any address its name has now.
+    ///
+    /// A name that cannot be looked up here is not refused. On a network where only the proxy knows public names, every
+    /// lookup fails or never ends, and refusing them would leave nothing to read. Without a proxy the request itself
+    /// fails. The proxy's own name is refused then, because [`Self::guard`] lets it through on any port.
+    pub async fn leads_to_local_network(&self, url: &str) -> bool {
+        let Ok(url) = Url::parse(url) else {
+            return false;
+        };
+        if url.host_str().is_some_and(is_private_hostname) {
+            return true;
+        }
+        let Some(Host::Domain(name)) = url.host() else {
+            return false;
+        };
+        match tokio::time::timeout(LOOKUP_WAIT, self.look_up(name)).await {
+            Ok(Ok(found)) => any_local(found.into_iter().map(|address| address.ip())),
+            _ => self.proxies.iter().any(|proxy| proxy == name),
+        }
+    }
+
+    async fn look_up(&self, name: &str) -> std::io::Result<Vec<SocketAddr>> {
+        #[cfg(test)]
+        if let Some((_, address)) = self.names.iter().find(|(known, _)| *known == name) {
+            return Ok(vec![SocketAddr::new(*address, 0)]);
+        }
+        Ok(tokio::net::lookup_host((name, 0)).await?.collect())
     }
 
     /// Puts the check on every connection a client opens to a name. Addresses written as numbers never reach a
@@ -74,11 +102,12 @@ impl PublicNet {
 impl reqwest::dns::Resolve for PublicNet {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_ascii_lowercase();
-        let is_proxy = self.proxies.contains(&host);
+        let net = self.clone();
         Box::pin(async move {
-            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
-            let usable: Vec<SocketAddr> = if is_proxy {
-                found.collect()
+            let found = net.look_up(&host).await?;
+            // Only the name is known here, not the port.
+            let usable = if net.proxies.contains(&host) {
+                found
             } else {
                 public_addresses(found)
             };
@@ -121,6 +150,9 @@ mod tests {
             "[fe80::1]:0",
             "[::ffff:127.0.0.1]:0",
             "[64:ff9b::192.168.1.1]:0",
+            "224.0.0.251:0",
+            "255.255.255.255:0",
+            "[ff02::fb]:0",
             "93.184.216.34:0",
             "[2606:2800:220:1::1]:0",
             "[64:ff9b::93.184.216.34]:0",
@@ -154,11 +186,30 @@ mod tests {
 
     #[tokio::test]
     async fn local_addresses_are_told_from_public_ones() {
-        assert!(leads_to_local_network("http://localhost:3000/").await);
-        assert!(leads_to_local_network("http://192.168.1.1/").await);
-        assert!(leads_to_local_network("http://[64:ff9b::7f00:1]/").await);
-        assert!(!leads_to_local_network("http://93.184.216.34/").await);
-        assert!(!leads_to_local_network("https://nobody.invalid/").await);
+        let net = PublicNet::with_names(&[("router.example", "192.168.1.1")]);
+        assert!(net.leads_to_local_network("http://localhost:3000/").await);
+        assert!(net.leads_to_local_network("http://192.168.1.1/").await);
+        assert!(
+            net.leads_to_local_network("http://[64:ff9b::7f00:1]/")
+                .await
+        );
+        assert!(net.leads_to_local_network("http://Router.example/").await);
+        assert!(!net.leads_to_local_network("http://93.184.216.34/").await);
+        assert!(!net.leads_to_local_network("https://nobody.invalid/").await);
+    }
+
+    #[tokio::test]
+    async fn the_proxys_own_name_is_no_page_even_when_it_cannot_be_looked_up() {
+        let proxies = Matcher::builder().all("http://proxy.invalid:8080").build();
+        let net = PublicNet::behind(&proxies);
+        assert!(
+            net.leads_to_local_network("http://proxy.invalid:9000/")
+                .await
+        );
+        assert!(
+            !net.leads_to_local_network("http://only-the-proxy.invalid/")
+                .await
+        );
     }
 
     #[test]

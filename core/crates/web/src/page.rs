@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::http::HttpError;
 use crate::policy::{UrlPolicy, refusal_for};
-use crate::public_net::{PublicNet, leads_to_local_network};
+use crate::public_net::PublicNet;
 use crate::readable;
 use crate::search::DESKTOP_USER_AGENT;
 
@@ -682,18 +682,19 @@ pub trait PageSource: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct ReqwestPageSource {
     client: reqwest::Client,
+    net: PublicNet,
 }
 
 impl ReqwestPageSource {
     /// Builds the client. Fails only when the TLS backend cannot start.
     pub fn new() -> Option<Self> {
         Self::with(
-            &PublicNet::system(),
+            PublicNet::system(),
             crate::tls::platform_roots(reqwest::Client::builder()),
         )
     }
 
-    fn with(net: &PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
+    fn with(net: PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
         net.guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
@@ -701,7 +702,7 @@ impl ReqwestPageSource {
             .timeout(FETCH_TIMEOUT)
             .build()
             .ok()
-            .map(|client| Self { client })
+            .map(|client| Self { client, net })
     }
 }
 
@@ -745,7 +746,7 @@ fn map_error(error: reqwest::Error) -> HttpError {
 
 impl PageSource for ReqwestPageSource {
     async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
-        if leads_to_local_network(url).await {
+        if self.net.leads_to_local_network(url).await {
             return Ok(Hop::Local);
         }
         let mut request = self.client.get(url).header(reqwest::header::ACCEPT, ACCEPT);
@@ -1547,13 +1548,13 @@ mod source_tests {
 
     fn direct() -> ReqwestPageSource {
         let builder = reqwest::Client::builder().no_proxy();
-        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
     }
 
     fn through_proxy(port: u16) -> ReqwestPageSource {
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap();
         let builder = reqwest::Client::builder().proxy(proxy);
-        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
     }
 
     #[tokio::test]
