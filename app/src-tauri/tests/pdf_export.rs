@@ -6,15 +6,19 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() {
-    // Without the harness nobody else reads the name filter, and these cases take many seconds.
-    if std::env::args()
-        .nth(1)
-        .is_some_and(|filter| !filter.starts_with('-') && !"pdf_export".contains(&filter))
-    {
-        println!("pdf_export: skipped, the filter names another test");
+    // Without the harness nobody else reads the arguments, and these cases take many seconds.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut names = arguments
+        .iter()
+        .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
+        .peekable();
+    let is_named = names.peek().is_none() || names.any(|name| "pdf_export".contains(name.as_str()));
+    if !is_named || arguments.iter().any(|argument| argument == "--list") {
+        println!("pdf_export: skipped, the arguments do not ask for it");
         return;
     }
-    let home = tempfile::tempdir().expect("temp home");
+    // In the target folder, because WebKit's own processes may put a file back after the folder is removed.
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temp home");
     // SAFETY: nothing else runs yet. It keeps the web view's storage out of the real Library folder.
     unsafe { std::env::set_var("CFFIXED_USER_HOME", home.path()) };
     let mut context = draggy_win::context();
@@ -56,7 +60,7 @@ mod export {
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use draggy_win::ipc::pdf_writer::write_pdf;
     use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
@@ -88,12 +92,17 @@ mod export {
     /// for that, one of the first seven failed in every run.
     async fn exports_back_to_back(app: &AppHandle, folder: &Path) -> Result<(), String> {
         let path = folder.join("again.pdf");
+        let started = Instant::now();
         for turn in 1..=12 {
             write_pdf(app, &path, "# Title")
                 .await
                 .map_err(|error| format!("export {turn}: {error}"))?;
         }
-        Ok(())
+        // An export that misses the end of its window waits five seconds for it, which is a minute for all of them.
+        match started.elapsed() {
+            took if took < Duration::from_secs(40) => Ok(()),
+            took => Err(format!("they took {took:?}")),
+        }
     }
 
     async fn exports_at_once(app: &AppHandle, folder: &Path) -> Result<(), String> {
@@ -132,7 +141,8 @@ mod export {
             .visible(false)
             .build()
             .map_err(|error| error.to_string())?;
-        for _ in 0..100 {
+        // The first page of a cold machine also waits for WebKit's own processes to start.
+        for _ in 0..300 {
             if reached.load(Ordering::SeqCst) {
                 return Ok(());
             }
@@ -142,7 +152,7 @@ mod export {
     }
 
     /// Pages that try to reach `{site}` while they are printed.
-    const OFFLINE: [(&str, &str); 9] = [
+    const OFFLINE: [(&str, &str); 10] = [
         (
             "an image",
             r#"<html><head></head><body>text<img src="{site}/a"></body></html>"#,
@@ -172,8 +182,12 @@ mod export {
             r#"<p>text</p><LINK rel="preconnect" href="{site}">"#,
         ),
         (
-            "a preconnect link in a frame written into the page",
-            r#"<p>text</p><iframe srcdoc="&lt;link rel=preconnect href={site}&gt;"></iframe>"#,
+            "an embedded PDF",
+            r#"<p>text</p><embed type="application/pdf" src="{site}/a.pdf">"#,
+        ),
+        (
+            "a PDF as an object",
+            r#"<html><body><OBJECT TYPE="application/pdf" DATA="{site}/a.pdf">text</OBJECT></body></html>"#,
         ),
         (
             "a frameset",

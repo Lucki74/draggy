@@ -154,8 +154,9 @@ static DOCTYPE_OR_HTML: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<!doctype\b|<html\b").expect("regex"));
 static SCRIPT_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?script)\b").expect("regex"));
-static REACHES_OUT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<(link|meta|iframe|frame)([\s/>])").expect("regex"));
+static REACHES_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i-u)<(link|meta|iframe|frame|object|embed)([\t\n\x0C\r />])").expect("regex")
+});
 /// A document's own doctype, which only counts with nothing but space, comments and an XML declaration before it.
 static DOCTYPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)\A(?:\s|<!--.*?-->|<\?[^>]*>)*(<!doctype\b[^>]*>)").expect("regex")
@@ -438,8 +439,8 @@ fn strip_scripts(html: &str) -> String {
     SCRIPT_TAG.replace_all(&current, "&lt;$1").into_owned()
 }
 
-/// Disarms the elements that can open a connection despite the policy: links, frames and the redirect in a meta tag.
-/// Of two attributes with one name the first counts, so the document's own is ignored.
+/// Disarms the elements that can open a connection despite the policy: links, frames, a redirect in a meta tag, and
+/// PDFs in WebKit's own viewer. Of two attributes with one name the first counts, so the document's own is ignored.
 fn disarm(html: &str) -> String {
     REACHES_OUT
         .replace_all(html, |tag: &Captures<'_>| {
@@ -447,6 +448,8 @@ fn disarm(html: &str) -> String {
                 "link" => "rel=none",
                 "meta" => "http-equiv=none",
                 "iframe" => "srcdoc=&nbsp;",
+                "object" => "data type=none",
+                "embed" => "src type=none",
                 _ => "src=about:blank",
             };
             format!("<{} {first} {}", &tag[1], &tag[2])
@@ -458,6 +461,8 @@ fn disarm(html: &str) -> String {
 /// the network together; none of them does alone.
 pub fn build_document(content: &str, title: &str) -> String {
     let safe_title = escape_html(if title.is_empty() { "Document" } else { title });
+    // A file may start with a byte order mark, and a doctype after any text no longer counts.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
 
     if is_html(content) {
         let raw = disarm(&strip_scripts(content));
@@ -498,7 +503,7 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     let label = format!("pdf-writer-{}", WINDOWS.fetch_add(1, Ordering::Relaxed));
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     // No capability names this label, so the page has no IPC, events or plugins.
-    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .visible(false)
         .focused(false)
         .inner_size(794.0, 1123.0)
@@ -506,10 +511,10 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         .on_navigation(|url| url.scheme() == "about");
     // On Windows the printing code switches scripts off itself, through the DevTools Protocol.
     #[cfg(target_os = "macos")]
-    let window = window.disable_javascript();
+    let builder = builder.disable_javascript();
     #[cfg(target_os = "macos")]
     let turn = OPEN_OR_CLOSE.lock().await;
-    let window = window.build().map_err(|error| error.to_string())?;
+    let window = builder.build().map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
     drop(turn);
     #[cfg(target_os = "macos")]
@@ -765,6 +770,7 @@ mod tests {
                 old,
             ),
             ("<!doctype html><html></html>".to_owned(), "<!doctype html>"),
+            (format!("\u{feff}{old}<html></html>"), old),
             ("<html><p>x</p></html>".to_owned(), ""),
             (
                 "<html><p>&lt;!doctype html> <!doctype html></p></html>".to_owned(),
@@ -799,6 +805,14 @@ mod tests {
             (
                 "<frameset><frame src=//x.test></frameset>",
                 "<frameset><frame src=about:blank ",
+            ),
+            (
+                "<object type=application/pdf data=//x.test>a</object>",
+                "<object data type=none ",
+            ),
+            (
+                "<EMBED TYPE=application/pdf SRC=//x.test>",
+                "<EMBED src type=none ",
             ),
         ] {
             let page = build_document(&format!("<p>x</p>{written}"), "t");
