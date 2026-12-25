@@ -140,6 +140,9 @@ pub struct Message {
     pub interrupted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_results: Option<Vec<String>>,
+    /// What the SessionStart hooks said before this reply, sent again with every later turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_context: Option<String>,
     /// The line as typed, when `content` is a command's expanded prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_text: Option<String>,
@@ -269,6 +272,8 @@ pub struct Seed {
     pub content: String,
     pub text_content: String,
     pub steps: Vec<SearchStep>,
+    /// The tool output the cut-off reply had gathered, sent back whole rather than as a summary.
+    pub tool_results: Vec<String>,
 }
 
 /// A fold a turn must wait for before it sends. `started` says whether anything is being folded yet.
@@ -366,6 +371,7 @@ pub enum TurnPatch {
         value: bool,
         info: Option<OutOfContextInfo>,
     },
+    StartContext(String),
     Plan(Value),
     /// A quiet line in the chat, such as a hook that failed, written as a user message the person sees.
     Notice {
@@ -790,6 +796,11 @@ impl TaskManager {
                     message.steps = Some(steps);
                 }
             }
+            TurnPatch::StartContext(context) => {
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.start_context = Some(context);
+                }
+            }
             TurnPatch::Steps(steps) => {
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
                     message.steps = Some(steps);
@@ -952,6 +963,7 @@ pub fn seed_for(context: &[Message]) -> Option<Seed> {
         content,
         text_content: text.unwrap_or_default(),
         steps: steps.unwrap_or_default(),
+        tool_results: last.tool_results.clone().unwrap_or_default(),
     })
 }
 

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { FilePreview } from "../chat/FilePreview";
-import { sanitizeHtml } from "../chat/htmlPreview";
 import { DOCUMENT_REMARK_PLUGINS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
 
 /** The app's own styles are for the app: a reply or a previewed file cannot borrow them. */
@@ -72,29 +71,57 @@ describe("a previewed file stays inside its preview", () => {
     expect(container.querySelector<HTMLElement>("p")?.style.color).toBe("red");
   });
 
-  it.each(["report.docx", "page.html"])("in a box that nothing of %s can leave or restyle", (filename) => {
-    const { container } = render(<FilePreview filename={filename} content={page} fullHeight />);
-    const box = container.querySelector(".contain-paint");
-    expect(box?.querySelector("p")?.textContent).toBe("y");
-    expect(box?.matches(".chrome-html-canvas")).toBe(false);
+  it("in a box that nothing of a document can leave", () => {
+    const { container } = render(<FilePreview filename="report.docx" content={page} />);
+    expect(container.querySelector(".contain-paint")?.querySelector("p")?.textContent).toBe("y");
+  });
+});
+
+describe("a web page has a shadow root of its own", () => {
+  const open = (content: string, isWriting = false) => {
+    const view = render(<FilePreview filename="page.html" content={content} isWriting={isWriting} />);
+    const host = [...view.container.querySelectorAll("*")].find((element) => element.shadowRoot);
+    if (!host?.shadowRoot) throw new Error("no page");
+    return { ...view, host, root: host.shadowRoot };
+  };
+  const css = (root: ShadowRoot) => root.querySelector("body style")?.textContent;
+
+  it("where its names do not meet the app's, and its own styles still use them", () => {
+    const { container, root } = open('<style>.fixed{color:red}</style><p class="fixed" id="root" name="root">x</p>');
+    expect(container.querySelector("#root, .fixed, [name=root], style")).toBeNull();
+    expect(document.getElementById("root")).toBeNull();
+    expect(getComputedStyle(root.querySelector("#root.fixed")!).color).toBe("rgb(255, 0, 0)");
   });
 
-  it.each([
-    ["p{color:red}} b{color:blue}", "p{color:red}  b{color:blue}"],
-    ["@media print{p{color:red}}}} b{color:blue}", "@media print{p{color:red}}   b{color:blue}"],
-    ["/* { */} b{color:blue}", "/* { */  b{color:blue}"],
-    ["p{content:'{'}} b{color:blue}", "p{content:'{'}  b{color:blue}"],
-    ["p{content:'\\'{'}} b{color:blue}", "p{content:'\\'{'}  b{color:blue}"],
-    ["p{content:'{\n}} b{color:blue}", "p{content:'{\n}  b{color:blue}"],
-    [".a\\{ b{color:blue}}", ".a\\{ b{color:blue} "],
-    ["p::after{content:'}'} b{color:blue}", "p::after{content:'}'} b{color:blue}"],
-  ])("with the styles %j, whose extra braces end nothing", (css, kept) => {
-    const page = new DOMParser().parseFromString(sanitizeHtml(`<style>${css}</style><p>x</p>`, false, true), "text/html");
-    expect(page.querySelector("style")?.textContent).toBe(`@scope (.chrome-html-canvas) {\n${kept}\n}`);
+  it("inside a box of the app's, out of reach of its rules for the element that holds it", () => {
+    const { host, root } = open("<style>:host{position:fixed!important;contain:none!important}</style><p>x</p>");
+    expect(host.parentElement?.classList.contains("contain-paint")).toBe(true);
+    expect(host.parentElement?.getRootNode()).toBe(document);
+    expect(root.querySelector("html > body > p")?.textContent).toBe("x");
   });
 
-  it("while a web page keeps the names its own styles use", () => {
-    const { container } = render(<FilePreview filename="page.html" content={`<style>.fixed{color:red}</style>${page}`} />);
-    expect(container.querySelector("#root.fixed")).not.toBeNull();
+  it("where rules for html and body find both, and :root means the page's html", () => {
+    const { root } = open("<style>:root{--ink:red}html{color:blue}html > body{margin:3px}body p{color:green}</style><p>x</p>");
+    expect(css(root)).toContain("html{--ink:red}html{color:blue}html > body{margin:3px}");
+    expect(getComputedStyle(root.querySelector("html")!).color).toBe("rgb(0, 0, 255)");
+    expect(getComputedStyle(root.querySelector("body")!).margin).toBe("3px");
+    expect(getComputedStyle(root.querySelector("p")!).color).toBe("rgb(0, 128, 0)");
+  });
+
+  it("where a brace too many ends nothing but its own rule", () => {
+    const { container, root } = open("<style>p{color:red} } .contain-paint{display:none} .x{</style><p>x</p>");
+    expect(css(root)).toContain(".contain-paint{display:none}");
+    expect(getComputedStyle(container.querySelector(".contain-paint")!).display).toBe("block");
+  });
+
+  it("which is filled again as the page is written, with the caret", () => {
+    const { rerender, root, host } = open("<h1>One", true);
+    expect(root.querySelector("h1 .ember-caret")).not.toBeNull();
+    rerender(<FilePreview filename="page.html" content="<h1>One</h1><p>Two" isWriting />);
+    expect(host.shadowRoot).toBe(root);
+    expect(root.querySelectorAll("html")).toHaveLength(1);
+    expect(root.querySelector("p .ember-caret")).not.toBeNull();
+    rerender(<FilePreview filename="page.html" content="<h1>One</h1><p>Two</p>" />);
+    expect(root.querySelector(".ember-caret")).toBeNull();
   });
 });

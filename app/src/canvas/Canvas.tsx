@@ -22,7 +22,7 @@ import {
   takeTheirs,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
-import { forgetUnsaved, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
+import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
 import { backendError } from "../backendErrors";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
@@ -110,6 +110,8 @@ export default function Canvas({
   /** The text of the save under way. */
   const writingText = useRef<string | null>(null);
   const movedTo = useRef<string | null>(null);
+  /** Settles when the rename under way has ended, with the save before it. */
+  const renameEnds = useRef<Promise<unknown> | null>(null);
   const deleted = useRef(false);
 
   // Opening, and following the file when something else changes it.
@@ -253,21 +255,31 @@ export default function Canvas({
     takeMove(workspaceId, path);
     return () => {
       const { state: last, deleting: beingDeleted } = latest.current;
-      const target = movedTo.current ?? takeMove(workspaceId, path) ?? path;
+      const moved = movedTo.current ?? takeMove(workspaceId, path);
       if (!api || !last || deleted.current) return;
       const writing = writingText.current;
       if (!isDirty(last) && (writing ?? last.draft) === last.draft) return;
       // A save under way decides what will be on disk, also when the user has since taken that text back.
       const left = writing !== null && writing !== last.draft ? { ...last, saved: writing } : last;
-      keepUnsaved(workspaceId, target, left);
+      keepUnsaved(workspaceId, moved ?? path, left);
       if (left.conflict !== null || beingDeleted) return;
-      const earlier = writesEnded(workspaceId, path);
-      void writeInTurn(workspaceId, target, () => earlier.then(() => api.write(workspaceId, target, left.draft)))
-        .then((result) => {
-          if (!result?.success) throw new Error(result?.error);
-          forgetUnsaved(workspaceId, target, left);
-        })
-        .catch((error: unknown) => logSwallow("canvas", error, "the edits wait until the file is opened again"));
+      const writeTo = async (target: string) => {
+        const earlier = writesEnded(workspaceId, path);
+        const result = await writeInTurn(workspaceId, target, () =>
+          earlier.then(() => api.write(workspaceId, target, left.draft)),
+        );
+        if (!result?.success) throw new Error(result?.error);
+        forgetUnsaved(workspaceId, target, left);
+      };
+      // Until a rename has ended, a write to the old name could bring the old file back.
+      const afterRename = async () => {
+        await renameEnds.current;
+        const target = takeMove(workspaceId, path) ?? path;
+        if (isKept(workspaceId, target, left)) await writeTo(target);
+      };
+      void (renameEnds.current && !moved ? afterRename() : writeTo(moved ?? path)).catch((error: unknown) =>
+        logSwallow("canvas", error, "the edits wait until the file is opened again"),
+      );
     };
   }, [api, workspaceId, path]);
 
@@ -348,14 +360,20 @@ export default function Canvas({
   const commitRename = async () => {
     setRenaming(false);
     if (!onRename || !renameDraft.trim() || renameDraft === baseName(path)) return;
-    // The edits go to disk first, so they move with the file.
-    if (canAutosave) await save();
-    else if (saving) await writesEnded(workspaceId, path);
-    // Until the file has its new name, a save would write to the old one.
-    setMoving(true);
-    try {
+    const rename = async () => {
+      // The edits go to disk first, so they move with the file.
+      if (canAutosave) await save();
+      else if (saving) await writesEnded(workspaceId, path);
+      // Until the file has its new name, a save would write to the old one.
+      setMoving(true);
       await onRename(renameDraft);
+    };
+    const renamed = rename();
+    renameEnds.current = Promise.allSettled([renamed]);
+    try {
+      await renamed;
     } finally {
+      renameEnds.current = null;
       setMoving(false);
     }
   };

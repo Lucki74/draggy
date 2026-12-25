@@ -41,7 +41,10 @@ use crate::prompts::{
     describe_skills, describe_tools_for_prompt, render_memory,
 };
 use crate::repetition::find_repetition;
-use crate::resume::{SearchStep, StepApproval, build_resume_message, join_continuation};
+use crate::resume::{
+    SearchStep, StepApproval, WORK_RECAP_HEADING, build_resume_message, describe_completed_work,
+    join_continuation, strip_work_recap,
+};
 use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
@@ -420,6 +423,53 @@ pub fn describe_plan(items: &[PlanItem]) -> String {
 // Wire messages
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Marks a stopped reply in history, so the model treats it as abandoned and not as something to complete.
+const STOPPED_REPLY_NOTE: &str = "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
+
+/// Characters of earlier tool work kept per reply; the same text each turn keeps the cache prefix.
+const HISTORY_WORK_BUDGET: usize = 800;
+
+/// Steps that hold a result worth remembering; a bare "searching" label says nothing.
+const HISTORY_WORK_STEPS: [&str; 10] = [
+    "command",
+    "run_code",
+    "create_file",
+    "image",
+    "video",
+    "results",
+    "library",
+    "reading",
+    "loaded",
+    "scanned",
+];
+
+/// The tool output a past reply worked from, under its heading, so a later turn can still use it.
+fn tool_results_block(results: &[String]) -> Option<String> {
+    (!results.is_empty())
+        .then(|| format!("[Tool results this reply used]\n{}", results.join("\n\n")))
+}
+
+/// What a later turn is told about a past reply besides its text: that it was stopped, its work and its tool results.
+fn reply_notes(message: &Message) -> Vec<String> {
+    let steps: Vec<SearchStep> = message
+        .steps
+        .iter()
+        .flatten()
+        .filter(|step| HISTORY_WORK_STEPS.contains(&step.kind.as_str()))
+        .cloned()
+        .collect();
+    let stopped = message.stopped.unwrap_or(false);
+    let work = describe_completed_work(&steps, HISTORY_WORK_BUDGET);
+    [
+        stopped.then(|| STOPPED_REPLY_NOTE.to_string()),
+        work.map(|work| format!("{WORK_RECAP_HEADING}\n{work}")),
+        tool_results_block(message.tool_results.as_deref().unwrap_or_default()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// `toWireMessage`: one stored message as the model reads it. Images are sent as bare base64; anything the model
 /// cannot take is said in words, so it does not guess at what was attached.
 pub fn to_wire_message(message: &Message, allow_images: bool, keep_thinking: bool) -> WireMessage {
@@ -494,6 +544,13 @@ pub fn to_wire_message_with_videos(
         }
     }
 
+    if message.role == "assistant" {
+        for note in reply_notes(message) {
+            content.push_str("\n\n");
+            content.push_str(&note);
+        }
+    }
+
     let thinking = if keep_thinking && message.role == "assistant" {
         let parts: Vec<&str> = message
             .steps
@@ -546,22 +603,15 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// `isBinary`: control characters, or a long string that is mostly non-ASCII. Data URLs are never binary.
+/// `isBinary`: control characters and U+FFFD mark binary. Letters outside ASCII are ordinary text, and a data URL is
+/// never binary.
 pub fn is_binary(text: &str) -> bool {
     if text.is_empty() || text.starts_with("data:") {
         return false;
     }
-    if text.chars().any(|c| {
+    text.chars().any(|c| {
         matches!(c, '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}'..='\u{9F}' | '\u{FFFD}')
-    }) {
-        return true;
-    }
-    let units = utf16_len(text);
-    if units > 50 {
-        let non_ascii = text.encode_utf16().filter(|unit| *unit > 127).count();
-        return non_ascii as f64 > units as f64 * 0.2;
-    }
-    false
+    })
 }
 
 /// The call as a request may carry it back. An engine's chat template parses the arguments, so unreadable ones go as
@@ -1065,6 +1115,8 @@ pub enum TurnEvent {
     Patch(AgentPatch),
     Steps(Vec<SearchStep>),
     OutOfContext(bool),
+    /// What the SessionStart hooks said, kept with the reply so later turns are told it too.
+    StartContext(String),
     Metrics(GenerationMetrics),
     Live(LiveTurn),
 }
@@ -1633,10 +1685,19 @@ fn build_wire(
     .collect();
 
     let mut wire = vec![WireMessage::text("system", system)];
+    // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
+    let start_of = |message: &Message| {
+        message
+            .start_context
+            .as_deref()
+            .filter(|context| !context.is_empty())
+            .map(|context| WireMessage::text("user", context))
+    };
     if let Some(state) = compaction {
         wire.push(WireMessage::text("user", render_compaction_block(state)));
+        wire.extend(history[..state.through_index].iter().filter_map(start_of));
     }
-    let offset = wire.len();
+    let mut message_at: HashMap<usize, &Message> = HashMap::new();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
     for message in &carried {
         let mut entry =
@@ -1644,6 +1705,8 @@ fn build_wire(
         if remote {
             entry.draggy_ref = Some(refs.reference(message));
         }
+        wire.extend(start_of(message));
+        message_at.insert(wire.len(), message);
         wire.push(entry);
     }
 
@@ -1659,21 +1722,32 @@ fn build_wire(
     }
 
     if request.is_continuation {
-        // Tool results only lived inside the cut-off turn, so what was done is rebuilt from the steps that survived.
-        if let Some(resume) = request
-            .seed
-            .as_ref()
-            .and_then(|seed| build_resume_message(&seed.steps))
-        {
-            wire.push(WireMessage::text("user", resume));
+        if history.len() < messages.len() {
+            wire.extend(messages.last().and_then(start_of));
         }
-        wire.push(WireMessage::text("user", CONTINUE_PROMPT));
-        let prefill = request
-            .seed
-            .as_ref()
-            .map_or("", |seed| seed.text_content.as_str());
-        if !prefill.is_empty() {
-            wire.push(WireMessage::text("assistant", prefill));
+        // Tool results only lived inside the cut-off turn, so what was done is rebuilt from the steps that survived.
+        let seed = request.seed.as_ref();
+        let done: Vec<String> = [
+            seed.and_then(|seed| build_resume_message(&seed.steps)),
+            seed.and_then(|seed| tool_results_block(&seed.tool_results)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !done.is_empty() {
+            wire.push(WireMessage::text("user", done.join("\n\n")));
+        }
+        let prefill = seed
+            .filter(|seed| !seed.text_content.is_empty())
+            .map(|seed| WireMessage::text("assistant", seed.text_content.as_str()));
+        let ask = WireMessage::text("user", CONTINUE_PROMPT);
+        // Hosted models refuse a request that ends on an assistant message, so there the partial reply goes first.
+        if remote {
+            wire.extend(prefill);
+            wire.push(ask);
+        } else {
+            wire.push(ask);
+            wire.extend(prefill);
         }
     }
 
@@ -1684,9 +1758,8 @@ fn build_wire(
         if entry.role != "user" {
             continue;
         }
-        let key = (index >= offset)
-            .then(|| carried.get(index - offset))
-            .flatten()
+        let key = message_at
+            .get(&index)
             .map_or_else(|| index.to_string(), |message| message_key(message, index));
         let mut tail = if stamp_tails {
             tail_notes.0.get(&key).cloned()
@@ -2277,7 +2350,8 @@ impl<'a> Turn<'a> {
         } = decision
             && !context.is_empty()
         {
-            self.wire.push(WireMessage::text("user", context));
+            self.wire.push(WireMessage::text("user", context.as_str()));
+            self.emit(TurnEvent::StartContext(context));
         }
     }
 
@@ -4229,11 +4303,11 @@ impl<'a> Turn<'a> {
     /// its leading space, which is the only thing keeping the joined words apart.
     fn clean_text(&self, raw: &str) -> String {
         let looped = find_repetition(raw);
-        let trimmed = looped.as_ref().map_or(raw, |found| &found.trimmed_text);
+        let trimmed = strip_work_recap(looped.as_ref().map_or(raw, |found| &found.trimmed_text));
         let cleaned = if self.prepared.clean_stream {
-            trim_js(trimmed).to_string()
+            trim_js(&trimmed).to_string()
         } else {
-            self.parser.strip(trimmed)
+            self.parser.strip(&trimmed)
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;

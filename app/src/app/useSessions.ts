@@ -106,6 +106,8 @@ function patched(session: ChatSession, event: CoreAgentEvent): ChatSession {
       return reply({ steps: event.steps }, session.updatedAt);
     case "metrics":
       return reply({ metrics: event.metrics }, session.updatedAt);
+    case "startContext":
+      return reply({ startContext: event.context }, session.updatedAt);
     case "outOfContext":
       return { ...session, isOutOfContext: event.value, outOfContextInfo: undefined };
     case "plan":

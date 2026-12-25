@@ -10,10 +10,10 @@ use draggy_agent::agent_loop::{ContextBase, chars_per_token};
 use draggy_agent::compaction::{
     COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, CompactionPlan, CompactionState,
     FALLBACK_CHARS_PER_TOKEN, KEEP_RECENT_MESSAGES, MIN_FOLD_MESSAGES, PlanOptions,
-    SUMMARY_CHAR_BUDGET, append_summary, build_summary_messages, compaction_survives,
-    conversation_chars, folded_tokens, message_chars, plan_compaction, plan_manual_compaction,
-    render_compaction_block, render_transcript, summary_from_response, summary_request_body,
-    trim_summary,
+    SUMMARY_CHAR_BUDGET, SUMMARY_NUM_PREDICT, SummaryReply, append_summary,
+    build_condense_messages, build_summary_messages, compaction_survives, conversation_chars,
+    folded_tokens, message_chars, plan_compaction, plan_manual_compaction, read_summary_reply,
+    render_compaction_block, render_transcript, split_notes, summary_request_body, trim_summary,
 };
 use draggy_agent::context_breakdown::{
     ContextBreakdown, ContextDetails, ContextWindowInput, LoadedSkillName, MIN_COMPACT_LIMIT,
@@ -29,6 +29,7 @@ use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::{PromptSkill, describe_skills};
 use draggy_agent::resume::{
     RESUME_BUDGET, SearchStep, build_resume_message, describe_completed_work, join_continuation,
+    strip_work_recap,
 };
 use draggy_agent::settle::settle_session;
 use draggy_agent::skills::{
@@ -204,11 +205,23 @@ fn compaction(input: &Value) -> Value {
             plan_of(&input["plan"]),
             ratio_of(input)
         )),
-        "renderTranscript" => json!(render_transcript(&messages_of(&input["messages"]))),
+        "renderTranscript" => json!(render_transcript(
+            &messages_of(&input["messages"]),
+            usize_field(input, "roomChars")
+        )),
         "buildSummaryMessages" => to_value(&build_summary_messages(
             input["previous"].as_str(),
             &messages_of(&input["slice"]),
+            usize_field(input, "roomChars"),
         )),
+        "buildCondenseMessages" => to_value(&build_condense_messages(
+            input["older"].as_str().unwrap_or(""),
+            usize_field(input, "roomChars"),
+        )),
+        "splitNotes" => {
+            let (older, recent) = split_notes(input["summary"].as_str().unwrap_or(""));
+            json!({"older": older, "recent": recent})
+        }
         "appendSummary" => json!(append_summary(
             input["previous"].as_str(),
             input["addition"].as_str().unwrap_or("")
@@ -229,25 +242,18 @@ fn compaction(input: &Value) -> Value {
             let slice = &messages[plan.fold_from..plan.fold_through];
             summary_request_body(
                 input["model"].as_str().unwrap_or(""),
-                &build_summary_messages(None, slice),
+                &build_summary_messages(None, slice, None),
+                SUMMARY_NUM_PREDICT,
             )
         }
-        "foldResult" => {
-            let folded = summary_from_response(
-                &messages_of(&input["messages"]),
-                plan_of(&input["plan"]),
-                optional_state(&input["existing"]).as_ref(),
-                input["status"].as_u64().unwrap_or(200) as u16,
-                input["response"].as_str().unwrap_or(""),
-                0.0,
-            );
-            match folded {
-                None => Value::Null,
-                Some(state) => {
-                    json!({"throughIndex": state.through_index, "summary": state.summary})
-                }
-            }
-        }
+        "readSummaryReply" => match read_summary_reply(
+            input["ok"] != false,
+            input["response"].as_str().unwrap_or(""),
+        ) {
+            SummaryReply::Notes(notes) => json!({"notes": notes}),
+            SummaryReply::OnlyThoughts => json!({"refused": "onlyThoughts"}),
+            SummaryReply::Failed => json!({"refused": "failed"}),
+        },
         other => panic!("no compaction op {other}"),
     }
 }
@@ -379,6 +385,7 @@ fn resume(input: &Value) -> Value {
             input["before"].as_str().unwrap_or(""),
             input["after"].as_str().unwrap_or("")
         )),
+        "stripWorkRecap" => json!(strip_work_recap(input["text"].as_str().unwrap_or(""))),
         "constants" => json!({"RESUME_BUDGET": RESUME_BUDGET}),
         other => panic!("no resume op {other}"),
     }
@@ -499,6 +506,9 @@ fn project_session(session: &ChatSession, detail: bool) -> Value {
                 extend(&mut projected, fields);
                 if let Some(ending) = &message.ending {
                     projected["ending"] = json!(ending);
+                }
+                if let Some(context) = &message.start_context {
+                    projected["startContext"] = json!(context);
                 }
             }
             projected
@@ -718,6 +728,9 @@ fn patch_of(op: &Value) -> TurnPatch {
             value: op["value"].as_bool().unwrap_or(false),
             info: optional(&op["info"]),
         },
+        "startContext" => {
+            TurnPatch::StartContext(op["context"].as_str().unwrap_or_default().to_string())
+        }
         "plan" => TurnPatch::Plan(op["items"].clone()),
         // The line the app writes when the fixture's one Stop hook exits with 1.
         "hookNotice" => {

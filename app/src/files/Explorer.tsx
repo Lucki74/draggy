@@ -79,9 +79,10 @@ function ProjectFiles({
     };
   }, [workspaceId]);
 
-  const changed = useCallback(() => {
+  /** Shows what became of a file, unless the user has opened another one meanwhile. */
+  const follow = useCallback((from: string, now: DirectoryEntry | null) => {
     setRevision((count) => count + 1);
-    setSelected(null);
+    setSelected((open) => (open?.path === from ? now : open));
   }, []);
 
   const rename = useCallback(
@@ -94,16 +95,11 @@ function ProjectFiles({
       const target = joinPath(parentOf(selected.path), name.trim());
 
       if (await act("fileNotRenamed", selected.path, () => api.move(workspaceId, selected.path, target))) {
-        setSelected({
-          ...selected,
-          path: target,
-          name: name.trim(),
-        });
-        setRevision((count) => count + 1);
+        follow(selected.path, { ...selected, path: target, name: name.trim() });
         fileMoved(workspaceId, selected.path, target);
       }
     },
-    [workspaceId, selected, act],
+    [workspaceId, selected, follow, act],
   );
 
   const remove = useCallback(async () => {
@@ -111,9 +107,9 @@ function ProjectFiles({
     if (!api || !selected) return false;
 
     const gone = await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path));
-    if (gone) changed();
+    if (gone) follow(selected.path, null);
     return gone;
-  }, [workspaceId, selected, changed, act]);
+  }, [workspaceId, selected, follow, act]);
 
   return (
     <div className="flex-1 flex min-h-0 bg-surface-canvas">
@@ -143,10 +139,7 @@ function ProjectFiles({
             path={selected.path}
             t={t}
             onClose={() => setSelected(null)}
-            onMoved={(newPath) => {
-              setSelected({ ...selected, path: newPath, name: baseName(newPath) });
-              setRevision((count) => count + 1);
-            }}
+            onMoved={(newPath) => follow(selected.path, { ...selected, path: newPath, name: baseName(newPath) })}
             onRename={rename}
             onDelete={remove}
             allowExternal
