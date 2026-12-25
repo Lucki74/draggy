@@ -645,6 +645,22 @@ mod export {
                 expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
             ),
             (
+                "a page that scrolls beside a bar placed from the last row",
+                format!(
+                    "<style>body{{margin:0;height:100vh;display:grid;grid-template:56px 1fr/64px 1fr}}aside{{grid-row:1/-1}}main{{overflow:auto}}</style><aside>Bar.</aside><header>Head.</header><main>{}</main>",
+                    paragraphs[..12].concat()
+                ),
+                expect(2..=2, each("Line#.", 12)),
+            ),
+            (
+                "a box that scrolls beside a bar placed from the last row",
+                format!(
+                    "<style>div{{margin:0;height:100vh;display:grid;grid-template:56px 1fr/64px 1fr}}aside{{grid-row:1/-1}}main{{overflow:auto}}</style><div><aside>Bar.</aside><header>Head.</header><main>{}</main></div>",
+                    paragraphs[..12].concat()
+                ),
+                expect(2..=2, each("Line#.", 12)),
+            ),
+            (
                 "a page that scrolls inside a box with a message waiting below it",
                 format!(
                     "<style>div{{position:relative;height:100vh;display:flex;flex-direction:column;overflow:hidden}}main{{flex:1 1 0;overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
