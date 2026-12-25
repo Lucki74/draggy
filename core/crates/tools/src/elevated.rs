@@ -32,14 +32,15 @@ pub fn cmd_args(
     }
     // An elevated cmd starts in System32, so a failed `cd` has to end the run.
     let inner = format!(
-        "{cmd} /d /e:on /v:off /s /c \"{chcp} 65001 >nul & cd /d {folder} || exit 1 & {command}\"",
+        "{cmd} /d /e:on /v:off /s /c \"cd /d {folder} || exit 1 & {command}\"",
         cmd = cmd.display(),
-        chcp = cmd.with_file_name("chcp.com").display(),
         folder = quoted_folder(cwd),
     );
+    // cmd reads the code page once for each line, so the outer one sets UTF-8 before the inner one starts.
     let args = format!(
-        "/d /e:on /v:off /s /c \"{} > {pipe} 2>&1\"",
-        escaped(&inner)
+        "/d /e:on /v:off /s /c \"{chcp} 65001 >nul & {inner} > {pipe} 2>&1\"",
+        chcp = escaped(&cmd.with_file_name("chcp.com").display().to_string()),
+        inner = escaped(&inner),
     );
     if args.encode_utf16().count() > MAX_ARGS {
         return Err(ElevatedError::TooLong);
