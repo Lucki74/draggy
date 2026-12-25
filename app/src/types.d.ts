@@ -1023,6 +1023,8 @@ export interface ApiCompletionResult {
   model: string;
   content: string;
   usage: { promptTokens: number; responseTokens: number };
+  /** `length` when the reply was cut off before the model was done. */
+  finishReason: "stop" | "length";
 }
 
 /** One finished turn, as the statistics page counts it. Never leaves this machine. */

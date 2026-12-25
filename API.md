@@ -32,6 +32,8 @@ Draggy can answer in two ways:
 
 You pick the default under "Answer API requests with". A few requests skip that setting. Asking for the model `draggy-agent` always gets the agent. A request with `tools`, `response_format` or images always goes to the model, since the client wants to handle those itself.
 
+In agent mode a reply ends at the client's stop sequences and token limit (counted at about four characters a token). The agent picks its own temperature and other sampling values, so a client that sets those should ask for the model only.
+
 Coding tools (Codex, Cline, Claude Code and so on) send their own tools, so they always end up on the model. You don't need to change anything for them.
 
 ## Endpoints
@@ -46,11 +48,13 @@ Coding tools (Codex, Cline, Claude Code and so on) send their own tools, so they
 
 Stored responses (`previous_response_id`) are kept in memory until Draggy closes. The built-in web search tool in both the OpenAI and Anthropic formats runs through Draggy's own search, so it works with local models too. Reasoning comes back as thinking blocks or reasoning items when "Send reasoning" is on.
 
+PDFs and other files can't be sent. A request with one gets a 400 error, so send the text instead.
+
 ## Settings
 
 Everything lives in Settings, then API. Most of it you can leave alone. The ones I'd look at first:
 
-- Default model, used when a client asks for a model you don't have
+- Default model, used when a client names no model, or sends a cloud name such as `gpt-4o` or `claude-sonnet-4-5` because that is its own default. Any other name you don't have gets a "model not found" error
 - Aliases, for tools that insist on a model name (map it to one of yours)
 - List cloud models, so models from providers you added show up in `/v1/models`
 - Default sampling (temperature, top p, top k and so on), and whether those override what the client sends

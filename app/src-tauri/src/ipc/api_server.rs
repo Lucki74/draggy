@@ -1,6 +1,7 @@
 //! The local API server: an OpenAI-style endpoint on 127.0.0.1 that answers with the local engine. The renderer does
 //! the generating, so each request goes to it as an event and its text comes back on the `api-server:*` channels.
 
+use draggy_api::limits::Finish;
 use draggy_api::log::{LogEntry, Ring};
 use draggy_api::settings::ApiSettings;
 use std::collections::HashMap;
@@ -176,6 +177,11 @@ async fn done(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         usage: Usage {
             prompt_tokens: result["usage"]["promptTokens"].as_u64().unwrap_or(0),
             response_tokens: result["usage"]["responseTokens"].as_u64().unwrap_or(0),
+        },
+        finish: if result["finishReason"] == "length" {
+            Finish::Length
+        } else {
+            Finish::Stop
         },
     };
     if let Some(finish) = take_pending(&id).and_then(|pending| pending.finish) {
