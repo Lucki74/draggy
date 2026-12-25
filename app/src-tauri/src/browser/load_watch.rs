@@ -1,7 +1,7 @@
 //! Tells when a page starts to load in a WKWebView, and when it fails. WebKit reports both to the view's navigation
 //! delegate, but wry's delegate has no methods for them, so this adds them to its class.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_void};
 use std::ptr;
 use std::sync::OnceLock;
@@ -18,13 +18,15 @@ use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest, ns_string};
 use objc2_web_kit::{WKNavigation, WKWebView};
 use tauri::{Url, Webview};
 
-use super::page_load::LoadStep;
+use super::page_load::{self, LoadStep};
 
 /// What a watched view has attached to it. Only used on the main thread, as the view itself.
 struct Watched {
     report: Box<dyn Fn(LoadStep)>,
     /// WebKit's own object for the load asked for last, and the number of that request.
     asked: RefCell<Option<(Retained<WKNavigation>, u64)>>,
+    /// The request that WebKit seemed to be doing nothing for when last looked at.
+    idle: Cell<Option<u64>>,
 }
 
 define_class!(
@@ -35,8 +37,8 @@ define_class!(
     struct Watcher;
 );
 
-/// How often to look whether a load has begun. Most have by the first time.
-const BEGIN_POLL: Duration = Duration::from_millis(50);
+/// How often to look whether a request was dropped.
+const DROPPED_POLL: Duration = Duration::from_secs(1);
 
 /// Its address is the name the watcher is attached under.
 static WATCHER: u8 = 0;
@@ -82,18 +84,22 @@ extern "C-unwind" fn started(
     view: &WKWebView,
     navigation: Option<&WKNavigation>,
 ) {
-    // The view's own address is the new one by now. The history still ends at the page on screen.
+    report(view, navigation, |request| LoadStep::Started {
+        request,
+        left: page_on_screen(view),
+    });
+}
+
+/// The address of the page on screen, or during a step in the history already the one it goes to. The view's own
+/// address is that of any page still to come.
+fn page_on_screen(view: &WKWebView) -> String {
     // SAFETY: read-only properties.
-    let left = unsafe {
+    let address = unsafe {
         view.backForwardList()
             .currentItem()
             .and_then(|item| item.URL().absoluteString())
     };
-    let left = left.map(|url| url.to_string()).unwrap_or_default();
-    report(view, navigation, |request| LoadStep::Started {
-        request,
-        left,
-    });
+    address.map(|url| url.to_string()).unwrap_or_default()
 }
 
 /// Before anything of the page arrived.
@@ -200,6 +206,7 @@ pub fn watch(
             let watcher = Watcher::alloc().set_ivars(Watched {
                 report: Box::new(on_step),
                 asked: RefCell::default(),
+                idle: Cell::default(),
             });
             let watcher: Retained<Watcher> = msg_send![super(watcher), init];
             objc_setAssociatedObject(
@@ -217,37 +224,47 @@ pub fn watch(
 
 /// Loads `url` in a watched view, so that the steps of this load name `request`.
 pub fn load(webview: &Webview, url: &Url, request: u64) -> tauri::Result<()> {
-    let url = url.to_string();
+    let address = url.to_string();
     webview.with_webview(move |platform| {
         // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
         let view = unsafe { &*platform.inner().cast::<WKWebView>() };
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+        let is_part = page_load::is_part_of(&address, &page_on_screen(view));
+        // SAFETY: a plain call with an owned argument.
+        let navigation = NSURL::URLWithString(&NSString::from_str(&address))
+            .and_then(|url| unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) });
+        let Some(watcher) = watcher_of(view) else {
             return;
         };
-        // SAFETY: a plain call with an owned argument.
-        let navigation = unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
-        if let Some(watcher) = watcher_of(view) {
-            let asked = navigation.map(|navigation| (navigation, request));
-            watcher.ivars().asked.replace(asked);
+        let watched = watcher.ivars();
+        let is_loading = navigation.is_some() && !is_part;
+        let asked = navigation.map(|navigation| (navigation, request));
+        watched.asked.replace(asked);
+        if !is_loading {
+            (watched.report)(LoadStep::NothingToLoad { request });
         }
     })
 }
 
-/// WebKit reports nothing for an address on the page already shown, such as another `#part` of it. So this waits for
-/// the load to begin, and reports the end of one that WebKit is done with before that.
-pub async fn end_unreported(webview: &Webview, request: u64, awaits: impl Fn() -> bool) {
+/// WebKit says nothing either about a request it drops before the load begins, because the page sent itself elsewhere at
+/// that moment. A view can be idle just before a load begins, so only one found idle twice has dropped it.
+pub async fn end_dropped(webview: &Webview, request: u64, awaits: impl Fn() -> bool) {
     loop {
-        tokio::time::sleep(BEGIN_POLL).await;
+        tokio::time::sleep(DROPPED_POLL).await;
         if !awaits() {
             return;
         }
         let checked = webview.with_webview(move |platform| {
             // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
             let view = unsafe { &*platform.inner().cast::<WKWebView>() };
+            let Some(watcher) = watcher_of(view) else {
+                return;
+            };
+            let watched = watcher.ivars();
             // SAFETY: a read-only property.
-            if let Some(watcher) = watcher_of(view).filter(|_| !unsafe { view.isLoading() }) {
-                (watcher.ivars().report)(LoadStep::Stopped {
-                    request: Some(request),
+            let idle = (!unsafe { view.isLoading() }).then_some(request);
+            if watched.idle.replace(idle) == Some(request) && idle.is_some() {
+                (watched.report)(LoadStep::Stopped {
+                    request: idle,
                     loading: false,
                 });
             }
