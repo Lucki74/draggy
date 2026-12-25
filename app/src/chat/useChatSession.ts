@@ -174,6 +174,8 @@ export function useChatSession({
     const [caret, setCaret] = useState<number | null>(null);
     const [lastSlashQuery, setLastSlashQuery] = useState<string | null>(null);
     const recorderRef = useRef<Recorder | null>(null);
+    /** Set while the microphone opens or its words are written down. State lags behind two quick clicks. */
+    const micBusy = useRef(false);
     /** The chat the recording was started in, which its words go to. */
     const recordingChat = useRef(chat.id);
 
@@ -231,7 +233,7 @@ export function useChatSession({
     };
 
     const handleMicClick = async () => {
-        if (micState === "starting" || micState === "loading" || micState === "transcribing") return;
+        if (micBusy.current) return;
 
         if (micState === "recording") {
             const recorder = recorderRef.current;
@@ -241,6 +243,7 @@ export function useChatSession({
                 return;
             }
 
+            micBusy.current = true;
             setMicAnalyser(null);
             setMicState("transcribing");
             setMicDetail("");
@@ -260,6 +263,7 @@ export function useChatSession({
                 logRendererError("chat", "voice transcription failed", err);
                 setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
             } finally {
+                micBusy.current = false;
                 setMicState("idle");
                 setMicDetail("");
             }
@@ -268,6 +272,7 @@ export function useChatSession({
 
         recordingChat.current = chat.id;
         // Opening the microphone takes a moment, and a second click meanwhile must not open another.
+        micBusy.current = true;
         setMicState("starting");
         try {
             const recorder = await startRecording();
@@ -282,6 +287,8 @@ export function useChatSession({
             logRendererError("chat", "microphone start failed", error);
             setFileErrors([t("micUnavailable")]);
             setMicState("idle");
+        } finally {
+            micBusy.current = false;
         }
     };
 

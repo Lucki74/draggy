@@ -23,7 +23,6 @@ import { useSlowModel } from "./useSlowModel";
 import { chipSegments, parseSlashArgument } from "./slashCommands";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
-import { withoutControlChars } from "../utils";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
@@ -67,6 +66,11 @@ function fitHeight(field: HTMLTextAreaElement) {
     shell.style.minHeight = "";
 }
 
+// eslint-disable-next-line no-control-regex
+const INVISIBLE_CONTROL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
+
+/** Text without its invisible control characters. U+FFFD stays: it is a visible sign the writer may have meant. */
+const withoutControlChars = (text: string): string => text.replace(INVISIBLE_CONTROL_RE, "");
 
 type OpenMenu = "permission" | "model" | null;
 

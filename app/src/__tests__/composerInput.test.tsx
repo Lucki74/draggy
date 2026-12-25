@@ -67,6 +67,18 @@ describe("the microphone", () => {
     expect(speech.startRecording).toHaveBeenCalledOnce();
   });
 
+  it("opens once when both clicks come before the button changed", async () => {
+    const { ready } = slowMicrophone();
+    const { session } = open();
+    act(() => {
+      void session().handleMicClick();
+      void session().handleMicClick();
+    });
+    await ready();
+    expect(session().micState).toBe("recording");
+    expect(speech.startRecording).toHaveBeenCalledOnce();
+  });
+
   it("is let go when the message box closed while it was opening", async () => {
     const { ready, recorder } = slowMicrophone();
     const { session, unmount } = open();
