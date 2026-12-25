@@ -1,0 +1,43 @@
+import type { AccountStatus, ProviderCapability } from "../types";
+
+export type Translate = (key: string) => string;
+
+export const CAPABILITIES: { flag: ProviderCapability; label: string }[] = [
+  { flag: "tools", label: "capabilityTools" },
+  { flag: "vision", label: "capabilityVision" },
+  { flag: "thinking", label: "capabilityThinking" },
+];
+
+/** The catalog entry a found server with no known signature is named after. */
+export const GENERIC = "openai-compatible";
+
+/** Servers that can repeat at other addresses under one catalog name, so the user may name each. */
+export const NAMEABLE = new Set(["custom", GENERIC]);
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export const hostOf = (baseUrl: string) => {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+};
+
+/** Plain http to anything but this computer: readable by whoever is on the network in between. */
+export function isUnencrypted(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return url.protocol === "http:" && !LOOPBACK.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The fullest plan-wide window, for the note beside the plan in the list. */
+export function usageNote(status: AccountStatus | null): string | null {
+  const used = (status?.signedIn ? (status.limits ?? []) : [])
+    .filter((limit) => limit.windowMins && !limit.model && !limit.spend)
+    .map((limit) => Math.round(limit.usedPercent));
+  return used.length ? `${Math.max(...used)}%` : null;
+}

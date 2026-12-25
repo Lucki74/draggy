@@ -2,6 +2,7 @@ import { pathsFromArgs } from "../agent/permissions";
 import { registerTools } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
 import type { GitChange, GitStatus } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** Git for the model. Status, diffs and history only look. Stage, unstage, commit and switching
  * branch change the repository, so they are executes-class and wait for the user's approval. Nothing
@@ -68,16 +69,7 @@ const gitStatus: ToolSpec = {
   parameters: {},
   required: [],
   usage: "{} → branch and changed files",
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (_args, ctx) => {
     const stepId = ctx.newId();
@@ -132,16 +124,7 @@ const gitDiff: ToolSpec = {
   },
   required: [],
   usage: '{"path": "src/App.tsx"} → the changes to that file',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (args, ctx) => {
     const target = typeof args.path === "string" && args.path.trim() ? args.path.trim() : "";
@@ -190,18 +173,7 @@ const gitDiff: ToolSpec = {
 };
 
 // Git runs on the computer, not in the sandbox, so every mode but YOLO asks first.
-const WRITE_ANNOTATIONS = {
-  executes: true,
-  outsideSandbox: true,
-  readOnly: false,
-  readOnlyHint: false,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: false,
-  idempotentHint: false,
-  openWorld: false,
-  openWorldHint: false,
-} as const;
+const WRITE_ANNOTATIONS = toolFlags({ executes: true, outsideSandbox: true });
 
 const canWrite = (environment: Parameters<NonNullable<ToolSpec["available"]>>[0]) =>
   Boolean(environment.hasFolder && environment.hasGit) && !environment.readOnlyTools;
@@ -215,16 +187,7 @@ const gitLog: ToolSpec = {
   },
   required: [],
   usage: '{"limit": 10} → the ten latest commits',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (args, ctx) => {
     const result = await api()?.log(workspaceOf(ctx), Number(args.limit) || 20);
@@ -243,16 +206,7 @@ const gitBranches: ToolSpec = {
   parameters: {},
   required: [],
   usage: "{} → the local branches",
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (_args, ctx) => {
     const result = await api()?.branches(workspaceOf(ctx));
