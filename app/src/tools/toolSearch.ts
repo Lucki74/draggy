@@ -1,6 +1,7 @@
 import { TOOL_SEARCH, allTools, availableTools, toolOk } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
 import type { SearchStep } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** Loads held-back external tools the model picks from MORE TOOLS. A loaded tool stays declared for the conversation. */
 
@@ -52,16 +53,7 @@ export const toolSearch: ToolSpec = {
   },
   required: ["query"],
   usage: '{"query": "github__create_issue"} → that tool\'s description, and the tool becomes callable',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   run: async (args, ctx) => {
     const found = findTools(String(args.query), searchable(ctx), ctx.environment?.loadedTools);
     if (found.length === 0) {

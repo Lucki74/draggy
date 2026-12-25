@@ -2,7 +2,11 @@ import { useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button as UiButton } from "../ui/Button";
 import type { InstalledModel } from "../llama";
-import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow, ScanStatus, type Pane } from "../providers/ProviderRows";
+import { AddProvider } from "../providers/AddProvider";
+import { AccountRow } from "../providers/ProviderAccountRow";
+import { DiscoveredRow, EngineRow, ScanStatus } from "../providers/ProviderLocalRows";
+import type { Pane } from "../providers/providerParts";
+import { InstanceRow } from "../providers/ProviderRows";
 import { useProviders } from "../providers/useProviders";
 
 type Translate = (key: string) => string;

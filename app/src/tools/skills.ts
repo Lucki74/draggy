@@ -2,6 +2,7 @@ import { logSwallow } from "../logger";
 import { registerTools } from "./registry";
 import type { ToolSpec } from "./registry";
 import { renderSkill, renderSkillFile } from "../skills/skills";
+import { toolFlags } from "../agent/permissions";
 
 /** Fetches a skill's instructions by id, once the model has picked one from the names and
  * descriptions in the prompt, and any file that came with it. */
@@ -24,16 +25,7 @@ const useSkill: ToolSpec = {
   },
   required: ["id"],
   usage: '{"id": "invoices"} → the instructions that skill holds',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasSkills),
   run: async (args, ctx) => {
     const id = String(args.id);
