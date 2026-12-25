@@ -23,9 +23,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same ref makes the older run pointless.
+# A newer push to a pull request makes the older run pointless. Each commit on main keeps its own run, since
+# the release workflow checks it before publishing.
 concurrency:
-  group: core-${{ github.ref }}
+  group: core-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
