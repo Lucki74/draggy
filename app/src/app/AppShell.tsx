@@ -9,7 +9,7 @@ import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
-import { registerOverlay, wholeWindow } from "../ui/overlays";
+import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
 import { ConfirmDialog } from "../settings/Controls";
@@ -50,6 +50,7 @@ import { trustForTask } from "../agent/projectHooks";
 import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
+import { useSettingsFocus } from "./useSettingsFocus";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -158,7 +159,10 @@ export default function AppShell({
   useEffect(() => {
     logBreadcrumb(`screen:${viewMode}`);
   }, [viewMode]);
-  useEffect(() => (viewMode === "settings" ? registerOverlay(wholeWindow) : undefined), [viewMode]);
+  const settingsOpen = viewMode === "settings";
+  useEffect(() => (settingsOpen ? registerOverlay(wholeWindow) : undefined), [settingsOpen]);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  useSettingsFocus(settingsOpen, settingsRef);
   // Read again on leaving settings, where an engine or a model may have been installed.
   const imageEngine = useImageEngine(viewMode);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({
@@ -239,7 +243,7 @@ export default function AppShell({
     rightPaneWidth,
     dockOverlay,
     observeWorkArea,
-    startResizeRightPane,
+    paneResize,
   } = useShellLayout({ canvasPath });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
@@ -594,7 +598,8 @@ export default function AppShell({
         handleNewChat();
       } else if (e.key === "," && !e.shiftKey) {
         e.preventDefault();
-        openSettings("general");
+        // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
+        if (!topModal()) openSettings("general");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -1072,7 +1077,7 @@ export default function AppShell({
       e.preventDefault();
       const regions = ["sidebar", "transcript", "composer", "dock"]
         .map((r) => document.querySelector<HTMLElement>(`[data-region="${r}"]`))
-        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.hasAttribute("inert")));
+        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.closest("[inert]")));
 
       if (regions.length === 0) return;
       const activeEl = document.activeElement;
@@ -1576,6 +1581,7 @@ export default function AppShell({
         />
 
         <Sidebar
+          covered={settingsOpen}
           mode={mode}
           codeHome={codeHome}
           activeWorkspaceId={active.id}
@@ -1755,7 +1761,7 @@ export default function AppShell({
               rootPath={dockRootPath}
               gitStatus={gitStatus}
               t={t}
-              onStartResize={startResizeRightPane}
+              resize={paneResize}
               onPlanChange={(items: PlanItem[]) =>
                 store.updateSession(currentChatId!, (session) => ({
                   ...session,
@@ -1791,6 +1797,7 @@ export default function AppShell({
         />
 
         <div
+          ref={settingsRef}
           className={
             viewMode === "settings"
               ? "absolute inset-0 z-20 flex flex-col bg-[var(--bg-base)]"
