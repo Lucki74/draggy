@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn extracts_text_from_unsupported_type_as_error() {
-        let error = extract_text("notes.txt", b"plain").unwrap_err();
+        let error = document_text("notes.txt", b"plain").unwrap_err();
         assert_eq!(error.to_string(), "Unsupported document type");
     }
 }
