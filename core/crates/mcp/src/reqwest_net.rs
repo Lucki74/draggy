@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use crate::http::is_event_stream;
 use crate::net::{Http, Method, NetError, Request, Response};
 
 /// As many redirects as reqwest's default policy follows.
@@ -47,40 +48,68 @@ impl ReqwestHttp {
     }
 }
 
+impl ReqwestHttp {
+    fn builder(&self, request: Request) -> reqwest::RequestBuilder {
+        let method = match request.method {
+            Method::Get => reqwest::Method::GET,
+            Method::Post => reqwest::Method::POST,
+            Method::Delete => reqwest::Method::DELETE,
+        };
+        let mut builder = self.client.request(method, &request.url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        match request.body {
+            Some(body) => builder.body(body),
+            None => builder,
+        }
+    }
+}
+
 impl Http for ReqwestHttp {
     fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send {
-        let client = self.client.clone();
+        let limit = request.timeout;
+        let builder = self.builder(request).timeout(limit);
         async move {
-            let method = match request.method {
-                Method::Get => reqwest::Method::GET,
-                Method::Post => reqwest::Method::POST,
-                Method::Delete => reqwest::Method::DELETE,
-            };
-            let mut builder = client
-                .request(method, &request.url)
-                .timeout(request.timeout);
-            for (name, value) in &request.headers {
-                builder = builder.header(name.as_str(), value.as_str());
-            }
-            if let Some(body) = request.body {
-                builder = builder.body(body);
-            }
             let response = builder.send().await.map_err(map_error)?;
-            let status = response.status().as_u16();
-            let headers = response
-                .headers()
-                .iter()
-                .filter_map(|(name, value)| {
-                    Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
-                })
-                .collect();
-            let body = response.text().await.map_err(map_error)?;
-            Ok(Response {
-                status,
-                headers,
-                body,
-            })
+            let mut answer = head_of(&response);
+            answer.body = response.text().await.map_err(map_error)?;
+            Ok(answer)
         }
+    }
+
+    async fn listen(
+        &self,
+        request: Request,
+        heard: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<Response, NetError> {
+        let limit = request.timeout;
+        let mut response = tokio::time::timeout(limit, self.builder(request).send())
+            .await
+            .map_err(|_| NetError::Timeout)?
+            .map_err(map_error)?;
+        let answer = head_of(&response);
+        if answer.ok() && is_event_stream(answer.header("content-type")) {
+            while let Some(chunk) = response.chunk().await.map_err(map_error)? {
+                heard(&String::from_utf8_lossy(&chunk));
+            }
+        }
+        Ok(answer)
+    }
+}
+
+/// The status and headers of a response, with no body yet.
+fn head_of(response: &reqwest::Response) -> Response {
+    Response {
+        status: response.status().as_u16(),
+        headers: response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+            })
+            .collect(),
+        body: String::new(),
     }
 }
 
@@ -135,6 +164,27 @@ mod tests {
         assert!(response.ok());
         assert_eq!(response.header("x-probe"), Some("yes"));
         assert_eq!(response.body, "ok");
+    }
+
+    #[tokio::test]
+    async fn a_stream_is_heard_as_it_comes_and_other_answers_are_not() {
+        let http = ReqwestHttp::new().expect("client");
+        let heard = std::sync::Mutex::new(String::new());
+        let hear = |text: &str| heard.lock().expect("lock").push_str(text);
+
+        let port = serve_once("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {}\n\n")
+            .await;
+        let request = get(format!("http://127.0.0.1:{port}/mcp"));
+        let answer = http.listen(request, &hear).await.expect("stream");
+        assert_eq!(answer.status, 200);
+        assert_eq!(*heard.lock().expect("lock"), "data: {}\n\n");
+
+        let port = serve_once("HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/event-stream\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno")
+            .await;
+        let request = get(format!("http://127.0.0.1:{port}/mcp"));
+        let answer = http.listen(request, &hear).await.expect("answer");
+        assert_eq!(answer.status, 405);
+        assert_eq!(*heard.lock().expect("lock"), "data: {}\n\n");
     }
 
     #[tokio::test]

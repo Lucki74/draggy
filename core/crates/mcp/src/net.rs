@@ -67,4 +67,18 @@ pub enum NetError {
 /// Sends one request and returns its response. Implementations must not panic.
 pub trait Http: Send + Sync {
     fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send;
+
+    /// Opens an event stream and hands its text to `heard` until the server ends it. The response comes without the
+    /// body, and the request's timeout covers only the wait for its status. By default no server offers a stream.
+    fn listen(
+        &self,
+        _request: Request,
+        _heard: &(dyn Fn(&str) + Send + Sync),
+    ) -> impl Future<Output = Result<Response, NetError>> + Send {
+        std::future::ready(Ok(Response {
+            status: 405,
+            headers: Vec::new(),
+            body: String::new(),
+        }))
+    }
 }
