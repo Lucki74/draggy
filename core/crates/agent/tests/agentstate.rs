@@ -29,6 +29,7 @@ use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::{PromptSkill, describe_skills};
 use draggy_agent::resume::{
     RESUME_BUDGET, SearchStep, build_resume_message, describe_completed_work, join_continuation,
+    strip_work_recap,
 };
 use draggy_agent::settle::settle_session;
 use draggy_agent::skills::{
@@ -384,6 +385,7 @@ fn resume(input: &Value) -> Value {
             input["before"].as_str().unwrap_or(""),
             input["after"].as_str().unwrap_or("")
         )),
+        "stripWorkRecap" => json!(strip_work_recap(input["text"].as_str().unwrap_or(""))),
         "constants" => json!({"RESUME_BUDGET": RESUME_BUDGET}),
         other => panic!("no resume op {other}"),
     }

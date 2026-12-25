@@ -675,6 +675,188 @@
         "role": "user",
         "content": "watch\n\n[Attached video: clip.mp4. It could not be read.]"
       }
+    },
+    {
+      "name": "a reply the user stopped is marked as abandoned",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "I would start by",
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "I would start by\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]"
+      }
+    },
+    {
+      "name": "a stopped mark on a user message says nothing",
+      "input": {
+        "message": {
+          "id": "u1",
+          "role": "user",
+          "content": "go on",
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "user",
+        "content": "go on"
+      }
+    },
+    {
+      "name": "a reply carries the work it did, without the steps that say nothing",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "The tests pass.",
+          "steps": [
+            {
+              "id": "s1",
+              "type": "command",
+              "content": "cargo test",
+              "isComplete": true,
+              "stdout": "3 passed"
+            },
+            {
+              "id": "s2",
+              "type": "search",
+              "content": "Searching the web",
+              "isComplete": true
+            },
+            {
+              "id": "s3",
+              "type": "create_file",
+              "content": "Created notes.md",
+              "filepath": "notes.md",
+              "filename": "notes.md",
+              "isComplete": true
+            }
+          ]
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "The tests pass.\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n- Created the file notes.md at notes.md. It is already written; do not create it again."
+      }
+    },
+    {
+      "name": "a reply carries the tool results it used, after the work and the stopped note",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "Two files.",
+          "stopped": true,
+          "steps": [
+            {
+              "id": "s1",
+              "type": "command",
+              "content": "cargo test",
+              "isComplete": true,
+              "stdout": "3 passed"
+            }
+          ],
+          "toolResults": [
+            "src/a.ts\nsrc/b.ts",
+            "3 passed"
+          ]
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "Two files.\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts\n\n3 passed"
+      }
+    },
+    {
+      "name": "a long list of work is held to its budget",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "Done.",
+          "steps": [
+            {
+              "id": "s0",
+              "type": "command",
+              "content": "step 0",
+              "isComplete": true,
+              "stdout": "output 0 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "id": "s1",
+              "type": "command",
+              "content": "step 1",
+              "isComplete": true,
+              "stdout": "output 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "id": "s2",
+              "type": "command",
+              "content": "step 2",
+              "isComplete": true,
+              "stdout": "output 2 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "id": "s3",
+              "type": "command",
+              "content": "step 3",
+              "isComplete": true,
+              "stdout": "output 3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "id": "s4",
+              "type": "command",
+              "content": "step 4",
+              "isComplete": true,
+              "stdout": "output 4 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            {
+              "id": "s5",
+              "type": "command",
+              "content": "step 5",
+              "isComplete": true,
+              "stdout": "output 5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          ]
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "Done.\n\n[Work done in this reply]\n- step 0. Output: output 0 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Do not run it again unless something has changed.\n- step 1. Output: output 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Do not run it again unless something has changed."
+      }
+    },
+    {
+      "name": "tool results on a user message are not sent",
+      "input": {
+        "message": {
+          "id": "u1",
+          "role": "user",
+          "content": "hi",
+          "toolResults": [
+            "3 passed"
+          ]
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "user",
+        "content": "hi"
+      }
     }
   ]
 }

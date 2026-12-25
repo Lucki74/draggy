@@ -43,7 +43,7 @@ import {
 } from "../../agent/contextBreakdown";
 import type { PromptParts } from "../../agent/contextBreakdown";
 import { FALLBACK_CHARS_PER_TOKEN, charsPerToken } from "../../agent/contextFit";
-import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation } from "../../agent/resume";
+import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "../../agent/resume";
 import type { SearchStep } from "../../types";
 import { readArguments } from "../../ai/llamaStream";
 import { chooseChannel, looksLikeCall, readRepair, repairPrompt, repairSchema } from "../../agent/toolChannel";
@@ -374,6 +374,8 @@ function resumeCase(input: Json): unknown {
       return buildResumeMessage(steps);
     case "joinContinuation":
       return joinContinuation(input.before as string, input.after as string);
+    case "stripWorkRecap":
+      return stripWorkRecap(input.text as string);
     case "constants":
       return { RESUME_BUDGET };
     default:

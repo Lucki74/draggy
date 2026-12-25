@@ -272,6 +272,8 @@ pub struct Seed {
     pub content: String,
     pub text_content: String,
     pub steps: Vec<SearchStep>,
+    /// The tool output the cut-off reply had gathered, sent back whole rather than as a summary.
+    pub tool_results: Vec<String>,
 }
 
 /// A fold a turn must wait for before it sends. `started` says whether anything is being folded yet.
@@ -961,6 +963,7 @@ pub fn seed_for(context: &[Message]) -> Option<Seed> {
         content,
         text_content: text.unwrap_or_default(),
         steps: steps.unwrap_or_default(),
+        tool_results: last.tool_results.clone().unwrap_or_default(),
     })
 }
 
