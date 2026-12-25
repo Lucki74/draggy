@@ -487,12 +487,9 @@ pub fn run() {
                 #[cfg(not(windows))]
                 browser::chrome_session::sweep_stale_process(&leftovers).await;
             });
-            ipc::api_server::apply_saved(app.handle());
+            ipc::keyring::start(app.handle());
             ipc::research::prune_at_start(app.handle());
-            ipc::mcp::adopt_stored_credentials(app.handle());
             ipc::providers::start_auto_refresh(app.handle());
-            ipc::web::keys::forget_telegram(app.handle());
-            ipc::remote::start_saved(app.handle());
             tray::install(app.handle());
             #[cfg(unix)]
             quit_on_signals(app.handle());

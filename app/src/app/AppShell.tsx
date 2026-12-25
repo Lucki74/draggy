@@ -107,6 +107,7 @@ import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
+import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
@@ -1483,6 +1484,7 @@ export default function AppShell({
         onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
+      <KeyringNotice t={t} />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
         {compare !== undefined && (

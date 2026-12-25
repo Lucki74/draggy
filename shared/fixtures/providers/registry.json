@@ -991,10 +991,10 @@
             }
           },
           {
-            "error": "No keystore on this system."
+            "error": "Draggy could not open the keystore."
           },
           {
-            "error": "No keystore on this system."
+            "error": "Draggy could not open the keystore."
           }
         ],
         "providers": {
