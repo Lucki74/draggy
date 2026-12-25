@@ -546,22 +546,15 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
-/// `isBinary`: control characters, or a long string that is mostly non-ASCII. Data URLs are never binary.
+/// `isBinary`: control characters and U+FFFD mark binary. Letters outside ASCII are ordinary text, and a data URL is
+/// never binary.
 pub fn is_binary(text: &str) -> bool {
     if text.is_empty() || text.starts_with("data:") {
         return false;
     }
-    if text.chars().any(|c| {
+    text.chars().any(|c| {
         matches!(c, '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{7F}'..='\u{9F}' | '\u{FFFD}')
-    }) {
-        return true;
-    }
-    let units = utf16_len(text);
-    if units > 50 {
-        let non_ascii = text.encode_utf16().filter(|unit| *unit > 127).count();
-        return non_ascii as f64 > units as f64 * 0.2;
-    }
-    false
+    })
 }
 
 /// The call as a request may carry it back. An engine's chat template parses the arguments, so unreadable ones go as
@@ -1065,6 +1058,8 @@ pub enum TurnEvent {
     Patch(AgentPatch),
     Steps(Vec<SearchStep>),
     OutOfContext(bool),
+    /// What the SessionStart hooks said, kept with the reply so later turns are told it too.
+    StartContext(String),
     Metrics(GenerationMetrics),
     Live(LiveTurn),
 }
@@ -1633,10 +1628,19 @@ fn build_wire(
     .collect();
 
     let mut wire = vec![WireMessage::text("system", system)];
+    // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
+    let start_of = |message: &Message| {
+        message
+            .start_context
+            .as_deref()
+            .filter(|context| !context.is_empty())
+            .map(|context| WireMessage::text("user", context))
+    };
     if let Some(state) = compaction {
         wire.push(WireMessage::text("user", render_compaction_block(state)));
+        wire.extend(history[..state.through_index].iter().filter_map(start_of));
     }
-    let offset = wire.len();
+    let mut message_at: HashMap<usize, &Message> = HashMap::new();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
     for message in &carried {
         let mut entry =
@@ -1644,6 +1648,8 @@ fn build_wire(
         if remote {
             entry.draggy_ref = Some(refs.reference(message));
         }
+        wire.extend(start_of(message));
+        message_at.insert(wire.len(), message);
         wire.push(entry);
     }
 
@@ -1659,6 +1665,9 @@ fn build_wire(
     }
 
     if request.is_continuation {
+        if history.len() < messages.len() {
+            wire.extend(messages.last().and_then(start_of));
+        }
         // Tool results only lived inside the cut-off turn, so what was done is rebuilt from the steps that survived.
         if let Some(resume) = request
             .seed
@@ -1684,9 +1693,8 @@ fn build_wire(
         if entry.role != "user" {
             continue;
         }
-        let key = (index >= offset)
-            .then(|| carried.get(index - offset))
-            .flatten()
+        let key = message_at
+            .get(&index)
             .map_or_else(|| index.to_string(), |message| message_key(message, index));
         let mut tail = if stamp_tails {
             tail_notes.0.get(&key).cloned()
@@ -2277,7 +2285,8 @@ impl<'a> Turn<'a> {
         } = decision
             && !context.is_empty()
         {
-            self.wire.push(WireMessage::text("user", context));
+            self.wire.push(WireMessage::text("user", context.as_str()));
+            self.emit(TurnEvent::StartContext(context));
         }
     }
 

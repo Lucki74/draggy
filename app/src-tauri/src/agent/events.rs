@@ -76,6 +76,10 @@ pub enum EventBody {
     OutOfContext {
         value: bool,
     },
+    /// What the SessionStart hooks said, kept with the reply.
+    StartContext {
+        context: String,
+    },
     Metrics {
         metrics: GenerationMetrics,
     },
@@ -206,6 +210,9 @@ impl EventBody {
                 steps: steps.clone(),
             },
             TurnEvent::OutOfContext(value) => Self::OutOfContext { value: *value },
+            TurnEvent::StartContext(context) => Self::StartContext {
+                context: context.clone(),
+            },
             TurnEvent::Metrics(metrics) => Self::Metrics {
                 metrics: metrics.clone(),
             },

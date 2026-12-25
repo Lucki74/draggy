@@ -177,6 +177,7 @@ function shownPart<Part extends Message | MessageVersion>(part: Part): Part {
   };
   delete shown.provider_state;
   delete shown.toolResults;
+  delete shown.startContext;
   delete shown.tail;
   return shown;
 }

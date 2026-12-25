@@ -1,0 +1,424 @@
+{
+  "area": "agentturn",
+  "description": "What a SessionStart hook prints, kept with the reply it came with and sent again with every later turn of the chat.",
+  "cases": [
+    {
+      "name": "what a session-start hook prints is sent with the first turn and handed over to be kept",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "lifecycleHooks": true,
+        "startHookSays": "The project's codename is Heron.",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Hello there."
+          }
+        ],
+        "passes": [
+          {
+            "content": [
+              "Hi."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Hello there.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The project's codename is Heron."
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Hi.",
+          "textContent": "Hi.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "hook",
+            "event": "SessionStart"
+          },
+          {
+            "type": "startContext",
+            "context": "The project's codename is Heron."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "hook",
+            "event": "Stop"
+          },
+          {
+            "type": "patch",
+            "textContent": "Hi.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a later turn sends it again, before the reply it came with, and runs no session-start hook",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "lifecycleHooks": true,
+        "startHookSays": "The project's codename is Heron.",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Hello there."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Hi.",
+            "textContent": "Hi.",
+            "startContext": "The project's codename is Heron."
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "What is the codename?"
+          }
+        ],
+        "passes": [
+          {
+            "content": [
+              "Heron."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Hello there."
+              },
+              {
+                "role": "user",
+                "content": "The project's codename is Heron."
+              },
+              {
+                "role": "assistant",
+                "content": "Hi."
+              },
+              {
+                "role": "user",
+                "content": "What is the codename?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Heron.",
+          "textContent": "Heron.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "hook",
+            "event": "Stop"
+          },
+          {
+            "type": "patch",
+            "textContent": "Heron.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "it stays word for word once its reply is folded into the notes",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "lifecycleHooks": true,
+        "startHookSays": "The project's codename is Heron.",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Hello there."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Hi.",
+            "textContent": "Hi.",
+            "startContext": "The project's codename is Heron."
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "Tell me a joke."
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "No.",
+            "textContent": "No."
+          },
+          {
+            "id": "u3",
+            "role": "user",
+            "content": "What is the codename?"
+          }
+        ],
+        "compaction": {
+          "throughIndex": 2,
+          "summary": "They said hello.",
+          "updatedAt": 1
+        },
+        "passes": [
+          {
+            "content": [
+              "Heron."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "[Record of the earlier part of this conversation, condensed to save space. These are established facts, not a new question. Continue from the messages that follow.]\n\nThey said hello.\n\n[End of record. The conversation continues below, in full.]"
+              },
+              {
+                "role": "user",
+                "content": "The project's codename is Heron."
+              },
+              {
+                "role": "user",
+                "content": "Tell me a joke."
+              },
+              {
+                "role": "assistant",
+                "content": "No."
+              },
+              {
+                "role": "user",
+                "content": "What is the codename?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Heron.",
+          "textContent": "Heron.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "hook",
+            "event": "Stop"
+          },
+          {
+            "type": "patch",
+            "textContent": "Heron.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a first reply that goes on after a cut is told it too",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "lifecycleHooks": true,
+        "startHookSays": "The project's codename is Heron.",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write the report."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "The report",
+            "textContent": "The report",
+            "startContext": "The project's codename is Heron.",
+            "cut": true
+          }
+        ],
+        "isContinuation": true,
+        "seed": {
+          "content": "The report",
+          "textContent": "The report",
+          "steps": []
+        },
+        "passes": [
+          {
+            "content": [
+              " is done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write the report."
+              },
+              {
+                "role": "user",
+                "content": "The project's codename is Heron."
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "The report"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "The report is done.",
+          "textContent": "The report is done.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "hook",
+            "event": "Stop"
+          },
+          {
+            "type": "patch",
+            "textContent": "The report is done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    }
+  ]
+}

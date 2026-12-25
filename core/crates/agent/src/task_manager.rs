@@ -140,6 +140,9 @@ pub struct Message {
     pub interrupted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_results: Option<Vec<String>>,
+    /// What the SessionStart hooks said before this reply, sent again with every later turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_context: Option<String>,
     /// The line as typed, when `content` is a command's expanded prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_text: Option<String>,
@@ -366,6 +369,7 @@ pub enum TurnPatch {
         value: bool,
         info: Option<OutOfContextInfo>,
     },
+    StartContext(String),
     Plan(Value),
     /// A quiet line in the chat, such as a hook that failed, written as a user message the person sees.
     Notice {
@@ -788,6 +792,11 @@ impl TaskManager {
                     message.content = content;
                     message.text_content = Some(text_content);
                     message.steps = Some(steps);
+                }
+            }
+            TurnPatch::StartContext(context) => {
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.start_context = Some(context);
                 }
             }
             TurnPatch::Steps(steps) => {

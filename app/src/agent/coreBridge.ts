@@ -19,6 +19,7 @@ export type CoreEventBody =
   | { type: "steps"; steps: SearchStep[] }
   | ReplyDelta
   | { type: "outOfContext"; value: boolean }
+  | { type: "startContext"; context: string }
   | { type: "metrics"; metrics: GenerationMetrics }
   | { type: "live"; live: LiveTurn }
   | { type: "grant"; tool: string; target: string | null }

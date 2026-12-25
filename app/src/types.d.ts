@@ -1244,6 +1244,8 @@ export interface MessageVersion {
   provider_state?: ProviderState;
   /** The tool output this reply worked from, cut to fit, sent with it on later turns. */
   toolResults?: string[];
+  /** What the SessionStart hooks said before this reply, sent again with every later turn. */
+  startContext?: string;
   /** The turn ended in an error, described by `error`; content keeps only what was generated. */
   failed?: boolean;
   error?: string;
@@ -1297,6 +1299,8 @@ export interface Message {
   provider_state?: ProviderState;
   /** The tool output this reply worked from, cut to fit, sent with it on later turns. */
   toolResults?: string[];
+  /** What the SessionStart hooks said before this reply, sent again with every later turn. */
+  startContext?: string;
   /** The turn ended in an error, described by `error`; content keeps only what was generated. */
   failed?: boolean;
   error?: string;

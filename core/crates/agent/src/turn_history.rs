@@ -14,7 +14,7 @@ type Fields = Map<String, Value>;
 pub const MAX_VERSIONS: usize = 10;
 
 /// The outcome flags a reply version keeps only when it has them.
-const REPLY_FLAGS: [&str; 7] = [
+const REPLY_FLAGS: [&str; 8] = [
     "failed",
     "error",
     "errorKind",
@@ -22,6 +22,7 @@ const REPLY_FLAGS: [&str; 7] = [
     "cut",
     "ending",
     "toolResults",
+    "startContext",
 ];
 
 fn fields_of<T: Serialize>(value: &T) -> Fields {
@@ -120,6 +121,7 @@ fn own_version(message: &Fields) -> Fields {
     for key in [
         "provider_state",
         "toolResults",
+        "startContext",
         "error",
         "errorKind",
         "ending",

@@ -62,25 +62,53 @@ pub struct Noticed {
 pub struct HookRunner {
     set: HookSet,
     loaded: bool,
+    /// What SessionStart decided. A turn tried again after a failed connection is the same start of the same session.
+    started: Option<HookDecision>,
 }
 
 const CONTINUE: HookDecision = HookDecision::Continue { context: None };
 
 impl HookRunner {
     pub fn new(set: HookSet) -> Self {
-        Self { set, loaded: false }
+        Self {
+            set,
+            ..Self::default()
+        }
     }
 
     /// The hooks of a subagent's calls. Its parent ran hooks for the call that started it, so the chat has already
     /// heard about the project file.
     pub fn for_child(set: HookSet) -> Self {
-        Self { set, loaded: true }
+        Self {
+            set,
+            loaded: true,
+            ..Self::default()
+        }
     }
 
     /// Runs the hooks of `event`. `tool` is the call's name for tool events, "" for a call with none, which matches no
     /// tool. `aborted` says the chat was stopped, read before each hook. `run_one` runs one hook to its decision, and
     /// `notify` hears each notice as it comes.
     pub fn run(
+        &mut self,
+        event: HookEvent,
+        tool: Option<&str>,
+        aborted: &dyn Fn() -> bool,
+        run_one: &mut dyn FnMut(&HookEntry) -> HookDecision,
+        notify: &mut dyn FnMut(Noticed),
+    ) -> HookDecision {
+        if event != HookEvent::SessionStart {
+            return self.run_all(event, tool, aborted, run_one, notify);
+        }
+        if let Some(decision) = &self.started {
+            return decision.clone();
+        }
+        let decision = self.run_all(event, tool, aborted, run_one, notify);
+        self.started = Some(decision.clone());
+        decision
+    }
+
+    fn run_all(
         &mut self,
         event: HookEvent,
         tool: Option<&str>,

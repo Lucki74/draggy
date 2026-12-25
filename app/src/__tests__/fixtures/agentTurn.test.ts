@@ -376,6 +376,9 @@ export async function driveTurn(input: Json): Promise<Json> {
       shownKinds = JSON.stringify(kinds);
       events.push({ type: "steps", stepTypes: kinds });
     },
+    onStartContext: (context) => {
+      events.push({ type: "startContext", context });
+    },
     onOutOfContext: (outOfContext, info) => {
       events.push({ type: "outOfContext", value: outOfContext });
       outOfContextInfo = info ?? null;
@@ -410,7 +413,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       ? {
           runLifecycleHook: async (event) => {
             events.push({ type: "hook", event });
-            return { action: "continue" };
+            return { action: "continue", ...(event === "SessionStart" && input.startHookSays ? { context: input.startHookSays as string } : {}) };
           },
         }
       : {}),
@@ -449,6 +452,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         messages: input.messages as Message[],
         isContinuation: Boolean(input.isContinuation),
         seed: (input.seed ?? null) as never,
+        compaction: (input.compaction ?? null) as never,
         ...(permission ? { permission: { mode: permission.mode as never, grants: (permission.grants ?? []) as never, rules: (permission.rules ?? []) as never } } : {}),
         signal: controller.signal,
       },
