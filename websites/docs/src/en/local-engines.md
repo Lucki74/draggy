@@ -15,4 +15,4 @@ Start the server, then press **Scan**. Draggy tries each one's usual port on thi
 
 ## Local API
 
-Draggy can also serve its own models to other programs. It is off by default, listens on `127.0.0.1:11500`, speaks the OpenAI `/v1/chat/completions` format, needs a key, and answers two replies at a time. It is under `Settings → Local API`.
+Draggy can also serve its own models to other programs. It is off by default, listens on `127.0.0.1:11500`, speaks the OpenAI, Anthropic and Ollama formats, needs a key, and answers two requests at a time by default. It is under `Settings → API`.
