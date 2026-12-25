@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ResearchPage } from "../settings/ResearchPage";
 import { WebSearchPage } from "../settings/GeneralPages";
 import { followUpTarget, reportOf, runsMatching } from "../research/libraryView";
@@ -125,6 +125,7 @@ describe("interrupted research", () => {
     expect(onResume).toHaveBeenCalledWith(INTERRUPTED);
     research.resumable.mockResolvedValue({ success: true, runs: [] });
     fireEvent.click(screen.getByText("researchDiscard"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("researchDiscard"));
     expect(research.session.cancel).toHaveBeenCalledWith("r9");
     await waitFor(() => expect(screen.queryByText("Why is the sky blue?")).toBeNull());
   });
