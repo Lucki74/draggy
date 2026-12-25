@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { useChatSession } from "../chat/useChatSession";
+import { ComposerPreview } from "../ui/gallery/ComposerPreview";
+import type { AppSettings, ChatSession } from "../types";
+
+/** The message box keeps what was typed, and says so when something could not be added. */
+
+const speech = vi.hoisted(() => ({ startRecording: vi.fn(), transcribe: vi.fn() }));
+vi.mock("../speech", () => ({ ...speech, isSpeechSupported: () => true }));
+
+const nothing = () => {};
+let nextId = 0;
+
+function open() {
+  const chat = { id: `chat-${++nextId}`, title: "", messages: [{ id: "m", role: "user", content: "Hi" }], updatedAt: 0 } as unknown as ChatSession;
+  const onNewChat = vi.fn();
+  const settings = {} as AppSettings;
+  const view = renderHook(() =>
+    useChatSession({ model: "", chat, surface: "chat", settings, skills: [], onNewChat, onOpenSettings: nothing, onPatchSettings: nothing, t: (key) => key }),
+  );
+  return { ...view, session: () => view.result.current, onNewChat };
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  delete (window as { draggy?: unknown }).draggy;
+});
+
+describe("a built-in command", () => {
+  it.each([
+    ["/new sort this table", 4, "sort this table"],
+    ["/ne\nsort this table", 3, "sort this table"],
+    ["/new", 4, ""],
+  ])("typed as %j removes only itself", (typed, caret, left) => {
+    const { session, onNewChat } = open();
+    act(() => {
+      session().setInput(typed);
+      session().setCaret(caret);
+    });
+    act(() => void session().runSlashCommand("new"));
+    expect(session().input).toBe(left);
+    expect(onNewChat).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the microphone", () => {
+  /** A microphone that opens when the test says so. */
+  const slowMicrophone = () => {
+    const recorder = { analyser: null, stop: vi.fn(), cancel: vi.fn() };
+    let ready = nothing;
+    speech.startRecording.mockImplementation(() => new Promise((resolve) => (ready = () => resolve(recorder))));
+    return { recorder, ready: () => act(async () => ready()) };
+  };
+
+  it("opens once when it is clicked twice", async () => {
+    const { ready } = slowMicrophone();
+    const { session } = open();
+    act(() => void session().handleMicClick());
+    expect(session().micState).toBe("starting");
+    act(() => void session().handleMicClick());
+    await ready();
+    expect(session().micState).toBe("recording");
+    expect(speech.startRecording).toHaveBeenCalledOnce();
+  });
+
+  it("opens once when both clicks come before the button changed", async () => {
+    const { ready } = slowMicrophone();
+    const { session } = open();
+    act(() => {
+      void session().handleMicClick();
+      void session().handleMicClick();
+    });
+    await ready();
+    expect(session().micState).toBe("recording");
+    expect(speech.startRecording).toHaveBeenCalledOnce();
+  });
+
+  it("is let go when the message box closed while it was opening", async () => {
+    const { ready, recorder } = slowMicrophone();
+    const { session, unmount } = open();
+    act(() => void session().handleMicClick());
+    unmount();
+    await ready();
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe("adding files", () => {
+  const video = { pick: vi.fn(), import: vi.fn(), index: vi.fn(async () => ({ success: false })) };
+  beforeEach(() => {
+    (window as { draggy?: unknown }).draggy = { video };
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("no portal"))],
+    ["is refused", async () => ({ success: false, error: "busy" })],
+  ])("says so when the picker %s", async (_, answer) => {
+    video.pick.mockImplementation(answer);
+    const { session } = open();
+    await act(() => session().pickFiles());
+    expect(session().fileErrors).toEqual(["filePickerFailed"]);
+  });
+
+  it("says nothing when the user closes the picker", async () => {
+    video.pick.mockResolvedValue({ success: false, cancelled: true, error: "" });
+    const { session } = open();
+    await act(() => session().pickFiles());
+    expect(session().fileErrors).toEqual([]);
+  });
+
+  it("keeps the other files when a video cannot be imported", async () => {
+    video.pick.mockResolvedValue({
+      success: true,
+      files: [
+        { path: "/a.mp4", name: "a.mp4", size: 5, data: null },
+        { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
+      ],
+    });
+    video.import.mockRejectedValue(new Error("disk full"));
+    const { session } = open();
+    await act(() => session().pickFiles());
+    expect(session().attachedFiles.map((file) => file.name)).toEqual(["b.csv"]);
+    expect(session().fileErrors).toEqual(["a.mp4 - unsupportedFile"]);
+  });
+});
+
+describe("the message box", () => {
+  it("sends a message with an unreadable character as it was typed", () => {
+    const onSendMessage = vi.fn();
+    render(<ComposerPreview onSendMessage={onSendMessage} attachedFiles={[]} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Why is this Caf\uFFFD?\u0007" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSendMessage).toHaveBeenCalledWith("Why is this Caf\uFFFD?", [], undefined);
+  });
+
+  it("names the highlighted command to a screen reader", () => {
+    render(<ComposerPreview slashMatches={[{ id: "new", label: "New" }, { id: "image", label: "Image" }]} />);
+    const field = screen.getByRole("textbox");
+    const highlighted = screen.getByRole("option", { selected: true });
+    expect(field.getAttribute("aria-activedescendant")).toBe(highlighted.id);
+    expect(field.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+  });
+
+  it("names the highlighted file to a screen reader, and nothing once the list is closed", async () => {
+    render(<ComposerPreview />);
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(field, { target: { value: "@ment", selectionStart: 5, selectionEnd: 5 } });
+    expect(field.getAttribute("aria-activedescendant") ?? "").toBe("");
+    const option = await screen.findByRole("option", { selected: true });
+    expect(field.getAttribute("aria-activedescendant")).toBe(option.id);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+});
