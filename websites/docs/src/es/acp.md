@@ -151,7 +151,7 @@ La memoria, el navegador interactivo y la generación de imágenes son solo de l
 ## Sesiones y peticiones
 
 - El menú de modelos del editor lista el modelo elegido y los demás que Draggy conoce para ese proveedor. Un modelo que elijas (`session/set_model`) se aplica desde la siguiente petición.
-- Después de cada petición, Draggy guarda la sesión en la carpeta `acp-sessions` de su carpeta de datos, una base de datos aparte de los chats de la app. El editor puede volver a abrirla más tarde (`session/load`), con su conversación y su modo.
+- Después de cada petición, Draggy guarda la sesión en la carpeta `acp-sessions` de su carpeta de datos, una base de datos aparte de los chats de la app. El editor puede volver a abrirla más tarde (`session/load`), con su conversación, sus llamadas a herramientas y su modo.
 - Las imágenes van al modelo con la petición: PNG, JPEG, WebP y GIF, hasta 20 MiB cada una y 10 por petición.
 - También van hasta 64 archivos mencionados con `@`. Un archivo de texto de más de 256 KiB se corta, y se le dice al modelo que lea el resto.
 - Detener la respuesta en el editor (`session/cancel`) cancela el turno, incluida una pregunta de permiso que siga abierta.
@@ -171,5 +171,4 @@ Cuando el editor ofrece terminales (`clientCapabilities.terminal`), un comando q
 
 - Audio en las peticiones.
 - Servidores MCP por SSE.
-- Las llamadas a herramientas de peticiones anteriores en una sesión que el editor vuelve a abrir. Solo ve las peticiones y respuestas anteriores, así que el modelo vuelve a leer un archivo cuando lo necesita.
 - Iniciar sesión directamente en ChatGPT o Claude. Úsalos a través de la app de Draggy abierta.

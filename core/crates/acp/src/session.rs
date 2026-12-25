@@ -940,11 +940,13 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
     let stopped = halt
         .reason()
         .or_else(|| sink.is_broken().then_some(Outcome::Failed));
-    let (stop_reason, text, error) = match result {
+    let (stop_reason, text, error, steps, tool_results) = match result {
         Err(error) => (
             stopped.unwrap_or(Outcome::Failed),
             String::new(),
             Some(error.to_string()),
+            Vec::new(),
+            Vec::new(),
         ),
         Ok(result) => {
             let outcome = if result.aborted {
@@ -956,7 +958,13 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
             } else {
                 Outcome::Done
             };
-            (outcome, result.text_content, None)
+            (
+                outcome,
+                result.text_content,
+                None,
+                result.steps,
+                result.tool_results,
+            )
         }
     };
     Summary {
@@ -964,6 +972,8 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
         text,
         error: error.filter(|_| stop_reason == Outcome::Failed),
         start_context: None,
+        steps,
+        tool_results,
     }
 }
 

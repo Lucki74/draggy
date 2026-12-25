@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::io;
 
+use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_providers::types::FinishReason;
 use serde_json::Value;
@@ -26,6 +27,9 @@ pub struct Summary {
     pub error: Option<String>,
     /// What the session-start hooks said, kept with the reply so later turns are told it too.
     pub start_context: Option<String>,
+    /// The work of the turn and what its tools returned, kept for the same reason.
+    pub steps: Vec<SearchStep>,
+    pub tool_results: Vec<String>,
 }
 
 /// One thing a turn did. The turn never copies the key into one; tool output and answers pass as written.

@@ -151,7 +151,7 @@ La mémoire, le navigateur interactif et la génération d'images restent propre
 ## Sessions et requêtes
 
 - Le menu des modèles de l'éditeur liste le modèle choisi et les autres que Draggy connaît pour ce fournisseur. Un modèle que vous choisissez (`session/set_model`) s'applique à partir de la requête suivante.
-- Après chaque requête, Draggy enregistre la session dans le dossier `acp-sessions` de son dossier de données, une base séparée des conversations de l'application. L'éditeur peut la rouvrir plus tard (`session/load`), avec sa conversation et son mode.
+- Après chaque requête, Draggy enregistre la session dans le dossier `acp-sessions` de son dossier de données, une base séparée des conversations de l'application. L'éditeur peut la rouvrir plus tard (`session/load`), avec sa conversation, ses appels d'outils et son mode.
 - Les images partent au modèle avec la requête : PNG, JPEG, WebP et GIF, jusqu'à 20 Mio chacune et 10 par requête.
 - Jusqu'à 64 fichiers mentionnés avec `@` partent aussi. Un fichier texte de plus de 256 Kio est coupé, et le modèle est invité à lire la suite.
 - Arrêter la réponse dans l'éditeur (`session/cancel`) annule le tour, y compris une demande de permission encore ouverte.
@@ -171,5 +171,4 @@ Quand l'éditeur propose des terminaux (`clientCapabilities.terminal`), une comm
 
 - L'audio dans les requêtes.
 - Les serveurs MCP en SSE.
-- Les appels d'outils des requêtes précédentes dans une session que l'éditeur rouvre. Elle voit seulement les requêtes et les réponses précédentes, donc le modèle relit un fichier quand il en a besoin.
 - La connexion directe à ChatGPT ou Claude. Passez par l'application Draggy en cours d'exécution.
