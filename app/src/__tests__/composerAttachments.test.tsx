@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { updateDraft } from "../chat/composerDrafts";
 import { useChatSession } from "../chat/useChatSession";
 import { translations } from "../translations";
 import type { AppSettings, ChatSession } from "../types";
@@ -36,6 +37,9 @@ describe("attachments after a send", () => {
 });
 
 describe("a document that is too long to read whole", () => {
+  // A draft keeps its files while the app runs, so the next test would find them.
+  afterEach(() => updateDraft("draft_new_chat", () => ({ files: [] })));
+
   const attach = async (truncated: boolean) => {
     (window as { draggy?: unknown }).draggy = { readDocument: vi.fn(async () => ({ success: true, text: "the start", truncated })) };
     const { result } = renderHook(() =>
