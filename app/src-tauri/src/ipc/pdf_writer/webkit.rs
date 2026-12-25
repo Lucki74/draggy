@@ -65,9 +65,9 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const sized = own(Document, 'compatMode')(document) === 'BackCompat' ? body : page;
 
     // On the element itself these win over any rule of the page, also over its important ones.
+    const styleOf = (element) => (element instanceof HTMLFormElement ? formStyle(element) : element.style);
     const set = (element, styles) => {
-        const style = element instanceof HTMLFormElement ? formStyle(element) : element.style;
-        for (const [name, value] of Object.entries(styles)) style.setProperty(name, value, 'important');
+        for (const [name, value] of Object.entries(styles)) styleOf(element).setProperty(name, value, 'important');
     };
     const setAll = (styles) => {
         const sheet = own(Document, 'createElement')(document, 'style');
@@ -78,10 +78,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
 
     // Paper shows how an animation ends, or where it was paused. One without an end leaves no trace.
     const clock = own(Document, 'timeline')(document);
-    for (const animation of own(Document, 'getAnimations')(document)) {
+    const end = (animation) => {
         try {
-            // One that follows scrolling has no end of its own.
-            if (animation.timeline !== clock) animation.timeline = clock;
             if (animation.playState !== 'paused') animation.finish();
             animation.commitStyles();
         } catch {
@@ -89,6 +87,29 @@ const COLUMNS: &str = r"(width, height, distance) => {
         }
         // Only switched off by a style, it may keep its layer.
         animation.effect = null;
+    };
+    const animations = own(Document, 'getAnimations')(document);
+    for (const animation of animations) if (animation.timeline === clock) end(animation);
+    // One that follows scrolling may show its element in the end or hide it, and counts only where it shows more.
+    const ends = animations.filter((animation) => animation.effect).map((animation) => {
+        const { target } = animation.effect;
+        const style = styleOf(target);
+        const before = style.cssText;
+        animation.timeline = clock;
+        end(animation);
+        const after = style.cssText;
+        style.cssText = before;
+        return [target, after];
+    });
+    const visibility = (element) => {
+        const style = getComputedStyle(element);
+        return style.visibility === 'visible' ? Number(style.opacity) : 0;
+    };
+    for (const [target, after] of ends) {
+        const style = styleOf(target);
+        const [shown, before] = [visibility(target), style.cssText];
+        style.cssText = after;
+        if (visibility(target) <= shown) style.cssText = before;
     }
     // WebKit does not divide a layer of its own among columns, and what is on it goes missing after the first sheet.
     // So nothing may keep what gives it one: these styles, a fixed or sticky place, scrolling and depth.
@@ -104,16 +125,21 @@ const COLUMNS: &str = r"(width, height, distance) => {
         const { overflowX, overflowY } = getComputedStyle(element);
         return scrolls(overflowX) || scrolls(overflowY);
     });
-    // One that fills most of the window holds the page itself, so all of it goes on paper. The boxes around it are as
-    // large as the window and grow with it, except for one that already hides something.
+    // One seen in most of the window holds the page itself, so all of it goes on paper. The boxes around it are as
+    // large as the window and grow with it.
     const main = new Set();
     const growing = new Map();
     for (const element of scrollers) {
+        let { top, bottom } = boxOf(element);
         const { left, right } = boxOf(element);
-        const isInSight = left < width && right > 0;
-        if (!isInSight || clientHeightOf(element) <= height / 2 || !isTall(element)) continue;
         const around = [element];
-        for (let box = parentOf(element); box !== body; box = parentOf(box)) if (!isTall(box)) around.push(box);
+        for (let box = parentOf(element); box !== body; box = parentOf(box)) {
+            around.push(box);
+            if (getComputedStyle(box).overflowY === 'visible') continue;
+            top = Math.max(top, boxOf(box).top);
+            bottom = Math.min(bottom, boxOf(box).bottom);
+        }
+        if (left >= width || right <= 0 || bottom - top <= height / 2 || !isTall(element)) continue;
         // One that is centred by a transform would lose its top.
         if (around.some((box) => isMovedUp(getComputedStyle(box)))) continue;
         main.add(element);
@@ -238,6 +264,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
                 above: parseFloat(style.marginTop),
                 below: parseFloat(style.marginBottom),
                 width: style.width,
+                height: style.height,
+                isCut: style.overflowY !== 'visible',
                 isWider: right - left > frame.right - frame.left + 1,
                 isCentred: Math.abs(left - frame.left - (frame.right - right)) < 1,
             });
@@ -256,6 +284,11 @@ const COLUMNS: &str = r"(width, height, distance) => {
             ({ child, width: drawn }) => Math.abs(parseFloat(getComputedStyle(child).width) - parseFloat(drawn)) > 0.5,
         );
         for (const { child, width: drawn } of resized) set(child, { width: drawn, 'max-width': '100%' });
+        // One that was stretched keeps its height too, and so does one that cuts off what it has no room for.
+        for (const { child, height: drawn, isCut } of rows) {
+            const change = parseFloat(getComputedStyle(child).height) - parseFloat(drawn);
+            if (change < -0.5 || (isCut && change > 0.5)) set(child, { height: drawn });
+        }
         // Boxes are measured as drawn, and styles before any zoom.
         const zoom = frame.width / parent.offsetWidth || 1;
         const moved = rows.map(({ child, left, isWider, isCentred }) => {
@@ -403,7 +436,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const cut = () => stacks.filter((stack) => isStack(stack) && goesOn(stack));
     for (let boxes = cut(); boxes.length > 0 && !isLate(); boxes = cut()) {
         set(page, { height: 'auto', columns: 'auto' });
-        for (const stack of boxes) unstack(stack);
+        for (const stack of boxes) if (!isLate()) unstack(stack);
         setColumns();
     }
     // It takes a box's first column across all its sheets before the second, and cuts lines at their edges.
