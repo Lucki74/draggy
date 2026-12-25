@@ -1,5 +1,6 @@
 //! Ad and tracker blocking for the browser pane. The lists are the ones Electron fetched; they are
-//! compiled once and cached under app data. Each pane webview asks the engine about every request.
+//! compiled once and cached under app data. Each WebView2 pane asks the engine about every request;
+//! the macOS and Linux panes get WebKit content rules instead (`content_rules`).
 
 use std::collections::HashSet;
 use std::fs;
@@ -13,7 +14,7 @@ use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use tauri::{AppHandle, Manager};
 
-use super::scriptlets;
+use super::{content_rules, scriptlets};
 use crate::AppState;
 
 /// The version is in the name: a cache is a compiled copy of these lists.
@@ -52,7 +53,7 @@ const LIST_URLS: &[&str] = &[
 ];
 
 /// The first-party supplement that ships with the app; the lists leave these endpoints alone.
-const EXTRA_RULES: &str = include_str!("filters/draggy-extra.txt");
+pub(super) const EXTRA_RULES: &str = include_str!("filters/draggy-extra.txt");
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -86,6 +87,16 @@ pub fn start(app: &AppHandle) {
         diag.warn("net.adblock", "filter lists unavailable", None);
         return;
     };
+    if cfg!(not(windows)) {
+        content_rules::start(app, dir, move |reason| {
+            diag.warn(
+                "net.adblock",
+                "content rules unavailable",
+                Some(serde_json::json!({ "reason": reason })),
+            )
+        });
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         match load(dir).await {
             Ok(mut engine) => {
@@ -133,7 +144,7 @@ async fn load(dir: PathBuf) -> Result<Engine, &'static str> {
 }
 
 /// Errors carry no URL: a list address is not something to write to the log.
-async fn fetch_lists() -> Result<Vec<String>, &'static str> {
+pub(super) async fn fetch_lists() -> Result<Vec<String>, &'static str> {
     let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
         .timeout(FETCH_TIMEOUT)
         .build()
