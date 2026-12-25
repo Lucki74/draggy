@@ -695,9 +695,10 @@ mod export {
                 expect(3..=5, each("Line#.", 30)),
             ),
             (
+                // Where WebKit cannot tie it to scrolling, as on macOS 15, it would hide the text on a screen too.
                 "text that leaves as the page scrolls",
                 format!(
-                    "<style>@keyframes hide{{to{{opacity:0}}}}p{{animation:hide linear forwards;animation-timeline:view();animation-range:exit}}</style>{}",
+                    "<style>@keyframes hide{{to{{opacity:0}}}}@supports(animation-timeline:view()){{p{{animation:hide linear forwards;animation-timeline:view();animation-range:exit}}}}</style>{}",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
