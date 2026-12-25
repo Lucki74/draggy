@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
+import { useConfirm } from "./useConfirm";
 import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import { languages } from "../translations";
@@ -323,6 +324,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
 export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; label: string; t: Translate }) {
   const [status, setStatus] = useState<{ hasKey: boolean; keystore: boolean } | null>(null);
   const [draft, setDraft] = useState("");
+  const { ask, dialog } = useConfirm(t);
 
   useEffect(() => {
     window.draggy?.serviceKeyStatus?.(id).then(setStatus).catch(swallowed("settings", "the main process already logged this call"));
@@ -351,7 +353,21 @@ export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; lab
           spellCheck={false}
           autoComplete="off"
         />
-        {status?.hasKey && <Button onClick={() => void save("")}>{t("remove")}</Button>}
+        {status?.hasKey && (
+          <Button
+            onClick={() =>
+              ask({
+                title: t("removeKeyTitle").replace("{name}", () => label),
+                body: t("removeKeyBody"),
+                confirmLabel: t("remove"),
+                onConfirm: () => void save(""),
+              })
+            }
+          >
+            {t("remove")}
+          </Button>
+        )}
+        {dialog}
       </div>
     </Row>
   );
