@@ -7,16 +7,22 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take some seconds.
-    let mut arguments = std::env::args()
-        .skip(1)
-        .flat_map(|argument| argument.split('=').map(str::to_owned).collect::<Vec<_>>());
+    let mut arguments =
+        std::env::args()
+            .skip(1)
+            .flat_map(|argument| match argument.split_once('=') {
+                Some((option, value)) if option.starts_with("--") => {
+                    vec![option.into(), value.into()]
+                }
+                _ => vec![argument],
+            });
     let is_this = |name: String| "browser_loads".contains(&name);
     let (mut names, mut is_skipped) = (Vec::new(), false);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--list" => is_skipped = true,
             "--skip" => is_skipped |= arguments.next().is_some_and(is_this),
-            "--color" | "--format" | "--logfile" | "--test-threads" | "-Z" => {
+            "--color" | "--format" | "--logfile" | "--shuffle-seed" | "--test-threads" | "-Z" => {
                 arguments.next();
             }
             option if option.starts_with('-') => {}
@@ -353,10 +359,14 @@ mod loads {
         tab.go(&page)?;
         tab.until("on screen", |load| load.missing_address().is_none())
             .await?;
+        let arrived = Instant::now();
         let request = tab.go(&slow)?;
         tab.until("begun", |load| !load.awaits(request)).await?;
         tab.stays_loading(&slow, Duration::from_millis(100)).await?;
         load_watch::stop(&tab.webview).map_err(|error| error.to_string())?;
+        if arrived.elapsed() > SLOW * 5 / 6 {
+            return Err("the machine is too busy, the page may have loaded before Stop".to_owned());
+        }
         tab.shows(&page).await
     }
 
