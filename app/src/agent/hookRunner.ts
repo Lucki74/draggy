@@ -33,9 +33,25 @@ export interface HookRunContext {
   signal?: AbortSignal;
 }
 
+/** The subagent a tool call belongs to. Its hooks are the chat's, run in the chat's folder, where their scripts are. */
+export interface HookChild {
+  /** The child's worktree, told to the hook as `cwd`. Absent when it works in the chat's folder. */
+  cwd?: string;
+  /** Stopping the child alone ends its running hook. */
+  signal: AbortSignal;
+}
+
 export interface HookRunner {
-  runHooks: (event: "PreToolUse" | "PostToolUse", toolName: string, toolInput: unknown, toolResponse?: string) => Promise<HookDecision>;
+  runHooks: (event: "PreToolUse" | "PostToolUse", toolName: string, toolInput: unknown, toolResponse?: string, child?: HookChild) => Promise<HookDecision>;
   runLifecycleHook: (event: "SessionStart" | "Stop", stopHookActive: boolean) => Promise<HookDecision>;
+}
+
+interface HookInput {
+  toolName?: string;
+  toolInput?: unknown;
+  toolResponse?: unknown;
+  stopHookActive?: boolean;
+  child?: HookChild;
 }
 
 let hookRunSeq = 0;
@@ -46,20 +62,21 @@ export function createHookRunner(context: HookRunContext): HookRunner {
   const runOne = async (
     entry: HookEntry,
     event: HookEvent,
-    input: { toolName?: string; toolInput?: unknown; toolResponse?: unknown; stopHookActive?: boolean },
+    input: HookInput,
   ): Promise<HookDecision> => {
+    const signal = input.child?.signal ?? context.signal;
     const api = window.draggy?.hooks;
     if (!api) return { action: "continue" };
     const payload = buildHookPayload(event, {
       session_id: context.chatId,
-      cwd: context.cwd,
+      cwd: input.child?.cwd ?? context.cwd,
       permission_mode: context.permissionMode,
       tool_name: input.toolName,
       tool_input: input.toolInput,
       tool_response: input.toolResponse,
       stop_hook_active: input.stopHookActive,
     });
-    if (context.signal?.aborted) return { action: "continue" };
+    if (signal?.aborted) return { action: "continue" };
     const runId = `hook-${Date.now()}-${++hookRunSeq}`;
     let answered = false;
     // A large run's arguments reach the host after a stop sent meanwhile, so the stop is sent until the host has the run.
@@ -67,7 +84,7 @@ export function createHookRunner(context: HookRunContext): HookRunner {
       while (!answered && !(await api.cancel?.(runId))?.cancelled) await new Promise((wait) => setTimeout(wait, STOP_RETRY_MS));
     };
     const cancel = () => void stop().catch((error: unknown) => logSwallow("agent", error, "a hook stop that could not be sent"));
-    context.signal?.addEventListener("abort", cancel, { once: true });
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
       const result = await api.run(context.workspaceId, runId, entry.command, {
         chatId: context.chatId,
@@ -77,14 +94,14 @@ export function createHookRunner(context: HookRunContext): HookRunner {
       });
       if (result.error) return { action: "unanswered", cause: "cannotStart", message: result.error };
       // Stopping the chat ends the hook; that is a cancel, not a hook that failed.
-      if (context.signal?.aborted) return { action: "continue" };
+      if (signal?.aborted) return { action: "continue" };
       return decideFromExit(event, result.exitCode ?? null, result.stdout ?? "", result.stderr ?? "", result.timedOut === true);
     } catch (error) {
       logRendererError("agent", "hook run failed", error, { event, entryKind: entry.event });
       return { action: "unanswered", cause: "cannotStart", message: error instanceof Error ? error.message : String(error) };
     } finally {
       answered = true;
-      context.signal?.removeEventListener("abort", cancel);
+      signal?.removeEventListener("abort", cancel);
     }
   };
 
@@ -115,12 +132,12 @@ export function createHookRunner(context: HookRunContext): HookRunner {
   const runAll = async (
     event: HookEvent,
     toolName: string | undefined,
-    input: { toolName?: string; toolInput?: unknown; toolResponse?: unknown; stopHookActive?: boolean },
+    input: HookInput,
   ): Promise<HookDecision> => {
     const contexts: string[] = [];
     let firstError: HookDecision | null = null;
     // A cancelled chat does not start Stop or Post hooks; a running one was already ended.
-    if (context.signal?.aborted && event !== "PreToolUse" && event !== "SessionStart") return { action: "continue" };
+    if ((input.child?.signal ?? context.signal)?.aborted && event !== "PreToolUse" && event !== "SessionStart") return { action: "continue" };
     const { entries, unreadable } = await entriesNow();
     if (unreadable) {
       noticeOnce(PROJECT_HOOKS_PATH, { kind: "unreadable", message: unreadable });
@@ -152,9 +169,9 @@ export function createHookRunner(context: HookRunContext): HookRunner {
   };
 
   return {
-    runHooks: (event, toolName, toolInput, toolResponse) =>
+    runHooks: (event, toolName, toolInput, toolResponse, child) =>
       // A call with no readable name matches no tool, so tool hooks skip it.
-      toolName === "" ? Promise.resolve({ action: "continue" }) : runAll(event, toolName, { toolName, toolInput, toolResponse }),
+      toolName === "" ? Promise.resolve({ action: "continue" }) : runAll(event, toolName, { toolName, toolInput, toolResponse, child }),
     runLifecycleHook: (event, stopHookActive) =>
       runAll(event, undefined, { stopHookActive }),
   };

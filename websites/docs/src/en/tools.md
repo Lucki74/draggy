@@ -30,7 +30,7 @@ The **GitHub** extension takes a personal access token. With it the agent can al
 
 ## The chat folder
 
-On Windows, each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, in the [sandbox](doc:permissions#sandbox) with no network once it is set up. The sandbox has Python 3, so scripts run there without installing anything. **Open chat folder** opens it in Explorer, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
+Each conversation in Chat has its own folder. Files the model creates are saved there, and its commands run there, in the [sandbox](doc:permissions#sandbox) with no network once it is set up. The sandbox has Python 3, so scripts run there without installing anything. **Open chat folder** opens it in your file manager, the Files pane lists what is in it, and a file opens in a preview tab you can edit. The folder is removed with the chat.
 
 ## Your own documents
 

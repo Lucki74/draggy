@@ -303,6 +303,38 @@ describe("run_subagent through the agent loop with a scripted model", () => {
     expect(JSON.stringify(requests[1].messages)).toContain("shell needs allow_edits: true");
   });
 
+  it("runs the hooks for a child's calls, naming the child's own stop and worktree", async () => {
+    const tree = { id: "wt-1", settings: {} };
+    scriptModel([
+      { toolCall: { name: "run_subagent", arguments: { task: "List", tools: "files", allow_edits: true, worktree: true } } },
+      { toolCall: { name: "list_probe", arguments: {} } },
+      { content: "Blocked." },
+      { content: "Done." },
+    ]);
+    const create = async () => ({ success: true, workspace: tree, task: { id: "t1", path: "/p/.draggy/worktrees/t1", branch: "draggy/t1" } });
+    Object.assign((window as unknown as { draggy: object }).draggy, { worktree: { create, release: async () => ({ success: true }) } });
+    const { host } = makeHost("once");
+    const calls: { event: string; tool: string; cwd?: string; ownSignal: boolean }[] = [];
+    const lifecycle: string[] = [];
+    const signal = new AbortController().signal;
+    host.runHooks = async (event, tool, _input, _response, child) => {
+      calls.push({ event, tool, cwd: child?.cwd, ownSignal: child !== undefined && child.signal !== signal });
+      return tool === "list_probe" ? { action: "deny", message: "no listing" } : { action: "continue" };
+    };
+    host.runLifecycleHook = async (event) => {
+      lifecycle.push(event);
+      return { action: "continue" };
+    };
+    const settings = { ...SETTINGS, subagentWorktrees: true } as AppSettings;
+    await runAgentTurn({ model: MODEL, settings, environment: ENVIRONMENT, messages: [PARENT_QUESTION], workspaceId: "p", compaction: null, permission: { mode: "auto", grants: [], rules: [] }, signal }, host);
+    expect(calls).toEqual([
+      { event: "PreToolUse", tool: "run_subagent", cwd: undefined, ownSignal: false },
+      { event: "PreToolUse", tool: "list_probe", cwd: "/p/.draggy/worktrees/t1", ownSignal: true },
+      { event: "PostToolUse", tool: "run_subagent", cwd: undefined, ownSignal: false },
+    ]);
+    expect(lifecycle).toEqual(["SessionStart", "Stop"]);
+  });
+
   it("reports a child that fails as a failed summary to the parent", async () => {
     // Every call after the parent's fails, so the child's retries never reach a real answer.
     scriptModel([SUBAGENT_CALL, { fail: true }]);

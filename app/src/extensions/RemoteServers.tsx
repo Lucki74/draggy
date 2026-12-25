@@ -3,6 +3,7 @@ import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Toggle } from "../settings/Controls";
+import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
 import type { McpServerConfig } from "../types";
@@ -40,6 +41,8 @@ export default function RemoteServers({
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [signInProblem, setSignInProblem] = useState<string | null>(null);
+
+  const { ask, dialog } = useConfirm(t);
 
   const api = window.draggy?.mcp;
 
@@ -128,7 +131,19 @@ export default function RemoteServers({
                   { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void signIn(id, label) },
                   { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void act(id, () => api.signOut(id)) },
                   { type: "separator", id: "sep" },
-                  { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => void act(id, () => api.forget(id)) },
+                  {
+                    id: "delete",
+                    label: t("delete"),
+                    icon: <Icon name="trash" size={16} />,
+                    danger: true,
+                    onSelect: () =>
+                      ask({
+                        title: fill(t("deleteServerTitle"), { name: label }),
+                        body: t("deleteServerBody"),
+                        confirmLabel: t("delete"),
+                        onConfirm: () => void act(id, () => api.forget(id)),
+                      }),
+                  },
                 ]}
                 menuLabel={fill(t("extensionActions"), { name: label })}
               />
@@ -142,6 +157,8 @@ export default function RemoteServers({
           {signInProblem}
         </p>
       )}
+
+      {dialog}
 
       <Dialog
         open={adding}

@@ -804,8 +804,37 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
+      # A dev build starts with the same push as CI, so this waits for it. A run that failed or was cancelled stops
+      # the release, and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran.
+      - name: Require passing CI for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request")][0] // empty | "\(.status) \(.conclusion)"'
+          }
+          for attempt in $(seq 1 180); do
+            if ci=$(latest ci.yml) && core=$(latest core.yml); then
+              for run in "CI: $ci" "Core: $core"; do
+                case "$run" in
+                  *": completed success") ;;
+                  *": completed "*) echo "::error::$run for $GITHUB_SHA, so nothing is published"; exit 1 ;;
+                esac
+              done
+              if [ "$ci" = "completed success" ] && { [ -z "$core" ] || [ "$core" = "completed success" ]; }; then exit 0; fi
+              if [ -z "$ci" ] && [ "$attempt" -ge 20 ]; then
+                echo "::error::CI has no run for $GITHUB_SHA. Run it on main from the Actions tab, then re-run this job."; exit 1
+              fi
+            fi
+            sleep 30
+          done
+          echo "::error::CI did not finish for $GITHUB_SHA in time. Re-run this job once it passes."; exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

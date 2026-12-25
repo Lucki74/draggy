@@ -132,6 +132,7 @@ export function Block({ children }: { children: React.ReactNode }) {
   return <div className="px-[var(--row-inset,1rem)] py-4">{children}</div>;
 }
 
+/** Drawn 20 px high; the `before` layer takes clicks around it, so the target is 24. */
 export function Toggle({
   checked,
   onChange,
@@ -153,7 +154,7 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      className={`relative block h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`relative block h-5 w-9 flex-shrink-0 before:absolute before:-inset-0.5 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
         checked ? "bg-accent-ink" : "bg-rule-control"
       }`}
     >

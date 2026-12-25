@@ -44,7 +44,7 @@ La description est la seule partie que le modèle voit au moment de choisir : f
 
 ## Accès à distance {#remote-access}
 
-Un téléphone ou un autre ordinateur peut discuter avec Draggy par un relais. Dans `Paramètres → Extensions → Appareils`, saisissez l'adresse d'un relais : faites tourner le vôtre avec `draggy-relay`, ou utilisez-en un de confiance, car le relais sert aussi la page que votre téléphone ouvre. **Associer un appareil** affiche un QR code valable une seule fois, qui expire après quelques minutes. Le relais ne transmet que des messages chiffrés, et n'importe quel appareil associé peut répondre à une autorisation en attente. **Révoquer** retire un appareil associé, et laisser l'adresse vide désactive l'accès à distance.
+Un téléphone ou un ordinateur associé peut utiliser le Draggy de cet ordinateur : ses discussions, ses projets de code, ses modèles et ses extensions. Associez-le dans `Paramètres → Accès à distance`. [Accès à distance](doc:settings#remote-access) explique ce qu'il peut faire.
 
 ## Recettes
 

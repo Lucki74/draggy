@@ -54,6 +54,12 @@ export async function turnProjectHooks(
   };
 }
 
+/** A task starts with the hooks trust of its project: its copy of the file runs only while it is the text trusted there. */
+export function trustForTask(hookTrust: Record<string, string>, projectId: string, taskId: string): Record<string, string> {
+  const digest = hookTrust[projectId];
+  return digest ? { ...hookTrust, [taskId]: digest } : hookTrust;
+}
+
 function parseJson(text: string): { value: unknown; error?: string } {
   try {
     return { value: JSON.parse(text) };

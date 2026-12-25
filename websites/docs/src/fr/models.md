@@ -14,6 +14,8 @@ Cliquez sur le bouton de téléchargement d'une variante. Deux téléchargements
 
 Chaque modèle installé porte des étiquettes : **Chat**, **Code**, **Embedding** ou **Images**. Les modèles d'embedding et d'images ne sont jamais proposés comme modèle de chat. Un modèle que l'app ne sait pas encore exécuter, comme la reconnaissance vocale ou la synthèse vocale, n'apparaît pas dans la liste de téléchargement.
 
+Draggy détecte si un modèle prend en charge les outils et la réflexion. S'il ne les trouve pas dans un modèle qui les a, activez quand même la commande dans la zone de message et répondez **Oui**. Draggy s'en souvient pour ce modèle. Un modèle qui ne les a vraiment pas peut mal répondre ou renvoyer une erreur.
+
 ## Chargement en mémoire
 
 Draggy charge un modèle uniquement quand vous envoyez une invite. La ligne d'état nomme l'étape en cours : démarrage du moteur, chargement du modèle, lecture de l'invite. Quand un modèle doit être rechargé, elle dit pourquoi, par exemple pour un contexte plus grand. Le pourcentage et le temps restant n'apparaissent que si le moteur indique où il en est.

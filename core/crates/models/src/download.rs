@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_web::policy::UrlPolicy;
+use draggy_web::public_net::{PublicNet, leads_to_local_network};
 use tokio::sync::{broadcast, watch};
 use tracing::{debug, error, info, warn};
 use url::Url;
@@ -140,6 +141,8 @@ impl Env for SystemEnv {
 #[derive(Debug, Clone)]
 pub struct ReqwestClient {
     client: reqwest::Client,
+    /// Set for addresses a page or a public name gave, which may not lead to this machine or its network.
+    public_only: bool,
 }
 
 impl ReqwestClient {
@@ -147,7 +150,24 @@ impl ReqwestClient {
         let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            public_only: false,
+        })
+    }
+
+    /// A client for addresses that a page or a public name gave. It refuses names that lead to this machine or its
+    /// local network.
+    pub fn public() -> Result<Self, reqwest::Error> {
+        let builder = draggy_web::tls::platform_roots(reqwest::Client::builder());
+        let client = PublicNet::system()
+            .guard(builder)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            client,
+            public_only: true,
+        })
     }
 }
 
@@ -167,6 +187,12 @@ impl HttpClient for ReqwestClient {
         headers: &[(String, String)],
         stall: Option<Duration>,
     ) -> Result<Reply<ReqwestBody>, TransportError> {
+        if self.public_only && leads_to_local_network(url).await {
+            return Err(TransportError {
+                message: "the address leads to this machine or its local network".to_owned(),
+                timed_out: false,
+            });
+        }
         let mut request = self.client.get(url);
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
@@ -1176,5 +1202,30 @@ mod tests {
             Some("acme/Model-GGUF".to_owned())
         );
         assert_eq!(repo_of("https://huggingface.co/acme/Model-GGUF"), None);
+    }
+
+    #[tokio::test]
+    async fn only_the_public_client_refuses_a_name_that_leads_to_this_machine() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let url = format!("http://localhost:{port}/favicon.ico");
+
+        // The server never answers, so a client that connects runs into its limit instead.
+        let limit = Some(Duration::from_millis(500));
+
+        let refused = ReqwestClient::public()
+            .expect("client")
+            .get(&url, &[], limit)
+            .await;
+        assert!(matches!(refused, Err(error) if !error.timed_out));
+
+        let client = ReqwestClient::new().expect("client");
+        let (_, visitor) = tokio::join!(
+            client.get(&url, &[], limit),
+            tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        );
+        assert!(visitor.is_ok());
     }
 }

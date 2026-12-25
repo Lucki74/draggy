@@ -71,6 +71,12 @@ impl HookRunner {
         Self { set, loaded: false }
     }
 
+    /// The hooks of a subagent's calls. Its parent ran hooks for the call that started it, so the chat has already
+    /// heard about the project file.
+    pub fn for_child(set: HookSet) -> Self {
+        Self { set, loaded: true }
+    }
+
     /// Runs the hooks of `event`. `tool` is the call's name for tool events, "" for a call with none, which matches no
     /// tool. `aborted` says the chat was stopped, read before each hook. `run_one` runs one hook to its decision, and
     /// `notify` hears each notice as it comes.
@@ -267,6 +273,35 @@ mod tests {
             timeout: 5,
             enabled: true,
         }
+    }
+
+    #[test]
+    fn a_child_runs_the_hooks_without_telling_the_project_files_state_again() {
+        let set = HookSet {
+            user: vec![hook("./check.sh")],
+            untrusted: true,
+            ..HookSet::default()
+        };
+        let told = |mut runner: HookRunner| {
+            let mut notices = Vec::new();
+            let mut ran = 0;
+            runner.run(
+                HookEvent::Stop,
+                None,
+                &|| false,
+                &mut |_| {
+                    ran += 1;
+                    CONTINUE
+                },
+                &mut |noticed| notices.push(noticed.notice),
+            );
+            (ran, notices)
+        };
+        assert_eq!(
+            told(HookRunner::new(set.clone())),
+            (1, vec![HookNotice::Untrusted])
+        );
+        assert_eq!(told(HookRunner::for_child(set)), (1, Vec::new()));
     }
 
     #[test]

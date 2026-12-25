@@ -20,7 +20,8 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 | Mémoire | **Utiliser la mémoire**, **Enregistrer de lui-même**, et ce que l'assistant retient de vous et de vos projets, que vous pouvez ajouter, modifier et supprimer |
 | Données | Ce qui est stocké, et l'effacement de l'historique |
 | Diagnostics | Le dossier des journaux, et Exporter les diagnostics pour un signalement de bug. L'export remplace votre dossier personnel et votre nom d'utilisateur |
-| Extensions | Serveurs, serveurs distants, compétences et appareils associés |
+| Extensions | Serveurs, serveurs distants et compétences |
+| Accès à distance | L'association d'un téléphone ou d'un autre ordinateur, les appareils déjà associés et le relais |
 | API locale | Une API compatible OpenAI sur cet ordinateur, désactivée par défaut |
 
 ![Les paramètres généraux de Draggy : langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
@@ -35,12 +36,23 @@ Les instructions personnalisées sont ajoutées à chaque conversation de ce cô
 
 Les Préférences de Code contiennent aussi **Sous-agents** et **Modèles des sous-agents**. [Sous-agents](doc:chat-and-code#subagents) explique les deux.
 
-## Accès à distance
+## Accès à distance {#remote-access}
 
-Ouvrez **Paramètres > Accès à distance**, cliquez sur **Associer un appareil**, puis scannez le code QR ou ouvrez le lien sur votre téléphone. **Tout révoquer** coupe l'accès à tous les appareils.
+Ouvrez `Paramètres → Accès à distance`, cliquez sur **Associer un appareil**, puis scannez le QR code avec l'appareil photo de votre téléphone ou ouvrez le lien sur l'autre appareil. Un code sert une seule fois et expire au bout de 10 minutes. L'ordinateur doit rester allumé, avec Draggy ouvert, pendant que vous l'utilisez d'ailleurs.
 
-Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**. N'importe quel appareil associé peut répondre à une autorisation en attente.
+Sur un téléphone, il y a quatre onglets : **Chat**, **Code**, **Modèles** et **Extensions**. Sur un ordinateur portable, les sessions s'affichent à côté de la conversation. Depuis l'un ou l'autre, vous pouvez :
+
+- Lancer, continuer et arrêter des discussions et des sessions de code, joindre des photos, et changer le modèle, l'effort et le mode de permission.
+- Lire les fichiers d'un projet, relire ses modifications, les valider dans un commit et changer de branche.
+- Utiliser un terminal dans le dossier du projet.
+- Activer ou désactiver vos serveurs MCP et vos compétences.
+
+Quand l'agent demande une autorisation, n'importe quel appareil associé peut répondre **Autoriser une fois**, **Cette session** ou **Refuser**. Les paramètres, les clés API et **Toujours autoriser ici** restent sur l'ordinateur.
+
+**Révoquer** retire un appareil et **Tout révoquer** les retire tous. Désactiver **Autoriser l'accès à distance** ferme la connexion.
+
+Les messages sont chiffrés de bout en bout et le relais ne voit que des données chiffrées. Draggy utilise `relay.draggy.org`, ou un relais que vous hébergez vous-même, à indiquer sous **Avancé**. Le relais sert aussi la petite page qui ouvre la connexion : utilisez-en un de confiance.
 
 ## L'API locale
 
-Sur `127.0.0.1:11500`, en boucle locale uniquement, avec une clé Bearer obligatoire, et les requêtes portant un en-tête `Origin` sont refusées d'emblée pour qu'une page web ne puisse pas l'atteindre. Elle sert `/v1/models` et `/v1/chat/completions`.
+Elle écoute en boucle locale uniquement, sur `127.0.0.1:11500` sauf si vous changez le port. Les requêtes doivent porter la clé, comme jeton Bearer ou dans `x-api-key`. Une requête avec un en-tête `Origin`, comme en envoie une page web, est refusée, sauf si vous ajoutez cette origine sous **Accès**. La même section permet d'utiliser les routes Ollama sans la clé. Elle sert `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, `/v1/responses`, `/v1/messages`, `/v1/models` et les routes Ollama sous `/api`.
