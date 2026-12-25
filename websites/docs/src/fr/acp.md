@@ -112,6 +112,8 @@ Les modes correspondent aux [permissions](doc:permissions) de l'application, sau
 
 Une demande propose **Allow once** et **Reject**. Pour un fichier du dossier du projet, elle propose aussi **Always allow this path in this session**. Les règles **Ne jamais autoriser** que vous avez enregistrées dans l'application pour tous les projets s'appliquent ici aussi.
 
+Vos [crochets](doc:permissions) s'exécutent ici aussi : ceux que vous avez ajoutés dans l'application, et ceux du fichier `.draggy/hooks.json` du projet tant que son texte est celui que vous avez approuvé dans l'application. Draggy ignore un fichier que vous n'avez pas approuvé et le signale.
+
 > [!IMPORTANT]
 > Dans tous les modes, `yolo` compris, les commandes s'exécutent dans la VM sandbox quand elle est configurée. Sans sandbox, chaque commande vous demande d'abord, une par une, dans tous les modes sauf `plan`.
 

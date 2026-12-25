@@ -14,6 +14,7 @@ use draggy_agent::agent_loop::{
     run_turn,
 };
 use draggy_agent::effort::Effort;
+use draggy_agent::hook_runner::HookRunner;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
@@ -53,6 +54,7 @@ use draggy_web::search::{Search, SystemClock};
 use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
+use crate::hooks::{Hooks, hook_set};
 use crate::host::{Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs};
 use crate::mcp;
 use crate::model::{self, HttpModel, Sampling};
@@ -289,6 +291,13 @@ impl Notices {
         self.lock().pending.push(line);
     }
 
+    /// `line`, once per session for each `key`.
+    pub fn once(&self, key: &str, text: &str) {
+        if self.lock().shown.insert(key.to_owned()) {
+            self.line(text);
+        }
+    }
+
     /// What a sandbox did to git in the project: never deleted here, only named, since git run there by an editor or
     /// a terminal could run what such a repository holds.
     pub fn git(&self, notice: &Notice) {
@@ -342,6 +351,7 @@ impl Notices {
 
 /// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
 pub struct Turn {
+    pub session_id: String,
     pub history: Vec<Message>,
     pub prompt: Message,
     pub model: String,
@@ -635,10 +645,28 @@ impl Session {
         } else {
             "on this computer"
         };
-        let mut host = Host::new(Rc::clone(&sink), asker, commands, server_tools, place);
+        let hooks = Hooks {
+            runner: HookRunner::new(hook_set(&self.cwd)),
+            runtime: self.runtime.clone(),
+            session_id: turn.session_id.clone(),
+            cwd: self.cwd.clone(),
+            mode: turn.mode,
+            keys: self.keys.clone(),
+            cancel: halt.cancel.clone(),
+            notices: self.notices.clone(),
+        };
+        let mut host = Host::new(
+            Rc::clone(&sink),
+            asker,
+            commands,
+            server_tools,
+            place,
+            hooks,
+        );
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
+            start_context: None,
         };
         let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
@@ -659,7 +687,10 @@ impl Session {
                 subagents: None,
             },
         );
-        summarize(result, halt, &sink)
+        Summary {
+            start_context: observer.start_context,
+            ..summarize(result, halt, &sink)
+        }
     }
 }
 
@@ -932,6 +963,7 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
         stop_reason,
         text,
         error: error.filter(|_| stop_reason == Outcome::Failed),
+        start_context: None,
     }
 }
 
