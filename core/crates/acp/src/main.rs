@@ -3,6 +3,7 @@
 
 mod acp;
 mod connect;
+mod hooks;
 mod host;
 mod mcp;
 mod model;

@@ -32,7 +32,7 @@ use rusqlite::Connection;
 pub use chat_writes::{ChatMetaPatch, MessagesSave, PlacedMessage, TurnStateSave};
 pub use chats::{Attachment, Chat, ChatSummary, ListedChat, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
-pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport};
+pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport, sha256_hex};
 pub use import::SessionImportError;
 pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
 pub use queues::StoredQueueItem;
@@ -42,7 +42,7 @@ pub use research::{
 };
 pub use schema::SCHEMA_VERSION;
 pub use videos::{StoredVideoIndex, VIDEO_REF_PREFIX, video_hash_of};
-pub use workspaces::{DEFAULT_WORKSPACE_ID, Workspace, WorkspaceKind};
+pub use workspaces::{DEFAULT_WORKSPACE_ID, Workspace, WorkspaceKind, read_projects};
 
 /// A failed call. The two refusals keep their exact messages.
 #[derive(Debug, thiserror::Error)]

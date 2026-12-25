@@ -9,6 +9,7 @@ pub mod git;
 mod js;
 pub mod sandbox;
 pub mod shell;
+pub mod shells;
 pub mod skills;
 pub mod spawn;
 pub mod task_text;

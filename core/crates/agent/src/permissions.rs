@@ -46,7 +46,9 @@ pub struct ToolAnnotations {
 }
 
 /// The modes a conversation can be in, as the settings name them, the strictest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     Plan,
