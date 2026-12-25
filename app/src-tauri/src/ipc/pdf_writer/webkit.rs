@@ -91,41 +91,43 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const animations = own(Document, 'getAnimations')(document);
     for (const animation of animations) if (animation.timeline === clock) end(animation);
     // One that follows scrolling may show its element in the end or hide it, and counts only where it shows more.
-    const ends = animations.filter((animation) => animation.effect).map((animation) => {
+    const valuesOf = (style) => Object.fromEntries([...style].map((name) => [name, style.getPropertyValue(name)]));
+    const ends = new Map();
+    for (const animation of animations.filter((other) => other.effect)) {
         const { target } = animation.effect;
         const style = styleOf(target);
-        const before = style.cssText;
+        const [before, values] = [style.cssText, valuesOf(style)];
         animation.timeline = clock;
         end(animation);
-        const after = style.cssText;
+        const change = Object.entries(valuesOf(style)).filter(([name, value]) => value !== values[name]);
         style.cssText = before;
-        return [target, after];
-    });
-    const look = (element) => {
-        const { visibility, opacity, clipPath } = getComputedStyle(element);
-        const box = boxOf(element);
-        const isShown = visibility === 'visible' && box.width > 0 && box.height > 0;
-        return { shown: isShown ? Number(opacity) : 0, isClipped: clipPath !== 'none' };
-    };
-    // A look after each change would lay the page out every time, so the first animations of all elements go together,
-    // then the second ones.
-    const rounds = [];
-    const counts = new Map();
-    for (const [target, after] of ends) {
-        const count = counts.get(target) ?? 0;
-        counts.set(target, count + 1);
-        (rounds[count] ??= []).push([target, after]);
+        ends.set(target, [...(ends.get(target) ?? []), change]);
     }
-    for (const round of rounds) {
-        const before = round.map(([target]) => ({ ...look(target), styles: styleOf(target).cssText }));
-        for (const [target, after] of round) styleOf(target).cssText = after;
-        const now = round.map(([target]) => look(target).shown);
-        round.forEach(([target], index) => {
-            const { shown, isClipped, styles } = before[index];
-            if (now[index] < shown || (now[index] === shown && !isClipped)) styleOf(target).cssText = styles;
+    const visibilityOf = (element) => {
+        const { visibility, opacity } = getComputedStyle(element);
+        const box = boxOf(element);
+        const isInSight = box.width > 0 && box.height > 0 && box.right > 0 && box.left < width;
+        return visibility === 'visible' && isInSight ? Number(opacity) : 0;
+    };
+    // An element's animations are tried together, and one by one if that does not show more. A look after each change
+    // would lay the page out every time, so all elements take a step at once.
+    let steps = [...ends].map(([target, changes]) => ({ target, changes: [changes.flat(), ...changes] }));
+    for (let step = 0; steps.length > 0; step++) {
+        for (const each of steps) {
+            const { clipPath } = getComputedStyle(each.target);
+            each.isClipped = clipPath !== 'none' && each.changes[step].some(([name]) => name.endsWith('clip-path'));
+            Object.assign(each, { before: styleOf(each.target).cssText, shown: visibilityOf(each.target) });
+        }
+        for (const { target, changes } of steps) {
+            for (const [name, value] of changes[step]) styleOf(target).setProperty(name, value);
+        }
+        for (const each of steps) each.now = visibilityOf(each.target);
+        for (const { target, before, shown, now, isClipped } of steps) {
+            if (now < shown || (now === shown && !isClipped)) styleOf(target).cssText = before;
             // Even one that cuts off nothing in the end does so where its element goes on to the next sheet.
             else if (isClipped) set(target, { 'clip-path': 'none' });
-        });
+        }
+        steps = steps.filter(({ changes, now, shown }) => changes.length > step + 1 && (step > 0 || now <= shown));
     }
     // WebKit does not divide a layer of its own among columns, and what is on it goes missing after the first sheet.
     // So nothing may keep what gives it one: these styles, a fixed or sticky place, scrolling and depth.
@@ -141,6 +143,11 @@ const COLUMNS: &str = r"(width, height, distance) => {
         const { overflowX, overflowY } = getComputedStyle(element);
         return scrolls(overflowX) || scrolls(overflowY);
     });
+    const forced = ['page', 'always', 'left', 'right', 'recto', 'verso'];
+    const isBroken = (element) => {
+        const { breakBefore, breakAfter } = getComputedStyle(element);
+        return forced.includes(breakBefore) || forced.includes(breakAfter);
+    };
     // One seen in most of the window holds the page itself, so all of it goes on paper. The boxes around it are as
     // large as the window and grow with it.
     const main = new Set();
@@ -155,7 +162,9 @@ const COLUMNS: &str = r"(width, height, distance) => {
             top = Math.max(top, boxOf(box).top);
             bottom = Math.min(bottom, boxOf(box).bottom);
         }
-        if (left >= width || right <= 0 || bottom - top <= height / 2 || !isTall(element)) continue;
+        if (left >= width || right <= 0 || bottom - top <= height / 2) continue;
+        // On paper a page break makes it longer than on a screen.
+        if (!isTall(element) && ![...element.querySelectorAll('*')].some(isBroken)) continue;
         // One that is centred by a transform would lose its top.
         if (around.some((box) => isMovedUp(getComputedStyle(box)))) continue;
         main.add(element);
@@ -216,7 +225,6 @@ const COLUMNS: &str = r"(width, height, distance) => {
     }
 
     const farthest = 20 * width;
-    const forced = ['page', 'always', 'left', 'right', 'recto', 'verso'];
     // Boxes that the page itself sets in columns, and headings that span those. Any other box ignores such a style.
     const holdsColumns = ['block', 'flow-root', 'list-item', 'inline-block', 'table-cell', 'table-caption'];
     const columned = new Set();
@@ -272,17 +280,20 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const shares = [...body.querySelectorAll('*')].filter(
         (element) => element.computedStyleMap?.().get('height')?.unit === 'percent',
     );
-    const unstack = (parent) => {
-        const { rowGap, overflowY } = getComputedStyle(parent);
+    const unstack = (parent, keepsPlaces) => {
+        const { rowGap, overflowY, height: drawn, borderTopWidth, paddingTop } = getComputedStyle(parent);
         const between = rowGap.endsWith('px') ? parseFloat(rowGap) : 0;
         const frame = boxOf(parent);
+        // Boxes are measured as drawn, and styles before any zoom.
+        const zoom = frame.width / parent.offsetWidth || 1;
+        const start = frame.top + (parseFloat(borderTopWidth) + parseFloat(paddingTop)) * zoom;
         const rows = [];
         for (const child of childrenOf(parent)) {
             const style = getComputedStyle(child);
             if (style.display === 'none' || isPlaced(style)) continue;
-            const { left, right } = boxOf(child);
+            const { left, right, top, bottom } = boxOf(child);
             rows.push({
-                child, left,
+                child, left, top, bottom,
                 display: style.display === 'block' ? 'flow-root' : style.display,
                 above: parseFloat(style.marginTop),
                 below: parseFloat(style.marginBottom),
@@ -296,14 +307,20 @@ const COLUMNS: &str = r"(width, height, distance) => {
         }
         set(parent, { display: 'flow-root' });
         // What moves on to the next sheet needs more room, or it would cover what follows.
-        if (overflowY === 'visible') set(parent, { height: 'auto', 'max-height': 'none' });
-        rows.forEach(({ child, display, above }, index) => {
+        if (overflowY === 'visible') {
+            const isFixed = parent.computedStyleMap?.().get('height')?.value !== 'auto';
+            set(parent, { ...(isFixed ? { 'min-height': drawn } : {}), height: 'auto', 'max-height': 'none' });
+        }
+        rows.forEach(({ child, display, above, top }, index) => {
             set(child, { display });
-            if (index === 0) return;
-            // Margins of blocks overlap, so the lower one gets all of the distance.
             const previous = rows[index - 1];
-            set(previous.child, { 'margin-bottom': '0' });
-            set(child, { 'margin-top': `${previous.below + between + above}px` });
+            // Margins of blocks overlap, so the lower one gets all of the distance.
+            let distance = previous ? previous.below + between + above : above;
+            if (previous) set(previous.child, { 'margin-bottom': '0' });
+            const isBroken = broken['break-before'].has(child) || broken['break-after'].has(previous?.child);
+            // The layout may have spread them out, or put them in the middle.
+            if (keepsPlaces && !isBroken) distance = Math.max(distance, (top - (previous?.bottom ?? start)) / zoom);
+            set(child, { 'margin-top': `${distance}px` });
         });
         // A block fills its parent from side to side. One that did not gets its width back, and then its place.
         const resized = rows.filter(
@@ -316,11 +333,10 @@ const COLUMNS: &str = r"(width, height, distance) => {
             if (isCut && now > then + 0.5) set(child, { height: drawn });
             // One that was stretched shrinks, and a chart in it too. Kept on one sheet, nothing in it can outgrow it.
             const hasShrunk = before.some(([share, size]) => boxOf(share).height < size - 0.5);
-            if (!hasShrunk || now >= Math.min(then, height)) continue;
+            const hasBreak = breaks.some(([element]) => child.contains(element));
+            if (!hasShrunk || hasBreak || now >= Math.min(then, height)) continue;
             set(child, { height: `${Math.min(then, height)}px`, 'break-inside': 'avoid' });
         }
-        // Boxes are measured as drawn, and styles before any zoom.
-        const zoom = frame.width / parent.offsetWidth || 1;
         const moved = rows.map(({ child, left, isWider, isCentred }) => {
             const { marginLeft, marginRight } = getComputedStyle(child);
             const shift = (boxOf(child).left - left) / zoom;
@@ -344,7 +360,7 @@ const COLUMNS: &str = r"(width, height, distance) => {
         if (box === body || isPlaced(getComputedStyle(box))) continue;
         // It also breaks only between plain blocks, so boxes stacked in another way become those, in the same places.
         const parent = parentOf(box);
-        if (isStack(parent)) unstack(parent);
+        if (isStack(parent)) unstack(parent, false);
         set(box, { [side]: 'column' });
         broken[side].add(box);
     }
@@ -432,10 +448,14 @@ const COLUMNS: &str = r"(width, height, distance) => {
         if (Object.keys(change).length > 0) flat.push([element, change]);
     }
     for (const [element, change] of flat) set(element, change);
-    // WebKit gives up the layers it has made only when it next draws, or when the page is laid out from nothing.
-    set(page, { display: 'none' });
-    boxOf(page);
-    set(page, { display: 'block' });
+    // WebKit gives up the layers it has made only when it next draws, or when the page is laid out from nothing. The
+    // same goes for the gaps at the edges of sheets.
+    const layOutAgain = () => {
+        set(page, { display: 'none' });
+        boxOf(page);
+        set(page, { display: 'block' });
+    };
+    layOutAgain();
 
     // What still sticks out at a side is not for paper. It falls between two sheets if those are far enough apart.
     const over = Math.max(0, sized.scrollWidth - wide);
@@ -466,7 +486,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
     const cut = () => stacks.filter((stack) => isStack(stack) && goesOn(stack));
     for (let boxes = cut(); boxes.length > 0 && !isLate(); boxes = cut()) {
         set(page, { height: 'auto', columns: 'auto' });
-        for (const stack of boxes) if (!isLate()) unstack(stack);
+        layOutAgain();
+        for (const stack of boxes) if (!isLate()) unstack(stack, true);
         setColumns();
     }
     // It takes a box's first column across all its sheets before the second, and cuts lines at their edges.
@@ -501,6 +522,8 @@ const COLUMNS: &str = r"(width, height, distance) => {
         const place = column(boxOf(heading));
         if (!below || broken['break-after'].has(heading) || broken['break-before'].has(next)) continue;
         if (place >= column(below)) continue;
+        // Far below, as at the foot of a cover page, it is not the text of this heading.
+        if (parseFloat(getComputedStyle(next).marginTop) > tall / 4) continue;
         // With text below, the headings right above it come along, at most one of each other level.
         let first = heading;
         for (let level = 1; level < 6 && !matches(next, headings); level++) {

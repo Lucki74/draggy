@@ -457,6 +457,20 @@ mod export {
                 expect(3..=5, vec!["Tail.Foot.".to_owned()]),
             ),
             (
+                // Kept as high as with the gap before the break, the main part would push the footer to a fourth sheet.
+                "a page break beside a side bar",
+                format!(
+                    "<style>main{{display:grid}}section{{display:flex}}section>div{{flex:1}}div>div{{display:flex;flex-direction:column}}aside{{height:100%}}h2{{break-before:page}}footer{{height:550px;break-inside:avoid}}</style><p>Top.</p><h2>Start.</h2><main><section><div><div><p>One.</p><h2>Two.</h2></div><ul>{}</ul></div><aside>Side.</aside></section></main><footer>Next.</footer>",
+                    each("<li>Item#.</li>", 8).concat()
+                ),
+                expect(3..=3, vec!["Next.".to_owned()]),
+            ),
+            (
+                "a cover page that is higher than a sheet",
+                "<style>main{height:120vh;display:flex;flex-direction:column;justify-content:space-between}</style><main><h1>Title.</h1><p>Author.</p></main><p>Text.</p>".to_owned(),
+                expect(2..=2, vec!["Title.---Page2---Author.Text.".to_owned()]),
+            ),
+            (
                 // The chart moves on to the second sheet, and must take what follows along.
                 "a chart in a column with a height of its own",
                 "<style>main{height:1500px;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main><p>Next.</p>".to_owned(),
@@ -584,6 +598,11 @@ mod export {
                 expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
             ),
             (
+                "a page break in a box that has nothing to scroll",
+                "<style>div{height:100vh;overflow:hidden}main{height:100%;overflow:auto}h2{break-before:page}</style><div><main><p>One.</p><h2>Two.</h2></main></div>".to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
                 "a page that scrolls inside a box with a message waiting below it",
                 format!(
                     "<style>div{{position:relative;height:100vh;display:flex;flex-direction:column;overflow:hidden}}main{{flex:1 1 0;overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
@@ -629,6 +648,22 @@ mod export {
                 "text that grows as the page scrolls",
                 format!(
                     "<style>@keyframes grow{{to{{transform:none}}}}p{{transform:scale(0);animation:grow linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that slides in as the page scrolls",
+                format!(
+                    "<style>@keyframes slide{{to{{transform:none}}}}p{{transform:translateX(-100%);animation:slide linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text with two effects as the page scrolls",
+                format!(
+                    "<style>@keyframes show{{to{{opacity:1}}}}@keyframes grow{{to{{transform:none}}}}p{{opacity:0;transform:scale(0);animation:show linear forwards,grow linear forwards;animation-timeline:view(),view()}}</style>{}",
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
