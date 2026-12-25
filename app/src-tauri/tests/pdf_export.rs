@@ -749,10 +749,11 @@ mod export {
                 expect(3..=5, [vec!["Title.".to_owned()], each("Line#.", 30)].concat()),
             ),
             (
-                // With room for it the page would get wider, and its text smaller on fewer sheets.
+                // With room for it the page would get wider, and its text smaller on fewer sheets. A scroll bar that
+                // takes some of the window must not make it look like a part of the page.
                 "a closed menu beside the window",
                 format!(
-                    "<nav style=\"position:fixed;top:0;bottom:0;right:-300px;width:300px;overflow:auto\">{}</nav>{}",
+                    "<style>::-webkit-scrollbar{{width:17px}}</style><nav style=\"position:fixed;top:0;bottom:0;right:-300px;width:300px;overflow:auto\">{}</nav>{}",
                     each("<p>Link#.</p>", 60).concat(),
                     paragraphs.concat()
                 ),
