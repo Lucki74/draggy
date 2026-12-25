@@ -84,6 +84,10 @@ export function replaceSlashToken(text: string, token: SlashToken, id: string): 
   return { text: head + tail, caret: head.length + 1 };
 }
 
+/** The text without a command that has run. What was written around it stays. */
+export const withoutSlashToken = (text: string, token: SlashToken): string =>
+  text.slice(0, token.start) + text.slice(token.end).trimStart();
+
 /** The stretches of a message that run a command, for the chip drawn behind them: a skill anywhere,
  * a built-in command only as the first word. */
 export function commandRanges(

@@ -44,6 +44,7 @@ import {
     matchSlashCommands,
     commandRanges,
     replaceSlashToken,
+    withoutSlashToken,
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
@@ -62,6 +63,8 @@ import { logRendererError, logSwallow, swallowed } from "../logger";
 const MEASURE_DELAY_MS = 400;
 /** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
 const MAX_PASTED_VIDEO_BYTES = 200 * 1024 * 1024;
+
+export type MicState = "idle" | "starting" | "recording" | "loading" | "transcribing";
 
 export interface UseChatSessionOptions {
     model: string;
@@ -163,7 +166,7 @@ export function useChatSession({
 
     const [fileErrors, setFileErrors] = useState<string[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
-    const [micState, setMicState] = useState<"idle" | "recording" | "loading" | "transcribing">("idle");
+    const [micState, setMicState] = useState<MicState>("idle");
     const [micDetail, setMicDetail] = useState("");
     const [micAnalyser, setMicAnalyser] = useState<AnalyserNode | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);
@@ -205,8 +208,13 @@ export function useChatSession({
     const thinkingUnavailable = modelInfo !== null && !modelInfo.capabilities.includes("thinking");
     const toolsUnavailable = needsTextModeTools(modelInfo);
 
+    const gone = useRef(false);
     useEffect(() => {
-        return () => recorderRef.current?.cancel();
+        gone.current = false;
+        return () => {
+            gone.current = true;
+            recorderRef.current?.cancel();
+        };
     }, []);
 
     const openChat = useRef(chat.id);
@@ -222,7 +230,7 @@ export function useChatSession({
     };
 
     const handleMicClick = async () => {
-        if (micState === "loading" || micState === "transcribing") return;
+        if (micState === "starting" || micState === "loading" || micState === "transcribing") return;
 
         if (micState === "recording") {
             const recorder = recorderRef.current;
@@ -258,9 +266,16 @@ export function useChatSession({
         }
 
         recordingChat.current = chat.id;
+        // Opening the microphone takes a moment, and a second click meanwhile must not open another.
+        setMicState("starting");
         try {
-            recorderRef.current = await startRecording();
-            setMicAnalyser(recorderRef.current.analyser);
+            const recorder = await startRecording();
+            if (gone.current) {
+                recorder.cancel();
+                return;
+            }
+            recorderRef.current = recorder;
+            setMicAnalyser(recorder.analyser);
             setMicState("recording");
         } catch (error) {
             logRendererError("chat", "microphone start failed", error);
@@ -302,8 +317,8 @@ export function useChatSession({
     const customCommands = usableCommands(useCustomCommands(), skills);
 
     const runSlashCommand = (id: string): number | void => {
+        const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
         if (id === "compact-limit" || id === "image" || skills.some((skill) => skill.id === id) || customCommands.some((command) => command.id === id)) {
-            const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
             if (!token) {
                 setInput(`/${id} `);
                 return;
@@ -314,7 +329,7 @@ export function useChatSession({
             return next.caret;
         }
 
-        setInput("");
+        setInput(token ? withoutSlashToken(input, token) : "");
         if (id === "new") onNewChat();
         else if (id === "compact") void runCompact();
         else if (id === "settings") onOpenSettings(surface);
@@ -480,15 +495,24 @@ export function useChatSession({
     const pickFiles = async () => {
         const api = window.draggy?.video;
         if (!api) return;
-        const picked = await api.pick(acceptedExtensions);
-        if (!picked.success) return;
+        const picked = await api.pick(acceptedExtensions).catch((error: unknown) => {
+            logRendererError("chat", "file picker failed", error);
+            return { success: false as const, cancelled: false };
+        });
+        if (!picked.success) {
+            if (!picked.cancelled) setFileErrors([t("filePickerFailed")]);
+            return;
+        }
         const videos: Attachment[] = [];
         const rejected: string[] = [];
         const files: File[] = [];
         for (const entry of picked.files) {
             const facts = { name: entry.name, size: entry.size, type: "" };
             if (looksLikeVideo(facts)) {
-                const imported = await api.import(entry.path, entry.name);
+                const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
+                    logRendererError("chat", "video import failed", error, { size: entry.size });
+                    return { success: false as const, error: "" };
+                });
                 if (imported.success) videos.push(videoAttachment("", imported));
                 else rejected.push(videoRefusal(entry.name, imported));
             } else if (entry.data === null) {

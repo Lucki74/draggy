@@ -82,6 +82,12 @@ export function normalizeMath(content: string): string {
     .replace(/\\\)/g, "$");
 }
 
+// eslint-disable-next-line no-control-regex
+const INVISIBLE_CONTROL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
+
+/** Text without its invisible control characters. U+FFFD stays: it is a visible sign the writer may have meant. */
+export const withoutControlChars = (text: string): string => text.replace(INVISIBLE_CONTROL_RE, "");
+
 export interface FileProgressEvent {
   file?: string;
   loaded?: number;

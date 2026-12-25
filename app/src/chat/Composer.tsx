@@ -1,5 +1,5 @@
 import { useProviderGroups } from "../providers/modelOptions";
-import React, { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { WorkTab } from "./WorkTab";
 import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
@@ -22,7 +22,8 @@ import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
 import { chipSegments, parseSlashArgument } from "./slashCommands";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
-import { isBinary } from "../utils";
+import type { MicState } from "./useChatSession";
+import { withoutControlChars } from "../utils";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
@@ -87,7 +88,7 @@ export interface ComposerProps {
     attachedFiles: Attachment[];
     fileErrors: string[];
     notice: string | null;
-    micState: "idle" | "recording" | "loading" | "transcribing";
+    micState: MicState;
     micAnalyser?: AnalyserNode | null;
     micDetail: string;
     slashMatches: Array<{ id: string; label: string; description?: string; badge?: string }>;
@@ -257,6 +258,14 @@ export function Composer({
     const mentioning = Boolean(mention) && mentionHits.length > 0 && slashMatches.length === 0;
     const mentionListRef = useActiveOptionInView(mentioning, mentionIndex);
     const slashListRef = useActiveOptionInView(slashMatches.length > 0, activeSlashIndex);
+    const mentionListId = useId();
+    const slashListId = useId();
+    /** The list above the field, whose highlighted option a screen reader reads while the field keeps the focus. */
+    const openList = mentioning
+        ? { id: mentionListId, index: mentionIndex }
+        : slashMatches.length > 0
+          ? { id: slashListId, index: activeSlashIndex }
+          : undefined;
 
     // The palette fills a command in; the caret goes where its value is typed.
     useEffect(() => {
@@ -383,9 +392,8 @@ export function Composer({
             onStopGeneration();
             return;
         }
-        const text = input.trim();
-        if (!text && attachedFiles.length === 0) return;
-        const content = isBinary(text) ? "[Invalid text input removed]" : text;
+        const content = withoutControlChars(input).trim();
+        if (!content && attachedFiles.length === 0) return;
         // A steer note carries no attachments, so files fall back to the queue.
         if (mode === "queue" || (mode === "steer" && attachedFiles.length > 0)) queued.enqueue(content, attachedFiles);
         else if (mode === "steer") queued.steer(content);
@@ -411,10 +419,7 @@ export function Composer({
         }
         if (unavailable) return;
 
-        let sanitizedInput = input.trim();
-        if (isBinary(sanitizedInput)) {
-            sanitizedInput = "[Invalid text input removed]";
-        }
+        let sanitizedInput = withoutControlChars(input).trim();
 
         if (!sanitizedInput && attachedFiles.length === 0) return;
 
@@ -445,15 +450,17 @@ export function Composer({
 
     const webMode = toolsUnavailable ? "off" : settings.webMode;
     const showContext = surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT;
-    const micBusy = micState === "loading" || micState === "transcribing";
+    const micBusy = micState === "starting" || micState === "loading" || micState === "transcribing";
     const micLabel =
         micState === "recording"
             ? t("listening")
-            : micState === "loading"
-              ? `${t("loadingSpeechModel")} ${micDetail}`
-              : micState === "transcribing"
-                ? t("transcribing")
-                : t("voiceInput");
+            : micState === "starting"
+              ? t("micStarting")
+              : micState === "loading"
+                ? `${t("loadingSpeechModel")} ${micDetail}`
+                : micState === "transcribing"
+                  ? t("transcribing")
+                  : t("voiceInput");
     const plusItems: MenuEntry[] = [
         {
             id: "attach",
@@ -567,6 +574,7 @@ export function Composer({
                 {mentioning && (
                     <div
                         ref={mentionListRef}
+                        id={mentionListId}
                         role="listbox"
                         aria-label={t("mentionFiles")}
                         className="absolute bottom-full mb-2 start-0 end-0 z-40 py-1 max-h-80 overflow-y-auto rounded-sm bg-surface-base shadow-elev-1 float-in"
@@ -576,6 +584,7 @@ export function Composer({
                             return (
                                 <button
                                     key={path}
+                                    id={`${mentionListId}-${index}`}
                                     type="button"
                                     role="option"
                                     aria-selected={index === mentionIndex}
@@ -603,6 +612,7 @@ export function Composer({
                 {slashMatches.length > 0 && (
                     <div
                         ref={slashListRef}
+                        id={slashListId}
                         role="listbox"
                         aria-label={t("slashCommands")}
                         className="absolute bottom-full mb-2 start-0 end-0 z-40 py-1 max-h-80 overflow-y-auto rounded-sm bg-surface-base shadow-elev-1 float-in"
@@ -610,6 +620,7 @@ export function Composer({
                         {slashMatches.map((command, index) => (
                             <button
                                 key={command.id}
+                                id={`${slashListId}-${index}`}
                                 type="button"
                                 role="option"
                                 aria-selected={index === activeSlashIndex}
@@ -841,6 +852,8 @@ export function Composer({
                                 ref={inputRef}
                                 value={input}
                                 aria-label={t("messageModel")}
+                                aria-controls={openList?.id}
+                                aria-activedescendant={openList && `${openList.id}-${openList.index}`}
                                 onChange={(e) => {
                                     setInput(e.target.value);
                                     setCaret(e.target.selectionStart);
