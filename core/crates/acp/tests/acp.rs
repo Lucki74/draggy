@@ -1087,7 +1087,61 @@ const NO_CHOICE: [(&str, &str); 3] = [
     ("OPENAI_API_KEY", ""),
 ];
 
-/// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
+/// A database that is there and cannot be read may hold a hook or a rule against any call, so none runs until it can.
+#[test]
+fn hooks_and_rules_that_cannot_be_read_block_every_call_until_they_can() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    let dir = project();
+    let write = || Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"}));
+    let provider = MockProvider::start(vec![
+        write(),
+        Reply::text("One."),
+        write(),
+        Reply::text("Two."),
+        write(),
+        Reply::text("Three."),
+    ]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "write_file", "--mode", "yolo"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let written = |editor: &mut Editor| {
+        let prompt = editor.prompt(&session, "Write it");
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+        dir.path().join("out.txt").exists()
+    };
+
+    std::fs::create_dir_all(&folder).expect("data folder");
+    let database = folder.join("draggy.db");
+    std::fs::write(&database, "not a database ".repeat(400)).expect("damaged database");
+    assert!(!written(&mut editor), "a call ran past a damaged database");
+    let told = |editor: &Editor| editor.told().matches("Your hooks and").count();
+    assert_eq!(told(&editor), 1, "{:?}", editor.seen);
+    let second = provider.requests()[1].to_string();
+    assert!(second.contains("This call was blocked"), "{second}");
+
+    std::fs::remove_file(&database).expect("remove");
+    let storage = draggy_storage::Storage::open(&folder).expect("storage");
+    storage
+        .set_value("draggy_settings", "{\"hooks\": [")
+        .expect("settings");
+    assert!(!written(&mut editor), "a call ran past broken settings");
+    assert_eq!(told(&editor), 2, "{:?}", editor.seen);
+
+    storage
+        .set_value("draggy_settings", "{}")
+        .expect("settings");
+    assert!(written(&mut editor), "a readable database still blocks");
+    assert_eq!(told(&editor), 2, "told again: {:?}", editor.seen);
+    assert_eq!(editor.finish(), Some(0));
+}
+
 /// Saves the app's settings with these hooks, and `dir` as a project whose hooks file is trusted by `digest`.
 #[cfg(unix)]
 fn save_hooks(data: &Path, dir: &Path, hooks: &Value, digest: &str) {
@@ -1222,6 +1276,7 @@ fn a_session_start_hook_runs_once_and_a_loaded_session_still_knows_what_it_said(
     assert_eq!(editor.finish(), Some(0));
 }
 
+/// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
 fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
     use draggy_storage::secrets::keyring::Ask;
     use draggy_storage::secrets::{SecretStore, WindowsVault, load_or_create_key};

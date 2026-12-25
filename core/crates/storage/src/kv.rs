@@ -1,6 +1,8 @@
 //! Key-value settings. Values are text; Electron-era builds stored JSON in them, and so does this crate.
 
-use rusqlite::{OptionalExtension, params};
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::{Storage, StorageError};
 
@@ -25,21 +27,41 @@ impl Storage {
     }
 }
 
-/// Reads one value from `draggy.db` under `user_data` without creating, migrating or locking anything for writing.
-/// `None` when the file, the table or the key is missing.
-pub fn read_value(user_data: &std::path::Path, key: &str) -> Option<String> {
-    let conn = open_to_read(user_data)?;
-    conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |row| {
-        row.get(0)
-    })
-    .optional()
-    .ok()
-    .flatten()
+/// `try_read_value` for a caller that can go on without the value: a database it cannot read holds none.
+pub fn read_value(user_data: &Path, key: &str) -> Option<String> {
+    try_read_value(user_data, key).ok().flatten()
 }
 
-/// The app's database for a program that only reads it. None when there is none.
-pub(crate) fn open_to_read(user_data: &std::path::Path) -> Option<rusqlite::Connection> {
-    let flags =
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    rusqlite::Connection::open_with_flags(user_data.join("draggy.db"), flags).ok()
+/// Reads one value from `draggy.db` under `user_data` without creating, migrating or locking anything for writing.
+/// `None` when the file, the table or the key is missing.
+pub fn try_read_value(user_data: &Path, key: &str) -> Result<Option<String>, StorageError> {
+    let Some(conn) = open_to_read(user_data, "kv")? else {
+        return Ok(None);
+    };
+    let value = conn
+        .query_row("SELECT value FROM kv WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(value)
+}
+
+/// The app's database for a program that only reads `table`. None when either is missing. SQLite waits a few seconds
+/// for another program's lock before a read fails.
+pub(crate) fn open_to_read(
+    user_data: &Path,
+    table: &str,
+) -> Result<Option<Connection>, StorageError> {
+    let path = user_data.join("draggy.db");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    let there: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(there.then_some(conn))
 }
