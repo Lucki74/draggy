@@ -135,8 +135,15 @@ jobs:
       - name: Build the debug app
         run: npx tauri build --debug --no-bundle
 
+      # Runner steps are elevated, and an elevated WebView2 app ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
+      # The machine policy still applies, so the debugging port is set there.
       - name: End-to-end test
-        run: npm run e2e
+        timeout-minutes: 10
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
+          npm run e2e
 
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
