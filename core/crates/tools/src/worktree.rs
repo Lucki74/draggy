@@ -145,6 +145,14 @@ fn overlaps(one: &str, other: &str) -> bool {
     inside(one, other) || inside(other, one)
 }
 
+/// A path as a disk that ignores case sees it. Through upper case first, as letters such as ς and ſ only meet there.
+fn without_case(path: &str) -> String {
+    path.chars()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// `merge.autoStash` would put staged changes back unstaged.
 const NO_AUTOSTASH: [&str; 2] = ["-c", "merge.autoStash=false"];
 
@@ -339,9 +347,24 @@ impl<R: GitRunner + Sync> Worktrees<R> {
             self.ok(top, &NEW).await?,
         ]
         .join("\0");
-        let theirs: Vec<&str> = listed_paths(&theirs).collect();
+        // Git sets this where the disk ignores case, and then lets one name through as the other.
+        let ignores_case = self
+            .git(top, &["config", "--type=bool", "core.ignoreCase"])
+            .await;
+        let ignores_case = ignores_case.stdout.trim() == "true";
+        let seen = |path: &str| {
+            if ignores_case {
+                without_case(path)
+            } else {
+                path.to_string()
+            }
+        };
+        let theirs: Vec<String> = listed_paths(&theirs).map(seen).collect();
         let mut both: Vec<&str> = listed_paths(&mine)
-            .filter(|path| theirs.iter().any(|other| overlaps(path, other)))
+            .filter(|path| {
+                let path = seen(path);
+                theirs.iter().any(|other| overlaps(&path, other))
+            })
             .collect();
         both.sort_unstable();
         both.dedup();

@@ -216,19 +216,32 @@ async fn a_task_that_took_in_the_moved_branch_leaves_staged_changes_out_too() {
 
 #[tokio::test]
 async fn a_file_changed_on_both_sides_refuses_and_changes_nothing() {
-    // The last two are the task's own content and a folder where the task has a file, which git itself lets through.
-    for (path, content, staged) in [
-        ("notes.txt", "mine\n", true),
-        ("notes.txt", "mine\n", false),
-        ("added.txt", "mine\n", false),
-        ("notes.txt", "ONE\ntwo\nthree\nfour\nfive\nsix\n", true),
-        ("added.txt/inside.txt", "mine\n", true),
+    // Git itself lets through the task's own content, a folder where the task has a file, and names in another case.
+    for (path, content, staged, ignore_case) in [
+        ("notes.txt", "mine\n", true, false),
+        ("notes.txt", "mine\n", false, false),
+        ("added.txt", "mine\n", false, false),
+        (
+            "notes.txt",
+            "ONE\ntwo\nthree\nfour\nfive\nsix\n",
+            true,
+            false,
+        ),
+        ("added.txt/inside.txt", "mine\n", true, false),
+        ("Added.txt", "mine\n", true, true),
+        ("Added.txt", "mine\n", false, true),
+        ("ADDED.txt/inside.txt", "mine\n", true, true),
+        ("ÉTÉ.txt", "mine\n", true, true),
     ] {
         for mode in [MergeMode::Squash, MergeMode::FastForward] {
             let Some((dir, task)) = staged_beside_a_task(false).await else {
                 return;
             };
             let root = dir.path();
+            fs::write(task.path.join("été.txt"), "new\n").unwrap();
+            if ignore_case {
+                git(root, &["config", "core.ignoreCase", "true"]).await;
+            }
             let file = root.join(path);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
             fs::write(&file, content).unwrap();
@@ -239,13 +252,34 @@ async fn a_file_changed_on_both_sides_refuses_and_changes_nothing() {
             let refused = Worktrees::new(SpawnRunner)
                 .merge_back(root, &task, mode, "Work")
                 .await
-                .unwrap_err();
-            assert!(refused.0.contains(path), "{refused}");
+                .expect_err(path);
+            let named = refused.0.to_lowercase().contains(&path.to_lowercase());
+            assert!(named, "{path}, staged: {staged}: {refused}");
             assert_eq!(state(root).await, before, "{path}, staged: {staged}");
             assert_eq!(state(&task.path).await, task_before);
             assert_eq!(fs::read_to_string(&file).unwrap(), content);
         }
     }
+}
+
+/// Only where the disk keeps case can both files exist.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn names_in_another_case_are_other_files_where_case_counts() {
+    let Some((dir, task)) = staged_beside_a_task(false).await else {
+        return;
+    };
+    let root = dir.path();
+    git(root, &["config", "core.ignoreCase", "false"]).await;
+    fs::write(root.join("Added.txt"), "mine\n").unwrap();
+    git(root, &["add", "Added.txt"]).await;
+    let [_, before @ ..] = state(root).await;
+    Worktrees::new(SpawnRunner)
+        .merge_back(root, &task, MergeMode::Squash, "Work")
+        .await
+        .unwrap();
+    let [_, after @ ..] = state(root).await;
+    assert_eq!(after, before);
 }
 
 #[tokio::test]
