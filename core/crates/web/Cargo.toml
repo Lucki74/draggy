@@ -17,7 +17,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7"
-scraper = "0.27"
+scraper = "0.29"
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
