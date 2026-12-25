@@ -549,10 +549,36 @@ mod export {
             (
                 "a page that scrolls inside a box",
                 format!(
-                    "<style>div{{height:100vh;display:flex}}main{{flex:1;overflow:auto}}</style><div><nav>Menu.</nav><main>{}</main></div>",
+                    "<style>div{{height:100vh;display:flex;overflow:hidden}}main{{flex:1;display:flex;flex-direction:column;overflow:auto}}</style><div><nav>Menu.</nav><main>{}</main></div>",
                     paragraphs.concat()
                 ),
                 expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
+            ),
+            (
+                // The list must not cover what follows its panel, but push it on.
+                "a list that scrolls inside a panel",
+                format!(
+                    "<style>section{{height:300px;display:flex;flex-direction:column}}ul{{flex:1;overflow:auto}}</style><section><ul>{}</ul></section><p>Next.</p>",
+                    each("<li>Item#.</li>", 80).concat()
+                ),
+                expect(2..=2, vec!["Item80.Next.".to_owned()]),
+            ),
+            (
+                // As on a screen, only its left part is there.
+                "a table wider than three sheets in a box that scrolls",
+                format!(
+                    "<div style=\"overflow-x:auto\"><table style=\"min-width:2400px\"><tr><td>Left.</td><td>Right.</td></tr></table></div>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Left.".to_owned()]].concat()),
+            ),
+            (
+                "text that appears as the page scrolls",
+                format!(
+                    "<style>@keyframes show{{from{{opacity:0}}}}p{{animation:show linear both;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
             ),
             (
                 "a row of cards that scrolls sideways",
@@ -565,10 +591,10 @@ mod export {
             (
                 "a heading indented far off a page from right to left",
                 format!(
-                    "<html dir=\"rtl\"><body><h1 style=\"text-indent:-99999px\">Away.</h1>{}</body></html>",
+                    "<html dir=\"rtl\"><body><h1 style=\"text-indent:-99999px\">Away.</h1><main dir=\"ltr\">{}</main></body></html>",
                     paragraphs.concat()
                 ),
-                expect(3..=5, Vec::new()),
+                expect(3..=5, each("Line#.", 30)),
             ),
             (
                 // Any narrower than they are drawn, each takes two lines and they need another page.
