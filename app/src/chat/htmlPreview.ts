@@ -37,11 +37,12 @@ const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
 const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
 
 function scopeCss(css: string): string {
-  let cleanCss = withoutLoading(css)
-    .replace(/expression\s*\([^)]*\)/gi, "")
-    .replace(/(?:javascript|data|vbscript):/gi, "");
-
-  cleanCss = cleanCss.replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope");
+  // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
+  const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
+  const cleanCss = withoutLoading(plainCss)
+    .replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope")
+    // Last, whatever came before: no tag may start in here, or the style element could end early.
+    .replace(/<(?=[a-z/!?])/gi, "< ");
   return `@scope (.chrome-html-canvas) {\n${cleanCss}\n}`;
 }
 

@@ -1,7 +1,7 @@
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
 
-/** What a reply may style. Nothing here can load a file, and nothing can lay text over the app. */
+/** What a reply may style. Nothing here can load a file or lift an element out of its place in the text. */
 const STYLE_PROPERTIES = new Set([
   "align-items", "background", "background-color", "border", "border-collapse", "border-color", "border-radius",
   "border-spacing", "border-style", "border-width", "color", "direction", "display", "flex", "flex-basis",
@@ -16,6 +16,8 @@ const STYLE_SIDES = /^(?:border|margin|padding)(?:-(?:top|right|bottom|left|bloc
 
 /** Plain words, numbers and colours. Without quotes, backslashes and other functions, no address can be written. */
 const STYLE_VALUE = /^(?:[\w\s.,%#+-]|\b(?:rgba?|hsla?)\([\d\s.,%/+-]+\))+$/i;
+/** A negative length would pull text over what is next to it. */
+const NEGATIVE = /(?<!\w)-[\d.]/;
 
 /** The declarations of an inline style that only change how text looks. */
 export function safeStyle(style: string): string {
@@ -26,7 +28,7 @@ export function safeStyle(style: string): string {
       const property = declaration.slice(0, Math.max(colon, 0)).trim().toLowerCase();
       const value = declaration.slice(colon + 1).trim();
       const known = STYLE_PROPERTIES.has(property) || STYLE_SIDES.test(property);
-      return known && STYLE_VALUE.test(value) ? `${property}: ${value}` : "";
+      return known && STYLE_VALUE.test(value) && !NEGATIVE.test(value) ? `${property}: ${value}` : "";
     })
     .filter(Boolean)
     .join("; ");
@@ -60,8 +62,5 @@ export const loadsFiles = (css: string): boolean => withoutEscapes(css).search(L
 /** A style sheet in which every way to fetch a file is an unknown name, which the browser skips. */
 export function withoutLoading(css: string): string {
   if (!loadsFiles(css)) return css;
-  // Written-out escapes could spell the end of the <style> tag, so no tag may start here.
-  return withoutEscapes(css)
-    .replace(/</g, "")
-    .replace(LOADING_CSS, (name) => (name.startsWith("@") ? "@blocked" : "blocked("));
+  return withoutEscapes(css).replace(LOADING_CSS, (name) => (name.startsWith("@") ? "@blocked" : "blocked("));
 }

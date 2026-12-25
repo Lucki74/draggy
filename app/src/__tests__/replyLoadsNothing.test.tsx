@@ -80,6 +80,7 @@ describe("a reply loads nothing from outside", () => {
     ]) {
       expect(safeStyle(style)).toBe(style);
     }
+    for (const style of ["margin-top: -500px", "margin: 0 -2em", "text-indent: -.5em", "margin:-1px"]) expect(safeStyle(style)).toBe("");
     expect(safeStyle("color; : red; COLOR : Red;;")).toBe("color: Red");
   });
 });
@@ -105,6 +106,25 @@ describe("a file preview loads nothing from outside", () => {
     expect(page.querySelector("p")?.textContent).toBe("x");
   });
 
+  it.each(["styexpression()le", "styjavascript:le", "styldata:e", "st<yle", "style", "STYvbscript:LE"])("when a cleaned </%s> would end the style tag", (end) => {
+    const page = document.createElement("div");
+    page.innerHTML = sanitizeHtml(`<style></${end}><img src=${OUTSIDE} onerror=x()></style><p>x</p>`, false, true);
+    expect(page.querySelector("[src^=http], [onerror]")).toBeNull();
+  });
+
+  it.each([
+    `p{background:urexpression()l(${OUTSIDE})}`,
+    `p{background:urexpression(l(${OUTSIDE})}`,
+    `p{background:udata:rl(${OUTSIDE})}`,
+    `p{background:u<rl(${OUTSIDE})}`,
+    `@imjavascript:port "${OUTSIDE}";`,
+    `@im<port "${OUTSIDE}";`,
+    `@imexpression()port "${OUTSIDE}"; p{background:url(x)}`,
+  ])("when cleaning could join a loading name in %s", (css) => {
+    const cleaned = sanitizeHtml(`<style>${css}</style><p>x</p>`, false, true);
+    expect(cleaned).not.toMatch(/@import|(?<![\w-])(url|src|(-webkit-)?image-set)\(/i);
+  });
+
   it.each(["image-set('X' 1x)", "u\\72l(X)", "url(X)"])("from an inline style with %s", (value) => {
     const html = sanitizeHtml(`<p style="background:${value.replace("X", OUTSIDE)}">x</p><svg><rect fill="url(${OUTSIDE}#a)"></rect></svg>`);
     expect(html).not.toContain("outside.example");
@@ -121,6 +141,7 @@ describe("a file preview loads nothing from outside", () => {
   });
 
   it("and keeps ordinary style sheets", () => {
+    expect(sanitizeHtml("<style>@media (width < 600px){p{color:red}}</style><p>x</p>", false, true)).toContain("@media (width < 600px){p{color:red}}");
     expect(sanitizeHtml("<style>p > a{color:red;content:'\\2192 \\''}</style><p>x</p>", false, true)).toContain("p > a{color:red;content:'\\2192 \\''}");
   });
 });
@@ -152,6 +173,10 @@ describe("a diagram loads nothing from outside", () => {
   ])("%s", async (source) => {
     expect(await renderMermaid(source)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
     expect(requested).toEqual([]);
+  });
+
+  it("so one with a detailed shape and the word img anywhere after it is not drawn, as the key can be written in too many ways", () => {
+    expect(loadsFromWeb('flowchart TD\nA@{ shape: cyl }\nA --> img["Pictures"]')).toBe(true);
   });
 
   it("and an ordinary one with addresses, links and shapes is still drawn", () => {
