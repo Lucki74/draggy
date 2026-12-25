@@ -40,9 +40,7 @@ pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Of
     let backgrounds = backdrop(&captures[0]).map_or_else(|_| Vec::new(), |(fills, _)| fills);
     while let [before @ .., last] = captures
         && !before.is_empty()
-        && backdrop(last).is_ok_and(|(fills, is_all)| {
-            is_all && fills.iter().all(|colour| backgrounds.contains(colour))
-        })
+        && backdrop(last).is_ok_and(|(fills, is_all)| is_all && backgrounds.starts_with(&fills))
     {
         captures = before;
     }
@@ -415,12 +413,15 @@ mod tests {
         let pattern = format!("/Pattern cs /P2 scn {sheet}");
         let empty = format!("q Q q /Cs1 cs 1 1 1 sc {sheet}-500 700 0 0 re f ");
         let line = "BT /Body 12 Tf (x) Tj ET ";
-        let first = format!("{empty}0 0 1 sc {sheet}/Pattern cs /P1 scn {sheet}{line}Q");
+        let first = format!("{empty}{sheet}0 0 1 sc {sheet}/Pattern cs /P1 scn {sheet}{line}Q");
+        let blue = format!("{sheet}0 0 1 sc {sheet}");
         for (added, count) in [
             (String::new(), 1),
             (sheet.to_owned(), 1),
-            (format!("0 0 1 sc {sheet}"), 1),
-            (pattern.clone(), 1),
+            (blue.clone(), 1),
+            (format!("{blue}{pattern}"), 1),
+            (format!("{blue}{pattern}{pattern}"), 2),
+            (pattern.clone(), 2),
             (format!("q 1 0 0 sc Q {sheet}"), 1),
             (format!("1 0 0 sc {sheet}"), 2),
             ("0 0 400 1 re f ".to_owned(), 2),

@@ -40,7 +40,7 @@ const MAX_SHEETS: f64 = 2000.0;
 
 /// Sets the page in columns and answers their width, height, number and distance. No column means that part of the page
 /// stays out of reach. A wider page is scaled down, to a third at most, enough for one that fills a screen.
-const COLUMNS: &str = r"(width, height, margin) => {
+const COLUMNS: &str = r"(width, height, distance) => {
     const started = performance.now();
     // An element can hide a property of the document or of a form behind its own name, so these are read from where
     // they are defined.
@@ -141,14 +141,40 @@ const COLUMNS: &str = r"(width, height, margin) => {
     // WebKit ignores a break at the very start or end of a box, so the outermost box it ends gets it. Before or after
     // everything on the page it would only add an empty sheet.
     const broken = { 'break-before': new Set(), 'break-after': new Set() };
-    const rowStyle = (style) => ({
-        display: style.display,
-        isShown: style.display !== 'none' && !isPlaced(style),
-        above: parseFloat(style.marginTop) || 0,
-        below: parseFloat(style.marginBottom) || 0,
-        isCentred: ['auto', 'normal', 'center'].includes(style.alignSelf)
-            && style.marginLeft === '0px' && style.marginRight === '0px',
-    });
+    // Turns boxes stacked by flex or grid into plain blocks at the same places.
+    const unstack = (parent, isFlex) => {
+        const { rowGap, alignItems, justifyItems } = getComputedStyle(parent);
+        const between = rowGap.endsWith('px') ? parseFloat(rowGap) : 0;
+        const rows = [];
+        for (const child of childrenOf(parent)) {
+            const style = getComputedStyle(child);
+            if (style.display === 'none' || isPlaced(style)) continue;
+            const [own, all] = isFlex ? [style.alignSelf, alignItems] : [style.justifySelf, justifyItems];
+            rows.push({
+                child,
+                display: style.display === 'block' ? 'flow-root' : style.display,
+                above: parseFloat(style.marginTop),
+                below: parseFloat(style.marginBottom),
+                hasSides: style.marginLeft !== '0px' || style.marginRight !== '0px',
+                drawnWidth: boxOf(child).width,
+                align: own === 'auto' ? all : own,
+            });
+        }
+        set(parent, { display: 'flow-root' });
+        rows.forEach(({ child, display, above, hasSides, drawnWidth, align }, index) => {
+            set(child, { display });
+            if (index > 0) {
+                // Margins of blocks overlap, so the lower one gets all of the distance.
+                const previous = rows[index - 1];
+                set(previous.child, { 'margin-bottom': '0' });
+                set(child, { 'margin-top': `${previous.below + between + above}px` });
+            }
+            if (align === 'normal' || align === 'stretch') return;
+            set(child, { width: `${drawnWidth}px`, 'max-width': '100%', 'box-sizing': 'border-box' });
+            if (align === 'center' && !hasSides) set(child, { 'margin-inline': 'auto' });
+            if (align.endsWith('end') && !hasSides) set(child, { 'margin-inline-start': 'auto' });
+        });
+    };
     for (const [element, side, sibling] of breaks) {
         const { display } = getComputedStyle(element);
         if (display === 'none' || display === 'contents' || display.startsWith('inline')) continue;
@@ -157,23 +183,12 @@ const COLUMNS: &str = r"(width, height, margin) => {
         if (box === body || isPlaced(getComputedStyle(box))) continue;
         // It also breaks only between plain blocks, so boxes stacked in another way become those, just as far apart.
         const parent = parentOf(box);
-        const { display: layout, flexDirection, gridTemplateColumns, rowGap, alignItems } = getComputedStyle(parent);
-        const isStack = layout.endsWith('flex')
+        const { display: layout, flexDirection, gridTemplateColumns } = getComputedStyle(parent);
+        const isFlex = layout.endsWith('flex');
+        const isStack = isFlex
             ? flexDirection === 'column'
             : layout.endsWith('grid') && !gridTemplateColumns.includes(' ');
-        if (isStack) {
-            const between = rowGap.endsWith('px') ? parseFloat(rowGap) : 0;
-            const rows = [...childrenOf(parent)]
-                .map((child) => [child, rowStyle(getComputedStyle(child))])
-                .filter(([, row]) => row.isShown);
-            set(parent, { display: 'block' });
-            rows.forEach(([child, row], index) => {
-                // Margins between blocks overlap, so the lower one gets all of the distance.
-                const above = index > 0 ? rows[index - 1][1].below + between + row.above : row.above;
-                set(child, { display: row.display, 'margin-top': `${above}px` });
-                if (alignItems === 'center' && row.isCentred) set(child, { 'margin-inline': 'auto' });
-            });
-        }
+        if (isStack) unstack(parent, isFlex);
         set(box, { [side]: 'column' });
         broken[side].add(box);
     }
@@ -233,10 +248,14 @@ const COLUMNS: &str = r"(width, height, margin) => {
         ...open, 'box-sizing': 'border-box', 'min-width': '0', 'max-width': 'none', direction: 'ltr',
         width: `${wide}px`,
     });
-    // What still sticks out at the side is not for paper. It falls between two sheets if those are far enough apart.
+    // What still sticks out at a side is not for paper. It falls between two sheets if those are far enough apart.
     const over = Math.max(0, sized.scrollWidth - wide);
-    if (over > 20 * width) return JSON.stringify([width, height, 0, 0]);
-    const gap = margin + 2 * over;
+    set(page, { direction: 'rtl' });
+    const before = Math.max(0, sized.scrollWidth - wide);
+    set(page, { direction: 'ltr' });
+    const farthest = 20 * width;
+    if (over > farthest) return JSON.stringify([width, height, 0, 0]);
+    const gap = distance + Math.max(2 * over, Math.min(before, farthest));
     set(page, { height: `${tall}px`, columns: `${wide}px auto`, 'column-gap': `${gap}px`, 'column-fill': 'auto' });
     // What is placed from the top of the page misses the columns, unless the body carries it along.
     if (sized.scrollHeight > tall) set(body, { position: 'relative' });
