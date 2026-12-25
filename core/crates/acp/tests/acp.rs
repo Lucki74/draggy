@@ -2031,6 +2031,62 @@ fn a_loaded_session_shows_its_earlier_tool_calls_and_the_model_still_knows_them(
     assert_eq!(editor.finish(), Some(0));
 }
 
+/// Calls that go out together are all shown before the first runs, so a stop finds some that never start.
+#[test]
+fn a_stop_ends_every_call_of_a_batch_in_the_editor_and_in_the_saved_session() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    // More than run at the same time.
+    let batch = draggy_agent::parallel_calls::MAX_PARALLEL_TOOLS + 2;
+    let read = ("read_file".to_owned(), json!({"path": "notes.txt"}));
+    let provider = MockProvider::start(vec![Reply::Stream {
+        reasoning: Vec::new(),
+        text: Vec::new(),
+        calls: vec![read; batch],
+        finish: "tool_calls".to_owned(),
+    }]);
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let mut editor = start();
+    editor.init(true);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Read them all");
+    editor.until(is_request("fs/read_text_file"));
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    // Other reads of the batch may still ask for the file before the stop reaches them.
+    let done = editor.until(|message| message["id"] == prompt && message.get("method").is_none());
+    assert_eq!(done["result"]["stopReason"], "cancelled");
+    let shown = editor.updates("tool_call");
+    assert_eq!(shown.len(), batch, "{shown:?}");
+    let updates = editor.updates("tool_call_update");
+    for call in &shown {
+        let id = &call["toolCallId"];
+        let last = updates.iter().rfind(|update| update["toolCallId"] == *id);
+        assert_eq!(last.expect("an end")["status"], "failed", "{id}");
+    }
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let again = editor.updates("tool_call");
+    assert_eq!(again.len(), batch, "{again:?}");
+    for call in &again {
+        assert_eq!(call["status"], "failed", "{call}");
+    }
+    assert_eq!(editor.finish(), Some(0));
+}
+
 /// A 1x1 PNG.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
