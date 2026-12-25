@@ -9,6 +9,7 @@ import { installedMatch, isEmbedModel, planEmbedModel } from "../embedModel";
 import { isActivePull, type ModelManager } from "./useModelManager";
 import type { LibraryProgress, LibrarySource } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 interface LibraryPanelProps {
   /** Whose folders these are: Chat's, or one project's. Neither sees the other's. */
@@ -81,7 +82,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     const result = await api.index(path, model, workspaceId);
     setProgress(null);
 
-    if (!result?.success) setError(result?.error || t("indexingFailed"));
+    if (!result?.success) setError(backendError(result?.error) || t("indexingFailed"));
     changed();
   };
 

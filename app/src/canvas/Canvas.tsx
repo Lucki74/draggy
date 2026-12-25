@@ -23,6 +23,7 @@ import {
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
 import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
+import { backendError } from "../backendErrors";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
@@ -128,7 +129,7 @@ export default function Canvas({
           if (!current) return;
 
           if (!result?.success) {
-            setProblem(result?.error || t("canvasCouldNotOpen"));
+            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
             return;
           }
 
@@ -143,7 +144,7 @@ export default function Canvas({
           }
 
           if (typeof result.text !== "string") {
-            setProblem(result?.error || t("canvasCouldNotOpen"));
+            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
             return;
           }
 
@@ -184,7 +185,7 @@ export default function Canvas({
       const result = await writeInTurn(workspaceId, path, () => api.write(workspaceId, path, text));
 
       if (!result?.success) {
-        setProblem(result?.error || t("canvasCouldNotOpen"));
+        setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
         return;
       }
 

@@ -112,6 +112,7 @@ import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } f
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
+import { backendError } from "../backendErrors";
 
 /** The toast for each reason an archive was refused. */
 const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
@@ -505,8 +506,7 @@ export default function AppShell({
 
   const exportFailed = (error: unknown) => {
     logSwallow("chat", error, "the export was not saved");
-    const reason = error instanceof Error ? error.message : String(error);
-    store.setStorageWarning(t("exportFailed").replace("{reason}", () => reason));
+    store.setStorageWarning(t("exportFailed").replace("{reason}", () => backendError(error)));
   };
 
   const handleDeleteChat = useCallback(
@@ -566,7 +566,7 @@ export default function AppShell({
       const result = await window.draggy?.files?.revert(checkpointId);
       if (result?.success) return true;
 
-      store.setStorageWarning(result?.error || t("undoFailed"));
+      store.setStorageWarning(backendError(result?.error) || t("undoFailed"));
       return false;
     },
     [store, t],
@@ -745,7 +745,7 @@ export default function AppShell({
         else store.addSession(session);
       }
       if (!removed) {
-        store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => error ?? t("databaseNoResult")));
+        store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
       }
       setSelectedChatId(null);
     },
@@ -760,7 +760,7 @@ export default function AppShell({
         .addTask(parentId)
         .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
       if (!made.workspace) {
-        setViewToast(made.error || t("worktreeFailed"));
+        setViewToast(backendError(made.error) || t("worktreeFailed"));
         return;
       }
       const taskId = made.workspace.id;
@@ -1594,7 +1594,7 @@ export default function AppShell({
           open={Boolean(settingsProblem) && !store.chatStorageProblem && !store.storageWarning}
           onClose={onDismissSettingsProblem}
           tone="danger"
-          title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => settingsProblem) : undefined}
+          title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => backendError(settingsProblem)) : undefined}
         />
 
         <Toast
@@ -1643,7 +1643,7 @@ export default function AppShell({
                 ?.export({ recipe })
                 .then((result) => {
                   if (result.success && result.saved) setViewToast(t("recipeExported"));
-                  else if (!result.success) store.setStorageWarning(result.error ?? t("recipeExportFailed"));
+                  else if (!result.success) store.setStorageWarning(backendError(result.error) || t("recipeExportFailed"));
                 })
                 .catch((error: unknown) => {
                   logSwallow("chat", error, "the recipe was not saved");
@@ -1688,7 +1688,7 @@ export default function AppShell({
               })
               .catch((error: unknown) => {
                 logSwallow("chat", error, "the session archive was not imported");
-                store.setStorageWarning(String(error));
+                store.setStorageWarning(backendError(error));
               });
           }}
           onViewTalk={() => {

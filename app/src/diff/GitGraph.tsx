@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import type { GitCommit, GitRef } from "../types";
 import { layoutGraph, type GraphRow } from "./graphLayout";
+import { backendError } from "../backendErrors";
 
 const ROW = 24;
 const LANE = 14;
@@ -71,9 +72,9 @@ export function GitGraph({ workspaceId, t, reloadKey, selected, onSelect }: GitG
         if (res?.success) {
           setCommits(res.commits ?? []);
           setError(null);
-        } else setError(res?.error || t("gitNoCommits"));
+        } else setError(backendError(res?.error) || t("gitNoCommits"));
       },
-      (err) => live && setError(err instanceof Error ? err.message : String(err)),
+      (err) => live && setError(backendError(err)),
     );
     return () => {
       live = false;

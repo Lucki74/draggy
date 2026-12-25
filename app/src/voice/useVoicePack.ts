@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { logRendererEvent } from "../logger";
 import { noteProcessorSupport } from "./nativeVoice";
 import type { LocalVoiceDownloadProgress, LocalVoiceStatus } from "../types";
+import { backendError } from "../backendErrors";
 
 /** The local voice pack on disk, for Talk's setup card and the row in Settings. It is only ever
  * fetched by `download`, which a person pressed. */
@@ -95,7 +96,7 @@ export function useVoicePack(active: boolean): VoicePack {
       await read();
       setRequested(false);
       setProgress(null);
-      if (failure !== null) setError(failure);
+      if (failure !== null) setError(backendError(failure));
     };
     void run();
   }, [read]);

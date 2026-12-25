@@ -5,6 +5,7 @@ import { planEmbedModel } from "../embedModel";
 import type { ModelManager } from "./useModelManager";
 import type { KnowledgeEmbedder, KnowledgeStack, KnowledgeStore, LibraryProgress } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 const INPUT =
   "h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -123,7 +124,7 @@ export default function KnowledgeStackPanel({ manager, embedModel, onChange, t }
     setBusy(false);
     setProgress(null);
     if (!result?.success) {
-      setMessage(result?.error || t("indexingFailed"));
+      setMessage(backendError(result?.error) || t("indexingFailed"));
       return;
     }
     setSaved(draft);

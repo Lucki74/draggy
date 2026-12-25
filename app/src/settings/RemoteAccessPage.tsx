@@ -5,6 +5,7 @@ import { Block, Button, FIELD, Group, Page, Row, Toggle } from "./Controls";
 import { useConfirm } from "./useConfirm";
 import { swallowed } from "../logger";
 import type { RemoteStatus } from "../types";
+import { backendError } from "../backendErrors";
 
 interface RemoteAccessPageProps {
   t: (key: string) => string;
@@ -73,7 +74,7 @@ export default function RemoteAccessPage({ t }: RemoteAccessPageProps) {
         setNow(Date.now());
         setStatus(next);
       })
-      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => setFailure(backendError(error)));
   };
   const saveRelay = () => {
     if (relay === null) return;

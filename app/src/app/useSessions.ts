@@ -11,6 +11,7 @@ import {
   queueSessionSave,
   storageBackend,
 } from "../storage";
+import { backendError } from "../backendErrors";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
 import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
@@ -26,7 +27,7 @@ export interface ChatStorageProblem {
 }
 
 export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
-  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => backendError(value)), t(key));
 }
 
 /** The setup shows the database's notice before its first step, so the app does not say it again after. */
