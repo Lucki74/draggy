@@ -86,8 +86,11 @@ mod export {
                 failures.push(format!("{name}: {why}"));
             }
         }
-        if let Err(why) = a_page_without_end_is_refused(app, folder).await {
-            failures.push(format!("a page without end: {why}"));
+        for (name, page, reason) in REFUSED {
+            match write_pdf(app, &folder.join("refused.pdf"), page).await {
+                Err(why) if why.contains(reason) => {}
+                other => failures.push(format!("{name}: {other:?}")),
+            }
         }
         if let Err(why) = exports_back_to_back(app, folder).await {
             failures.push(format!("exports back to back: {why}"));
@@ -298,6 +301,53 @@ mod export {
                 expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
             ),
             (
+                "page breaks between boxes stacked by a flex layout",
+                "<!doctype html><html><head><style>body{display:flex;flex-direction:column;align-items:center}section{break-after:page}</style></head><body><section>One.</section><section>Two.</section></body></html>"
+                    .to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                "a page break after a heading",
+                "<p>Company.</p><h1 style=\"break-after:page\">Title.</h1><p>Body.</p>".to_owned(),
+                expect(2..=2, vec!["Company.Title.---Page2---Body.".to_owned()]),
+            ),
+            (
+                "a page break in a hidden box",
+                "<div>One.<p style=\"display:none;page-break-after:always\">x</p></div><p>Two.</p>".to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a margin that reaches over the foot of the page",
+                "<div style=\"height:960px\">One.</div><p style=\"margin:0 0 20px;line-height:20px\">Two.</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a heading above a table that moves on",
+                format!(
+                    "<div style=\"height:900px\"></div><h2>Head.</h2><table>{}</table>",
+                    each("<tr><td>Row#.</td></tr>", 10).concat()
+                ),
+                expect(2..=2, vec!["---Page2---Head.Row1.".to_owned()]),
+            ),
+            (
+                "a heading across all columns",
+                format!(
+                    "<style>h2{{column-span:all}}</style>{}<h2>Span.</h2>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
+            ),
+            (
+                "sections that are laid out only when seen",
+                each(
+                    &format!("<section style=\"content-visibility:auto\">Line#. {}</section>", "word ".repeat(60)),
+                    30,
+                )
+                .concat(),
+                expect(2..=5, each("Line#.", 30)),
+            ),
+            (
                 "headings in a row",
                 "<div style=\"height:890px\"></div><h1>Big.</h1><h2>Small.</h2><p>Text.</p>".to_owned(),
                 expect(2..=2, vec!["---Page2---Big.Small.Text.".to_owned()]),
@@ -320,9 +370,15 @@ mod export {
                 expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
             ),
             (
-                "a form named like the page",
-                format!("<form name=\"documentElement\">Form.</form>{}", paragraphs.concat()),
-                expect(3..=5, each("Line#.", 30)),
+                "forms named like parts of the page",
+                format!(
+                    "{}<div><form style=\"break-after:page\"><input name=\"parentNode\"><input name=\"style\">Form.</form></div>{}",
+                    ["documentElement", "querySelector", "createElement"]
+                        .map(|name| format!("<form name=\"{name}\"></form>"))
+                        .concat(),
+                    paragraphs.concat()
+                ),
+                expect(4..=6, each("Line#.", 30)),
             ),
             (
                 "a picture wider than the paper",
@@ -330,6 +386,12 @@ mod export {
                     .to_owned(),
                 // At full width the picture is as high as it is wide. Shrunk with the page, all would fit on one.
                 expect(2..=2, vec!["Before.".to_owned(), "After.".to_owned()]),
+            ),
+            (
+                "a caption placed on a picture wider than the paper",
+                "<!doctype html><html><body><figure style=\"position:relative;display:inline-block\"><img width=\"4000\" height=\"1000\" src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='1000'/>\"><figcaption style=\"position:absolute;right:20px\">Caption.</figcaption></figure></body></html>"
+                    .to_owned(),
+                expect(1..=1, vec!["Caption.".to_owned()]),
             ),
             (
                 "text far off the screen",
@@ -358,6 +420,8 @@ mod export {
             "writing-mode:vertical-rl",
             "position:absolute;left:300px",
             "transform:rotate(90deg)",
+            "contain:strict;height:100vh",
+            "display:flex!important;height:50px!important",
         ] {
             let text = paragraphs.concat();
             cases.push((
@@ -413,11 +477,17 @@ mod export {
         Ok(())
     }
 
-    async fn a_page_without_end_is_refused(app: &AppHandle, folder: &Path) -> Result<(), String> {
-        let page = "<div style=\"height:30000000px\">text</div>";
-        match write_pdf(app, &folder.join("endless.pdf"), page).await {
-            Err(why) if why.contains("At most 2000") => Ok(()),
-            other => Err(format!("{other:?}")),
-        }
-    }
+    /// Pages that would lose something on paper, and what the reason must say.
+    const REFUSED: [(&str, &str, &str); 2] = [
+        (
+            "a page without end",
+            "<div style=\"height:30000000px\">text</div>",
+            "At most 2000",
+        ),
+        (
+            "a box wider than three sheets",
+            "<div style=\"width:2100px;text-align:right\">text</div>",
+            "three times as wide",
+        ),
+    ];
 }

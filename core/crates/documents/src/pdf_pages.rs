@@ -44,13 +44,7 @@ pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Office
     });
     let mut pages: Vec<Object> = Vec::with_capacity(captures.len());
     for (index, bytes) in captures.iter().enumerate() {
-        let mut capture = Document::load_mem(bytes).map_err(failed)?;
-        drop_dead_references(&mut capture);
-        capture.renumber_objects_with(book.max_id + 1);
-        let page = capture
-            .page_iter()
-            .next()
-            .ok_or_else(|| failed("a capture has no page"))?;
+        let (mut capture, page) = page_alone(bytes, book.max_id + 1)?;
         book.max_id = capture.max_id;
         book.objects.append(&mut capture.objects);
 
@@ -77,11 +71,28 @@ pub fn bind_pages(captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Office
     );
     let catalog = book.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
     book.trailer.set("Root", catalog);
-    // Each capture brought a catalog and a page tree of its own.
-    book.prune_objects();
     let mut bytes = Vec::new();
     book.save_to(&mut bytes)?;
     Ok(bytes)
+}
+
+/// The page of a capture and what it needs, numbered from `first` on, without the catalog and the page tree around it.
+fn page_alone(bytes: &[u8], first: u32) -> Result<(Document, ObjectId), OfficeError> {
+    let mut capture = Document::load_mem(bytes).map_err(failed)?;
+    drop_dead_references(&mut capture);
+    capture.renumber_objects_with(first);
+    let page = capture
+        .page_iter()
+        .next()
+        .ok_or_else(|| failed("a capture has no page"))?;
+    capture
+        .get_object_mut(page)
+        .and_then(Object::as_dict_mut)
+        .map_err(failed)?
+        .remove(b"Parent");
+    capture.trailer = dictionary! { "Page" => page };
+    capture.prune_objects();
+    Ok((capture, page))
 }
 
 /// WebKit writes a link within the document as a reference to nothing, and in the bound file that number belongs to
