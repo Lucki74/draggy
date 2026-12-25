@@ -26,6 +26,8 @@ const ALLOWED_ATTRIBUTES = new Set([
   "stroke", "stroke-linecap", "stroke-linejoin", "stroke-width", "style", "title",
   "type", "value", "viewbox", "width", "x", "x1", "x2", "xmlns", "y", "y1", "y2",
 ]);
+/** Names that only mean something to a page's own style sheet. Without one, they could only match the app's. */
+const PAGE_NAMES = new Set(["class", "for", "id", "name"]);
 
 const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,)/i;
 /** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
@@ -36,14 +38,14 @@ const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
 /** Attributes whose value is CSS. */
 const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
 
-function scopeCss(css: string): string {
+function pageCss(css: string): string {
   // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
   const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
-  const cleanCss = withoutLoading(plainCss)
-    .replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope")
+  return withoutLoading(plainCss)
+    // A shadow root has no :root. The page's own <html> stands in for it.
+    .replace(/:root\b/gi, "html")
     // Last, whatever came before: no tag may start in here, or the style element could end early.
     .replace(/<(?=[a-z/!?])/gi, "< ");
-  return `@scope (.chrome-html-canvas) {\n${cleanCss}\n}`;
 }
 
 export function isHtmlContent(content: string): boolean {
@@ -84,7 +86,7 @@ function clean(node: Element, allowStyles: boolean) {
     for (const attribute of [...child.attributes]) {
       const name = attribute.name.toLowerCase();
 
-      if (!ALLOWED_ATTRIBUTES.has(name)) {
+      if (!ALLOWED_ATTRIBUTES.has(name) || (!allowStyles && PAGE_NAMES.has(name))) {
         child.removeAttribute(attribute.name);
         continue;
       }
@@ -163,7 +165,7 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
 
   for (const styleEl of body.querySelectorAll("style")) {
     if (!allowStyles || styleEl.matches(DRAWN_STYLES)) styleEl.remove();
-    else styleEl.textContent = scopeCss(styleEl.textContent ?? "");
+    else styleEl.textContent = pageCss(styleEl.textContent ?? "");
   }
   clean(body, allowStyles);
 

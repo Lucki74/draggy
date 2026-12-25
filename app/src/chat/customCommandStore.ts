@@ -106,7 +106,8 @@ export function rememberTrust(workspaceId: string, trusted: boolean): void {
   }
 }
 
-type TrustPrompt = (folder: string) => Promise<boolean>;
+/** Null means "not now": the question was closed without an answer. */
+type TrustPrompt = (folder: string) => Promise<boolean | null>;
 
 /** Asks the user whether a folder's own commands and agents may run. Null while no window is there to ask. */
 let askTrust: TrustPrompt | null = null;
@@ -115,24 +116,28 @@ export function setCommandTrustPrompt(prompt: TrustPrompt | null): void {
   askTrust = prompt;
 }
 
+/** Folders whose question was closed. They are asked about again when a folder is opened or the app starts, not on every reload. */
+const notNow = new Set<string>();
+
 /** The questions still open, so a reload while one waits joins it and does not ask again. */
 const openQuestions = new Map<string, Promise<boolean>>();
 
 async function trustedFolder(workspaceId: string, label: string): Promise<boolean> {
   const remembered = rememberedTrust(workspaceId);
   if (remembered !== null) return remembered;
-  if (!askTrust) return false;
+  if (!askTrust || notNow.has(workspaceId)) return false;
   const waiting = openQuestions.get(workspaceId);
   if (waiting) return waiting;
   const question = askTrust(label)
     .catch((error) => {
       logSwallow("commands", error, "trust prompt failed, folder not trusted");
-      return false;
+      return null;
     })
     .then((answer) => {
       openQuestions.delete(workspaceId);
-      rememberTrust(workspaceId, answer);
-      return answer;
+      if (answer === null) notNow.add(workspaceId);
+      else rememberTrust(workspaceId, answer);
+      return answer === true;
     });
   openQuestions.set(workspaceId, question);
   return question;
@@ -161,8 +166,9 @@ export async function loadCustomCommands(workspaceId: string, folderPath?: strin
   publish(merged);
 }
 
-/** Forgets the list, for when the workspace changes before its files are read. */
+/** Forgets the list, for when the workspace changes before its files are read. A question closed earlier may come again. */
 export function clearCustomCommands(): void {
+  notNow.clear();
   loadToken += 1;
   publish([]);
 }

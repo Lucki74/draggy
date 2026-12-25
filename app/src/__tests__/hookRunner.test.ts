@@ -181,6 +181,14 @@ describe("hook runner", () => {
     expect(await runner.runLifecycleHook("SessionStart", false)).toEqual({ action: "continue", context: "branch main" });
   });
 
+  it("runs SessionStart once for a turn that is tried again", async () => {
+    const run = mockRun([{ success: true, exitCode: 0, stdout: "branch main" }]);
+    const runner = createHookRunner({ ...base, entries: [entry("SessionStart", "a")] });
+    const first = await runner.runLifecycleHook("SessionStart", false);
+    expect(await runner.runLifecycleHook("SessionStart", false)).toEqual(first);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("passes stop_hook_active on a Stop repeat", async () => {
     const run = mockRun([{ success: false, exitCode: 2, stderr: "tests fail" }]);
     const runner = createHookRunner({ ...base, entries: [entry("Stop", "a")] });

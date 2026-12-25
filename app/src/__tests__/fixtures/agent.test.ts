@@ -49,7 +49,7 @@ import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/vid
 import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
 import { callLane, MAX_PARALLEL_TOOLS, runCalls, runsInParallel } from "../../agent/parallelCalls";
-import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText } from "../../agent/contextFit";
+import { charsPerToken, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, shrinkText, windowFilled } from "../../agent/contextFit";
 import { toolGrammar } from "../../agent/toolGrammar";
 import { autoContinueWindow } from "../../agent/autoContinue";
 import { subagentModel } from "../../tools/subagent";
@@ -459,6 +459,8 @@ function runContextFit(input: Fixture): unknown {
       }
       return ratioFor(text(input, "model"));
     }
+    case "windowFilled":
+      return windowFilled(input.used as number, input.window as number | null);
     case "readOverflow":
       return readOverflow(text(input, "text"));
     case "shrinkText":

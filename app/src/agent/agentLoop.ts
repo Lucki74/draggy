@@ -73,7 +73,7 @@ import { announcesAction } from "./announcement";
 import { ggufModelName } from "../ai/engineAdapter";
 import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf, readFailure, sseToLlamaChunks, toLlamaMessages } from "../ai/llamaStream";
-import type { GatewayError, GatewayRetry, PromptProgress } from "../ai/llamaStream";
+import type { GatewayError, GatewayRetry, PromptProgress, ToolArguments } from "../ai/llamaStream";
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
@@ -97,6 +97,8 @@ import {
   readRepair,
   repairPrompt,
   repairSchema,
+  MAX_UNREADABLE_PASSES,
+  unreadableArguments,
 } from "./toolChannel";
 import type { RepairedCall } from "./toolChannel";
 import {
@@ -134,7 +136,7 @@ import { describeEnded, inputFor, isHarmlessInput } from "../tools/tasks";
 import { cancelRun, completeRun, detachRun, gatherNudge, loopLimit, prepareWire, resumeRunSession, withoutFooter } from "../research/session";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
 import { toolGrammar } from "./toolGrammar";
-import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
+import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type { HookRunner } from "./hookRunner";
@@ -144,6 +146,7 @@ import type {
   CompactionState,
   Message,
   PermissionMode,
+  ReplyEnding,
   SearchStep,
   SubagentStepState,
   UserQuestion,
@@ -159,7 +162,7 @@ const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 interface LlamaToolCall {
   id?: string;
-  function: { name: string; arguments: Record<string, unknown> };
+  function: { name: string; arguments: ToolArguments };
 }
 
 interface LlamaChunk {
@@ -410,6 +413,8 @@ export interface AgentHost {
   t: (key: string) => string;
   onPatch: (patch: AgentPatch) => void;
   onSteps: (steps: SearchStep[]) => void;
+  /** What the SessionStart hooks said, kept with the reply so later turns are told it too. */
+  onStartContext?: (context: string) => void;
   onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => void;
   onMetrics?: (metrics: GenerationMetrics | null) => void;
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
@@ -468,6 +473,8 @@ export interface AgentResult {
   aborted: boolean;
   /** How many times the model reached for each tool, refused calls included. */
   toolCalls: Record<string, number>;
+  /** How the reply ended short of an answer; absent when it did not. */
+  ending?: ReplyEnding;
   /** The last state the provider handed back, stored on the reply for its next turn. */
   providerState?: ProviderState;
   /** This turn's tool output, cut to fit, for the reply to carry into later turns. */
@@ -532,7 +539,6 @@ export function acquireSubagent(readOnly: boolean, limit: number, signal?: Abort
 const EXHAUSTED_MESSAGE =
   "I apologize, but I reached the maximum number of search steps without finding a definitive final answer.";
 
-const FALLBACK_RESULT_CHARS = 2000;
 
 /** What a tool call answers when the user stops the turn first. */
 const CANCELLED_RESULT = "Tool execution cancelled.";
@@ -757,16 +763,20 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     skillCount: skills.filter((skill) => skill.modelInvocable !== false).length,
   };
 
-  const wire: WireMessage[] = [
-    { role: "system", content: systemPrompt },
-    ...(compaction
-      ? [{ role: "user" as const, content: renderCompactionBlock(compaction) }]
-      : []),
-    ...carried.map((message, index) => ({
+  const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
+  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction) });
+  // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
+  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext });
+  if (compaction) history.slice(0, compaction.throughIndex).forEach(pushStart);
+  const messageAt = new Map<number, Message>();
+  carried.forEach((message, index) => {
+    pushStart(message);
+    messageAt.set(wire.length, message);
+    wire.push({
       ...toWireMessage(message, nativeVision, nativeThinking, videos, !cannotUseTools),
       ...(refs[index] ? { draggy_ref: refs[index] } : {}),
-    })),
-  ];
+    });
+  });
 
   // A history entry that cannot be sent as it is would otherwise just be skipped. Ids and roles only.
   const knownCalls = new Set<string>();
@@ -780,6 +790,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   }
 
   if (request.isContinuation) {
+    if (history !== messages) pushStart(messages[messages.length - 1]);
     // Tool results only ever existed inside the turn that was cut off, so what
     // was actually done has to be rebuilt from the steps that survived.
     const resume = buildResumeMessage(request.seed?.steps ?? []);
@@ -813,11 +824,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   for (let i = 0; i < wire.length; i++) {
     const entry = wire[i];
     if (entry.role !== "user") continue;
-    const msg = carried.find((m, idx) => {
-      const wireIdx = (compaction ? 2 : 1) + idx;
-      return wireIdx === i;
-    });
-    const key = msg?.id || String(i);
+    const key = messageAt.get(i)?.id || String(i);
     const isLast = i === lastUserIndex;
 
     let tail = preservePastNotes ? userTailNotes.get(key) : undefined;
@@ -1681,7 +1688,10 @@ async function runTurn(
   let loopCount = 0;
   let isFinished = false;
   let turnState: ProviderState | undefined;
+  // How the last pass ended: with the window full, or at the most the model may write at once.
   let outOfContext = false;
+  let outputLimit = false;
+  let unreadablePasses = 0;
   // Assigned on the first pass of the loop below, which always runs.
   let numCtx: number;
   let metrics: GenerationMetrics | null = null;
@@ -1748,8 +1758,6 @@ async function runTurn(
     steps: [...steps],
   });
 
-  let lastThought = "";
-  let lastToolResult = "";
   let answerAsked = false;
   let actionAsked = false;
   // Stop hooks that sent the model back this turn, capped by canContinueStop.
@@ -1760,7 +1768,10 @@ async function runTurn(
   const firstTurn = !request.isContinuation && request.messages.filter((message) => message.role === "user").length <= 1;
   if (firstTurn && host.runLifecycleHook) {
     const start = await host.runLifecycleHook("SessionStart", false);
-    if (start.action === "continue" && start.context) wire.push({ role: "user", content: start.context });
+    if (start.action === "continue" && start.context) {
+      wire.push({ role: "user", content: start.context });
+      host.onStartContext?.(start.context);
+    }
   }
 
   while (!isFinished && loopCount < currentLimit()) {
@@ -2121,6 +2132,8 @@ async function runTurn(
       let passChunks = 0;
       let lastStreamingCallsLen = 0;
       let finalChunk: Record<string, unknown> | null = null;
+      let hitLimit = false;
+      let passTokens = 0;
       let passState: ProviderState | undefined;
 
       const readChunk = (parsed: LlamaChunk) => {
@@ -2135,7 +2148,7 @@ async function runTurn(
           chunkObj.eval_duration !== undefined
         ) {
           finalChunk = { ...(finalChunk || {}), ...chunkObj };
-          if (parsed.done_reason === "length") outOfContext = true;
+          if (parsed.done_reason === "length") hitLimit = true;
         }
       };
 
@@ -2359,8 +2372,9 @@ async function runTurn(
           if (elapsed > 0) liveRate = (writtenTokens || passChunks) / elapsed;
         }
         if (promptTokens > 0) {
+          passTokens = promptTokens + writtenTokens;
           contextCheckpoint = {
-            tokens: promptTokens + writtenTokens,
+            tokens: passTokens,
             chars: estimateChars(wire, toolChars) + rawChunk.length + thinkingText.length,
           };
           learnRatio(model, contextCheckpoint);
@@ -2405,6 +2419,10 @@ async function runTurn(
       }
 
 
+      // The request sets a local engine no output limit, so only its window can have cut the reply.
+      outOfContext = hitLimit && (!isRemote(model) || windowFilled(passTokens, info?.contextLength ?? null));
+      outputLimit = hitLimit && !outOfContext;
+
       // A pass the window cut off is done again in a bigger or a fitted window, not ended for the turn.
       if (outOfContext && autoWindow && fitRetries < MAX_FIT_RETRIES && !signal.aborted) {
         throw new ContextOverflowError(uiText("replyRanOutOfContext"));
@@ -2439,9 +2457,9 @@ async function runTurn(
         }
       }
 
-      // A call the context cut off mid-way arrives with its arguments lost. Run as it stands, create_file
+      // A call a limit cut off mid-way arrives with its arguments lost. Run as it stands, create_file
       // reported "missing filename, content" and the model rewrote the whole file into the same wall.
-      const pendingCalls = nativeTools && !outOfContext ? nativeCalls : [];
+      const pendingCalls = nativeTools && !hitLimit ? nativeCalls : [];
       const hasToolCall = nativeTools ? pendingCalls.length > 0 : toolMatch !== null;
 
       if (signal.aborted) {
@@ -2484,8 +2502,6 @@ async function runTurn(
         }
       }
 
-      // A retry pass that reasons nothing must not wipe the thought the fallback reply is built from.
-      if (currentThought.trim()) lastThought = currentThought;
       host.onOutOfContext(
         outOfContext,
         outOfContext
@@ -2505,7 +2521,7 @@ async function runTurn(
         if (fileStepId !== null) {
           const partial = steps.find((entry) => entry.id === fileStepId);
           // A file cut mid-way is kept, so a resume can say what was lost instead of losing it silently.
-          if (outOfContext && partial?.fileContent) {
+          if (hitLimit && partial?.fileContent) {
             patchStep(fileStepId, { isComplete: true, cut: true, content: `${host.t("fileCutOff")} **${partial.filename || host.t("untitledFile")}**` });
           } else {
             dropStep(fileStepId);
@@ -2603,24 +2619,32 @@ async function runTurn(
       const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
 
       if (nativeTools) {
-        wire.push({ role: "assistant", content: rawChunk, ...kept, tool_calls: pendingCalls });
+        const unreadable = (call: LlamaToolCall) => typeof call.function?.arguments === "string";
+        // An engine's chat template parses the arguments of a call it is sent back, so unreadable ones go as none.
+        const sent = pendingCalls.map((call) => (unreadable(call) ? { ...call, function: { ...call.function, arguments: {} } } : call));
+        wire.push({ role: "assistant", content: rawChunk, ...kept, tool_calls: sent });
 
         // Calls that only read go out together, and so do child agents; anything else waits its turn, so a write is never reordered past a read.
         // A call counts as run once it starts, as in core, so a later call that throws still keeps the quiet retry out.
         if (!signal.aborted) toolsRan = true;
         const results = await runCalls(pendingCalls, {
           laneOf: (call) => {
+            if (unreadable(call)) return null;
             const callName = call.function?.name || "";
             return callLane(callName, annotationsFor(callName), toolGroup(callName), call.function?.arguments);
           },
-          run: (call) => runGuardedTool(call.function?.name || "", call.function?.arguments || {}),
+          run: async (call) => {
+            const { name = "", arguments: args = {} } = call.function ?? {};
+            if (typeof args !== "string") return runGuardedTool(name, args);
+            toolCalls[name] = (toolCalls[name] ?? 0) + 1;
+            return unreadableArguments(name, args);
+          },
           stopped: () => signal.aborted,
         });
 
         for (const [index, call] of pendingCalls.entries()) {
           const result = results[index];
           if (signal.aborted || result === undefined) break;
-          lastToolResult = result;
           turnResults.push(withoutFooter(result));
           wire.push({
             role: "tool",
@@ -2630,6 +2654,8 @@ async function runTurn(
           });
         }
         flushImages();
+        unreadablePasses = pendingCalls.every(unreadable) ? unreadablePasses + 1 : 0;
+        if (unreadablePasses >= MAX_UNREADABLE_PASSES && !signal.aborted) throw new Error(host.t("toolArgsUnreadable"));
       } else {
         wire.push({ role: "assistant", content: rawChunk, ...kept });
         let { name, args } = parseToolCall(toolMatch as string);
@@ -2647,7 +2673,6 @@ async function runTurn(
         if (!signal.aborted) {
           toolsRan = true;
           const result = await runGuardedTool(name || "", args || {});
-          lastToolResult = result;
           turnResults.push(withoutFooter(result));
           wire.push({ role: "user", content: result });
           flushImages();
@@ -2719,10 +2744,10 @@ async function runTurn(
     }
     if (!fullFinalTextContent) fullFinalTextContent = EXHAUSTED_MESSAGE;
     host.onSteps([...steps]);
-  } else if (!fullFinalTextContent.trim() && !signal.aborted) {
-    // A blank bubble reads as a crash; the thought, or failing that the tool output, beats it.
-    fullFinalTextContent = lastThought.trim() || lastToolResult.trim().slice(0, FALLBACK_RESULT_CHARS);
   }
+  // The reasoning and the tool output are no answer, so a reply without one says so instead of showing them as its text.
+  const blank = !fullFinalTextContent.trim() && !signal.aborted;
+  const ending: ReplyEnding | undefined = outOfContext ? "contextFull" : outputLimit ? "outputLimit" : blank ? "nothing" : undefined;
 
   if (!signal.aborted) host.onPatch(combine("", ""));
 
@@ -2770,6 +2795,7 @@ async function runTurn(
     exhausted,
     aborted: signal.aborted,
     toolCalls,
+    ...(ending ? { ending } : {}),
     toolResults: keepToolResults(turnResults),
     ...(turnState ? { providerState: turnState } : {}),
   };

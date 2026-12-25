@@ -68,6 +68,7 @@ fn render_block(block: &Value) -> String {
         Some("audio") => format!("[audio returned, {}]", mime_of(object.get("mimeType"))),
         Some("video") => format!("[video returned, {}]", mime_of(object.get("mimeType"))),
         Some("resource") => render_resource(object.get("resource")),
+        Some("resource_link") => render_link(object),
         _ => String::new(),
     }
 }
@@ -91,6 +92,28 @@ fn render_resource(value: Option<&Value>) -> String {
         _ => "unnamed".to_owned(),
     };
     format!("[resource: {name}]")
+}
+
+/// A link the server gives instead of the content: what it is called, where it is and what it says about itself.
+fn render_link(link: &Map<String, Value>) -> String {
+    let uri = link.get("uri");
+    if is_widget(uri) || !truthy(uri) {
+        return render_resource(Some(&Value::Object(link.clone())));
+    }
+
+    let part = |key: &str| link.get(key).filter(|value| truthy(Some(value)));
+    let name = part("title")
+        .or(part("name"))
+        .map(|name| format!("{}, ", to_js_string(name)));
+    let kind = part("mimeType").map(|mime| format!(" ({})", to_js_string(mime)));
+    let about = part("description").map(|text| format!(": {}", to_js_string(text)));
+    format!(
+        "[resource link: {}{}{}{}]",
+        name.unwrap_or_default(),
+        text_of(uri),
+        kind.unwrap_or_default(),
+        about.unwrap_or_default()
+    )
 }
 
 /// `String(value ?? "")`: a missing or null text is nothing, and anything else reads as the reference reads it.

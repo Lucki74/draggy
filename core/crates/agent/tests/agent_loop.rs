@@ -10,9 +10,10 @@ use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
     Engine, FinalCounts, FixedContext, IdSource, InvokedSkill, MessageRefs, ModelChunk,
     ModelClient, ModelProfile, Permission, PlanItem, PlanStatus, Ports, PreparedTurn,
-    PromptProgress, ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess,
-    ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message, unsendable_notes,
+    PromptProgress, ProviderState, RepairRequest, ReplyEnding, Retry, StreamingCall, TailNotes,
+    ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver,
+    TurnRequest, Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message,
+    unsendable_notes,
 };
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
@@ -3078,7 +3079,7 @@ fn a_reasoning_model_is_prompted_for_its_final_answer_instead_of_ending_on_an_em
 }
 
 #[test]
-fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() {
+fn a_reasoning_model_is_asked_once_and_its_thought_is_never_shown_as_the_reply() {
     let mut h = Harness::new(FakeModel::with_passes(vec![
         vec![
             thinking("Looking up documentation."),
@@ -3094,10 +3095,8 @@ fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() 
     let result = run_ok(&mut h, &reasoning_turn(vec![user("look up react")]));
 
     assert_eq!(h.model.requests.len(), 3);
-    assert_eq!(
-        result.text_content,
-        "Several React libraries found; I should ask which topic."
-    );
+    assert_eq!(result.text_content, "");
+    assert_eq!(result.ending, Some(ReplyEnding::Nothing));
     assert_eq!(
         h.observer
             .last_patch()
@@ -3107,7 +3106,7 @@ fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() 
 }
 
 #[test]
-fn a_reasoning_model_that_never_speaks_falls_back_to_the_tool_output() {
+fn a_tool_result_is_never_shown_as_the_reply_of_a_model_that_never_speaks() {
     let mut h = Harness::new(FakeModel::with_passes(vec![
         native_call("search_web", json!({"query": "react"})),
         vec![finished("stop")],
@@ -3115,7 +3114,8 @@ fn a_reasoning_model_that_never_speaks_falls_back_to_the_tool_output() {
     ]));
     let result = run_ok(&mut h, &reasoning_turn(vec![user("look up react")]));
 
-    assert!(!result.text_content.trim().is_empty());
+    assert_eq!(result.text_content, "");
+    assert_eq!(result.ending, Some(ReplyEnding::Nothing));
     assert_eq!(
         h.observer
             .last_patch()

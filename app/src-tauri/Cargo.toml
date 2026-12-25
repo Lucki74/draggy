@@ -18,6 +18,11 @@ crate-type = ["rlib"]
 name = "draggy-win"
 path = "src/main.rs"
 
+# WebKit prints on the main thread only, so this test runs its own main.
+[[test]]
+name = "pdf_export"
+harness = false
+
 # WebKit loads pages on the main thread only, so this test runs its own main.
 [[test]]
 name = "browser_loads"

@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
 import { SETTINGS_KEY, flushSessionSaves } from "../storage";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
 import { runAgentTurn } from "../agent/agentLoop";
+import { translations } from "../translations";
 import type { ChatSession } from "../types";
+
+const en = translations.en;
 
 vi.mock("../agent/agentLoop", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agent/agentLoop")>();
@@ -101,6 +104,22 @@ describe("chats of a project other than the one on screen", () => {
       root: "/p/beta",
       mode: "plan",
     });
+  });
+
+  it("keeps a project the database would not remove, with its chats, and says why", async () => {
+    stored = [betaChat];
+    await openOn("beta");
+    const workspaces = (window as unknown as { draggy: { workspaces: Record<string, unknown> } }).draggy.workspaces;
+    const remove = vi.fn(async () => ({ success: false, error: "database is locked" }));
+    workspaces.remove = remove;
+
+    fireEvent.click(screen.getAllByRole("button", { name: en.projectActions })[1]);
+    fireEvent.click(screen.getByRole("menuitem", { name: en.removeProject }));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: en.removeProject })));
+
+    expect(remove).toHaveBeenCalledWith("beta");
+    expect(await screen.findByText(en.projectNotRemoved.replace("{reason}", "database is locked"))).toBeTruthy();
+    expect(sidebarRow("Beta notes")).toBeTruthy();
   });
 
   it("reopens the first chat of a new project from the sidebar once another project is open", async () => {

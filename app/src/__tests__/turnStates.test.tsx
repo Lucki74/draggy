@@ -128,6 +128,24 @@ describe("stopped and interrupted replies", () => {
     expect(props.onResume).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["outputLimit", "replyOutputLimit"],
+    ["contextFull", "replyContextFull"],
+  ] as const)("says that a reply was cut by %s and continues it", (ending, key) => {
+    const props = renderTurn(baseMessage({ cut: true, ending }));
+
+    expect(screen.getByText(t(key))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("continueGenerating") }));
+    expect(props.onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that the model returned no answer, with nothing to continue", () => {
+    renderTurn(baseMessage({ content: "", textContent: "", ending: "nothing" }));
+
+    expect(screen.getByText(t("replyNothing"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("continueGenerating") })).toBeNull();
+  });
+
   it("labels a rewound cut reply as stopped and keeps the cut label on its old version", () => {
     const rewound = rewindCut([{ id: "u1", role: "user", content: "q" }, baseMessage({ cut: true })], 0)!;
     renderTurn(rewound[1]);

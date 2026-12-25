@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use draggy_mcp::log::{Level, Log};
 use draggy_mcp::net::{Http, Method, NetError, Request, Response};
@@ -38,7 +39,7 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
     pub answer: Answer,
-    /// Raw stdout chunks written before the answer.
+    /// Raw stdout chunks written before the answer. Over HTTP, messages of the event stream the answer ends.
     pub before: Vec<String>,
     /// Stderr lines written before the answer.
     pub stderr: Vec<String>,
@@ -142,11 +143,22 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+/// One opening of a server's own event stream: the status, and for a 200 the text it carries and how long it lasts.
+#[derive(Debug, Clone)]
+pub struct Stream {
+    pub status: u16,
+    pub text: String,
+    pub lasts: Duration,
+}
+
 #[derive(Default)]
 struct Script {
     sessions: VecDeque<Session>,
     current: Session,
     wire: Vec<Value>,
+    posts: Vec<(Option<String>, Duration)>,
+    streams: VecDeque<Stream>,
+    streams_opened: usize,
 }
 
 /// The script shared by everything a test starts. `begin_session` moves to the next session, as a start does.
@@ -169,6 +181,31 @@ impl Fake {
     pub fn begin_session(&self) {
         let mut script = lock(&self.state);
         script.current = script.sessions.pop_front().unwrap_or_default();
+    }
+
+    /// The session each HTTP POST named and how long it was allowed to take, in order.
+    pub fn posts(&self) -> Vec<(Option<String>, Duration)> {
+        lock(&self.state).posts.clone()
+    }
+
+    /// Scripts what the server answers each time its own event stream is opened. With none left it offers no stream.
+    pub fn offer_streams(&self, streams: Vec<Stream>) {
+        lock(&self.state).streams = streams.into();
+    }
+
+    pub fn streams_opened(&self) -> usize {
+        lock(&self.state).streams_opened
+    }
+
+    /// The methods the client sent, in order, whichever way the server is reached.
+    pub fn methods(&self) -> Vec<String> {
+        self.wire()
+            .iter()
+            .filter_map(|entry| {
+                let message = entry.get("message").unwrap_or(entry);
+                message["method"].as_str().map(str::to_owned)
+            })
+            .collect()
     }
 
     /// Every message the client sent, in order. HTTP requests are recorded with their key headers.
@@ -441,6 +478,26 @@ impl Http for FakeHttp {
     fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send {
         ready(self.answer(request))
     }
+
+    async fn listen(
+        &self,
+        request: Request,
+        heard: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<Response, NetError> {
+        assert_eq!(request.method, Method::Get);
+        let stream = {
+            let mut script = lock(&self.fake.state);
+            script.streams_opened += 1;
+            script.streams.pop_front()
+        };
+        let Some(stream) = stream else {
+            return Ok(response(405, Vec::new(), String::new()));
+        };
+        let kind = ("content-type".to_owned(), "text/event-stream".to_owned());
+        heard(&stream.text);
+        tokio::time::sleep(stream.lasts).await;
+        Ok(response(stream.status, vec![kind], String::new()))
+    }
 }
 
 impl FakeHttp {
@@ -458,6 +515,14 @@ impl FakeHttp {
             .as_deref()
             .and_then(|body| serde_json::from_str(body).ok())
             .unwrap_or(Value::Null);
+        let session = request
+            .headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("mcp-session-id"))
+            .map(|(_, value)| value.clone());
+        lock(&self.fake.state)
+            .posts
+            .push((session, request.timeout));
         self.fake
             .record(json!({"http": "POST", "headers": headers, "message": message.clone()}));
 
@@ -470,6 +535,18 @@ impl FakeHttp {
         };
 
         match reply.answer {
+            Answer::Result(result) if !reply.before.is_empty() => {
+                let answer = json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string();
+                let body = reply
+                    .before
+                    .iter()
+                    .chain([&answer])
+                    .map(|message| format!("data: {message}\n\n"))
+                    .collect();
+                let mut headers = vec![("content-type".to_owned(), "text/event-stream".to_owned())];
+                headers.extend(reply.headers);
+                Ok(response(200, headers, body))
+            }
             Answer::Result(result) => Ok(json_response(
                 &json!({"jsonrpc": "2.0", "id": id, "result": result}),
                 reply.headers,

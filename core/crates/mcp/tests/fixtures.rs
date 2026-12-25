@@ -4,6 +4,7 @@
 mod support;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use draggy_mcp::catalogue::{
     CommandSpec, Config, Entry, command_for, docs_url, find_entry, is_secret_field, list_catalogue,
@@ -388,6 +389,8 @@ fn run_discover(input: &Value) -> Value {
     }
 }
 
+const LIMIT: Duration = Duration::from_secs(60);
+
 /// The fixture's `Transport` credentials: a token that a refresh can replace, and headers the user set.
 struct Scripted {
     token: Mutex<Option<String>>,
@@ -449,11 +452,11 @@ fn run_transport(input: &Value) -> Value {
             match op["op"].as_str() {
                 Some("send") => {
                     transport
-                        .send(&text_of(&op["method"]), op.get("params").cloned())
+                        .send(&text_of(&op["method"]), op.get("params").cloned(), LIMIT)
                         .await
                 }
                 Some("notify") => transport
-                    .notify(&text_of(&op["method"]), op.get("params").cloned())
+                    .notify(&text_of(&op["method"]), op.get("params").cloned(), LIMIT)
                     .await
                     .map(|()| Value::Null),
                 _ => {

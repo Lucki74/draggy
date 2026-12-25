@@ -12,6 +12,7 @@ import {
   MIN_FOLD_MESSAGES,
   SUMMARY_CHAR_BUDGET,
   appendSummary,
+  buildCondenseMessages,
   buildSummaryMessages,
   compactionSurvives,
   conversationChars,
@@ -19,9 +20,11 @@ import {
   messageChars,
   planCompaction,
   planManualCompaction,
+  readSummaryReply,
   renderCompactionBlock,
   renderTranscript,
   runCompaction,
+  splitNotes,
   trimSummary,
 } from "../../agent/compaction";
 import type { CompactionPlan } from "../../agent/compaction";
@@ -42,6 +45,7 @@ import type { PromptParts } from "../../agent/contextBreakdown";
 import { FALLBACK_CHARS_PER_TOKEN, charsPerToken } from "../../agent/contextFit";
 import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation } from "../../agent/resume";
 import type { SearchStep } from "../../types";
+import { readArguments } from "../../ai/llamaStream";
 import { chooseChannel, looksLikeCall, readRepair, repairPrompt, repairSchema } from "../../agent/toolChannel";
 import type { ToolDefinition } from "../../tools/registry";
 import { getLiveTurn, setLiveTurn } from "../../agent/liveTurn";
@@ -244,15 +248,17 @@ function compactionCase(input: Json): unknown {
     case "foldedTokens":
       return foldedTokens(messages, input.plan as CompactionPlan, ratioOf(input));
     case "renderTranscript":
-      return renderTranscript(messages);
+      return renderTranscript(messages, input.roomChars as number | undefined);
     case "buildSummaryMessages":
-      return buildSummaryMessages((input.previous ?? null) as string | null, input.slice as Message[]);
+      return buildSummaryMessages((input.previous ?? null) as string | null, input.slice as Message[], input.roomChars as number | undefined);
+    case "buildCondenseMessages":
+      return buildCondenseMessages(input.older as string, input.roomChars as number | undefined);
+    case "splitNotes":
+      return splitNotes(input.summary as string);
     case "appendSummary":
       return appendSummary((input.previous ?? null) as string | null, input.addition as string);
     case "trimSummary":
-      return input.budget === undefined
-        ? trimSummary(input.summary as string)
-        : trimSummary(input.summary as string, input.budget as number);
+      return trimSummary(input.summary as string, (input.budget ?? SUMMARY_CHAR_BUDGET) as number);
     case "renderCompactionBlock":
       return renderCompactionBlock(input.state as CompactionPyState);
     case "compactionSurvives":
@@ -261,8 +267,8 @@ function compactionCase(input: Json): unknown {
         messages,
         input.editedIndex === undefined ? undefined : (input.editedIndex as number),
       );
-    case "foldResult":
-      return foldResult(input);
+    case "readSummaryReply":
+      return readSummaryReply(input.ok !== false, input.response as string);
     case "requestBody":
       return requestBody(input);
     default:
@@ -271,22 +277,6 @@ function compactionCase(input: Json): unknown {
 }
 
 type CompactionPyState = { throughIndex: number; summary: string; updatedAt: number };
-
-/** A fold against a stubbed provider: the reply body and status the summariser answers with. */
-async function foldResult(input: Json): Promise<unknown> {
-  const messages = input.messages as Message[];
-  const plan = input.plan as CompactionPlan;
-  const existing = (input.existing ?? null) as CompactionPyState | null;
-  const status = (input.status ?? 200) as number;
-  const body = input.response as string;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(body, { status })),
-  );
-  const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan, existing });
-  if (!folded) return null;
-  return { throughIndex: folded.throughIndex, summary: folded.summary };
-}
 
 /** The chat request a fold sends for a plan, captured from the stubbed provider. */
 async function requestBody(input: Json): Promise<unknown> {
@@ -401,6 +391,8 @@ function toolChannelCase(input: Json): unknown {
       return chooseChannel((input.capabilities ?? undefined) as string[] | undefined);
     case "repairSchema":
       return repairSchema(input.definitions as ToolDefinition[]);
+    case "readArguments":
+      return readArguments(input.text as string);
     case "repairPrompt":
       return repairPrompt(input.broken as string);
     case "readRepair":
@@ -553,6 +545,8 @@ function projectSession(session: ChatSession, detail: boolean) {
             errorKind: message.errorKind ?? null,
             stopped: Boolean(message.stopped),
             cut: Boolean(message.cut),
+            ...(message.ending ? { ending: message.ending } : {}),
+            ...(message.startContext ? { startContext: message.startContext } : {}),
             interrupted: Boolean(message.interrupted),
             toolResults: message.toolResults ?? null,
             typedText: message.typedText ?? null,
@@ -588,6 +582,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
   const returned: unknown[] = [];
   const steered: { chatId: string; notes: string[] }[] = [];
   const children: { chatId: string; model: string; ended: () => void }[] = [];
+  const endings: Json[] = [];
   // Queued ids are random, so an op names a queued message by its place in the chat's queue.
   const queuedId = (op: TaskOp) => manager.queues()[op.chatId as string]?.[op.at as number]?.id ?? "missing";
 
@@ -624,7 +619,12 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             unattended: context.unattended as boolean | undefined,
             permission: context.permissionMode ? { mode: context.permissionMode as PermissionMode, grants: [] } : undefined,
             // As a routine or compare column does: the context goes when its turn ends.
-            onEnded: context.endsWithTurn ? () => manager.setChatContext(op.chatId as string, null) : undefined,
+            onEnded: context.endsWithTurn
+              ? (chatId, { aborted, failed, continuing = false }) => {
+                  endings.push({ chatId, aborted, failed, continuing });
+                  if (!continuing) manager.setChatContext(chatId, null);
+                }
+              : undefined,
           },
         );
         break;
@@ -687,6 +687,9 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             break;
           case "outOfContext":
             turn.onOutOfContext(op.value as boolean, (op.info ?? undefined) as never);
+            break;
+          case "startContext":
+            turn.onStartContext!(op.context as string);
             break;
           case "plan":
             turn.onPlan!(op.items as never);
@@ -826,6 +829,7 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           };
         }),
         finished,
+        ...(input.endings ? { endings } : {}),
         folds: planned.map((fold) => ({ chatId: owners.get(fold.messages as Message[]) ?? null, manual: fold.manual })),
       }
     : {};

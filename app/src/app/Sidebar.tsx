@@ -6,6 +6,8 @@ import { Icon, type IconName } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
+import { ResizeHandle } from "../ui/ResizeHandle";
+import { ConfirmDialog } from "../settings/Controls";
 import { SessionViewMenu } from "./SessionViewMenu";
 import { IconButton } from "../ui/IconButton";
 import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
@@ -50,6 +52,8 @@ export interface SidebarProps {
   /** Starts a task in a git worktree of the project. */
   onNewTask?: (id: string) => void;
   open: boolean;
+  /** Settings lies over the sidebar, so nothing in it can be reached. */
+  covered?: boolean;
   onToggleOpen: () => void;
   onOpenPalette?: () => void;
   className?: string;
@@ -126,6 +130,7 @@ export function Sidebar({
   onRemoveWorkspace,
   onNewTask,
   open,
+  covered = false,
   onOpenPalette,
   className = "",
 }: SidebarProps) {
@@ -144,12 +149,20 @@ export function Sidebar({
   const renameInputRef = useRef<HTMLInputElement>(null);
   // Escape unmounts the field, and the blur that follows must not save what was cancelled.
   const renameCancelled = useRef(false);
+  /** The row that takes the focus once the field, dialog, chat or group that had it is gone. */
+  const nextRow = useRef<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exportFor, setExportFor] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const focusRow = (id: string) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])];
+    (rows.find((node) => node.dataset.sessionRow === id) ?? listRef.current?.querySelector("button"))?.focus();
+  };
 
   useEffect(() => {
     if (editingChatId) {
@@ -157,6 +170,18 @@ export function Sidebar({
       renameInputRef.current?.select();
     }
   }, [editingChatId]);
+
+  // After every render, since a closing dialog first gives the focus back to a button that may be gone.
+  useEffect(() => {
+    if (nextRow.current === null || editingChatId) return;
+    focusRow(nextRow.current);
+    nextRow.current = null;
+  });
+
+  const resizeTo = useCallback((next: number) => {
+    setWidth(next);
+    localStorage.setItem("draggy_sidebar_width", String(next));
+  }, []);
 
   const handleStartResize = useCallback(
     (e: React.MouseEvent) => {
@@ -167,8 +192,7 @@ export function Sidebar({
       const onMouseMove = (moveEvent: MouseEvent) => {
         const delta = moveEvent.clientX - startX;
         const nextWidth = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta));
-        setWidth(nextWidth);
-        localStorage.setItem("draggy_sidebar_width", String(nextWidth));
+        resizeTo(nextWidth);
       };
 
       const onMouseUp = () => {
@@ -179,7 +203,7 @@ export function Sidebar({
       document.addEventListener("mousemove", onMouseMove);
       document.addEventListener("mouseup", onMouseUp);
     },
-    [width],
+    [width, resizeTo],
   );
 
   const toggleProject = (projectId: string) => {
@@ -267,12 +291,11 @@ export function Sidebar({
     const id = visibleIds[next];
     if (!id) return;
     setFocusedId(id);
-    [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])]
-      .find((node) => node.dataset.sessionRow === id)
-      ?.focus();
+    focusRow(id);
   };
 
   const startRename = (session: ChatSession) => {
+    renameCancelled.current = false;
     setEditingChatId(session.id);
     setRenameDraft(session.title || "");
   };
@@ -361,8 +384,12 @@ export function Sidebar({
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
               if (composing(e)) return;
+              if (e.key !== "Enter" && e.key !== "Escape") return;
+              // The focus moves to the row during this press, and Enter would then click it.
+              e.preventDefault();
+              nextRow.current = session.id;
               if (e.key === "Enter") saveRename(session.id);
-              if (e.key === "Escape") {
+              else {
                 renameCancelled.current = true;
                 setEditingChatId(null);
               }
@@ -411,10 +438,11 @@ export function Sidebar({
               {...props}
               type="button"
               tabIndex={-1}
+              onKeyDown={rowKeys(session)}
               aria-label={t("sessionActions")}
               title={t("sessionActions")}
-              className={`p-1 me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer ${
-                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
               }`}
             >
               <Icon name="dots-three" size={14} />
@@ -425,10 +453,26 @@ export function Sidebar({
     );
   };
 
+  const deleteChat = (e: React.MouseEvent, id: string) => {
+    const index = visibleIds.indexOf(id);
+    nextRow.current = visibleIds[index + 1] ?? visibleIds[index - 1] ?? "";
+    onDeleteChat(e, id);
+  };
+
+  const removeGroup = (id: string) => {
+    nextRow.current = sections?.find((section) => section.customId === id)?.sessions[0]?.id ?? tabStop ?? "";
+    view.removeGroup(id);
+  };
+
+  const closeNewGroup = () => {
+    nextRow.current = newGroupFor;
+    setNewGroupFor(null);
+  };
+
   const createGroup = () => {
     const name = newGroupName.trim();
     if (name && newGroupFor) view.assign(newGroupFor, view.addGroup(name));
-    setNewGroupFor(null);
+    closeNewGroup();
   };
 
   const confirmDelete = sessions.find((s) => s.id === confirmDeleteId);
@@ -438,8 +482,8 @@ export function Sidebar({
       <aside
         data-region="sidebar"
         style={{ width: open ? `${width}px` : "0px" }}
-        // Closed, it leaves the tab order and the accessibility tree as well as the screen.
-        inert={!open}
+        // Closed or under Settings, it leaves the tab order and the accessibility tree as well as the screen.
+        inert={!open || covered}
         className={`relative h-full flex flex-col flex-shrink-0 border-rule bg-surface-canvas transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
           open ? "border-e" : "pointer-events-none"
         } ${className}`}
@@ -491,10 +535,13 @@ export function Sidebar({
                         {section.customId && (
                           <button
                             type="button"
-                            onClick={() => view.removeGroup(section.customId!)}
+                            onClick={() =>
+                              // An empty group is quickly made again, so only one that holds chats asks first.
+                              section.sessions.length ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
+                            }
                             title={t("deleteGroup")}
                             aria-label={`${t("deleteGroup")} ${section.label}`}
-                            className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
+                            className="grid size-6 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
                           >
                             <Icon name="x" size={12} />
                           </button>
@@ -663,9 +710,15 @@ export function Sidebar({
 
         {/* Resize Handle */}
         {open && (
-          <div
+          <ResizeHandle
+            label={t("resizePane")}
+            width={width}
+            min={MIN_SIDEBAR_WIDTH}
+            max={MAX_SIDEBAR_WIDTH}
+            side="end"
+            onResize={resizeTo}
             onMouseDown={handleStartResize}
-            className="absolute end-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-rule-strong transition-colors z-30"
+            className="absolute end-0 top-0 bottom-0 w-1 z-30"
           />
         )}
       </aside>
@@ -683,7 +736,7 @@ export function Sidebar({
             <Button
               variant="danger"
               onClick={(e) => {
-                if (confirmDelete) onDeleteChat(e, confirmDelete.id);
+                if (confirmDelete) deleteChat(e, confirmDelete.id);
                 setConfirmDeleteId(null);
               }}
             >
@@ -692,6 +745,19 @@ export function Sidebar({
           </>
         }
       />
+      {deletingGroup && (
+        <ConfirmDialog
+          title={t("deleteServerTitle").replace("{name}", () => deletingGroup.name)}
+          body={t("deleteGroupBody")}
+          confirmLabel={t("delete")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setDeletingGroup(null)}
+          onConfirm={() => {
+            removeGroup(deletingGroup.id);
+            setDeletingGroup(null);
+          }}
+        />
+      )}
       {onExportChat && (
         <ExportDialog
           open={exportFor !== null}
@@ -734,6 +800,7 @@ export function Sidebar({
                   aria-pressed={current}
                   onClick={() => {
                     if (moveFor) view.assign(moveFor, current ? null : group.id);
+                    nextRow.current = moveFor;
                     setMoveFor(null);
                   }}
                   className="flex items-center gap-2 h-8 px-2 rounded-sm text-start text-[0.8125rem] text-text-primary hover:bg-surface-raised cursor-pointer"
@@ -748,13 +815,13 @@ export function Sidebar({
       </Dialog>
       <Dialog
         open={newGroupFor !== null}
-        onClose={() => setNewGroupFor(null)}
+        onClose={closeNewGroup}
         title={t("newGroup")}
         closeLabel={t("closeDialog")}
         width={380}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setNewGroupFor(null)}>
+            <Button variant="secondary" onClick={closeNewGroup}>
               {t("cancel")}
             </Button>
             <Button onClick={createGroup} disabled={!newGroupName.trim()}>
@@ -769,7 +836,12 @@ export function Sidebar({
           aria-label={t("groupName")}
           placeholder={t("groupName")}
           onChange={(e) => setNewGroupName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && createGroup()}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || composing(e)) return;
+            // The focus moves to a row during this press, and Enter would then click it.
+            e.preventDefault();
+            createGroup();
+          }}
           className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
         />
       </Dialog>

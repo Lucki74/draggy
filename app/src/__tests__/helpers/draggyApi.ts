@@ -375,7 +375,7 @@ export function installFakeDraggyApi(): FakeApi {
       stack: async () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } }, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
       onProgress: () => () => {},
     },
-    db: { stats: async () => ({ stats: null }) },
+    db: { stats: async () => ({ stats: null }), set: async () => ({ success: true }) },
     sd: {
       status: async () => ({
         success: true,

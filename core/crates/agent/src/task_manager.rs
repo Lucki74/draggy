@@ -12,6 +12,7 @@ use draggy_providers::types::TokenUsage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::agent_loop::ReplyEnding;
 use crate::auto_continue::OutOfContextInfo;
 use crate::compaction::CompactionState;
 use crate::js::utf16_len;
@@ -131,11 +132,17 @@ pub struct Message {
     /// The context window ran out before the reply was done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<bool>,
+    /// Why the reply is short of an answer, as `ReplyEnding` names it. Absent on a cut reply from an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
     /// The app closed while the reply was being written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_results: Option<Vec<String>>,
+    /// What the SessionStart hooks said before this reply, sent again with every later turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_context: Option<String>,
     /// The line as typed, when `content` is a command's expanded prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_text: Option<String>,
@@ -203,6 +210,8 @@ pub struct TurnResult {
     pub text_content: String,
     pub exhausted: bool,
     pub out_of_context: bool,
+    /// How the reply ended short of an answer, when it did.
+    pub ending: Option<ReplyEnding>,
     pub aborted: bool,
     pub metrics: Option<TurnMetrics>,
     pub provider_state: Option<Value>,
@@ -360,6 +369,7 @@ pub enum TurnPatch {
         value: bool,
         info: Option<OutOfContextInfo>,
     },
+    StartContext(String),
     Plan(Value),
     /// A quiet line in the chat, such as a hook that failed, written as a user message the person sees.
     Notice {
@@ -375,6 +385,8 @@ pub struct Ended {
     pub chat_id: String,
     pub aborted: bool,
     pub failed: bool,
+    /// The context cut the reply, which goes straight on in a bigger window, so the chat is not done.
+    pub continuing: bool,
 }
 
 /// A fold the manager asks for. The caller runs the summary and writes it back through the fold methods.
@@ -613,6 +625,10 @@ impl TaskManager {
         ids: &mut dyn FnMut() -> String,
     ) {
         let Some(model) = self.turn_model(chat_id, options.agent.as_ref()) else {
+            // Whoever set the chat's context, such as a routine, hears that its turn failed.
+            if self.chat_context(chat_id).is_some() && !self.is_running(chat_id) {
+                self.end_turn(chat_id, false, true, false);
+            }
             return;
         };
 
@@ -702,6 +718,7 @@ impl TaskManager {
                     last.error_kind = None;
                     last.stopped = None;
                     last.cut = None;
+                    last.ending = None;
                     last.interrupted = None;
                     Some(last.id.clone())
                 }
@@ -777,6 +794,11 @@ impl TaskManager {
                     message.steps = Some(steps);
                 }
             }
+            TurnPatch::StartContext(context) => {
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.start_context = Some(context);
+                }
+            }
             TurnPatch::Steps(steps) => {
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
                     message.steps = Some(steps);
@@ -804,7 +826,7 @@ impl TaskManager {
             .position(|run| run.chat_id == chat_id)
             .map(|position| self.runs.remove(position));
         if run.is_some() || was_parked {
-            self.end_turn(chat_id, true, false);
+            self.end_turn(chat_id, true, false, false);
         }
         if let Some(run) = run {
             run.signal.abort();

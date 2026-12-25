@@ -1,17 +1,19 @@
 //! Provider keys and other secrets at rest, kept by `draggy_storage::secrets` in Electron's `secrets.bin` layout.
-//! The key comes from `Local State` under DPAPI on Windows and from `secrets.key` and the machine id elsewhere.
+//! The key comes from `Local State` under DPAPI on Windows, and from the machine id with `secrets.key` or the
+//! system keyring elsewhere.
 
 use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
+use draggy_storage::secrets::keyring::Ask;
 use draggy_storage::secrets::{
-    SecretStore, WindowsVault, key_file, load_or_create_key, lock_store,
+    KeyError, SecretStore, WindowsVault, key_file, load_or_create_key, lock_store,
 };
 use serde_json::{Map, Value};
 
-/// Why the keystore could not open or save. Names the owner or field at most, never a value.
+/// Why the keystore could not save. Names the owner or field at most, never a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeystoreError(String);
 
@@ -34,12 +36,13 @@ pub struct Keystore {
 
 impl Keystore {
     /// Opens the store in `user_data`, creating its key on first use. `register` receives every stored value so
-    /// the log scrubber can drop it.
+    /// the log scrubber can drop it. `ask` says whether a locked keyring may ask the user.
     pub fn open(
         user_data: &Path,
+        ask: Ask,
         register: impl Fn(&str) + Send + Sync + 'static,
-    ) -> Result<Self, KeystoreError> {
-        let key = load_or_create_key(user_data).map_err(KeystoreError)?;
+    ) -> Result<Self, KeyError> {
+        let key = load_or_create_key(user_data, ask)?;
         Ok(Self::with_vault(
             user_data,
             WindowsVault::new(key),
@@ -53,8 +56,8 @@ impl Keystore {
         user_data: &Path,
         machine: &str,
         register: impl Fn(&str) + Send + Sync + 'static,
-    ) -> Result<Self, KeystoreError> {
-        let key = key_file::load_or_create_for(user_data, machine).map_err(KeystoreError)?;
+    ) -> Result<Self, KeyError> {
+        let key = key_file::load_or_create_for(user_data, machine)?;
         Ok(Self::with_vault(
             user_data,
             WindowsVault::new(key),
@@ -194,7 +197,7 @@ mod tests {
     }
 
     fn open(dir: &Path) -> Keystore {
-        Keystore::open(dir, no_register()).expect("open")
+        Keystore::open(dir, Ask::Never, no_register()).expect("open")
     }
 
     #[test]
@@ -307,7 +310,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let sink = Arc::clone(&seen);
-        let mut store = Keystore::open(dir.path(), move |value: &str| {
+        let mut store = Keystore::open(dir.path(), Ask::Never, move |value: &str| {
             sink.lock().expect("lock").push(value.to_owned());
         })
         .expect("open");

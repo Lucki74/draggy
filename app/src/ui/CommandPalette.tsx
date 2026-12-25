@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons/Icon";
 import Logo from "../Logo";
 import { Kbd } from "./Kbd";
-import { registerOverlay, wholeWindow } from "./overlays";
+import { useModal } from "./modal";
 import { composing } from "./shortcuts";
 
 export interface PaletteItem {
@@ -35,8 +35,9 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
   const [prevOpen, setPrevOpen] = useState(open);
   const [prevQuery, setPrevQuery] = useState(query);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const listId = useId();
 
   // Reset query and selected index on visibility change during render.
   if (open !== prevOpen) {
@@ -57,16 +58,7 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
     onQueryChange?.(open ? query : "");
   }, [open, query, onQueryChange]);
 
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => inputRef.current?.focus(), 10);
-    return () => clearTimeout(timer);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    return registerOverlay(wholeWindow);
-  }, [open]);
+  useModal(open, boxRef, onClose);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -84,10 +76,7 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (composing(e)) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === "ArrowDown") {
+      if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => (filtered.length ? (prev + 1) % filtered.length : 0));
       } else if (e.key === "ArrowUp") {
@@ -116,13 +105,17 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
 
   if (!open) return null;
 
+  const optionId = (index: number) => `${listId}-${index}`;
+
   return (
     <div className="fixed inset-0 z-[100] flex items-start justify-center p-4 pt-[12vh]">
       <div className="absolute inset-0 bg-[var(--scrim)] fade-in" onClick={onClose} aria-hidden="true" />
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         className="relative w-full max-w-[560px] rounded-lg bg-surface-base shadow-elev-1 border border-rule overflow-hidden outline-none float-in"
       >
         <span id={titleId} className="sr-only">
@@ -131,8 +124,12 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
         <div className="flex items-center gap-2.5 px-3.5 py-3 border-b border-rule">
           <Icon name="magnifying-glass" size={16} className="text-text-tertiary flex-shrink-0" />
           <input
-            ref={inputRef}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={filtered.length > 0}
+            aria-controls={filtered.length > 0 ? listId : undefined}
+            aria-activedescendant={filtered[selectedIndex] ? optionId(selectedIndex) : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("commandPalettePlaceholder")}
@@ -142,7 +139,13 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
           <Kbd>Esc</Kbd>
         </div>
 
-        <div ref={listRef} className="max-h-[380px] overflow-y-auto p-1.5 divide-y divide-rule/40">
+        <div
+          ref={listRef}
+          id={listId}
+          role={filtered.length > 0 ? "listbox" : undefined}
+          aria-label={filtered.length > 0 ? t("commandPalette") : undefined}
+          className="max-h-[380px] overflow-y-auto p-1.5 divide-y divide-rule/40"
+        >
           {filtered.length === 0 ? (
             <p className="px-3 py-6 text-center text-[0.8125rem] text-text-secondary">{t("noCommandsFound")}</p>
           ) : (
@@ -152,13 +155,14 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
               const showCategory = !prev || prev.category !== item.category;
 
               return (
-                <div key={item.id}>
+                <div key={item.id} role="presentation">
                   {showCategory && (
                     <div className="px-2.5 pt-2 pb-1 text-[0.6875rem] font-medium text-text-tertiary">
                       {item.category}
                     </div>
                   )}
                   <div
+                    id={optionId(index)}
                     data-index={index}
                     role="option"
                     aria-selected={isSelected}

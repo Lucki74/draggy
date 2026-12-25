@@ -1089,8 +1089,9 @@ const NO_CHOICE: [(&str, &str); 3] = [
 
 /// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
 fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
+    use draggy_storage::secrets::keyring::Ask;
     use draggy_storage::secrets::{SecretStore, WindowsVault, load_or_create_key};
-    let secret = match load_or_create_key(folder) {
+    let secret = match load_or_create_key(folder, Ask::Never) {
         Ok(secret) => secret,
         Err(error) => {
             eprintln!("skipped: the keystore needs this machine's id: {error}");

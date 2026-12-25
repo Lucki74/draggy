@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { Dock as UiDock } from "../ui/dock/Dock";
+import { Dock as UiDock, type PaneResize } from "../ui/dock/Dock";
 import Canvas from "../canvas/Canvas";
 import PlanPanel from "../plan/PlanPanel";
 import DiffPane from "../diff/DiffPane";
@@ -39,7 +39,7 @@ export interface DockProps {
   rootPath?: string | null;
   gitStatus?: GitStatus | null;
   t: (key: string) => string;
-  onStartResize: (e: React.PointerEvent) => void;
+  resize: PaneResize;
   onPlanChange: (items: PlanItem[]) => void;
   onContinuePlan: () => void;
   /** Plan mode with a plan written: the plan pane asks the user to proceed or comment. */
@@ -69,7 +69,7 @@ export function Dock({
   rootPath,
   gitStatus,
   t,
-  onStartResize,
+  resize,
   onPlanChange,
   onContinuePlan,
   awaitingPlanReview = false,
@@ -285,7 +285,7 @@ export function Dock({
       onUnsplit={handleUnsplit}
       isMaximized={isPaneMaximized(layout, layout.active ?? "plan")}
       onToggleMaximize={handleToggleMaximize}
-      onStartResize={onStartResize}
+      resize={resize}
       isOverlay={isOverlay}
     />
   );

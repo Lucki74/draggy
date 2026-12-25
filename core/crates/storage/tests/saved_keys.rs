@@ -131,7 +131,11 @@ fn a_damaged_key_file_is_named_and_left_alone() {
 #[test]
 fn opens_what_the_platform_keystore_saved() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let key = draggy_storage::secrets::load_or_create_key(dir.path()).expect("key");
+    let key = draggy_storage::secrets::load_or_create_key(
+        dir.path(),
+        draggy_storage::secrets::keyring::Ask::Never,
+    )
+    .expect("key");
     let mut store = SecretStore::new(dir.path(), WindowsVault::new(key));
     assert!(store.set("openai", &fields(json!({"apiKey": "sk-test-value"}))));
     let before = listing(dir.path());

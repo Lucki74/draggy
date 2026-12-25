@@ -32,10 +32,35 @@ export function keepUnsaved(workspaceId: string, path: string, state: CanvasStat
   unsaved.set(keyOf(workspaceId, path), state);
 }
 
+/** Where files went that were just renamed. */
+const moves = new Map<string, string>();
+
+/** For the host of an editor: the file has a new name, which the editor may not have heard yet when it closes. */
+export function fileMoved(workspaceId: string, from: string, to: string): void {
+  const key = keyOf(workspaceId, from);
+  moves.set(key, to);
+  const kept = unsaved.get(key);
+  if (!kept) return;
+  unsaved.delete(key);
+  keepUnsaved(workspaceId, to, kept);
+}
+
+/** The new place of a file that was renamed while its editor was open. Told once, as another file may take the old name. */
+export function takeMove(workspaceId: string, path: string): string | undefined {
+  const key = keyOf(workspaceId, path);
+  const to = moves.get(key);
+  moves.delete(key);
+  return to;
+}
+
+/** Whether these edits still wait, and no editor has taken them over by opening the file again. */
+export function isKept(workspaceId: string, path: string, state: CanvasState): boolean {
+  return unsaved.get(keyOf(workspaceId, path)) === state;
+}
+
 /** Drops kept edits that reached the disk, unless newer ones took their place. Without a state, whatever is kept. */
 export function forgetUnsaved(workspaceId: string, path: string, state?: CanvasState): void {
-  const key = keyOf(workspaceId, path);
-  if (!state || unsaved.get(key) === state) unsaved.delete(key);
+  if (!state || isKept(workspaceId, path, state)) unsaved.delete(keyOf(workspaceId, path));
 }
 
 /** The state to open a file with: what is on disk, with the edits kept from last time on top. */

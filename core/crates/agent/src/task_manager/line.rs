@@ -209,18 +209,26 @@ impl TaskManager {
     }
 
     /// Tells the owner the chat's turn is over and drops a context that lasts one turn, so what runs next in the
-    /// chat runs on the window's own model, project and mode.
-    pub(super) fn end_turn(&mut self, chat_id: &str, aborted: bool, failed: bool) {
+    /// chat runs on the window's own model, project and mode. A cut reply that goes on keeps the context.
+    pub(super) fn end_turn(
+        &mut self,
+        chat_id: &str,
+        aborted: bool,
+        failed: bool,
+        continuing: bool,
+    ) {
         self.effects.ended.push(Ended {
             chat_id: chat_id.to_string(),
             aborted,
             failed,
+            continuing,
         });
-        if self
-            .line
-            .contexts
-            .get(chat_id)
-            .is_some_and(|context| context.ends_with_turn)
+        if !continuing
+            && self
+                .line
+                .contexts
+                .get(chat_id)
+                .is_some_and(|context| context.ends_with_turn)
         {
             self.line.contexts.remove(chat_id);
         }
