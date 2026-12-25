@@ -22,7 +22,7 @@ import {
   takeTheirs,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
-import { forgetUnsaved, keepUnsaved, reopenState } from "./unsaved";
+import { forgetUnsaved, keepUnsaved, reopenState, writeInTurn, writesEnded } from "./unsaved";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
@@ -52,7 +52,8 @@ interface CanvasProps {
   onClose: () => void;
   /** The file was moved while open; the canvas follows it to its new name. */
   onMoved?: (path: string) => void;
-  onDelete?: () => void | Promise<void>;
+  /** Answers whether the file is gone. */
+  onDelete?: () => Promise<boolean>;
   onRename?: (newName: string) => void | Promise<void>;
   allowExternal?: boolean;
   onOpenBrowser?: (url: string) => void;
@@ -78,6 +79,7 @@ export default function Canvas({
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const isMarkdown = isMarkdownFile(path);
   const isImage = isImageFile(path);
@@ -102,10 +104,11 @@ export default function Canvas({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const api = window.draggy?.files;
-  const latest = useRef<CanvasState | null>(null);
-  const lastWrite = useRef<Promise<unknown>>(Promise.resolve());
+  const latest = useRef<{ state: CanvasState | null; deleting: boolean }>({ state: null, deleting: false });
+  /** The text of the save under way. */
+  const writingText = useRef<string | null>(null);
   const movedTo = useRef<string | null>(null);
-  const deleting = useRef(false);
+  const deleted = useRef(false);
 
   // Opening, and following the file when something else changes it.
   useEffect(() => {
@@ -114,33 +117,36 @@ export default function Canvas({
 
     let current = true;
 
+    // Read after the writes under way, or the user's own save would look like a change from outside.
     const load = (apply: (text: string) => void) =>
-      api.read(workspaceId, path).then((result) => {
-        if (!current) return;
+      writesEnded(workspaceId, path)
+        .then(() => api.read(workspaceId, path))
+        .then((result) => {
+          if (!current) return;
 
-        if (!result?.success) {
-          setProblem(result?.error || t("canvasCouldNotOpen"));
-          return;
-        }
-
-        if (result.isImage || result.isMedia || isImageFile(path)) {
-          setImageDataUrl(result.dataUrl || "");
-          setImageBytes(result.bytes || 0);
-          if (typeof result.text === "string" && result.text) {
-            apply(result.text);
+          if (!result?.success) {
+            setProblem(result?.error || t("canvasCouldNotOpen"));
+            return;
           }
+
+          if (result.isImage || result.isMedia || isImageFile(path)) {
+            setImageDataUrl(result.dataUrl || "");
+            setImageBytes(result.bytes || 0);
+            if (typeof result.text === "string" && result.text) {
+              apply(result.text);
+            }
+            setProblem(null);
+            return;
+          }
+
+          if (typeof result.text !== "string") {
+            setProblem(result?.error || t("canvasCouldNotOpen"));
+            return;
+          }
+
           setProblem(null);
-          return;
-        }
-
-        if (typeof result.text !== "string") {
-          setProblem(result?.error || t("canvasCouldNotOpen"));
-          return;
-        }
-
-        setProblem(null);
-        apply(result.text);
-      });
+          apply(result.text);
+        });
 
     void load((text) => setState(reopenState(workspaceId, path, text)));
 
@@ -165,16 +171,14 @@ export default function Canvas({
   }, [api, workspaceId, path, t, onMoved]);
 
   const save = async () => {
-    if (!api || !state || saving) return;
+    if (!api || !state || saving || deleting) return;
 
     const text = state.draft;
-    deleting.current = false;
+    writingText.current = text;
     setSaving(true);
 
     try {
-      const writing = api.write(workspaceId, path, text);
-      lastWrite.current = writing;
-      const result = await writing;
+      const result = await writeInTurn(workspaceId, path, () => api.write(workspaceId, path, text));
 
       if (!result?.success) {
         setProblem(result?.error || t("canvasCouldNotOpen"));
@@ -184,6 +188,7 @@ export default function Canvas({
       setProblem(null);
       setState((previous) => (previous ? afterSave(previous, text) : previous));
     } finally {
+      writingText.current = null;
       setSaving(false);
     }
   };
@@ -235,21 +240,24 @@ export default function Canvas({
     saveRef.current = save;
   });
   useLayoutEffect(() => {
-    latest.current = state;
-  }, [state]);
+    latest.current = { state, deleting };
+  }, [state, deleting]);
 
   // Closing the file, or opening another, saves what the pause in typing had not saved yet. Edits
   // that cannot be written now, or that wait for the user's choice, are there when it opens again.
   useEffect(() => {
     movedTo.current = null;
+    deleted.current = false;
     return () => {
-      const left = latest.current;
-      if (!api || !left || !isDirty(left) || deleting.current) return;
+      const { state: left, deleting: beingDeleted } = latest.current;
+      if (!api || !left || deleted.current) return;
+      // A save under way may be writing something the user has since taken back.
+      if (!isDirty(left) && (writingText.current ?? left.draft) === left.draft) return;
       const target = movedTo.current ?? path;
       keepUnsaved(workspaceId, target, left);
-      if (left.conflict !== null) return;
-      void Promise.allSettled([lastWrite.current])
-        .then(() => api.write(workspaceId, target, left.draft))
+      if (left.conflict !== null || beingDeleted) return;
+      const earlier = writesEnded(workspaceId, path);
+      void writeInTurn(workspaceId, target, () => earlier.then(() => api.write(workspaceId, target, left.draft)))
         .then((result) => {
           if (!result?.success) throw new Error(result?.error);
           forgetUnsaved(workspaceId, target, left);
@@ -258,7 +266,7 @@ export default function Canvas({
     };
   }, [api, workspaceId, path]);
 
-  const canAutosave = dirty && state?.conflict === null && !saving;
+  const canAutosave = dirty && state?.conflict === null && !saving && !deleting;
   useEffect(() => {
     if (!canAutosave) return;
     const timer = window.setTimeout(() => void saveRef.current(), AUTOSAVE_MS);
@@ -337,8 +345,25 @@ export default function Canvas({
     if (!onRename || !renameDraft.trim() || renameDraft === baseName(path)) return;
     // The edits go to disk first, so they move with the file.
     if (canAutosave) await save();
-    else if (saving) await Promise.allSettled([lastWrite.current]);
+    else if (saving) await writesEnded(workspaceId, path);
     await onRename(renameDraft);
+  };
+
+  const deleteFile = async () => {
+    if (!onDelete) return;
+    setConfirmDelete(false);
+    setDeleting(true);
+    try {
+      // A save that lands after the deletion would bring the file back.
+      await writesEnded(workspaceId, path);
+      deleted.current = await onDelete();
+      if (deleted.current) forgetUnsaved(workspaceId, path);
+    } catch (error) {
+      logSwallow("canvas", error, "the file and its edits stay");
+    } finally {
+      // After a deletion the host closes the file, and nothing may save it until then.
+      if (!deleted.current) setDeleting(false);
+    }
   };
 
   return (
@@ -386,11 +411,7 @@ export default function Canvas({
           confirmLabel={t("delete")}
           cancelLabel={t("cancel")}
           onCancel={() => setConfirmDelete(false)}
-          onConfirm={() => {
-            setConfirmDelete(false);
-            deleting.current = true;
-            void onDelete();
-          }}
+          onConfirm={() => void deleteFile()}
         />
       )}
 

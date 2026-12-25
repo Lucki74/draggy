@@ -146,6 +146,24 @@ describe("leaving a file with unsaved edits", () => {
     return (next: string) => act(async () => view.rerender(page(next)));
   };
 
+  const saveNow = () => act(async () => void fireEvent.keyDown(editor(), { key: "s", ctrlKey: true }));
+  const confirmDeletion = async () => {
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("delete"))));
+    const dialog = screen.getByRole("dialog");
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: t("delete") })));
+  };
+  /** The next write reaches the disk only when the test says so. */
+  const holdWrite = () => {
+    let land!: () => void;
+    write.mockImplementationOnce(async (_workspace, _path, contents) => {
+      await new Promise<void>((resolve) => (land = resolve));
+      onDisk = contents;
+      return { success: true, path: PATH, checkpointId: 1 };
+    });
+    return () => act(async () => land());
+  };
+
   it("saves them at once when another file is opened", async () => {
     const goTo = await show(PATH);
     type("first\nsecond\n");
@@ -206,16 +224,74 @@ describe("leaving a file with unsaved edits", () => {
   });
 
   it("does not bring a deleted file back", async () => {
-    const onDelete = vi.fn();
+    const onDelete = vi.fn(async () => true);
     const goTo = await show(PATH, { onDelete });
     type("mine\n");
-    await openMenu();
-    await act(async () => fireEvent.click(screen.getByText(t("delete"))));
-    const dialog = screen.getByRole("dialog");
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: t("delete") })));
+    await confirmDeletion();
     expect(onDelete).toHaveBeenCalledOnce();
     await goTo(OTHER);
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("deletes the file only after a save under way", async () => {
+    const land = holdWrite();
+    const onDelete = vi.fn(async () => true);
+    await show(PATH, { onDelete });
+    type("mine\n");
+    await saveNow();
+    await confirmDeletion();
+    expect(onDelete).not.toHaveBeenCalled();
+    await land();
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["fails", async () => false],
+    ["breaks", async () => Promise.reject(new Error("busy"))],
+  ])("still saves the edits when the deletion %s", async (_, onDelete) => {
+    const goTo = await show(PATH, { onDelete });
+    type("mine\n");
+    await confirmDeletion();
+    await goTo(OTHER);
+    expect(onDisk).toBe("mine\n");
+  });
+
+  it("shows the edits again when the deletion fails after the file was closed", async () => {
+    let answer!: (gone: boolean) => void;
+    const goTo = await show(PATH, { onDelete: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+    type("mine\n");
+    await confirmDeletion();
+    await goTo(OTHER);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => answer(false));
+    await goTo(PATH);
+    expect(editor().value).toBe("mine\n");
+  });
+
+  it("keeps the newest text when the file is opened again before it was written", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("older\n");
+    await goTo(OTHER);
+    await goTo(PATH);
+    expect(screen.queryByLabelText("notes.md")).toBeNull();
+    await land();
+    expect(editor().value).toBe("older\n");
+    type("newer\n");
+    await saveNow();
+    expect(onDisk).toBe("newer\n");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("writes what was taken back while a save was under way", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("mine\n");
+    await saveNow();
+    type("first\n");
+    await goTo(OTHER);
+    await land();
+    expect(onDisk).toBe("first\n");
   });
 });
 
@@ -336,7 +412,7 @@ describe("preview mode", () => {
 
   it("handles renaming and deleting files via action buttons", async () => {
     const onRename = vi.fn();
-    const onDelete = vi.fn();
+    const onDelete = vi.fn(async () => true);
 
     await open({ onRename, onDelete });
 
