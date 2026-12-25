@@ -22,7 +22,7 @@ pub const NO_LIMIT_MS: f64 = f64::INFINITY;
 const BACKGROUND_LIMIT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_OUTPUT_CHARS: usize = 30_000;
 const HEAD_CHARS: usize = 8_000;
-const OUTPUT_LIMITS: CaptureLimits = CaptureLimits {
+pub(crate) const OUTPUT_LIMITS: CaptureLimits = CaptureLimits {
     limit: MAX_OUTPUT_CHARS,
     head: HEAD_CHARS,
     tail: MAX_OUTPUT_CHARS - HEAD_CHARS,
@@ -205,7 +205,7 @@ pub fn clip(text: &str) -> Clipped {
     render(capture.finish())
 }
 
-fn render(captured: Captured) -> Clipped {
+pub(crate) fn render(captured: Captured) -> Clipped {
     if !captured.is_cut() {
         return Clipped {
             text: captured.head,
