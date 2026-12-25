@@ -614,6 +614,31 @@ async fn an_alias_is_applied_before_routing() {
 }
 
 #[tokio::test]
+async fn an_alias_stands_for_its_model_on_every_route() {
+    let auth = || ("authorization", format!("Bearer {KEY}"));
+    let chat = json!({"model": "mine", "max_tokens": 5, "tools": [{"type": "function"}],
+        "messages": [{"role": "user", "content": "hi"}]});
+    let mut messages = chat.clone();
+    messages["tools"] = json!([]);
+    for (path, body) in [
+        (PATH, chat),
+        ("/v1/messages", messages),
+        ("/v1/responses", json!({"model": "mine", "input": "hi"})),
+        ("/v1/completions", json!({"model": "mine", "prompt": "hi"})),
+    ] {
+        let backend = Forwarding::json(&completion());
+        let app = router(
+            DEFAULT_PORT,
+            backend.clone(),
+            with_settings(json!({"aliases": {"mine": "qwen"}})),
+        );
+        let (_, _, text) = send(app, post_to(path, auth(), &body)).await;
+        let asked = backend.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*asked, ["qwen"], "{path}: {text}");
+    }
+}
+
+#[tokio::test]
 async fn the_system_prompt_and_sampling_defaults_reach_the_model() {
     let backend = Forwarding::json(&completion());
     let env = with_settings(json!({

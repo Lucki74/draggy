@@ -86,10 +86,14 @@ impl Backend for Fake {
     }
     async fn embed(
         &self,
-        _: &str,
+        model: &str,
         inputs: Vec<Value>,
         _: CancellationToken,
     ) -> Result<Embedded, BackendError> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(json!({"model": model}));
         Ok(Embedded {
             model: "nomic".to_owned(),
             vectors: inputs.iter().map(|_| vec![1.0, 0.5]).collect(),
@@ -262,6 +266,50 @@ async fn a_model_that_is_not_installed_is_not_found_and_never_asked_for() {
     assert_eq!(status, StatusCode::OK);
     let seen = backend.seen.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(seen.is_empty(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn an_alias_is_found_with_and_without_the_latest_tag() {
+    let settings =
+        ApiSettings::from_value(&json!({"aliases": {"fast": "qwen3", "tagged:latest": "qwen3"}}));
+    let chat = json!({"choices": [{"message": {"role": "assistant", "content": "Yo"}}]});
+    for name in ["fast", "fast:latest", "tagged:latest"] {
+        let messages = json!([{"role": "user", "content": "hi"}]);
+        for (path, body, asks) in [
+            (
+                "/api/chat",
+                json!({"model": name, "messages": messages, "stream": false}),
+                true,
+            ),
+            (
+                "/api/generate",
+                json!({"model": name, "prompt": "hi", "stream": false}),
+                true,
+            ),
+            ("/api/embed", json!({"model": name, "input": "a"}), true),
+            (
+                "/api/embeddings",
+                json!({"model": name, "prompt": "a"}),
+                true,
+            ),
+            ("/api/chat", json!({"model": name}), false),
+            ("/api/generate", json!({"model": name}), false),
+            ("/api/show", json!({"model": name}), false),
+            ("/api/show", json!({"name": name}), false),
+        ] {
+            let backend = Fake {
+                chunks: vec![chat.to_string()],
+                ..Fake::default()
+            };
+            let (status, _, text) =
+                call(&backend, settings.clone(), "POST", path, &body, true).await;
+            assert_eq!(status, StatusCode::OK, "{path} {body}: {text}");
+            let seen = backend.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            let models: Vec<&Value> = seen.iter().map(|sent| &sent["model"]).collect();
+            let expected = if asks { vec!["qwen3"] } else { Vec::new() };
+            assert_eq!(models, expected, "{path} {body}");
+        }
+    }
 }
 
 #[tokio::test]

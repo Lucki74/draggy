@@ -1316,6 +1316,15 @@ async fn handle_request<B: Backend, E: Env>(
         }
     };
 
+    // An alias is looked up before an Ollama body is converted, which drops the tag the alias may be saved with.
+    let renamed = parsed.get("model").and_then(Value::as_str);
+    let renamed = if path.starts_with("/api/") {
+        renamed.map(|name| ollama::wanted_model(name, &settings.aliases))
+    } else {
+        renamed.and_then(|name| settings::resolve_alias(name, &settings.aliases))
+    }
+    .map(str::to_owned);
+
     // Responses and Messages bodies become chat bodies and always go to the model.
     let mut opts = Opts::default();
     if let Some(dialect) = dialect {
@@ -1327,8 +1336,7 @@ async fn handle_request<B: Backend, E: Env>(
                 shared.env.now_unix(),
             )
         {
-            let name = ollama::plain_name(reply["model"].as_str().unwrap_or(""));
-            let name = settings::resolve_alias(name, &settings.aliases).unwrap_or(name);
+            let name = renamed.as_deref().unwrap_or("");
             return match routes::unknown_model(&shared, name, Some(dialect)).await {
                 Some(refusal) => refusal,
                 None => json_response(StatusCode::OK, reply.to_string()),
@@ -1366,11 +1374,6 @@ async fn handle_request<B: Backend, E: Env>(
         }
     }
 
-    let renamed = parsed
-        .get("model")
-        .and_then(Value::as_str)
-        .and_then(|name| settings::resolve_alias(name, &settings.aliases))
-        .map(str::to_owned);
     if let Some(name) = renamed {
         parsed["model"] = Value::String(name);
     }

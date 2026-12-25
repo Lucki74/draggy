@@ -2,12 +2,14 @@
 //! Thinking output is supported.
 //! Not supported: `suffix`, raw prompts, templates, `context` and keep-alive (ignored), `num_ctx` (ignored).
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use serde_json::{Map, Value, json};
 
 use crate::dialect::{Event, Opts, Translator, read_answer, usage_of};
 use crate::server::ModelEntry;
+use crate::settings::resolve_alias;
 
 /// The version a client sees.
 pub const VERSION: &str = "0.6.0";
@@ -25,6 +27,12 @@ pub fn running() -> Value {
 /// The model name without Ollama's default `:latest` tag.
 pub fn plain_name(name: &str) -> &str {
     name.strip_suffix(":latest").unwrap_or(name)
+}
+
+/// The model a client means. An alias can be saved with the `:latest` tag or without it, so both are looked up.
+pub fn wanted_model<'a>(name: &'a str, aliases: &'a BTreeMap<String, String>) -> &'a str {
+    let model = resolve_alias(name, aliases).or_else(|| resolve_alias(plain_name(name), aliases));
+    plain_name(model.unwrap_or(name))
 }
 
 /// An RFC 3339 time from Unix seconds.

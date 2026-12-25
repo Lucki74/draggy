@@ -390,8 +390,7 @@ pub(crate) async fn ollama_show<B: Backend, E: Env>(
         .or_else(|| body.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let wanted = settings::resolve_alias(name, &settings.aliases).unwrap_or(name);
-    let wanted = ollama::plain_name(wanted);
+    let wanted = ollama::wanted_model(name, &settings.aliases);
     let Some(entries) = all_entries(shared).await else {
         return shaped_error(
             ollama_shape(),
