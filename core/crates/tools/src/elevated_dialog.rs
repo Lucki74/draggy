@@ -63,9 +63,9 @@ fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for ch in text.chars() {
         let hides = matches!(ch,
-            '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-            | '\u{e0000}'..='\u{e007f}');
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}');
         if hides || (ch.is_control() && ch != '\n') {
             shown.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
         } else {
@@ -94,6 +94,10 @@ mod tests {
         assert_eq!(
             command("ls\r\u{202e}rm\u{200b} \u{1b}[8m\u{2800}").as_deref(),
             Ok(r"ls\u{d}\u{202e}rm\u{200b} \u{1b}[8m\u{2800}")
+        );
+        assert_eq!(
+            command("a\u{34f}b\u{fe00}c\u{fe0f}d\u{e0100}").as_deref(),
+            Ok(r"a\u{34f}b\u{fe00}c\u{fe0f}d\u{e0100}")
         );
     }
 
