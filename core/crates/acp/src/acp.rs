@@ -709,6 +709,7 @@ fn run_prompt(
         let mut prompt = session::message("user", &asked.text, state.history.len());
         prompt.attachments = Some(asked.attachments).filter(|attached| !attached.is_empty());
         Turn {
+            session_id: slot.id.clone(),
             history: state.history.clone(),
             prompt,
             model: state.model.clone(),
@@ -756,11 +757,13 @@ fn run_prompt(
         if kept {
             let at = state.history.len();
             state.history.push(turn.prompt);
-            state
-                .history
-                .push(session::message("assistant", &summary.text, at + 1));
+            let mut reply = session::message("assistant", &summary.text, at + 1);
+            reply.start_context = summary.start_context;
+            state.history.push(reply);
         }
     }
+    // A hook that ran as the turn ended may have left a line.
+    let _ = send_notices(peer, slot);
     if kept {
         persist(store, slot);
     }

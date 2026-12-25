@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -6,6 +8,7 @@ use crate::columns::{number_in, text_in};
 use crate::js::{
     de_items, de_number, de_optional_text, de_text, js_trim, now_millis, parse_json, ser_number,
 };
+use crate::kv::open_to_read;
 use crate::{Storage, StorageError};
 
 /// The workspace chats belong to until moved. A real row, so no code has to special-case "no workspace".
@@ -76,6 +79,23 @@ impl Default for Workspace {
             updated_at: 0.0,
         }
     }
+}
+
+/// The id and folder of each project saved in the app, for a program that only reads its database.
+pub fn read_projects(user_data: &Path) -> Vec<(String, String)> {
+    let read = || {
+        let conn = open_to_read(user_data)?;
+        let mut statement = conn
+            .prepare(
+                "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
+            )
+            .ok()?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .ok()?;
+        Some(rows.filter_map(Result::ok).collect())
+    };
+    read().unwrap_or_default()
 }
 
 impl Storage {

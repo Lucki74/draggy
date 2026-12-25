@@ -10,7 +10,7 @@ pub use std::process::Stdio;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
@@ -547,8 +547,27 @@ pub async fn run<S: AsRef<OsStr>>(
     args: &[S],
     options: SpawnOptions,
 ) -> Result<Output, SpawnError> {
+    run_fed(program.as_ref(), args, options, None).await
+}
+
+/// `run` for a program that reads `input` on stdin.
+pub async fn run_with_input<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    options: SpawnOptions,
+    input: &str,
+) -> Result<Output, SpawnError> {
+    run_fed(program.as_ref(), args, options, Some(input.to_owned())).await
+}
+
+async fn run_fed<S: AsRef<OsStr>>(
+    program: &OsStr,
+    args: &[S],
+    options: SpawnOptions,
+    input: Option<String>,
+) -> Result<Output, SpawnError> {
     let started = Instant::now();
-    let name = program_name(program.as_ref());
+    let name = program_name(program);
     let SpawnOptions {
         cwd,
         env,
@@ -570,7 +589,7 @@ pub async fn run<S: AsRef<OsStr>>(
         });
     }
 
-    let mut child = spawn_hidden(program, args, |command| {
+    let setup = |command: &mut Command| {
         if let Some(dir) = &cwd {
             command.current_dir(dir);
         }
@@ -579,8 +598,13 @@ pub async fn run<S: AsRef<OsStr>>(
                 .env_clear()
                 .envs(vars.iter().map(|(key, value)| (key, value)));
         }
-    })
-    .map_err(|source| {
+    };
+    let spawned = if input.is_some() {
+        spawn_hidden_with_input(program, args, setup)
+    } else {
+        spawn_hidden(program, args, setup)
+    };
+    let mut child = spawned.map_err(|source| {
         tracing::warn!(target: "tools.spawn", program = %name, error_kind = ?source.kind(), "process spawn failed");
         SpawnError::Start {
             program: name.clone(),
@@ -589,6 +613,13 @@ pub async fn run<S: AsRef<OsStr>>(
     })?;
     let pid = child.id();
     tracing::debug!(target: "tools.spawn", program = %name, "process started");
+
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        tokio::spawn(async move {
+            // A program that never reads stdin closes the pipe early; that is not a failure.
+            let _ = stdin.write_all(input.as_bytes()).await;
+        });
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, Vec<u8>)>();
     if let Some(pipe) = child.stdout.take() {

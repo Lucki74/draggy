@@ -48,7 +48,7 @@ const saveMemory: ToolSpec = {
     },
     title: {
       type: "string",
-      description: "A short title, such as \"Plays jazz guitar\". Needed for add.",
+      description: "A short title. Needed for add.",
     },
     text: {
       type: "string",
@@ -60,7 +60,7 @@ const saveMemory: ToolSpec = {
     },
   },
   required: ["scope", "action"],
-  usage: '{"scope": "user", "action": "add", "topic": "interests", "title": "Plays jazz guitar", "text": "Has played for ten years and is learning bebop."}',
+  usage: '{"scope": "user", "action": "add", "topic": "interests", "title": "<what to remember, in a few words>", "text": "<a line or two more about it>"}',
   available: (environment) => environment.memory !== false,
   annotations: {
     readOnly: false,

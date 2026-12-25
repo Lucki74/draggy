@@ -112,6 +112,8 @@ Los modos son los mismos que los [permisos](doc:permissions) de la app, salvo qu
 
 Una pregunta ofrece **Allow once** y **Reject**. Para un archivo dentro de la carpeta del proyecto también ofrece **Always allow this path in this session**. Las reglas **No permitir nunca** que guardaste en la app para todos los proyectos también se aplican aquí.
 
+Tus [ganchos](doc:permissions) también se ejecutan aquí: los que añadiste en la aplicación, y los del archivo `.draggy/hooks.json` del proyecto mientras su texto sea el que aprobaste en la aplicación. Draggy omite un archivo en el que no has confiado y te avisa.
+
 > [!IMPORTANT]
 > En todos los modos, `yolo` incluido, los comandos se ejecutan en la VM del sandbox cuando está configurada. Sin sandbox, cada comando te pregunta primero, uno a uno, en todos los modos excepto `plan`.
 

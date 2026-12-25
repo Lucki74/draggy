@@ -126,12 +126,12 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     return allEntries;
   };
 
-  /** The first deny wins. A hook that never answered, or a trusted project hooks file that cannot be read, blocks the
-   * tool calls it guards and is shown once per chat; other errors never block but each is shown. SessionStart output is
-   * joined. */
   /** A turn tried again after a failed connection is the same start of the same session. */
   let started: Promise<HookDecision> | undefined;
 
+  /** The first deny wins. A hook that never answered, or a trusted project hooks file that cannot be read, blocks the
+   * tool calls it guards and is shown once per chat; other errors never block but each is shown. SessionStart output is
+   * joined. */
   const runAll = async (
     event: HookEvent,
     toolName: string | undefined,
