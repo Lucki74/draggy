@@ -6,13 +6,20 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() {
-    // Without the harness nobody else reads the name filter, and these cases take some seconds.
-    let filter = std::env::args().nth(1).unwrap_or_default();
-    if !filter.starts_with('-') && !"browser_loads".contains(&filter) {
-        println!("browser_loads: skipped, the filter names another test");
+    // Without the harness nobody else reads the arguments, and these cases take some seconds.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut names = arguments
+        .iter()
+        .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
+        .peekable();
+    let is_named =
+        names.peek().is_none() || names.any(|name| "browser_loads".contains(name.as_str()));
+    if !is_named || arguments.iter().any(|argument| argument == "--list") {
+        println!("browser_loads: skipped, the arguments do not ask for it");
         return;
     }
-    let home = tempfile::tempdir().expect("temp home");
+    // In the target folder, because WebKit's own processes may put a file back after the folder is removed.
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temp home");
     // SAFETY: nothing else runs yet. It keeps the web view's storage out of the real Library folder.
     unsafe { std::env::set_var("CFFIXED_USER_HOME", home.path()) };
     let mut context = draggy_win::context();
@@ -38,7 +45,8 @@ fn main() {
         }
         println!("browser_loads: {} failed", failures.len());
         drop(home);
-        std::process::exit(i32::from(!failures.is_empty()));
+        let code = i32::from(!failures.is_empty());
+        let _ = handle.run_on_main_thread(move || std::process::exit(code));
     });
     app.run(|_app, event| {
         // Without a window the app would end, and the test with it, before the cases have run.
@@ -89,19 +97,46 @@ mod loads {
                 .map_err(|error| error.to_string())?;
             let webview = window.as_ref().clone();
             let followed = load.clone();
-            load_watch::watch(&webview, move |step| {
-                followed.lock().expect("the load").step(step);
-            })
+            load_watch::watch(
+                &webview,
+                move |step| followed.lock().expect("the load").step(step),
+                || panic!("the loads of a web view can be watched"),
+            )
             .map_err(|error| error.to_string())?;
             Ok(Self { webview, load })
         }
 
+        /// Sends the tab to an address as the pane does, which is `begin_load` there.
         fn go(&self, url: &str) -> Result<(), String> {
-            self.load.lock().expect("the load").ask(url);
+            let request = self.load.lock().expect("the load").ask(url);
             let url = Url::parse(url).map_err(|error| error.to_string())?;
-            self.webview
-                .navigate(url)
-                .map_err(|error| error.to_string())
+            load_watch::load(&self.webview, &url, request).map_err(|error| error.to_string())?;
+            let (webview, load) = (self.webview.clone(), self.load.clone());
+            tauri::async_runtime::spawn(async move {
+                let awaits = || load.lock().expect("the load").awaits(request);
+                load_watch::end_unreported(&webview, request, awaits).await;
+            });
+            Ok(())
+        }
+
+        /// Fails if the bar leaves `url` within this time, or stops saying that it loads.
+        async fn stays_loading(&self, url: &str, time: Duration) -> Result<(), String> {
+            let started = Instant::now();
+            while started.elapsed() < time {
+                let (address, now) = (self.address(), self.now());
+                if address != url || !now.loading() {
+                    return Err(format!(
+                        "after {:?} it shows {address}: {now:?}",
+                        started.elapsed()
+                    ));
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Ok(())
+        }
+
+        fn eval(&self, script: &str) -> Result<(), String> {
+            self.webview.eval(script).map_err(|error| error.to_string())
         }
 
         fn now(&self) -> PageLoad {
@@ -184,9 +219,12 @@ mod loads {
             }
         };
         note("a first page that fails", first_page_fails(app).await);
+        note("a slow first page", slow_first_page(app).await);
         note("a link that fails", link_fails(app).await);
-        note("a stopped load", stopped(app).await);
+        note("a stopped link", stopped_link(app).await);
+        note("a stopped address", stopped_address(app).await);
         note("a load overtaken by another", overtaken(app).await);
+        note("another part of the same page", same_page(app).await);
         failures
     }
 
@@ -199,21 +237,55 @@ mod loads {
         tab.shows(&good).await
     }
 
+    /// The empty page of a new tab is still loading when the first address is asked for, and arrives after that.
+    async fn slow_first_page(app: &AppHandle) -> Result<(), String> {
+        let (tab, slow) = (Tab::open(app, "slow")?, serve(SLOW)?);
+        let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
+        tab.webview
+            .navigate(blank)
+            .map_err(|error| error.to_string())?;
+        tab.go(&slow)?;
+        tab.stays_loading(&slow, SLOW / 2).await?;
+        tab.shows(&slow).await
+    }
+
     async fn link_fails(app: &AppHandle) -> Result<(), String> {
         let (tab, good, dead) = (Tab::open(app, "link")?, serve(Duration::ZERO)?, dead()?);
         tab.go(&good)?;
         tab.shows(&good).await?;
-        tab.webview
-            .eval(format!("location.href = '{dead}'"))
-            .map_err(|error| error.to_string())?;
+        tab.eval(&format!("location.href = '{dead}'"))?;
         tab.until("failed", |load| load.failure().is_some()).await?;
         tab.failed_at(&dead).await?;
         // The page before it never left the view.
-        tab.load.lock().expect("the load").leave_failure();
+        tab.load.lock().expect("the load").leave();
         tab.shows(&good).await
     }
 
-    async fn stopped(app: &AppHandle) -> Result<(), String> {
+    async fn stopped_link(app: &AppHandle) -> Result<(), String> {
+        let (tab, good, slow) = (
+            Tab::open(app, "stop-link")?,
+            serve(Duration::ZERO)?,
+            serve(SLOW)?,
+        );
+        tab.go(&good)?;
+        tab.shows(&good).await?;
+        // The page gives itself another address first, which is then the one that stays in the bar.
+        let later = format!("{good}later");
+        tab.eval(&format!(
+            "history.pushState(0, '', '{later}'); location.href = '{slow}'"
+        ))?;
+        tab.until("loading", PageLoad::loading).await?;
+        // WebKit already names the new address, while the old page is on screen.
+        tab.stays_loading(&later, Duration::from_millis(300))
+            .await?;
+        load_watch::stop(&tab.webview).map_err(|error| error.to_string())?;
+        tab.shows(&later).await?;
+        // The answer arrives by now, and must not bring the page back.
+        tokio::time::sleep(SLOW).await;
+        tab.shows(&later).await
+    }
+
+    async fn stopped_address(app: &AppHandle) -> Result<(), String> {
         let (tab, good, slow) = (
             Tab::open(app, "stop")?,
             serve(Duration::ZERO)?,
@@ -221,37 +293,34 @@ mod loads {
         );
         tab.go(&good)?;
         tab.shows(&good).await?;
-        // A link, so that WebKit already names the new address while the old page is on screen.
-        tab.webview
-            .eval(format!("location.href = '{slow}'"))
-            .map_err(|error| error.to_string())?;
-        tab.until("loading", PageLoad::loading).await?;
-        if tab.address() != good {
-            return Err(format!("the bar already shows {}", tab.address()));
-        }
+        tab.go(&slow)?;
+        tab.stays_loading(&slow, Duration::from_millis(300)).await?;
         load_watch::stop(&tab.webview).map_err(|error| error.to_string())?;
-        tab.shows(&good).await?;
-        // The answer arrives by now, and must not bring the page back.
-        tokio::time::sleep(SLOW + Duration::from_secs(1)).await;
         tab.shows(&good).await
     }
 
     async fn overtaken(app: &AppHandle) -> Result<(), String> {
-        let (tab, good, slow) = (
-            Tab::open(app, "overtaken")?,
-            serve(Duration::ZERO)?,
-            serve(SLOW)?,
-        );
-        tab.go(&slow)?;
+        let (tab, first, second) = (Tab::open(app, "overtaken")?, serve(SLOW)?, serve(SLOW / 3)?);
+        tab.go(&first)?;
         tokio::time::sleep(Duration::from_millis(300)).await;
-        tab.go(&good)?;
+        tab.go(&second)?;
         // The end of the first load is reported during the second, and is not the second one's end.
-        for _ in 0..25 {
-            if tab.address() != good {
-                return Err(format!("the bar shows {}", tab.address()));
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        tab.stays_loading(&second, SLOW / 6).await?;
+        tab.shows(&second).await
+    }
+
+    /// WebKit reports nothing at all for this one.
+    async fn same_page(app: &AppHandle) -> Result<(), String> {
+        let (tab, good) = (Tab::open(app, "part")?, serve(Duration::ZERO)?);
+        for address in [
+            good.clone(),
+            format!("{good}#one"),
+            format!("{good}#two"),
+            good,
+        ] {
+            tab.go(&address)?;
+            tab.shows(&address).await?;
         }
-        tab.shows(&good).await
+        Ok(())
     }
 }

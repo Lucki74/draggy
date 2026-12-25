@@ -1,9 +1,11 @@
 //! Tells when a page starts to load in a WKWebView, and when it fails. WebKit reports both to the view's navigation
 //! delegate, but wry's delegate has no methods for them, so this adds them to its class.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_void};
 use std::ptr;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use objc2::ffi::{
     OBJC_ASSOCIATION_RETAIN_NONATOMIC, class_addMethod, objc_getAssociatedObject,
@@ -12,21 +14,29 @@ use objc2::ffi::{
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
 use objc2::{AnyThread, DefinedClass, Message, define_class, msg_send, sel};
-use objc2_foundation::{NSError, NSURL, ns_string};
+use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest, ns_string};
 use objc2_web_kit::{WKNavigation, WKWebView};
-use tauri::Webview;
+use tauri::{Url, Webview};
 
 use super::page_load::LoadStep;
 
-type Report = Box<dyn Fn(LoadStep)>;
+/// What a watched view has attached to it. Only used on the main thread, as the view itself.
+struct Watched {
+    report: Box<dyn Fn(LoadStep)>,
+    /// WebKit's own object for the load asked for last, and the number of that request.
+    asked: RefCell<Option<(Retained<WKNavigation>, u64)>>,
+}
 
 define_class!(
-    /// Lives as long as the view it is attached to, and holds what to call.
+    /// Lives as long as the view it is attached to.
     // SAFETY: NSObject has no subclassing rules, and this type has no `Drop`.
     #[unsafe(super(NSObject))]
-    #[ivars = Report]
+    #[ivars = Watched]
     struct Watcher;
 );
+
+/// How often to look whether a load has begun. Most have by the first time.
+const BEGIN_POLL: Duration = Duration::from_millis(50);
 
 /// Its address is the name the watcher is attached under.
 static WATCHER: u8 = 0;
@@ -35,23 +45,55 @@ fn watcher_name() -> *const c_void {
     ptr::from_ref(&WATCHER).cast()
 }
 
-fn report(view: &WKWebView, step: LoadStep) {
+/// The app's own windows have the same delegate class and no watcher.
+fn watcher_of(view: &WKWebView) -> Option<Retained<Watcher>> {
     // SAFETY: only `watch` attaches something under this name, and it is a `Watcher` that the view keeps alive.
     let watcher = unsafe {
         objc_getAssociatedObject(ptr::from_ref(view).cast(), watcher_name())
             .cast::<Watcher>()
             .as_ref()
     };
-    // The app's own windows have the same delegate class and no watcher.
-    if let Some(watcher) = watcher {
-        // Kept, because the report may close the tab.
-        let watcher = watcher.retain();
-        (watcher.ivars())(step);
-    }
+    // Kept, because a report may close the tab.
+    watcher.map(Message::retain)
 }
 
-extern "C-unwind" fn started(_: &AnyObject, _: Sel, view: &WKWebView, _: Option<&WKNavigation>) {
-    report(view, LoadStep::Started);
+/// Reports what `step` makes of the request that this load answers, if it answers one.
+fn report(
+    view: &WKWebView,
+    navigation: Option<&WKNavigation>,
+    step: impl FnOnce(Option<u64>) -> LoadStep,
+) {
+    let Some(watcher) = watcher_of(view) else {
+        return;
+    };
+    let watched = watcher.ivars();
+    let request = watched
+        .asked
+        .borrow()
+        .as_ref()
+        .filter(|(asked, _)| navigation.is_some_and(|navigation| ptr::eq(&**asked, navigation)))
+        .map(|(_, request)| *request);
+    (watched.report)(step(request));
+}
+
+extern "C-unwind" fn started(
+    _: &AnyObject,
+    _: Sel,
+    view: &WKWebView,
+    navigation: Option<&WKNavigation>,
+) {
+    // The view's own address is the new one by now. The history still ends at the page on screen.
+    // SAFETY: read-only properties.
+    let left = unsafe {
+        view.backForwardList()
+            .currentItem()
+            .and_then(|item| item.URL().absoluteString())
+    };
+    let left = left.map(|url| url.to_string()).unwrap_or_default();
+    report(view, navigation, |request| LoadStep::Started {
+        request,
+        left,
+    });
 }
 
 /// Before anything of the page arrived.
@@ -59,7 +101,7 @@ extern "C-unwind" fn failed(
     _: &AnyObject,
     _: Sel,
     view: &WKWebView,
-    _: Option<&WKNavigation>,
+    navigation: Option<&WKNavigation>,
     error: &NSError,
 ) {
     let ended_without_fault = matches!(
@@ -68,7 +110,7 @@ extern "C-unwind" fn failed(
         ("NSURLErrorDomain", -999) | ("WebKitErrorDomain", 102 | 204)
     );
     if ended_without_fault {
-        ended(view);
+        ended(view, navigation);
         return;
     }
     let url = error
@@ -78,7 +120,11 @@ extern "C-unwind" fn failed(
         .map(|url| url.to_string())
         .unwrap_or_default();
     let reason = error.localizedDescription().to_string();
-    report(view, LoadStep::Failed { url, reason });
+    report(view, navigation, |request| LoadStep::Failed {
+        request,
+        url,
+        reason,
+    });
 }
 
 /// After part of the page arrived. That part stays on screen, so this is no failure to cover it with.
@@ -86,18 +132,19 @@ extern "C-unwind" fn broke_off(
     _: &AnyObject,
     _: Sel,
     view: &WKWebView,
-    _: Option<&WKNavigation>,
+    navigation: Option<&WKNavigation>,
     _: &NSError,
 ) {
-    ended(view);
+    ended(view, navigation);
 }
 
-fn ended(view: &WKWebView) {
-    // A new load cancels the old one, which reports its end while the new one is already under way.
+fn ended(view: &WKWebView, navigation: Option<&WKNavigation>) {
     // SAFETY: a read-only property.
-    if !unsafe { view.isLoading() } {
-        report(view, LoadStep::Stopped);
-    }
+    let loading = unsafe { view.isLoading() };
+    report(view, navigation, |request| LoadStep::Stopped {
+        request,
+        loading,
+    });
 }
 
 /// Adds the three methods to the delegate's class, once. False if one is there already, as a later wry may have it.
@@ -130,23 +177,30 @@ fn add_methods(class: &AnyClass) -> bool {
     })
 }
 
-/// Calls `on_step` on the main thread for each load that starts, stops or fails in this view.
-pub fn watch(webview: &Webview, on_step: impl Fn(LoadStep) + Send + 'static) -> tauri::Result<()> {
+/// Calls `on_step` on the main thread for each load that starts, stops or fails in this view, or `on_refused` once if
+/// this WebKit or wry does not let it.
+pub fn watch(
+    webview: &Webview,
+    on_step: impl Fn(LoadStep) + Send + 'static,
+    on_refused: impl FnOnce() + Send + 'static,
+) -> tauri::Result<()> {
     webview.with_webview(move |platform| {
         // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
         let view = unsafe { &*platform.inner().cast::<WKWebView>() };
         // SAFETY: plain property reads and writes on the main thread.
         unsafe {
-            let delegate = view.navigationDelegate();
-            let Some(delegate) = delegate.as_deref() else {
+            let delegate = view.navigationDelegate().filter(|delegate| {
+                let object: &AnyObject = (**delegate).as_ref();
+                add_methods(object.class())
+            });
+            let Some(delegate) = delegate else {
+                on_refused();
                 return;
             };
-            let object: &AnyObject = delegate.as_ref();
-            if !add_methods(object.class()) {
-                tracing::warn!(target: "window.browser.pane", "failed page loads are not reported");
-                return;
-            }
-            let watcher = Watcher::alloc().set_ivars(Box::new(on_step) as Report);
+            let watcher = Watcher::alloc().set_ivars(Watched {
+                report: Box::new(on_step),
+                asked: RefCell::default(),
+            });
             let watcher: Retained<Watcher> = msg_send![super(watcher), init];
             objc_setAssociatedObject(
                 ptr::from_ref(view).cast_mut().cast(),
@@ -156,9 +210,52 @@ pub fn watch(webview: &Webview, on_step: impl Fn(LoadStep) + Send + 'static) -> 
             );
             // WebKit asks a delegate only once which methods it has, when it is set.
             view.setNavigationDelegate(None);
-            view.setNavigationDelegate(Some(delegate));
+            view.setNavigationDelegate(Some(&delegate));
         }
     })
+}
+
+/// Loads `url` in a watched view, so that the steps of this load name `request`.
+pub fn load(webview: &Webview, url: &Url, request: u64) -> tauri::Result<()> {
+    let url = url.to_string();
+    webview.with_webview(move |platform| {
+        // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
+        let view = unsafe { &*platform.inner().cast::<WKWebView>() };
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+            return;
+        };
+        // SAFETY: a plain call with an owned argument.
+        let navigation = unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+        if let Some(watcher) = watcher_of(view) {
+            let asked = navigation.map(|navigation| (navigation, request));
+            watcher.ivars().asked.replace(asked);
+        }
+    })
+}
+
+/// WebKit reports nothing for an address on the page already shown, such as another `#part` of it. So this waits for
+/// the load to begin, and reports the end of one that WebKit is done with before that.
+pub async fn end_unreported(webview: &Webview, request: u64, awaits: impl Fn() -> bool) {
+    loop {
+        tokio::time::sleep(BEGIN_POLL).await;
+        if !awaits() {
+            return;
+        }
+        let checked = webview.with_webview(move |platform| {
+            // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
+            let view = unsafe { &*platform.inner().cast::<WKWebView>() };
+            // SAFETY: a read-only property.
+            if let Some(watcher) = watcher_of(view).filter(|_| !unsafe { view.isLoading() }) {
+                (watcher.ivars().report)(LoadStep::Stopped {
+                    request: Some(request),
+                    loading: false,
+                });
+            }
+        });
+        if checked.is_err() {
+            return;
+        }
+    }
 }
 
 /// Stops the load itself. The page's own `window.stop()` stops only what the page on screen is loading.
