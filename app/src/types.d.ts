@@ -2358,6 +2358,8 @@ export interface AppSettings {
   showMetrics: boolean;
   /** Whether a system notification calls the user back to a chat that is ready or waits for them. */
   answerNotices: boolean;
+  /** Hold off system sleep while a reply or a routine is running. */
+  keepAwake: boolean;
   /** The shell a new terminal opens. Empty leaves it to the login shell. */
   defaultShell?: string;
   /** Set once the user has flipped the speed line themselves. Until then it stays off, whatever an
@@ -2421,6 +2423,8 @@ declare global {
       onNotifyOpen?: (callback: (chatId: string) => void) => Unsubscribe;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** Holds off idle sleep while `on`. */
+      keepAwake?: (on: boolean) => Promise<{ held: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */
       agent?: {
         abort: (target: { runId?: string; chatId?: string }) => Promise<{ success: boolean; aborted?: boolean; error?: string }>;

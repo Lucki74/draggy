@@ -1,4 +1,4 @@
-//! Handlers for the app shell channels: quit, boot hand-off, native toast, disk space and connectivity.
+//! Handlers for the app shell channels: quit, boot hand-off, native toast, keeping awake, disk space and connectivity.
 
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -33,6 +33,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "boot-finished" => boot_finished);
     register!(registry, "notify:done" => notify_done);
     register!(registry, "notify:show" => notify_show);
+    register!(registry, "power:keep-awake" => keep_awake);
     register!(registry, "check-disk-space" => check_disk_space);
     register!(registry, "check-internet" => check_internet);
 }
@@ -111,6 +112,11 @@ pub(crate) fn open_on_click(app: &AppHandle) -> tauri_plugin_notification::Resul
 }
 
 /// A toast that shows even while the window has focus, for work that ran on its own.
+async fn keep_awake(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let on = args.first().and_then(Value::as_bool).unwrap_or(false);
+    Ok(json!({ "held": crate::keep_awake::set(on) }))
+}
+
 async fn notify_show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let title = truncate(&text_arg(args.first()), TITLE_LIMIT);
     let body = truncate(&text_arg(args.get(1)), BODY_LIMIT);

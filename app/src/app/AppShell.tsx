@@ -52,6 +52,7 @@ import { useShownChats } from "./chatLoading";
 import { useAgentRuns } from "./useAgentRuns";
 import { createAnswerNotices, useAnswerNotices } from "./answerNotices";
 import { useBackgroundChats } from "./useBackgroundChats";
+import { useKeepAwake } from "./useKeepAwake";
 import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
 import { trustForTask } from "../agent/projectHooks";
@@ -513,6 +514,7 @@ export default function AppShell({
     ready: store.hydrated && workspaces.workspaces.length > 0,
     t,
   });
+  useKeepAwake(settings.keepAwake && store.sessions.some((one) => one.isGenerating));
   useRemoteHost({
     store,
     runs,
