@@ -445,6 +445,8 @@ export interface AppInfo {
   platform: string;
   arch: string;
   packaged: boolean;
+  /** Whether the system has a way to ask for administrator rights. */
+  canElevate: boolean;
 }
 
 export interface StorageStats {

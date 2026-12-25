@@ -58,7 +58,7 @@ pub struct Commands {
     pub place: CommandPlace,
     /// `request_outside_sandbox`, offered while the sandbox is ready or its state is not read yet.
     pub offer_outside: bool,
-    /// `run_as_admin`, offered in YOLO on Windows.
+    /// `run_as_admin`, offered in YOLO where the system can ask for administrator rights.
     pub elevate: bool,
 }
 
@@ -142,7 +142,9 @@ struct AppRunner {
 impl AppRunner {
     async fn start(&self, root: PathBuf, request: CommandRequest, live: Live) -> Value {
         if self.elevated {
-            let result = elevate::run_elevated(&request.command, &root, request.timeout_ms).await;
+            let (command, timeout) = (&request.command, request.timeout_ms);
+            let result =
+                elevate::run_elevated(&self.app, &live.run_id, command, &root, timeout).await;
             // The window gets an elevated command's output in one piece, when it ends.
             if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
                 (live.output)(chunk);
@@ -207,7 +209,7 @@ impl CommandRunner for AppRunner {
                 biased;
                 result = &mut running => result,
                 () = cancel.cancelled() => {
-                    if !vm::cancel(&run_id) {
+                    if !vm::cancel(&run_id) && !elevate::cancel(&run_id) {
                         host_commands::cancel(&run_id);
                     }
                     running.await

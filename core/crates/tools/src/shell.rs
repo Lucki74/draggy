@@ -191,7 +191,7 @@ pub fn timeout_for(asked: Option<f64>) -> Duration {
 }
 
 /// The text the model reads, and whether the middle of it was cut.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Clipped {
     pub text: String,
     pub truncated: bool,

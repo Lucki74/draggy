@@ -99,7 +99,7 @@ describe("a chat with a folder", () => {
 describe("running as administrator", () => {
   const names = (environment: ToolEnvironment) => availableTools(environment).map((tool) => tool.name);
 
-  it("is offered only when YOLO on Windows allows it", () => {
+  it("is offered only when YOLO and the system allow it", () => {
     expect(names(CODE)).not.toContain("run_as_admin");
     expect(names({ ...CODE, canElevate: true })).toContain("run_as_admin");
   });

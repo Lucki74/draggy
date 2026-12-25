@@ -55,13 +55,18 @@ pub(crate) fn ended(app: &AppHandle, reason: &str, reloadable: bool) {
     }
 }
 
-fn offer_restart(app: &AppHandle) {
-    let language = app.try_state::<AppState>().and_then(|state| {
+/// The language of the saved settings, for a dialog that the page cannot draw.
+pub(crate) fn language(app: &AppHandle) -> String {
+    let saved = app.try_state::<AppState>().and_then(|state| {
         let raw = crate::theme::saved_settings(&state.storage.data_dir().join("draggy.db"))?;
         let settings: serde_json::Value = serde_json::from_str(&raw).ok()?;
         settings.get("language")?.as_str().map(str::to_owned)
     });
-    let (body, restart, quit) = restart_text(language.as_deref().unwrap_or("en"));
+    saved.unwrap_or_else(|| "en".to_owned())
+}
+
+fn offer_restart(app: &AppHandle) {
+    let (body, restart, quit) = restart_text(&language(app));
     let app = app.clone();
     app.dialog()
         .message(body)

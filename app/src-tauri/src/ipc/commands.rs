@@ -208,7 +208,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 
     if flag(options, "elevated") && !from_chat {
         let timeout = option(options, "timeoutMs").and_then(Value::as_f64);
-        let result = elevate::run_elevated(&command, &root, timeout).await;
+        let result = elevate::run_elevated(&app, &run_id, &command, &root, timeout).await;
         if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
             emit(
                 &app,
@@ -328,7 +328,9 @@ async fn commands_folder(_app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 
 async fn commands_cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let run_id = text(args.first());
-    Ok(json!({ "success": vm::cancel(&run_id) || commands::cancel(&run_id) }))
+    Ok(
+        json!({ "success": vm::cancel(&run_id) || elevate::cancel(&run_id) || commands::cancel(&run_id) }),
+    )
 }
 
 pub(super) fn opt_text(options: Option<&Value>, name: &str) -> Option<String> {

@@ -28,6 +28,7 @@ async fn app_version(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
         "platform": "win32",
         "arch": arch,
         "packaged": !cfg!(debug_assertions),
+        "canElevate": crate::terminals::elevate::available(),
     }))
 }
 

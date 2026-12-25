@@ -3,6 +3,8 @@
 pub mod app_data;
 #[cfg(any(windows, test))]
 pub mod elevated;
+#[cfg(unix)]
+pub mod elevated_unix;
 pub mod files;
 pub mod fs_guard;
 pub mod git;
