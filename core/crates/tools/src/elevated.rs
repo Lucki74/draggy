@@ -68,6 +68,22 @@ fn escaped(text: &str) -> String {
     out
 }
 
+/// How many bytes at the end of `bytes` begin a character that the next read finishes.
+#[cfg(any(windows, test))]
+fn unfinished(bytes: &[u8]) -> usize {
+    (1..=bytes.len().min(3))
+        .find(|&back| bytes[bytes.len() - back] >= 0xC0)
+        .filter(|&back| {
+            let length = match bytes[bytes.len() - back] {
+                0xF0.. => 4,
+                0xE0.. => 3,
+                _ => 2,
+            };
+            length > back
+        })
+        .unwrap_or(0)
+}
+
 #[cfg(windows)]
 pub use pipe::OutputPipe;
 
@@ -116,15 +132,23 @@ mod pipe {
             let sink = Arc::clone(&capture);
             let mut reader = tokio::spawn(async move {
                 self.server.connect().await?;
-                let mut buffer = vec![0; 64 * 1024];
-                loop {
-                    let read = self.server.read(&mut buffer).await?;
-                    if read == 0 {
-                        return io::Result::Ok(());
-                    }
+                let push = |bytes: &[u8]| {
                     sink.lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push(&String::from_utf8_lossy(&buffer[..read]));
+                        .push(&String::from_utf8_lossy(bytes));
+                };
+                let mut buffer = vec![0; 64 * 1024];
+                let mut kept = 0;
+                loop {
+                    let read = self.server.read(&mut buffer[kept..]).await;
+                    let Ok(read @ 1..) = read else {
+                        push(&buffer[..kept]);
+                        return read.map(|_| ());
+                    };
+                    let end = kept + read;
+                    kept = super::unfinished(&buffer[..end]);
+                    push(&buffer[..end - kept]);
+                    buffer.copy_within(end - kept..end, 0);
                 }
             });
             let ended = run.await;
@@ -184,6 +208,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_character_split_over_two_reads_waits_for_its_end() {
+        for text in ["é", "Привет", "日本", "a😀"] {
+            for cut in 0..=text.len() {
+                let (start, _) = text.as_bytes().split_at(cut);
+                let whole = (0..=cut)
+                    .rev()
+                    .find(|&at| text.is_char_boundary(at))
+                    .unwrap_or(0);
+                assert_eq!(unfinished(start), cut - whole, "{text} at {cut}");
+            }
+        }
+        // Another code page is no reason to hold anything back for long.
+        assert_eq!(unfinished(&[0x8e, 0xa0, 0xa7]), 0);
+    }
+
     /// The same cmd and arguments, only without the administrator rights.
     #[cfg(windows)]
     async fn run(cwd: &Path, command: &str) -> (Option<i32>, String) {
@@ -193,7 +233,7 @@ mod tests {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let token = format!(
             "test-{}-{}",
-            std::process::id(),
+            crate::spawn::current_pid(),
             RUNS.fetch_add(1, Ordering::Relaxed)
         );
         let pipe = OutputPipe::open(&token).expect("a pipe");
