@@ -7,13 +7,16 @@
 //!   [`Frame`](draggy_remote::wire::Frame) for the app.
 //! - `/`: the web client a device opens from the QR code.
 
+mod address;
+
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -26,6 +29,8 @@ use tokio::sync::{Notify, mpsc};
 pub const MAX_DEVICES: usize = 8;
 /// Rooms the relay holds at once.
 pub const MAX_ROOMS: usize = 10_000;
+/// Rooms one network holds at once. An office or a mobile carrier puts many people behind one address.
+pub const MAX_ROOMS_PER_NETWORK: usize = 100;
 /// Messages a connection may send in a burst, refilled at [`RATE_PER_SECOND`]. A photo or the interface is dozens.
 pub const RATE_BURST: f64 = 1_000.0;
 pub const RATE_PER_SECOND: f64 = 200.0;
@@ -33,6 +38,8 @@ const QUEUE: usize = 64;
 /// How long a device whose queue is full may hold the app back before it loses its connection.
 const SLOW: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(25);
+/// How long an app may say nothing, not even answer a ping, before its room is given up.
+const SILENCE: Duration = Duration::from_secs(75);
 
 const PAGE: &str = include_str!("../../../../shared/remote-client/index.html");
 const FRAME: &str = include_str!("../../../../shared/remote-client/frame.html");
@@ -89,6 +96,49 @@ struct Room {
 struct Rooms {
     rooms: HashMap<String, Room>,
     next_app: u64,
+    /// App connections, from before their upgrade on: all of them, and those of each network.
+    seated: usize,
+    networks: HashMap<IpAddr, usize>,
+}
+
+/// An app's place on the relay, given back when its connection ends or never comes about.
+struct Seat {
+    relay: Relay,
+    network: Option<IpAddr>,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut rooms = self.relay.rooms();
+        rooms.seated -= 1;
+        if let Some(network) = self.network
+            && let Some(count) = rooms.networks.get_mut(&network)
+        {
+            *count -= 1;
+            if *count == 0 {
+                rooms.networks.remove(&network);
+            }
+        }
+    }
+}
+
+/// What a relay can be told about where it runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// Reverse proxies in front of the relay, each adding to `X-Forwarded-For`.
+    pub proxies: usize,
+    pub rooms_per_network: usize,
+    pub silence: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            proxies: 0,
+            rooms_per_network: MAX_ROOMS_PER_NETWORK,
+            silence: SILENCE,
+        }
+    }
 }
 
 /// Every byte the relay forwards, for the tests that check it never sees plaintext.
@@ -98,11 +148,19 @@ pub type Tap = Arc<Mutex<Vec<Vec<u8>>>>;
 pub struct Relay {
     rooms: Arc<Mutex<Rooms>>,
     tap: Option<Tap>,
+    options: Options,
 }
 
 impl Relay {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_options(options: Options) -> Self {
+        Self {
+            options,
+            ..Self::default()
+        }
     }
 
     pub fn tapped(tap: Tap) -> Self {
@@ -116,6 +174,31 @@ impl Relay {
         if let Some(tap) = &self.tap {
             tap.lock().expect("the tap").push(bytes.to_vec());
         }
+    }
+
+    /// A place for an app, or the status to refuse it with. An app that comes back to its room always gets one, since
+    /// the relay may not have noticed yet that its old connection is gone.
+    fn seat(&self, room: &str, network: Option<IpAddr>) -> Result<Seat, StatusCode> {
+        let mut rooms = self.rooms();
+        let held = network.map_or(0, |network| {
+            rooms.networks.get(&network).copied().unwrap_or(0)
+        });
+        if !rooms.rooms.contains_key(room) {
+            if rooms.seated >= MAX_ROOMS {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            if held >= self.options.rooms_per_network {
+                return Err(StatusCode::TOO_MANY_REQUESTS);
+            }
+        }
+        rooms.seated += 1;
+        if let Some(network) = network {
+            rooms.networks.insert(network, held + 1);
+        }
+        Ok(Seat {
+            relay: self.clone(),
+            network,
+        })
     }
 
     fn rooms(&self) -> std::sync::MutexGuard<'_, Rooms> {
@@ -220,6 +303,7 @@ async fn app(
     socket: WebSocketUpgrade,
     Path(room): Path<String>,
     State(relay): State<Relay>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Response {
     if !valid_room(&room) {
@@ -228,16 +312,16 @@ async fn app(
     if !opens(&headers, &room) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    {
-        let rooms = relay.rooms();
-        if !rooms.rooms.contains_key(&room) && rooms.rooms.len() >= MAX_ROOMS {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-    }
+    let peer = peer.map(|Extension(ConnectInfo(address))| address.ip());
+    let network = address::network(peer, &headers, relay.options.proxies);
+    let seat = match relay.seat(&room, network) {
+        Ok(seat) => seat,
+        Err(status) => return status.into_response(),
+    };
     socket
         .max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
-        .on_upgrade(move |socket| run_app(socket, room, relay))
+        .on_upgrade(move |socket| run_app(socket, room, seat))
 }
 
 async fn device(
@@ -322,7 +406,8 @@ async fn writer(
     }
 }
 
-async fn run_app(socket: WebSocket, room: String, relay: Relay) {
+async fn run_app(socket: WebSocket, room: String, seat: Seat) {
+    let relay = &seat.relay;
     let (sink, mut stream) = socket.split();
     let (tx, rx) = mpsc::channel(QUEUE);
     let peer = Peer::new(tx);
@@ -354,6 +439,11 @@ async fn run_app(socket: WebSocket, room: String, relay: Relay) {
                 break;
             }
             _ = &mut writing => break,
+            // A computer that lost its network never closes its connection.
+            () = tokio::time::sleep(relay.options.silence) => {
+                writing.abort();
+                break;
+            }
         };
         let Some(Ok(message)) = message else { break };
         let Message::Binary(bytes) = message else {
@@ -500,7 +590,8 @@ async fn run_device(socket: WebSocket, room: String, relay: Relay) {
 
 /// Serves until Ctrl+C.
 pub async fn serve(listener: tokio::net::TcpListener, relay: Relay) -> std::io::Result<()> {
-    axum::serve(listener, router(relay))
+    let app = router(relay).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
