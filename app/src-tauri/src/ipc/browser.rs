@@ -114,10 +114,10 @@ pub struct Panes {
     /// Where each tab's load stands. A tab whose loads cannot be watched has no entry and shows its plain address.
     #[cfg(target_os = "macos")]
     loads: Mutex<HashMap<String, PageLoad>>,
-    /// Held while the bar's state is read and sent, so that of two reports the later one is also sent last. The main
-    /// thread never takes it, because sending may wait for that thread.
+    /// Held while the bar's state or the strip's rows are read and sent, so that of two reports the later one is also
+    /// sent last. The main thread never takes it, because sending may wait for that thread.
     #[cfg(target_os = "macos")]
-    bar_order: Mutex<()>,
+    send_order: tokio::sync::Mutex<()>,
 }
 
 impl Panes {
@@ -146,7 +146,7 @@ impl Panes {
             #[cfg(target_os = "macos")]
             loads: Mutex::default(),
             #[cfg(target_os = "macos")]
-            bar_order: Mutex::default(),
+            send_order: tokio::sync::Mutex::default(),
         }
     }
 
@@ -664,25 +664,24 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     } else {
         builder.initialization_script(LINK_CLICKS)
     };
-    #[cfg(target_os = "macos")]
-    let builder = {
-        let watcher = app.clone();
-        builder.on_page_load(move |webview, payload| {
-            let step = match payload.event() {
-                tauri::webview::PageLoadEvent::Started => LoadStep::Shown {
-                    url: payload.url().to_string(),
-                },
-                tauri::webview::PageLoadEvent::Finished => LoadStep::Finished,
-            };
-            follow_load(&watcher, &webview, step);
-        })
-    };
     // With no CDP events to watch, the bar follows the page through its load events.
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     let builder = {
         let watcher = app.clone();
         builder.on_page_load(move |webview, payload| {
             let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
+            #[cfg(target_os = "macos")]
+            {
+                let url = payload.url().to_string();
+                let step = if loading {
+                    LoadStep::Shown { url }
+                } else {
+                    LoadStep::Finished
+                };
+                if follow_load(&watcher, &webview, step) {
+                    return;
+                }
+            }
             emit_bar_state(
                 &watcher,
                 &webview,
@@ -719,7 +718,9 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
         let refused = app.clone();
         load_watch::watch(
             &webview,
-            move |step| follow_load(&follower, &tab, step),
+            move |step| {
+                follow_load(&follower, &tab, step);
+            },
             move || {
                 tracing::warn!(target: "window.browser.pane", "failed page loads are not reported");
                 locked(&refused.state::<Panes>().loads).remove(&label);
@@ -843,16 +844,20 @@ async fn install_pre_script(cdp: &WebView2Cdp, label: &str, url: &str) {
 #[cfg(not(windows))]
 fn watch_tab(_app: &AppHandle, _webview: &Webview) {}
 
-/// Notes what WebKit reported about a tab's page, and shows it in the bar and the strip.
+/// Notes what WebKit reported about a tab's page, and shows it in the bar and the strip. False if the tab's loads are
+/// not watched.
 #[cfg(target_os = "macos")]
-fn follow_load(app: &AppHandle, webview: &Webview, step: LoadStep) {
-    with_load(webview, |load| load.step(step));
+fn follow_load(app: &AppHandle, webview: &Webview, step: LoadStep) -> bool {
+    if with_load(webview, |load| load.step(step)).is_none() {
+        return false;
+    }
     let app = app.clone();
     let webview = webview.clone();
     tauri::async_runtime::spawn(async move {
         broadcast_state(&app, &webview).await;
         emit_user_tabs(&app).await;
     });
+    true
 }
 
 /// Runs `act` on the state of a tab's load, if the tab is open and its loads are watched.
@@ -862,14 +867,31 @@ fn with_load<T>(webview: &Webview, act: impl FnOnce(&mut PageLoad) -> T) -> Opti
     locked(&panes.loads).get_mut(webview.label()).map(act)
 }
 
-/// The process behind a page ended, and with it any load, about which WebKit then reports nothing more.
+/// The process behind a page ended, and with it any load, about which WebKit then reports nothing more. Reloading would
+/// bring back the page before the address that the tab still waits for, so that address is asked for again.
 #[cfg(target_os = "macos")]
-pub(crate) fn page_process_ended(webview: &Webview) {
-    let ended = LoadStep::Stopped {
-        request: with_load(webview, |load| load.last_request()),
-        loading: false,
+pub(crate) fn load_again(webview: &Webview) {
+    let done = match missing_address(webview) {
+        Some(url) => begin_load(webview, &url),
+        None => {
+            let ended = LoadStep::Stopped {
+                request: None,
+                loading: false,
+            };
+            follow_load(webview.app_handle(), webview, ended);
+            webview.reload()
+        }
     };
-    follow_load(webview.app_handle(), webview, ended);
+    if let Err(error) = done {
+        tracing::warn!(target: "window.browser.pane", %error, "a page whose process ended did not load again");
+    }
+}
+
+/// The address a tab was sent to and does not show, because its page is not there yet or failed.
+#[cfg(target_os = "macos")]
+fn missing_address(webview: &Webview) -> Option<Url> {
+    let address = with_load(webview, |load| load.missing_address().map(str::to_owned))??;
+    Url::parse(&address).ok()
 }
 
 /// The address of a tab, as its row in the strip shows it.
@@ -1036,7 +1058,7 @@ fn begin_load(webview: &Webview, url: &Url) -> tauri::Result<()> {
     let webview = webview.clone();
     tauri::async_runtime::spawn(async move {
         let awaits = || with_load(&webview, |load| load.awaits(request)) == Some(true);
-        load_watch::end_unreported(&webview, request, awaits).await;
+        load_watch::end_dropped(&webview, request, awaits).await;
     });
     Ok(())
 }
@@ -1049,7 +1071,7 @@ async fn step(webview: &Webview, action: &str) -> Value {
 #[cfg(not(windows))]
 async fn step(webview: &Webview, action: &str) -> Value {
     #[cfg(target_os = "macos")]
-    if let Some(done) = step_from_failure(webview, action).await {
+    if let Some(done) = step_off_history(webview, action).await {
         return done;
     }
     let done = match history_script(action) {
@@ -1068,14 +1090,13 @@ async fn step(webview: &Webview, action: &str) -> Value {
     }
 }
 
-/// A page that failed never got into WebKit's history: the page before it is still there, under the error panel. So
-/// back only uncovers that page, and reload asks for the failed address again.
+/// A page that failed or is not there yet is not in WebKit's history: the page before it still is, under the error
+/// panel. So reload asks for the missing address again, and back only uncovers that page.
 #[cfg(target_os = "macos")]
-async fn step_from_failure(webview: &Webview, action: &str) -> Option<Value> {
-    let failed = with_load(webview, |load| load.failed_address().map(str::to_owned))??;
+async fn step_off_history(webview: &Webview, action: &str) -> Option<Value> {
     match action {
-        "reload" => Some(load(webview, &Url::parse(&failed).ok()?).await),
-        "back" => {
+        "reload" => Some(load(webview, &missing_address(webview)?).await),
+        "back" if with_load(webview, |load| load.failure().is_some())? => {
             with_load(webview, PageLoad::leave);
             Some(json!({ "ok": true }))
         }
@@ -3089,6 +3110,10 @@ fn show_owner(app: &AppHandle, owner: TabOwner) {
 
 /// Sends the user's tabs to the strip. The agent's tabs never appear in it.
 async fn emit_user_tabs(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let panes = app.state::<Panes>();
+    #[cfg(target_os = "macos")]
+    let _order = panes.send_order.lock().await;
     let rows = owner_rows(app, TabOwner::User).await;
     let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), "browser-pane-tabs", rows);
 }
@@ -3127,7 +3152,7 @@ async fn broadcast_state(app: &AppHandle, webview: &Webview) {
         #[cfg(target_os = "macos")]
         let panes = app.state::<Panes>();
         #[cfg(target_os = "macos")]
-        let _order = locked(&panes.bar_order);
+        let _order = panes.send_order.lock().await;
         // No CDP: the address the pane is on, and the page-load handler fills in the rest.
         let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
         let sent = locked(&app.state::<Panes>().sent).contains(webview.label());

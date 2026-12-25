@@ -5,7 +5,8 @@
 /// for rather than begun by a page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadStep {
-    /// A load began. The page at `left` stays on screen until the new one is there.
+    /// A load began. The page at `left` stays on screen until the new one is there, except that a step in the history
+    /// already names the page it goes to.
     Started {
         request: Option<u64>,
         left: String,
@@ -21,6 +22,10 @@ pub enum LoadStep {
         request: Option<u64>,
         loading: bool,
     },
+    /// Nothing is loaded for this request, so WebKit reports nothing about it. Any other load goes on.
+    NothingToLoad {
+        request: u64,
+    },
     Failed {
         request: Option<u64>,
         url: String,
@@ -28,114 +33,139 @@ pub enum LoadStep {
     },
 }
 
+/// What became of the address asked for last.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Request {
+    /// There is none, or its page is there, or it was given up.
+    #[default]
+    Over,
+    /// WebKit has not begun to load it.
+    Waiting,
+    Begun,
+    Failed(String),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageLoad {
     /// How many addresses were asked for. The last one's number tells its load from any other.
     requests: u64,
-    /// The address the person asked for, until its page is there or its load ends. After a failure, the address that
-    /// failed.
-    asked: Option<String>,
-    /// The load that WebKit began last is the one for that address.
-    begun: bool,
-    loading: bool,
+    request: Request,
+    /// The address asked for last, or the one that failed.
+    asked: String,
+    /// WebKit is loading a page, whoever asked for it.
+    under_way: bool,
     shown: String,
-    failure: Option<String>,
 }
 
 impl PageLoad {
     /// The person sent the tab to `url`. Answers the number of this request.
     pub fn ask(&mut self, url: &str) -> u64 {
         self.requests += 1;
-        self.asked = Some(url.to_owned());
-        self.begun = false;
-        self.loading = true;
-        self.failure = None;
-        self.requests
-    }
-
-    pub fn last_request(&self) -> u64 {
+        self.request = Request::Waiting;
+        url.clone_into(&mut self.asked);
         self.requests
     }
 
     /// Whether this request is still the last one, and WebKit has not begun to load it.
     pub fn awaits(&self, request: u64) -> bool {
-        self.is_pending() && !self.begun && request == self.requests
+        self.request == Request::Waiting && request == self.requests
     }
 
     fn is_pending(&self) -> bool {
-        self.asked.is_some() && self.failure.is_none()
+        matches!(self.request, Request::Waiting | Request::Begun)
     }
 
     pub fn step(&mut self, step: LoadStep) {
         match step {
             LoadStep::Started { request, left } => {
-                // The page under a failure can move on by itself, and then the failure is over.
-                if self.failure.take().is_some() {
-                    self.asked = None;
+                if request == Some(self.requests) {
+                    self.request = Request::Begun;
+                } else if self.request != Request::Waiting {
+                    // The page moves on by itself, which ends a failure over it and takes the place of a load.
+                    self.request = Request::Over;
                 }
-                self.begun = request == Some(self.requests);
-                self.loading = true;
+                self.under_way = true;
                 self.shown = left;
             }
             LoadStep::Shown { url } => {
-                self.shown = url;
-                self.loading = true;
                 // It may be the page of an older load, such as the empty one that every tab begins with.
-                if self.begun || !self.is_pending() {
-                    self.asked = None;
-                    self.failure = None;
+                if self.request != Request::Waiting {
+                    self.request = Request::Over;
                 }
+                self.under_way = true;
+                self.shown = url;
             }
-            LoadStep::Finished => self.loading = self.is_pending(),
+            LoadStep::Finished => self.under_way = false,
             LoadStep::Stopped { request, loading } => {
                 if self.is_pending() && request == Some(self.requests) {
-                    self.asked = None;
+                    self.request = Request::Over;
                 }
-                if self.asked.is_none() {
-                    self.loading = loading;
+                self.under_way = loading;
+            }
+            LoadStep::NothingToLoad { request } => {
+                if self.awaits(request) {
+                    self.request = Request::Over;
                 }
             }
-            LoadStep::Failed { request, .. }
-                if self.is_pending() && request != Some(self.requests) => {}
-            LoadStep::Failed { url, reason, .. } => {
-                self.loading = false;
-                if !url.is_empty() {
-                    self.asked = Some(url);
+            LoadStep::Failed {
+                request,
+                url,
+                reason,
+            } => {
+                self.under_way = false;
+                if self.is_pending() && request != Some(self.requests) {
+                    return;
                 }
-                self.failure = Some(reason);
+                if !url.is_empty() {
+                    self.asked = url;
+                }
+                self.request = Request::Failed(reason);
             }
         }
     }
 
     /// Back to the page that is on screen, from a load or from a failure.
     pub fn leave(&mut self) {
-        self.loading = false;
-        self.asked = None;
-        self.failure = None;
+        self.request = Request::Over;
+        self.under_way = false;
     }
 
     pub fn loading(&self) -> bool {
-        self.loading
+        self.under_way || self.is_pending()
     }
 
     pub fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
+        match &self.request {
+            Request::Failed(reason) => Some(reason),
+            _ => None,
+        }
     }
 
-    /// The address that failed, to try again.
-    pub fn failed_address(&self) -> Option<&str> {
-        self.failure.as_ref().and(self.asked.as_deref())
+    /// The address that is not there yet or failed. WebKit does not know it as the tab's page, so only this can ask
+    /// for it again.
+    pub fn missing_address(&self) -> Option<&str> {
+        (self.request != Request::Over).then_some(self.asked.as_str())
     }
 
     /// The address for the bar. `current` is WebKit's own answer, which during a load a page started itself is already
     /// the new address, while the old page is still the one on screen.
     pub fn address<'a>(&'a self, current: &'a str) -> &'a str {
-        match &self.asked {
+        match self.missing_address() {
             Some(asked) => asked,
-            None if self.loading => &self.shown,
+            None if self.under_way => &self.shown,
             None => current,
         }
     }
+}
+
+/// Whether going to `address` only moves within the page at `page`, to another `#part` of it. For the very same address
+/// WebKit loads the page again.
+pub fn is_part_of(address: &str, page: &str) -> bool {
+    let without_part = page.split('#').next();
+    address != page
+        && address
+            .split_once('#')
+            .is_some_and(|(base, _)| Some(base) == without_part)
 }
 
 #[cfg(test)]
@@ -223,7 +253,7 @@ mod tests {
         load.step(started(None, OLD));
         load.step(failed(None, NEW));
         assert_eq!(state(&load), (false, NEW, Some("no server")));
-        assert_eq!(load.failed_address(), Some(NEW));
+        assert_eq!(load.missing_address(), Some(NEW));
     }
 
     #[test]
@@ -266,13 +296,50 @@ mod tests {
     }
 
     #[test]
-    fn an_address_on_the_page_already_shown_ends_without_having_begun() {
+    fn a_request_with_nothing_to_load_leaves_everything_else_as_it_was() {
+        let mut still = on_a_page();
+        let request = still.ask("https://old.test/#part");
+        assert!(still.awaits(request));
+        still.step(LoadStep::NothingToLoad { request });
+        assert_eq!(state(&still), (false, "current", None));
+
+        // Another page was on its way, and still replaces this one.
+        let mut moving = on_a_page();
+        let slow = moving.ask(NEW);
+        moving.step(started(slow, OLD));
+        let request = moving.ask("https://old.test/#part");
+        moving.step(LoadStep::NothingToLoad { request });
+        assert_eq!(state(&moving), (true, OLD, None));
+        moving.step(shown(NEW));
+        assert_eq!(state(&moving), (true, NEW, None));
+        moving.step(LoadStep::Finished);
+        assert_eq!(state(&moving), (false, "current", None));
+    }
+
+    #[test]
+    fn a_request_given_up_too_early_comes_back_when_its_load_begins() {
         let mut load = on_a_page();
-        let request = load.ask("https://old.test/#part");
-        assert!(load.awaits(request));
+        let request = load.ask(NEW);
         load.step(stopped(request, false));
-        assert!(!load.awaits(request));
         assert_eq!(state(&load), (false, "current", None));
+        load.step(started(request, OLD));
+        assert_eq!(state(&load), (true, NEW, None));
+    }
+
+    #[test]
+    fn only_another_part_of_the_page_on_screen_is_reached_without_a_load() {
+        for (address, page, expected) in [
+            ("https://a.test/#one", "https://a.test/", true),
+            ("https://a.test/#two", "https://a.test/#one", true),
+            ("https://a.test/#", "https://a.test/#one", true),
+            ("https://a.test/#one", "https://a.test/#one", false),
+            ("https://a.test/", "https://a.test/#one", false),
+            ("https://a.test/", "https://a.test/", false),
+            ("https://a.test/b#one", "https://a.test/", false),
+            ("https://a.test/#one", "", false),
+        ] {
+            assert_eq!(is_part_of(address, page), expected, "{address} on {page}");
+        }
     }
 
     #[test]

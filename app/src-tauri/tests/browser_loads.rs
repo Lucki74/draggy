@@ -114,7 +114,7 @@ mod loads {
             let (webview, load) = (self.webview.clone(), self.load.clone());
             tauri::async_runtime::spawn(async move {
                 let awaits = || load.lock().expect("the load").awaits(request);
-                load_watch::end_unreported(&webview, request, awaits).await;
+                load_watch::end_dropped(&webview, request, awaits).await;
             });
             Ok(())
         }
@@ -133,6 +133,22 @@ mod loads {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             Ok(())
+        }
+
+        /// Fails if the bar names anything but `url` before the page has loaded.
+        async fn names_only(&self, url: &str) -> Result<(), String> {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(10) {
+                let (address, now) = (self.address(), self.now());
+                if address != url {
+                    return Err(format!("it shows {address}: {now:?}"));
+                }
+                if !now.loading() {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Err(format!("still loading after 10 seconds: {:?}", self.now()))
         }
 
         fn eval(&self, script: &str) -> Result<(), String> {
@@ -187,6 +203,10 @@ mod loads {
 
     /// A server that answers every request with a small page after `wait`.
     fn serve(wait: Duration) -> Result<String, String> {
+        serve_page(wait, "<p>hi</p>")
+    }
+
+    fn serve_page(wait: Duration, page: &'static str) -> Result<String, String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| error.to_string())?;
         let address = listener.local_addr().map_err(|error| error.to_string())?;
         std::thread::spawn(move || {
@@ -195,8 +215,10 @@ mod loads {
                     let mut stream = stream;
                     let _ = stream.read(&mut [0; 4096]);
                     std::thread::sleep(wait);
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 9\r\nConnection: close\r\n\r\n<p>hi</p>",
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                        page.len()
                     );
                 });
             }
@@ -225,6 +247,12 @@ mod loads {
         note("a stopped address", stopped_address(app).await);
         note("a load overtaken by another", overtaken(app).await);
         note("another part of the same page", same_page(app).await);
+        note(
+            "a part of the page a load leaves",
+            part_during_load(app).await,
+        );
+        note("an address while the page moves", restless_page(app).await);
+        note("an address the page overrides", overridden(app).await);
         failures
     }
 
@@ -322,5 +350,63 @@ mod loads {
             tab.shows(&address).await?;
         }
         Ok(())
+    }
+
+    /// The same server under a name that WebKit takes for another site, whose pages get a process of their own.
+    fn other_site(url: &str) -> String {
+        url.replace("127.0.0.1", "localhost")
+    }
+
+    /// WebKit moves within the old page and goes on with the other load.
+    async fn part_during_load(app: &AppHandle) -> Result<(), String> {
+        let (tab, good) = (Tab::open(app, "part-load")?, serve(Duration::ZERO)?);
+        tab.go(&good)?;
+        tab.shows(&good).await?;
+        let slow = other_site(&serve(SLOW / 2)?);
+        tab.go(&slow)?;
+        tab.stays_loading(&slow, Duration::from_millis(300)).await?;
+        tab.go(&format!("{good}#part"))?;
+        tab.until("done with the part", |load| {
+            load.missing_address().is_none()
+        })
+        .await?;
+        if tab.address() != good {
+            return Err(format!("it shows {}, not the old page", tab.address()));
+        }
+        tab.shows(&slow).await
+    }
+
+    /// Between a request and the start of its load, WebKit looks idle when anything else on the page moves.
+    async fn restless_page(app: &AppHandle) -> Result<(), String> {
+        let page = "<iframe></iframe><iframe></iframe><script>
+            setInterval(() => {
+                for (const frame of document.querySelectorAll('iframe')) frame.src = '/?' + Math.random();
+            }, 20);
+        </script>";
+        let restless = serve_page(Duration::ZERO, page)?;
+        let slow = other_site(&serve(SLOW / 6)?);
+        for attempt in 0..4 {
+            let tab = Tab::open(app, &format!("restless-{attempt}"))?;
+            tab.go(&restless)?;
+            tab.settled().await?;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            tab.go(&slow)?;
+            tab.names_only(&slow).await?;
+        }
+        Ok(())
+    }
+
+    /// The page sends itself elsewhere right after the request, which WebKit then drops without a word.
+    async fn overridden(app: &AppHandle) -> Result<(), String> {
+        let (tab, good) = (Tab::open(app, "overridden")?, serve(Duration::ZERO)?);
+        tab.go(&good)?;
+        tab.shows(&good).await?;
+        let (asked, own) = (serve(Duration::ZERO)?, format!("{good}own"));
+        tab.go(&asked)?;
+        tab.eval(&format!("location.href = '{own}'"))?;
+        tab.settled().await?;
+        // Whichever of the two came last, the bar names the page that is there.
+        let current = tab.webview.url().map_err(|error| error.to_string())?;
+        tab.shows(current.as_str()).await
     }
 }
