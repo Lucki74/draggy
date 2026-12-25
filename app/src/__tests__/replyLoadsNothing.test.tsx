@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { sanitizeHtml } from "../chat/htmlPreview";
 import { INLINE_COMPONENTS, MARKDOWN_COMPONENTS } from "../chat/markdown";
+import mermaid from "mermaid";
 import { loadsFromWeb, renderMermaid } from "../chat/mermaid";
 import { safeStyle } from "../chat/safeCss";
 import { SettledMarkdown } from "../chat/SettledMarkdown";
@@ -192,7 +193,10 @@ describe("a diagram loads nothing from outside", () => {
       };
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it.each([
     `flowchart TD\nA@{ img: "${OUTSIDE}", label: "x" }`,
@@ -214,6 +218,44 @@ describe("a diagram loads nothing from outside", () => {
   ])("%s", async (source) => {
     expect(await renderMermaid(source)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
     expect(requested).toEqual([]);
+  });
+
+  const formula = (label: string) => `sequenceDiagram\nparticipant A as ${label}\nA->>A: x`;
+  it.each([
+    formula(`$$x$$ <img alt='>' src='${OUTSIDE}'>`),
+    formula(`$$x$$ <img alt=">" src="${OUTSIDE}">`),
+    formula(`$$x$$ <video title='>' poster='${OUTSIDE}'></video>`),
+    formula(`$$x$$ <svg><image title='>' href='${OUTSIDE}'/></svg>`),
+    formula(`<!-- > --><img alt='>' data-a='$$x$$' src='${OUTSIDE}'>`),
+    formula(`$$x$$ #lt;img alt='#gt;' src='${OUTSIDE}'>`),
+    `classDiagram\nclass A["$$x$$ &lt;img alt='&gt;' srcset='${OUTSIDE}'>"]`,
+    `classDiagram\nclass A["$$x$$ &amp;lt;img alt='>' s#114;c='${OUTSIDE}'>"]`,
+    formula(`#36;$x$#36; #60;img alt='>' s&#114;c='${OUTSIDE}'>`),
+    `sequenceDiagram\nA->>A: $$x$$ <img alt='>' src='${OUTSIDE}'>`,
+    `sequenceDiagram\nNote over A: $$x$$ <img alt='>' src='${OUTSIDE}'>`,
+    `sequenceDiagram\nloop $$x$$ <img alt='>' src='${OUTSIDE}'>\nA->>A: x\nend`,
+    `sequenceDiagram\nbox $$x$$ <img alt='>' src='${OUTSIDE}'>\nparticipant A\nend\nA->>A: x`,
+    `classDiagram\nclass A["$$x$$ <img alt='>' src='${OUTSIDE}'>"]`,
+    `classDiagram\nclass A {\n+b $$x$$ ~img s\\rc='${OUTSIDE}'~\n}`,
+    `flowchart TD\nA@{ label: "\\u0024\\u0024x\\x24$ \\u003cimg alt='>' s\\x72c='${OUTSIDE}'>" }`,
+    `architecture-beta\nservice a "<img alt='>' s#114;c='${OUTSIDE}'>"[A]`,
+    `eventmodeling\ntf 01 evt Start { <img alt='>' s#114;c='${OUTSIDE}'> }`,
+  ])("nor while its labels are measured: %s", async (source) => {
+    const render = vi.spyOn(mermaid, "render");
+    expect(await renderMermaid(source)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    formula("$$a < b$$<br/>$$c = d$$"),
+    formula("$$a<b$$"),
+    formula("$$x = \\frac{1}{2}$$ costs $5"),
+    `classDiagram\nclass A["$$x = y$$"] {\n+items List~int~\n}`,
+    'architecture-beta\nservice a "DB"[A]',
+  ])("while a formula or a plain icon text is drawn: %s", async (source) => {
+    const render = vi.spyOn(mermaid, "render").mockResolvedValue({ svg: "<svg></svg>", diagramType: "" });
+    expect(await renderMermaid(source)).toEqual({ ok: true, svg: "<svg></svg>" });
+    expect(render).toHaveBeenCalledOnce();
   });
 
   it("while one that only has the word img in it is not taken for a picture", async () => {

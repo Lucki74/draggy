@@ -85,8 +85,39 @@ const ANY_COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*\n?/g;
 /** Whether text in a drawing could fetch something. Mermaid drops CSS comments, which can join a name, so they are left out too. */
 export function loadsFromWeb(text: string): boolean {
   if ([text, text.replace(BLOCK_COMMENT, ""), text.replace(ANY_COMMENT, "")].some(loadsFiles)) return true;
-  if (/<[a-z][^>]*\b(?:src|srcset|href|poster|background|style)\s*=/i.test(text)) return true;
+  // Up to the end of the text, as a ">" may be part of a value and end no tag.
+  const tag = text.search(/<[a-z]/i);
+  if (tag >= 0 && /\b(?:src|srcset|href|poster|background|style)\s*=/i.test(text.slice(tag))) return true;
   return /\bsequenceDiagram\b/i.test(text) && /\bproperties\b[^\n]*\{/i.test(text);
+}
+
+/** Kinds of diagram that put labels into the page as HTML. The others do so only for a label with a formula, `$$x$$`. */
+const HTML_KINDS = new Set(["architecture", "eventmodeling"]);
+
+/** Text with its entities written out, in Mermaid's spelling (`#lt;`, and how it stores that) as well as in HTML's. */
+function withoutEntities(text: string): string {
+  const entities = text
+    .replace(/ﬂ°°/g, "&#")
+    .replace(/ﬂ°/g, "&")
+    .replace(/¶ß/g, ";")
+    .replace(/#(?=\d+;)/g, "&#")
+    .replace(/#(?=[a-z]\w*;)/gi, "&");
+  return new DOMParser().parseFromString(`<!doctype html><body>${entities.replace(/</g, "&lt;")}`, "text/html").body.textContent ?? "";
+}
+
+/** Whether a label could put an element with an attribute into the page. Mermaid does that while it measures, so the
+ * finished drawing is too late to look at. Without a value no element names a file, so tags are not told apart. */
+function writesElements(text: string, kind: string): boolean {
+  // Read three times over, as a label may be decoded more than once.
+  const forms = [text];
+  for (let read = 0; read < 3; read++) forms.push(withoutEntities(withoutEscapes(forms[read])));
+  if (!HTML_KINDS.has(kind) && !forms.some((form) => form.split("$").length > 4)) return false;
+  return forms.some((form) => {
+    const plain = form.replace(/<br\s*\/?>/gi, " ");
+    // A class diagram turns "~" into the brackets of a type.
+    const tag = plain.search(/[<~][a-z/!?]/i);
+    return tag >= 0 && plain.includes("=", tag);
+  });
 }
 
 /** Reads a diagram as Mermaid does, with its directives, comments and YAML resolved, and says whether drawing it could fetch something. */
@@ -100,6 +131,7 @@ async function drawsFromWeb(mermaid: MermaidApi, source: string): Promise<boolea
   });
   const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
   if ([diagram.text, ...texts].some(loadsFromWeb)) return true;
+  if ([source, diagram.text, ...texts].some((text) => writesElements(text, parsed.diagramType))) return true;
   const { nodes } = (diagram.db as { getData?: () => { nodes?: { img?: unknown }[] } }).getData?.() ?? {};
   // Without a list of nodes, the key of a picture is looked for in the text, escapes and folds aside.
   return nodes ? nodes.some((node) => Boolean(node.img)) : /@\{.*img/is.test(withoutEscapes(diagram.text).replace(/\s/g, ""));
