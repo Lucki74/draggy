@@ -566,6 +566,479 @@
           }
         ]
       }
+    },
+    {
+      "name": "a continuation is given back the tool results the cut-off reply had gathered",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Paris is the cap"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": true,
+        "seed": {
+          "content": "Paris is the cap",
+          "textContent": "Paris is the cap",
+          "steps": [
+            {
+              "id": "seed-command",
+              "type": "command",
+              "content": "cargo test",
+              "isComplete": true,
+              "stdout": "3 passed"
+            }
+          ],
+          "toolResults": [
+            "src/a.ts\nsrc/b.ts",
+            "3 passed"
+          ]
+        },
+        "passes": [
+          {
+            "content": [
+              "ital of France."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?"
+              },
+              {
+                "role": "user",
+                "content": "You were part-way through this reply when it was cut short. This is what you had already done:\n\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\nEverything above has really happened. Carry on from there rather than starting again.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts\n\n3 passed"
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "Paris is the cap"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the capital of France.",
+          "textContent": "Paris is the capital of France.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "command",
+              "content": "cargo test",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris is the capital of France.",
+            "stepTypes": [
+              "command"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a continuation with tool results and no steps still gets them",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Paris is the cap"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": true,
+        "seed": {
+          "content": "Paris is the cap",
+          "textContent": "Paris is the cap",
+          "steps": [],
+          "toolResults": [
+            "3 passed"
+          ]
+        },
+        "passes": [
+          {
+            "content": [
+              "ital of France."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?"
+              },
+              {
+                "role": "user",
+                "content": "[Tool results this reply used]\n3 passed"
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "Paris is the cap"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the capital of France.",
+          "textContent": "Paris is the capital of France.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris is the capital of France.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a cloud model gets the partial reply before the request to carry on",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Paris is the cap"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "isContinuation": true,
+        "seed": {
+          "content": "Paris is the cap",
+          "textContent": "Paris is the cap",
+          "steps": []
+        },
+        "passes": [
+          {
+            "content": [
+              "ital of France."
+            ]
+          }
+        ],
+        "model": "@c1/cloud-model"
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?"
+              },
+              {
+                "role": "assistant",
+                "content": "Paris is the cap"
+              },
+              {
+                "role": "user",
+                "content": "Your previous reply was cut off. Carry straight on from the exact character it stopped at, even if that is in the middle of a word or a sentence. Write only what comes next: no greeting, no preamble, no repetition of what you already wrote, and no repeating work you already finished.\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris is the capital of France.",
+          "textContent": "Paris is the capital of France.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris is the capital of France.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a later turn sees the work and the tool results of a reply the user stopped",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "List the files."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Two files so",
+            "stopped": true,
+            "steps": [
+              {
+                "id": "s1",
+                "type": "command",
+                "content": "cargo test",
+                "isComplete": true,
+                "stdout": "3 passed"
+              }
+            ],
+            "toolResults": [
+              "src/a.ts\nsrc/b.ts"
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": false,
+        "passes": [
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "List the files."
+              },
+              {
+                "role": "assistant",
+                "content": "Two files so\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts"
+              },
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a recap heading the model copies is not shown",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "isContinuation": false,
+        "passes": [
+          {
+            "content": [
+              "[Work done in this reply]\n- Ran cargo test\n\nParis."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "[Work done in this reply]\n- Ran cargo test\n\nParis.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
     }
   ]
 }

@@ -1447,6 +1447,7 @@ fn turn_request(input: &Value) -> TurnRequest {
             content: seed["content"].as_str().unwrap_or_default().to_string(),
             text_content: seed["textContent"].as_str().unwrap_or_default().to_string(),
             steps: serde_json::from_value(seed["steps"].clone()).unwrap_or_default(),
+            tool_results: seed.get("toolResults").map(strings).unwrap_or_default(),
         }),
         compaction: serde_json::from_value(input["compaction"].clone()).expect("a fold's notes"),
         permission: permission_of(&input["permission"]),
