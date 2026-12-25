@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use draggy_api::limits::Finish;
 use draggy_api::server::{
     Backend, BackendError, CompletionRequest, DEFAULT_PORT, Env, HOST, MAX_BODY_BYTES, Message,
     ModelEntry, Reply, Role, Sink, Usage, generate_key, listen_failure, router,
@@ -80,6 +81,7 @@ impl Scripted {
                     prompt_tokens: 12,
                     response_tokens: 2,
                 },
+                finish: Finish::Stop,
             }),
             seen: Arc::default(),
         }
@@ -162,6 +164,7 @@ impl Backend for Gated {
                 model: "qwen3:8b".to_owned(),
                 content: "ok".to_owned(),
                 usage: Usage::default(),
+                finish: Finish::Stop,
             }),
             () = cancel.cancelled() => {
                 self.cancelled.notify_one();
@@ -252,7 +255,7 @@ fn frames(stream: &str) -> Vec<&str> {
 
 /// A body whose serialised size is exactly `size` bytes.
 fn body_of_size(size: usize) -> String {
-    let prefix = r#"{"model":"m","messages":[{"role":"user","content":""#;
+    let prefix = r#"{"model":"qwen3:8b","messages":[{"role":"user","content":""#;
     let suffix = r#""}]}"#;
     let text = "x".repeat(size - prefix.len() - suffix.len());
     format!("{prefix}{text}{suffix}")
@@ -547,6 +550,66 @@ async fn stops_generating_when_a_whole_reply_is_abandoned() {
     tokio::time::timeout(PATIENCE, cancelled.notified())
         .await
         .unwrap_or_else(|_| panic!("the reply kept running after the client left"));
+}
+
+/// Says a few words, then works on until it is cancelled.
+#[derive(Clone)]
+struct Talkative {
+    cancelled: Arc<Notify>,
+}
+
+impl Backend for Talkative {
+    async fn list_models(&self) -> Result<Vec<ModelEntry>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    async fn generate(
+        &self,
+        _request: CompletionRequest,
+        sink: Sink,
+        cancel: CancellationToken,
+    ) -> Result<Reply, BackendError> {
+        sink.model("qwen3:8b");
+        sink.text("one two END three");
+        cancel.cancelled().await;
+        self.cancelled.notify_one();
+        Err(BackendError {
+            message: "cancelled".to_owned(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_reaches_a_stop_sequence_ends_the_agents_turn() {
+    for stream in [false, true] {
+        let cancelled = Arc::new(Notify::new());
+        let backend = Talkative {
+            cancelled: cancelled.clone(),
+        };
+        let body = json!({"model": "qwen3:8b", "stream": stream, "stop": "END", "messages": [{"role": "user", "content": "Hi"}]});
+        let request = local("POST", "/v1/chat/completions", &body.to_string());
+
+        let (status, _, text) =
+            tokio::time::timeout(PATIENCE, send(router(PORT, backend, env()), request))
+                .await
+                .unwrap_or_else(|_| panic!("the reply did not end"));
+
+        assert_eq!(status, StatusCode::OK);
+        assert!(text.contains("one two "), "{text}");
+        assert!(!text.contains("three"), "{text}");
+        assert!(text.contains(r#""finish_reason":"stop""#), "{text}");
+        if !stream {
+            let reply = json_of(&text);
+            assert_eq!(reply["model"], "qwen3:8b");
+            assert_eq!(
+                reply["usage"],
+                json!({"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
+            );
+        }
+        tokio::time::timeout(PATIENCE, cancelled.notified())
+            .await
+            .unwrap_or_else(|_| panic!("the agent kept running"));
+    }
 }
 
 #[tokio::test]

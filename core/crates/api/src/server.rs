@@ -27,6 +27,11 @@
 //! client wrote it, apart from `model`. `draggy-agent` always gets agent mode, and the rest follow `Env::default_mode`.
 //! A request waits up to `Env::queue_wait` for a slot, then gets 429 with `Retry-After`.
 //!
+//! Agent mode applies `stop` and the token limit to the reply's text, at four characters a token. The agent picks its
+//! own sampling, so `temperature` and the like only count in model mode.
+//!
+//! A model that is not installed is a 404, except for the names clients send by default, which mean the model in use.
+//!
 //! Token counts come from the model's tokenizer through `Backend::count_tokens`, and are estimated when it cannot.
 
 use std::collections::VecDeque;
@@ -57,6 +62,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::dialect::{self, Dialect, Done, Keep, Opts};
+use crate::limits::{Finish, Limits, estimate_tokens};
 use crate::log::{Counter, LogEntry, Note, Tokens, client_of};
 use crate::messages;
 use crate::ollama;
@@ -102,7 +108,7 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Reply, BackendError>> + Send;
 
     /// Maps the model a client named to one that can answer, and gets it ready. A default such as "gpt-4o" maps to
-    /// the model in use.
+    /// the model in use. A name that is neither listed nor a client's default never gets here.
     fn prepare_model(
         &self,
         requested: &str,
@@ -270,6 +276,7 @@ pub struct Reply {
     pub model: String,
     pub content: String,
     pub usage: Usage,
+    pub finish: Finish,
 }
 
 /// Token counts reported with a reply. Missing counts read as zero.
@@ -759,7 +766,8 @@ pub fn chunk_line(
 }
 
 /// A whole reply in one piece, with its token usage.
-pub fn completion_body(id: &str, model: &str, created: i64, content: &str, usage: Usage) -> String {
+pub fn completion_body(id: &str, created: i64, reply: &Reply) -> String {
+    let usage = reply.usage;
     #[derive(Serialize)]
     struct Completion<'a> {
         id: &'a str,
@@ -790,14 +798,14 @@ pub fn completion_body(id: &str, model: &str, created: i64, content: &str, usage
         id,
         object: "chat.completion",
         created,
-        model,
+        model: &reply.model,
         choices: [Choice {
             index: 0,
             message: Message {
                 role: "assistant",
-                content,
+                content: &reply.content,
             },
-            finish_reason: "stop",
+            finish_reason: reply.finish.as_str(),
         }],
         usage: Counts {
             prompt_tokens: usage.prompt_tokens,
@@ -992,6 +1000,7 @@ struct Frames {
     id: String,
     created: i64,
     model: String,
+    limits: Limits,
     finished: bool,
     cancel: Option<DropGuard>,
 }
@@ -1001,35 +1010,50 @@ impl Frames {
         match update {
             Some(Update::Model(name)) => self.model = name,
             Some(Update::Text(text)) => {
-                if !text.is_empty() {
-                    self.pending.push_back(chunk_line(
-                        &self.id,
-                        &self.model,
-                        self.created,
-                        Some(&text),
-                        None,
-                    ));
+                let ready = self.limits.push(&text);
+                self.say(&ready);
+                if let Some(finish) = self.limits.cut() {
+                    self.close(finish);
+                    // The agent has no more to say to this client, so its turn ends here.
+                    self.cancel = None;
+                    self.finished = true;
                 }
             }
             Some(Update::Finished(Ok(reply))) => {
-                let model = if reply.model.is_empty() {
-                    self.model.clone()
-                } else {
-                    reply.model
-                };
-                self.pending.push_back(chunk_line(
-                    &self.id,
-                    &model,
-                    self.created,
-                    None,
-                    Some("stop"),
-                ));
-                self.pending.push_back(DONE_FRAME.to_owned());
+                let rest = self.limits.rest();
+                self.say(&rest);
+                if !reply.model.is_empty() {
+                    self.model = reply.model;
+                }
+                self.close(self.limits.cut().unwrap_or(reply.finish));
                 self.end();
             }
             Some(Update::Finished(Err(error))) => self.fail(&failure_message(&error)),
             None => self.fail(REPLY_FAILED),
         }
+    }
+
+    fn say(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.pending.push_back(chunk_line(
+                &self.id,
+                &self.model,
+                self.created,
+                Some(text),
+                None,
+            ));
+        }
+    }
+
+    fn close(&mut self, finish: Finish) {
+        self.pending.push_back(chunk_line(
+            &self.id,
+            &self.model,
+            self.created,
+            None,
+            Some(finish.as_str()),
+        ));
+        self.pending.push_back(DONE_FRAME.to_owned());
     }
 
     fn fail(&mut self, message: &str) {
@@ -1303,7 +1327,12 @@ async fn handle_request<B: Backend, E: Env>(
                 shared.env.now_unix(),
             )
         {
-            return json_response(StatusCode::OK, reply.to_string());
+            let name = ollama::plain_name(reply["model"].as_str().unwrap_or(""));
+            let name = settings::resolve_alias(name, &settings.aliases).unwrap_or(name);
+            return match routes::unknown_model(&shared, name, Some(dialect)).await {
+                Some(refusal) => refusal,
+                None => json_response(StatusCode::OK, reply.to_string()),
+            };
         }
         opts.web_search = search::requested(dialect, &parsed);
         if dialect == Dialect::Messages {
@@ -1370,6 +1399,17 @@ async fn handle_request<B: Backend, E: Env>(
         );
     }
 
+    let looks_up_its_own = matches!(
+        path.as_str(),
+        "/v1/embeddings" | "/api/show" | "/api/embed" | "/api/embeddings"
+    );
+    if !looks_up_its_own {
+        let name = parsed.get("model").and_then(Value::as_str).unwrap_or("");
+        if let Some(refusal) = routes::unknown_model(&shared, name, dialect).await {
+            return refusal;
+        }
+    }
+
     match path.as_str() {
         "/v1/embeddings" => return routes::embeddings(&shared, &parsed).await,
         "/v1/completions" => return routes::completions(&shared, parsed, &settings).await,
@@ -1403,7 +1443,7 @@ async fn handle_request<B: Backend, E: Env>(
                 Ok(permit) => permit,
                 Err(busy) => return busy,
             };
-            complete(&shared, request, permit).await
+            complete(&shared, request, Limits::of(&parsed), permit).await
         }
         Err(error) => error_response(
             StatusCode::BAD_REQUEST,
@@ -1605,6 +1645,7 @@ async fn model_response<B: Backend, E: Env>(
 async fn complete<B: Backend, E: Env>(
     shared: &Shared<B, E>,
     request: CompletionRequest,
+    limits: Limits,
     permit: Permit,
 ) -> Response {
     let stream = request.stream;
@@ -1634,13 +1675,8 @@ async fn complete<B: Backend, E: Env>(
     });
 
     if !stream {
-        let outcome = next_outcome(&mut rx).await;
-        let _ = cancel_on_drop.disarm();
-        return match outcome {
-            Some(Ok(reply)) => json_response(
-                StatusCode::OK,
-                completion_body(&id, &reply.model, created, &reply.content, reply.usage),
-            ),
+        return match next_outcome(&mut rx, limits, model, chars, cancel_on_drop).await {
+            Some(Ok(reply)) => json_response(StatusCode::OK, completion_body(&id, created, &reply)),
             Some(Err(error)) => {
                 tracing::warn!(target: "net.api", streamed = false, "chat completion failed");
                 error_response(
@@ -1666,6 +1702,7 @@ async fn complete<B: Backend, E: Env>(
         id,
         created,
         model,
+        limits,
         finished: false,
         cancel: Some(cancel_on_drop),
     };
@@ -1683,15 +1720,50 @@ async fn complete<B: Backend, E: Env>(
         .into_response()
 }
 
+/// The reply once it is finished, or as soon as it reaches one of the client's limits, which ends the agent's turn.
 async fn next_outcome(
     rx: &mut mpsc::UnboundedReceiver<Update>,
+    limits: Limits,
+    mut model: String,
+    prompt_chars: usize,
+    cancel: DropGuard,
 ) -> Option<Result<Reply, BackendError>> {
+    let mut streamed = limits.clone();
+    let mut content = String::new();
     while let Some(update) = rx.recv().await {
-        if let Update::Finished(outcome) = update {
-            return Some(outcome);
+        match update {
+            Update::Model(name) => model = name,
+            Update::Text(text) => {
+                content.push_str(&streamed.push(&text));
+                if let Some(finish) = streamed.cut() {
+                    let usage = Usage {
+                        prompt_tokens: estimate_tokens(prompt_chars),
+                        response_tokens: estimate_tokens(content.chars().count()),
+                    };
+                    return Some(Ok(Reply {
+                        model,
+                        content,
+                        usage,
+                        finish,
+                    }));
+                }
+            }
+            Update::Finished(outcome) => {
+                let _ = cancel.disarm();
+                return Some(outcome.map(|reply| within(limits, reply)));
+            }
         }
     }
     None
+}
+
+/// The finished reply cut to the client's limits, for text that did not arrive piece by piece.
+fn within(mut limits: Limits, mut reply: Reply) -> Reply {
+    let mut content = limits.push(&reply.content);
+    content.push_str(&limits.rest());
+    reply.content = content;
+    reply.finish = limits.cut().unwrap_or(reply.finish);
+    reply
 }
 
 async fn next_frame(mut frames: Frames) -> Option<(Result<Bytes, Infallible>, Frames)> {

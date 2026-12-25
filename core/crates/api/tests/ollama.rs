@@ -46,7 +46,11 @@ impl Backend for Fake {
     async fn list_models(&self) -> Result<Vec<ModelEntry>, BackendError> {
         let mut entry = ModelEntry::local("qwen3:8b");
         entry.context_length = Some(4096);
-        Ok(vec![entry])
+        Ok(vec![
+            entry,
+            ModelEntry::local("qwen3"),
+            ModelEntry::local("m"),
+        ])
     }
     async fn generate(
         &self,
@@ -237,6 +241,27 @@ async fn generate_without_stream_is_one_object() {
     let body = json!({"model": "m", "prompt": ""});
     let (_, _, text) = call(&backend, plain(), "POST", "/api/generate", &body, true).await;
     assert_eq!(json_of(&text)["done_reason"], "load");
+}
+
+#[tokio::test]
+async fn a_model_that_is_not_installed_is_not_found_and_never_asked_for() {
+    let backend = Fake::default();
+    let load = json!({"model": "nope:latest", "messages": []});
+    let chat = json!({"model": "nope", "messages": [{"role": "user", "content": "hi"}]});
+    for (path, body) in [
+        ("/api/chat", &load),
+        ("/api/chat", &chat),
+        ("/api/generate", &json!({"model": "nope", "prompt": "hi"})),
+    ] {
+        let (status, _, text) = call(&backend, plain(), "POST", path, body, true).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json_of(&text), json!({"error": "model 'nope' not found"}));
+    }
+    let aliased = ApiSettings::from_value(&json!({"aliases": {"nope": "qwen3"}}));
+    let (status, _, _) = call(&backend, aliased, "POST", "/api/chat", &load, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen = backend.seen.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(seen.is_empty(), "{seen:?}");
 }
 
 #[tokio::test]

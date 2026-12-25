@@ -113,22 +113,39 @@ pub fn embed_reply(model: &str, vectors: &[Vec<f32>], tokens: u64) -> Value {
     })
 }
 
-/// The reply of a request that only loads the model, or `None` when the request has work to do.
+/// Whether a `keep_alive` asks to unload the model at once: `0`, or a duration such as `"0s"`.
+fn is_zero_time(value: &Value) -> bool {
+    match value {
+        Value::String(text) => {
+            let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            number.parse::<f64>() == Ok(0.0)
+        }
+        other => other.as_f64() == Some(0.0),
+    }
+}
+
+/// The reply of a request that only loads or unloads the model, or `None` when the request has work to do.
 pub fn load_reply(generate: bool, body: &Value, model: &str, created: i64) -> Option<Value> {
+    let nothing_in = |key: &str| match body.get(key) {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(_) => false,
+    };
     let empty = if generate {
-        body.get("prompt")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-            && body.get("images").is_none()
+        nothing_in("prompt") && nothing_in("images")
     } else {
-        body.get("messages")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
+        nothing_in("messages")
     };
     if !empty {
         return None;
     }
-    let mut reply = json!({"model": model, "created_at": iso_time(created), "done": true, "done_reason": "load"});
+    let reason = if body.get("keep_alive").is_some_and(is_zero_time) {
+        "unload"
+    } else {
+        "load"
+    };
+    let mut reply = json!({"model": model, "created_at": iso_time(created), "done": true, "done_reason": reason});
     if generate {
         reply["response"] = json!("");
     } else {
