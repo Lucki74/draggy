@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use hyper_util::client::proxy::matcher::Matcher;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -67,41 +68,74 @@ fn all_public(addresses: &[IpAddr]) -> bool {
     !addresses.is_empty() && !addresses.iter().any(|address| is_private(*address))
 }
 
+/// Names that only a local network answers for, which a proxy on that network could still reach.
+fn is_local_name(host: &str) -> bool {
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    !name.contains('.')
+        || [".lan", ".internal", ".intranet", ".home.arpa"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
+/// What a lookup said about a name: whether it is public, or nothing if it got no answer.
+type Looked = Option<bool>;
+
 /// Recent lookups, so a page's many requests to one host resolve once.
 #[derive(Default)]
 pub struct HostCheck {
-    seen: Mutex<HashMap<String, (Instant, bool)>>,
+    seen: Mutex<HashMap<String, (Instant, Looked)>>,
+    /// The proxies to go by instead of the system's.
+    proxies: Option<Matcher>,
 }
 
 impl HostCheck {
-    fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, bool)>> {
+    fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Looked)>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn is_public(&self, host: &str, port: u16) -> bool {
-        if let Some((at, public)) = self.seen().get(host).copied()
+    async fn look_up(&self, host: &str, port: u16) -> Looked {
+        if let Some((at, looked)) = self.seen().get(host).copied()
             && at.elapsed() < DNS_KEEP
         {
-            return public;
+            return looked;
         }
-        let looked = tokio::time::timeout(DNS_WAIT, tokio::net::lookup_host((host, port))).await;
-        let addresses: Vec<IpAddr> = match looked {
+        let found = tokio::time::timeout(DNS_WAIT, tokio::net::lookup_host((host, port))).await;
+        let addresses: Vec<IpAddr> = match found {
             Ok(Ok(found)) => found.map(|address| address.ip()).collect(),
             _ => Vec::new(),
         };
-        let public = all_public(&addresses);
+        let looked = (!addresses.is_empty()).then(|| all_public(&addresses));
         self.seen()
-            .insert(host.to_owned(), (Instant::now(), public));
-        public
+            .insert(host.to_owned(), (Instant::now(), looked));
+        looked
+    }
+
+    fn goes_through_proxy(&self, url: &str) -> bool {
+        let Ok(target) = url.parse() else {
+            return false;
+        };
+        match &self.proxies {
+            Some(proxies) => proxies.intercept(&target).is_some(),
+            None => Matcher::from_system().intercept(&target).is_some(),
+        }
+    }
+
+    /// A name with no answer here is left to the proxy that would resolve it, and refused without one.
+    async fn is_reachable(&self, url: &str, host: &str, port: u16) -> bool {
+        match self.look_up(host, port).await {
+            Some(public) => public,
+            None => !is_local_name(host) && self.goes_through_proxy(url),
+        }
     }
 }
 
 /// Whether the agent's page may make this request: public http and https, page-made data and blobs.
+/// Names behind a proxy that only it can resolve count as public.
 async fn allow_agent_request(url: &str, resource_type: &str, hosts: &HostCheck) -> bool {
     match first_look(url, resource_type) {
         Verdict::Allow => true,
         Verdict::Block => false,
-        Verdict::Resolve(host, port) => hosts.is_public(&host, port).await,
+        Verdict::Resolve(host, port) => hosts.is_reachable(url, &host, port).await,
     }
 }
 
@@ -149,8 +183,7 @@ async fn answer_request<C: Cdp>(page: &C, params: &Value, hosts: &HostCheck) {
 
 /// Whether a response came straight from a private address: a name that answered differently when the
 /// browser dialled it. A local proxy answers on its own port, so a peer port other than the URL's is not one.
-#[cfg(any(windows, test))]
-fn landed_private(params: &Value) -> bool {
+pub(super) fn landed_private(params: &Value) -> bool {
     let response = &params["response"];
     let remote = response["remoteIPAddress"].as_str().unwrap_or_default();
     let Ok(address) = remote.trim_matches(['[', ']']).parse::<IpAddr>() else {
@@ -306,12 +339,41 @@ mod tests {
         assert!(!all_public(&[]));
     }
 
+    fn behind(proxies: Matcher) -> HostCheck {
+        HostCheck {
+            proxies: Some(proxies),
+            ..HostCheck::default()
+        }
+    }
+
     #[tokio::test]
     async fn an_unresolvable_name_is_refused() {
-        let hosts = HostCheck::default();
+        let hosts = behind(Matcher::builder().build());
         assert!(!allow_agent_request("https://name.invalid/", "Document", &hosts).await);
         assert!(!allow_agent_request("http://10.0.0.1/", "Document", &hosts).await);
         assert!(allow_agent_request("about:blank", "Document", &hosts).await);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_is_left_the_names_only_it_can_resolve() {
+        let proxies = Matcher::builder()
+            .all("http://127.0.0.1:7890")
+            .no("direct.invalid")
+            .build();
+        let hosts = behind(proxies);
+        assert!(allow_agent_request("https://name.invalid/", "Document", &hosts).await);
+        for url in [
+            "https://direct.invalid/",
+            "http://127.0.0.1:7890/",
+            "http://192.168.1.1/",
+            "http://localhost/",
+            "http://printer.local/",
+            "http://router/",
+            "http://nas.lan./",
+            "http://db.internal/",
+        ] {
+            assert!(!allow_agent_request(url, "Document", &hosts).await, "{url}");
+        }
     }
 
     #[tokio::test]
@@ -320,7 +382,7 @@ mod tests {
         for url in ["http://192.168.0.1/", "https://name.invalid/"] {
             let params =
                 json!({ "requestId": "1", "request": { "url": url }, "resourceType": "Document" });
-            answer_request(&page, &params, &HostCheck::default()).await;
+            answer_request(&page, &params, &behind(Matcher::builder().build())).await;
         }
         assert_eq!(page.methods(), ["Fetch.failRequest", "Fetch.failRequest"]);
     }
