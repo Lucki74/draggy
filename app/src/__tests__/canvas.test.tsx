@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import Canvas from "../canvas/Canvas";
+import { fileMoved } from "../canvas/unsaved";
 import { translations } from "../translations";
 
 /** The canvas as the user meets it: a file beside the chat that saves through the guarded write,
@@ -281,6 +282,39 @@ describe("leaving a file with unsaved edits", () => {
     await saveNow();
     expect(onDisk).toBe("newer\n");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps text that was taken back when only the older save reached the disk", async () => {
+    const land = holdWrite();
+    const goTo = await show(PATH);
+    type("mine\n");
+    await saveNow();
+    type("first\n");
+    write.mockResolvedValueOnce({ success: false, error: "The disk is full." } as never);
+    await goTo(OTHER);
+    await land();
+    await goTo(PATH);
+    expect(onDisk).toBe("mine\n");
+    expect(editor().value).toBe("first\n");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("writes what is typed during a rename to the new name, also when the news of it comes late", async () => {
+    let renamed!: () => void;
+    const onRename = () => new Promise<void>((resolve) => (renamed = resolve));
+    const goTo = await show(PATH, { onRename });
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("rename"))));
+    const field = screen.getByLabelText(t("rename"));
+    fireEvent.change(field, { target: { value: "other.md" } });
+    await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+    type("mine\n");
+    await saveNow();
+    expect(write).not.toHaveBeenCalled();
+    fileMoved("w1", PATH, OTHER);
+    await goTo(OTHER);
+    await act(async () => renamed());
+    expect(write.mock.calls).toEqual([["w1", OTHER, "mine\n"]]);
   });
 
   it("writes what was taken back while a save was under way", async () => {
