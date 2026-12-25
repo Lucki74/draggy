@@ -880,6 +880,7 @@ pub(crate) fn load_again(webview: &Webview) {
     let done = match repeat.and_then(|address| Url::parse(&address).ok()) {
         Some(url) => begin_load(webview, &url),
         None => {
+            // A failure shown over the page goes with it, as if the person had gone back.
             if with_load(webview, PageLoad::leave).is_some() {
                 send_load(webview.app_handle(), webview);
             }

@@ -23,9 +23,9 @@ use super::page_load::{self, LoadStep};
 /// What a watched view has attached to it. Only used on the main thread, as the view itself.
 struct Watched {
     report: Box<dyn Fn(LoadStep)>,
-    /// WebKit's own object for the load asked for last, and the number of that request.
-    asked: RefCell<Option<(Retained<WKNavigation>, u64)>>,
-    /// The load that began last, whoever asked for it.
+    /// WebKit's own object for the load asked for last, if it took the address, and the number of that request.
+    asked: RefCell<Option<(Option<Retained<WKNavigation>>, u64)>>,
+    /// The load that began last, whoever asked for it, unless it was given up.
     begun: RefCell<Option<Retained<WKNavigation>>>,
     /// The request that WebKit seemed to be doing nothing for when last looked at.
     idle: Cell<Option<u64>>,
@@ -61,6 +61,10 @@ fn watcher_of(view: &WKWebView) -> Option<Retained<Watcher>> {
     watcher.map(Message::retain)
 }
 
+fn is_same(one: Option<&WKNavigation>, other: Option<&WKNavigation>) -> bool {
+    one.map(ptr::from_ref) == other.map(ptr::from_ref)
+}
+
 /// Reports what `step` makes of the request that this load answers, if it answers one.
 fn report(
     view: &WKWebView,
@@ -75,7 +79,7 @@ fn report(
         .asked
         .borrow()
         .as_ref()
-        .filter(|(asked, _)| navigation.is_some_and(|navigation| ptr::eq(&**asked, navigation)))
+        .filter(|(asked, _)| asked.is_some() && is_same(asked.as_deref(), navigation))
         .map(|(_, request)| *request);
     (watched.report)(step(request));
 }
@@ -150,11 +154,16 @@ extern "C-unwind" fn broke_off(
     ended(view, navigation);
 }
 
-/// The view's own `isLoading` cannot tell what goes on after this load: a request that will load nothing counts too.
+/// Another load that began since may go on. The view's own `isLoading` cannot tell alone, because a request that will
+/// load nothing counts too.
 fn ended(view: &WKWebView, navigation: Option<&WKNavigation>) {
     let loading = watcher_of(view).is_some_and(|watcher| {
-        let begun = watcher.ivars().begun.borrow();
-        begun.as_deref().map(ptr::from_ref) != navigation.map(ptr::from_ref)
+        let mut begun = watcher.ivars().begun.borrow_mut();
+        if is_same(begun.as_deref(), navigation) {
+            *begun = None;
+        }
+        // SAFETY: a read-only property.
+        begun.is_some() && unsafe { view.isLoading() }
     });
     report(view, navigation, |request| LoadStep::Stopped {
         request,
@@ -232,18 +241,18 @@ pub fn watch(
     })
 }
 
-/// Loads `url` in a watched view, so that the steps of this load name `request`.
+/// Loads `url`, so that in a watched view the steps of this load name `request`.
 pub fn load(webview: &Webview, url: &Url, request: u64) -> tauri::Result<()> {
     let address = url.to_string();
     webview.with_webview(move |platform| {
         // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
         let view = unsafe { &*platform.inner().cast::<WKWebView>() };
-        let Some(watcher) = watcher_of(view) else {
-            return;
-        };
-        let watched = watcher.ivars();
+        let watcher = watcher_of(view);
+        let last = watcher.as_ref().and_then(|watcher| {
+            let asked = watcher.ivars().asked.borrow();
+            asked.as_ref().map(|(_, last)| *last)
+        });
         // Two requests made at once may get here in the other order.
-        let last = watched.asked.borrow().as_ref().map(|(_, last)| *last);
         if last > Some(request) {
             return;
         }
@@ -251,16 +260,26 @@ pub fn load(webview: &Webview, url: &Url, request: u64) -> tauri::Result<()> {
         // SAFETY: a plain call with an owned argument.
         let navigation = NSURL::URLWithString(&NSString::from_str(&address))
             .and_then(|url| unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) });
-        let asked = navigation.map(|navigation| (navigation, request));
-        watched.asked.replace(asked);
+        let Some(watcher) = watcher else {
+            return;
+        };
+        let watched = watcher.ivars();
+        let is_taken = navigation.is_some();
+        watched.asked.replace(Some((navigation, request)));
         if is_part {
             (watched.report)(LoadStep::Moved { request });
+        } else if !is_taken {
+            (watched.report)(LoadStep::Stopped {
+                request: Some(request),
+                // SAFETY: a read-only property.
+                loading: unsafe { view.isLoading() },
+            });
         }
     })
 }
 
-/// WebKit says nothing either about a request it drops before the load begins, because the page sent itself elsewhere at
-/// that moment. A view can be idle just before a load begins, so only one found idle twice has dropped it.
+/// WebKit says nothing either about a request it drops before the load begins, because the page sent itself elsewhere
+/// at that moment. A view can be idle just before a load begins, so only one found idle twice has dropped it.
 pub async fn end_dropped(webview: &Webview, request: u64, awaits: impl Fn() -> bool) {
     loop {
         tokio::time::sleep(DROPPED_POLL).await;

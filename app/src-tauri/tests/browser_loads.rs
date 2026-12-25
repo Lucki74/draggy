@@ -7,17 +7,23 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take some seconds.
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let is_this = |name: &String| "browser_loads".contains(name.as_str());
-    let is_skipped = arguments
-        .windows(2)
-        .any(|pair| pair[0] == "--skip" && is_this(&pair[1]));
-    let mut names = arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
-        .peekable();
-    let is_named = names.peek().is_none() || names.any(is_this);
-    if is_skipped || !is_named || arguments.iter().any(|argument| argument == "--list") {
+    let mut arguments = std::env::args()
+        .skip(1)
+        .flat_map(|argument| argument.split('=').map(str::to_owned).collect::<Vec<_>>());
+    let is_this = |name: String| "browser_loads".contains(&name);
+    let (mut names, mut is_skipped) = (Vec::new(), false);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--list" => is_skipped = true,
+            "--skip" => is_skipped |= arguments.next().is_some_and(is_this),
+            "--color" | "--format" | "--logfile" | "--test-threads" | "-Z" => {
+                arguments.next();
+            }
+            option if option.starts_with('-') => {}
+            _ => names.push(argument),
+        }
+    }
+    if is_skipped || !(names.is_empty() || names.into_iter().any(is_this)) {
         println!("browser_loads: skipped, the arguments do not ask for it");
         return;
     }
@@ -109,8 +115,8 @@ mod loads {
             Ok(Self { webview, load })
         }
 
-        /// Sends the tab to an address as the pane does, which is `begin_load` there.
-        fn go(&self, url: &str) -> Result<(), String> {
+        /// Sends the tab to an address as the pane does, which is `begin_load` there. Answers the request's number.
+        fn go(&self, url: &str) -> Result<u64, String> {
             let request = self.load.lock().expect("the load").ask(url);
             let url = Url::parse(url).map_err(|error| error.to_string())?;
             load_watch::load(&self.webview, &url, request).map_err(|error| error.to_string())?;
@@ -119,7 +125,7 @@ mod loads {
                 let awaits = || load.lock().expect("the load").awaits(request);
                 load_watch::end_dropped(&webview, request, awaits).await;
             });
-            Ok(())
+            Ok(request)
         }
 
         /// Fails if the bar leaves `url` within this time, or stops saying that it loads.
@@ -250,6 +256,10 @@ mod loads {
         note("a link that fails", link_fails(app).await);
         note("a stopped link", stopped_link(app).await);
         note("a stopped address", stopped_address(app).await);
+        note(
+            "a stopped address over a page still loading",
+            stopped_twice(app).await,
+        );
         note("a load overtaken by another", overtaken(app).await);
         note("another part of the same page", same_page(app).await);
         note(
@@ -336,6 +346,20 @@ mod loads {
         tab.shows(&good).await
     }
 
+    /// Stop ends both loads, and WebKit reports the end of the newer one first.
+    async fn stopped_twice(app: &AppHandle) -> Result<(), String> {
+        let page = serve_page(Duration::ZERO, "<p>hi</p><img src='/slow'>")?;
+        let (tab, slow) = (Tab::open(app, "stop-twice")?, other_site(&serve(SLOW)?));
+        tab.go(&page)?;
+        tab.until("on screen", |load| load.missing_address().is_none())
+            .await?;
+        let request = tab.go(&slow)?;
+        tab.until("begun", |load| !load.awaits(request)).await?;
+        tab.stays_loading(&slow, Duration::from_millis(100)).await?;
+        load_watch::stop(&tab.webview).map_err(|error| error.to_string())?;
+        tab.shows(&page).await
+    }
+
     async fn overtaken(app: &AppHandle) -> Result<(), String> {
         let (tab, first, second) = (Tab::open(app, "overtaken")?, serve(SLOW)?, serve(SLOW / 3)?);
         tab.go(&first)?;
@@ -391,7 +415,8 @@ mod loads {
         tab.go(&good)?;
         tab.shows(&good).await?;
         let slow = format!("{good}slow");
-        tab.go(&slow)?;
+        let request = tab.go(&slow)?;
+        tab.until("begun", |load| !load.awaits(request)).await?;
         tab.stays_loading(&slow, Duration::from_millis(300)).await?;
         let part = format!("{good}#part");
         tab.go(&part)?;
