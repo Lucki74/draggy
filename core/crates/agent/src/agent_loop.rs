@@ -2222,14 +2222,9 @@ impl<'a> Turn<'a> {
         Ok(self.result(exhausted))
     }
 
-    /// Hooks belong to the user's own turn; a subagent's calls run without them.
-    fn hooks_on(&self) -> bool {
-        self.subagent.depth == 0
-    }
-
     /// On the chat's first message, what SessionStart hooks print joins the model's context.
     fn session_start(&mut self) {
-        if !self.first_turn || !self.hooks_on() {
+        if !self.first_turn || self.subagent.depth > 0 {
             return;
         }
         let decision = self
@@ -2264,9 +2259,9 @@ impl<'a> Turn<'a> {
     }
 
     /// A Stop hook that blocks the finish sends the model back, at most `MAX_STOP_CONTINUES` times a turn. The draft
-    /// stays on screen.
+    /// stays on screen. Like SessionStart it belongs to the user's own turn, so a subagent's end runs none.
     fn stop_hook_sends_back(&mut self, pass: &mut Pass) -> bool {
-        if !self.hooks_on() {
+        if self.subagent.depth > 0 {
             return false;
         }
         let decision = self
@@ -2303,13 +2298,13 @@ impl<'a> Turn<'a> {
         true
     }
 
-    /// PreToolUse hooks, before the call is checked or run. A deny, or a hook that never answered, keeps the call from
-    /// running; a hook that failed lets it run and says so.
+    /// PreToolUse hooks, before the call is checked or run, at every depth. A deny, or a hook that never answered, keeps
+    /// the call from running; a hook that failed lets it run and says so.
     fn pre_tool_hook(&mut self, name: &str, args: &Value) -> PreTool {
         // Every call starts here, so what is queued shows before the hook and the call are waited on.
         self.flush_events();
         // A call with no readable name matches no tool, so tool hooks skip it.
-        if !self.hooks_on() || name.is_empty() {
+        if name.is_empty() {
             return PreTool::Run(None);
         }
         let decision = self
@@ -2332,7 +2327,7 @@ impl<'a> Turn<'a> {
 
     /// PostToolUse hooks, after a call ran. A deny adds the hook's words to the result.
     fn post_tool_hook(&mut self, name: &str, args: &Value, output: String) -> String {
-        if !self.hooks_on() || name.is_empty() || self.ports.cancel.is_aborted() {
+        if name.is_empty() || self.ports.cancel.is_aborted() {
             return output;
         }
         match self

@@ -5029,15 +5029,29 @@ fn post_tool_use_runs_after_allowed_and_approved_calls_and_a_deny_adds_its_words
 }
 
 #[test]
-fn a_subagent_turn_runs_no_hooks() {
-    let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
-    harness.host.pre_answers.push_back(deny("Never."));
-    let mut turn = native_request(vec![user("where is Paris")]);
-    turn.subagent.depth = 1;
-    run_ok(&mut harness, &turn);
-
-    assert!(harness.host.hook_runs.is_empty());
-    assert_eq!(harness.tools.calls.len(), 1);
+fn a_subagent_turn_runs_the_tool_hooks_but_not_those_of_the_turns_start_and_end() {
+    let events_of = |answer: Option<HookDecision>| {
+        let mut harness = Harness::new(FakeModel::with_passes(search_passes(1)));
+        harness.host.pre_answers.extend(answer);
+        let mut turn = native_request(vec![user("where is Paris")]);
+        turn.subagent.depth = 1;
+        run_ok(&mut harness, &turn);
+        let events: Vec<HookEvent> = harness
+            .host
+            .hook_runs
+            .iter()
+            .map(|(event, _, _)| *event)
+            .collect();
+        (events, harness.tools.calls.len())
+    };
+    assert_eq!(
+        events_of(None),
+        (vec![HookEvent::PreToolUse, HookEvent::PostToolUse], 1)
+    );
+    assert_eq!(
+        events_of(Some(deny("Never."))),
+        (vec![HookEvent::PreToolUse], 0)
+    );
 }
 
 #[test]

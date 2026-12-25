@@ -389,6 +389,7 @@ pub(super) fn child_parts_over(
         skills: Box::new(NoSkills),
         tools: tools(run),
         refs: Box::new(AppMessageRefs),
+        hooks: None,
     })
 }
 

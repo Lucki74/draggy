@@ -137,6 +137,7 @@ import { toolGrammar } from "./toolGrammar";
 import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
 import { canContinueStop, type HookDecision } from "./hooks";
+import type { HookRunner } from "./hookRunner";
 import type {
   AppSettings,
   ApprovalAnswer,
@@ -448,9 +449,11 @@ export interface AgentHost {
   sandboxSettled?: () => Promise<void>;
   /** Runs the sandbox setup the user chose on a command's card, and resolves when it ends. */
   setUpSandbox?: () => Promise<void>;
-  /** Runs the hooks for an event; only a deny result changes the turn. Absent means no hooks. */
-  runHooks?: (event: "PreToolUse" | "PostToolUse", toolName: string, toolInput: unknown, toolResponse?: string) => Promise<HookDecision>;
-  /** SessionStart runs before a chat's first model call; Stop runs at the final answer and may send the model back. */
+  /** Runs the hooks for an event, `child` naming the subagent that made the call. Only a deny result changes the turn.
+   * Absent means no hooks. */
+  runHooks?: HookRunner["runHooks"];
+  /** SessionStart runs before a chat's first model call; Stop runs at the final answer and may send the model back.
+   * Both belong to the user's own turn, so a subagent runs neither. */
   runLifecycleHook?: (event: "SessionStart" | "Stop", stopHookActive: boolean) => Promise<HookDecision>;
 }
 
@@ -1238,6 +1241,8 @@ async function runTurn(
       requestAnswer: host.requestAnswer,
       commandPlace: host.commandPlace,
       permissionMode: host.permissionMode,
+      // A hook that guards a tool guards it here too, or handing the work to a child would get around it.
+      runHooks: host.runHooks && ((event, name, input, response) => host.runHooks!(event, name, input, response, { cwd: place?.root, signal: childSignal })),
       sandboxSettled: host.sandboxSettled,
       setUpSandbox: host.setUpSandbox,
       // A grant the child gets is kept by the parent too, so the parent does not ask again for it.
