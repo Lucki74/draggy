@@ -17,12 +17,13 @@ import {
   isPdfFile,
   keepMine,
   onDiskChange,
-  openState,
   prismLanguageOf,
   readChange,
   takeTheirs,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
+import { forgetUnsaved, keepUnsaved, reopenState } from "./unsaved";
+import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { SYNTAX_THEME } from "../chat/syntaxTheme";
@@ -101,6 +102,10 @@ export default function Canvas({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const api = window.draggy?.files;
+  const latest = useRef<CanvasState | null>(null);
+  const lastWrite = useRef<Promise<unknown>>(Promise.resolve());
+  const movedTo = useRef<string | null>(null);
+  const deleting = useRef(false);
 
   // Opening, and following the file when something else changes it.
   useEffect(() => {
@@ -137,16 +142,19 @@ export default function Canvas({
         apply(result.text);
       });
 
-    void load((text) => setState(openState(text)));
+    void load((text) => setState(reopenState(workspaceId, path, text)));
 
     const stop = api.onChanged?.((change: FileChange) => {
       const meaning = readChange({ workspaceId, path }, change);
 
-      if (meaning === "moved") onMoved?.(change.path);
+      if (meaning === "moved") {
+        movedTo.current = change.path;
+        onMoved?.(change.path);
+      }
       if (meaning !== "changed") return;
 
       void load((text) =>
-        setState((previous) => (previous ? onDiskChange(previous, text) : openState(text))),
+        setState((previous) => (previous ? onDiskChange(previous, text) : reopenState(workspaceId, path, text))),
       );
     });
 
@@ -160,10 +168,13 @@ export default function Canvas({
     if (!api || !state || saving) return;
 
     const text = state.draft;
+    deleting.current = false;
     setSaving(true);
 
     try {
-      const result = await api.write(workspaceId, path, text);
+      const writing = api.write(workspaceId, path, text);
+      lastWrite.current = writing;
+      const result = await writing;
 
       if (!result?.success) {
         setProblem(result?.error || t("canvasCouldNotOpen"));
@@ -223,6 +234,31 @@ export default function Canvas({
   useEffect(() => {
     saveRef.current = save;
   });
+  useLayoutEffect(() => {
+    latest.current = state;
+  }, [state]);
+
+  // Closing the file, or opening another, saves what the pause in typing had not saved yet. Edits
+  // that cannot be written now, or that wait for the user's choice, are there when it opens again.
+  useEffect(() => {
+    movedTo.current = null;
+    return () => {
+      const left = latest.current;
+      if (!api || !left || !isDirty(left) || deleting.current) return;
+      const target = movedTo.current ?? path;
+      keepUnsaved(workspaceId, target, left);
+      if (left.conflict !== null) return;
+      void lastWrite.current
+        .catch(() => undefined)
+        .then(() => api.write(workspaceId, target, left.draft))
+        .then((result) => {
+          if (!result?.success) throw new Error(result?.error);
+          forgetUnsaved(workspaceId, target, left);
+        })
+        .catch((error: unknown) => logSwallow("canvas", error, "the edits wait until the file is opened again"));
+    };
+  }, [api, workspaceId, path]);
+
   const canAutosave = dirty && state?.conflict === null && !saving;
   useEffect(() => {
     if (!canAutosave) return;
@@ -297,11 +333,13 @@ export default function Canvas({
       : []),
   ];
 
-  const commitRename = () => {
+  const commitRename = async () => {
     setRenaming(false);
-    if (onRename && renameDraft.trim() && renameDraft !== baseName(path)) {
-      void onRename(renameDraft);
-    }
+    if (!onRename || !renameDraft.trim() || renameDraft === baseName(path)) return;
+    // The edits go to disk first, so they move with the file.
+    if (canAutosave) await save();
+    else if (saving) await lastWrite.current.catch(() => undefined);
+    await onRename(renameDraft);
   };
 
   return (
@@ -332,10 +370,10 @@ export default function Canvas({
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commitRename();
+              if (e.key === "Enter") void commitRename();
               else if (e.key === "Escape") setRenaming(false);
             }}
-            onBlur={commitRename}
+            onBlur={() => void commitRename()}
             aria-label={t("rename")}
             className="w-full rounded-lg border-2 border-[var(--border-light)] bg-[var(--bg-panel)] px-2 py-0.5 text-sm font-medium outline-none text-text-primary"
           />
@@ -351,6 +389,7 @@ export default function Canvas({
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {
             setConfirmDelete(false);
+            deleting.current = true;
             void onDelete();
           }}
         />

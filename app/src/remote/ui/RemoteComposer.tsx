@@ -131,14 +131,20 @@ export function RemoteComposer(props: RemoteComposerProps) {
   };
   const askToForce = (capability: ForcedCapability, carryOn: () => void) => setForceRequest({ model: choice.model, capability, carryOn });
 
+  const photoCount = useRef(0);
+  useLayoutEffect(() => {
+    photoCount.current = draft.photos.length;
+  }, [draft.photos]);
+
   const addPhotos = async (files: File[]) => {
-    try {
-      const photos = await Promise.all(files.slice(0, MOST_PHOTOS - draft.photos.length).map(photoAttachment));
-      // Reading a photo takes a moment, and what was typed meanwhile stays.
-      onDraft((current) => ({ ...current, photos: [...current.photos, ...photos].slice(0, MOST_PHOTOS) }));
-    } catch {
-      fail(new Error(t("unreadableImage")));
-    }
+    const results = await Promise.allSettled(files.slice(0, MOST_PHOTOS - draft.photos.length).map(photoAttachment));
+    const photos = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const unreadable = results.length - photos.length;
+    // Reading a photo takes a moment, and what was typed or added meanwhile stays.
+    const tooMany = photoCount.current + files.length - unreadable > MOST_PHOTOS;
+    onDraft((current) => ({ ...current, photos: [...current.photos, ...photos].slice(0, MOST_PHOTOS) }));
+    if (tooMany) fail(new Error(t("remotePhotoLimit").replace("{count}", String(MOST_PHOTOS))));
+    else if (unreadable) fail(new Error(t("unreadableImage")));
   };
 
   const pickHit = (entry: DirectoryEntry) => {
