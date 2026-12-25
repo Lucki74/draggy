@@ -35,6 +35,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
@@ -77,6 +78,54 @@ describe("FilesPane", () => {
     fireEvent.contextMenu(screen.getByRole("button", { name: /notes\.md/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Attach/ }));
     expect(onAttachContext).toHaveBeenCalledWith("C:\\project\\notes.md");
+  });
+});
+
+describe("what the disk refuses", () => {
+  const files = () => window.draggy!.files as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const FOLDER = { name: "src", path: "C:\\project\\src", isDirectory: true, size: 0, modified: 0 };
+  const FILE = { name: "main.ts", path: "C:\\project\\main.ts", isDirectory: false, size: 30, modified: 0 };
+
+  it.each([
+    ["answers with the reason", async () => ({ success: false, error: "access denied" })],
+    ["throws", async () => Promise.reject(new Error("access denied"))],
+  ])("does not call a folder empty when the read %s, and reads it again on Retry", async (_how, refuse) => {
+    files().list = vi.fn(refuse);
+    render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("This folder could not be read: access denied");
+    expect(screen.queryByText("Empty")).toBeNull();
+
+    files().list = vi.fn(async () => ({ success: true, entries: [FILE] }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: /main\.ts/ })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still calls an empty folder empty", async () => {
+    files().list = vi.fn(async () => ({ success: true, entries: [] }));
+    render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+    expect(await screen.findByText("Empty")).toBeTruthy();
+  });
+
+  it("says why a dragged file was not moved", async () => {
+    files().list = vi.fn(async (_workspace: string, folder: string) => ({ success: true, entries: folder === ROOT ? [FOLDER, FILE] : [] }));
+    files().move = vi.fn(async () => ({ success: false, error: "a file with that name exists" }));
+    render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+
+    fireEvent.dragStart(await screen.findByRole("button", { name: /main\.ts/ }), { dataTransfer: { setData: () => undefined } });
+    fireEvent.drop(screen.getByRole("button", { name: /src/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("main.ts was not moved: a file with that name exists");
+  });
+
+  it("says why a file was not deleted", async () => {
+    files().remove = vi.fn(async () => ({ success: false, error: "the file is in use" }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("main.ts was not deleted: the file is in use");
   });
 });
 

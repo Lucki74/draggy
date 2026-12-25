@@ -4,6 +4,7 @@ import CreatedFiles from "../CreatedFiles";
 import Canvas from "../canvas/Canvas";
 import FileTree from "./FileTree";
 import { baseName, joinPath, parentOf } from "./tree";
+import { useFileAction } from "./useFileAction";
 import { useTranslator } from "../i18n";
 import type { AppSettings, DirectoryEntry, Workspace } from "../types";
 
@@ -61,6 +62,7 @@ function ProjectFiles({
       : null,
   );
   const [revision, setRevision] = useState(0);
+  const { act, notice } = useFileAction(t);
 
   useEffect(() => {
     const api = window.draggy?.files;
@@ -89,9 +91,8 @@ function ProjectFiles({
       }
 
       const target = joinPath(parentOf(selected.path), name.trim());
-      const result = await api.move(workspaceId, selected.path, target);
 
-      if (result?.success) {
+      if (await act("fileNotRenamed", selected.path, () => api.move(workspaceId, selected.path, target))) {
         setSelected({
           ...selected,
           path: target,
@@ -100,20 +101,19 @@ function ProjectFiles({
         setRevision((count) => count + 1);
       }
     },
-    [workspaceId, selected],
+    [workspaceId, selected, act],
   );
 
   const remove = useCallback(async () => {
     const api = window.draggy?.files;
     if (!api || !selected) return;
 
-    const result = await api.remove(workspaceId, selected.path);
-
-    if (result?.success) changed();
-  }, [workspaceId, selected, changed]);
+    if (await act("fileNotDeleted", selected.path, () => api.remove(workspaceId, selected.path))) changed();
+  }, [workspaceId, selected, changed, act]);
 
   return (
     <div className="flex-1 flex min-h-0 bg-surface-canvas">
+      {notice}
       <div className="w-64 flex-shrink-0 overflow-y-auto border-e border-rule bg-surface-canvas">
         <FileTree
           workspaceId={workspaceId}

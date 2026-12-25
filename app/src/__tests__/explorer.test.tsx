@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import Explorer from "../files/Explorer";
 import { createProject, fallbackWorkspace } from "../workspaces";
 import type { AppSettings, Workspace } from "../types";
@@ -128,5 +128,28 @@ describe("Explorer component", () => {
     });
 
     expect(listMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps the file open and says why when it could not be renamed or deleted", async () => {
+    const files = window.draggy!.files as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    files.move = vi.fn(async () => ({ success: false, error: "that name is taken" }));
+    files.remove = vi.fn(async () => ({ success: false, error: "the file is in use" }));
+    await act(async () => {
+      render(<Explorer settings={settings} workspace={workspace} initialPath={"C:\\project\\main.ts"} />);
+    });
+
+    fireEvent.click(screen.getByLabelText("More"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const name = screen.getByDisplayValue("main.ts");
+    fireEvent.change(name, { target: { value: "other.ts" } });
+    await act(async () => fireEvent.keyDown(name, { key: "Enter" }));
+    expect(screen.getByRole("alert").textContent).toContain("main.ts was not renamed: that name is taken");
+    expect(screen.getByLabelText("main.ts")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("More"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })));
+    expect(screen.getByRole("alert").textContent).toContain("main.ts was not deleted: the file is in use");
+    expect(screen.getByLabelText("main.ts")).toBeTruthy();
   });
 });
