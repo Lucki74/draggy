@@ -7,16 +7,22 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
-    let mut arguments = std::env::args()
-        .skip(1)
-        .flat_map(|argument| argument.split('=').map(str::to_owned).collect::<Vec<_>>());
+    let mut arguments =
+        std::env::args()
+            .skip(1)
+            .flat_map(|argument| match argument.split_once('=') {
+                Some((option, value)) if option.starts_with("--") => {
+                    vec![option.into(), value.into()]
+                }
+                _ => vec![argument],
+            });
     let is_this = |name: String| "pdf_export".contains(&name);
     let (mut names, mut is_skipped) = (Vec::new(), false);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--list" => is_skipped = true,
             "--skip" => is_skipped |= arguments.next().is_some_and(is_this),
-            "--color" | "--format" | "--logfile" | "--test-threads" | "-Z" => {
+            "--color" | "--format" | "--logfile" | "--shuffle-seed" | "--test-threads" | "-Z" => {
                 arguments.next();
             }
             option if option.starts_with('-') => {}
@@ -407,9 +413,19 @@ mod export {
             ),
             (
                 "a link for screen readers on a page from right to left",
-                "<style>html{direction:rtl}</style><a style=\"position:absolute;right:-9999px\">Skip all of this</a><p>Text</p>"
+                "<style>html{direction:rtl}</style><a style=\"position:absolute;right:-9999px\">Text</a><p>Text</p>"
                     .to_owned(),
                 expect(1..=1, vec!["Text".to_owned()]),
+            ),
+            (
+                // Left of the second sheet it must not show up on the first one too.
+                "a box that sticks out at the left",
+                format!(
+                    "{}<div style=\"position:relative\"><div style=\"position:absolute;top:60px;left:-350px;width:500px\">Side.</div></div>{}",
+                    paragraphs[..10].concat(),
+                    paragraphs[10..].concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Side.".to_owned()]].concat()),
             ),
             (
                 "a margin at the foot of a page with a gradient",
@@ -432,6 +448,18 @@ mod export {
                 "<style>body{display:flex;flex-direction:column}div{margin:400px 0}</style><div>One.</div><div>Two.</div><h2 style=\"break-before:page\">Three.</h2>"
                     .to_owned(),
                 expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
+            ),
+            (
+                // Without the margins of the headings all five fit on one page.
+                "cards stacked by a flex layout",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column}}h2{{height:100px;margin:70px 0}}h3{{break-before:page}}</style>{}<h3>End.</h3>",
+                    each("<section><h2>Card#.</h2></section>", 5).concat()
+                ),
+                expect(
+                    3..=3,
+                    vec!["Card4.---Page2---Card5.---Page3---End.".to_owned()],
+                ),
             ),
             (
                 "centred boxes with margins at their sides",
@@ -595,7 +623,7 @@ mod export {
     }
 
     /// Pages that would lose something on paper, and what the reason must say.
-    const REFUSED: [(&str, &str, &str); 3] = [
+    const REFUSED: [(&str, &str, &str); 4] = [
         (
             "a page without end",
             "<div style=\"height:30000000px\">text</div>",
@@ -604,6 +632,11 @@ mod export {
         (
             "a box wider than three sheets",
             "<div style=\"width:2100px;text-align:right\">text</div>",
+            "three times as wide",
+        ),
+        (
+            "a bar of forty sheets that the page cuts off",
+            "<style>body{overflow-x:hidden}</style><p>One.</p><div style=\"width:30000px;height:4px;background:teal\"></div>",
             "three times as wide",
         ),
         (
