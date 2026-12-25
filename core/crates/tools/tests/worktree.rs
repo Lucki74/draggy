@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use draggy_tools::git::{GitRunner, SpawnRunner};
-use draggy_tools::worktree::{MergeMode, MergeOutcome, PendingWork, Worktrees};
+use draggy_tools::worktree::{MergeMode, MergeOutcome, PendingWork, TaskWorktree, Worktrees};
 
 async fn git(cwd: &Path, args: &[&str]) -> String {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
@@ -118,6 +118,188 @@ async fn a_clash_leaves_conflicts_for_the_diff_view() {
             .unwrap()
             .contains("<<<<<<<")
     );
+}
+
+/// A repository with a task that changed notes.txt and added added.txt, and a project whose user has staged one
+/// change to other.txt and made another one since. `moved` lands a commit on the base branch in between.
+async fn staged_beside_a_task(moved: bool) -> Option<(tempfile::TempDir, TaskWorktree)> {
+    let dir = repo().await?;
+    let root = dir.path();
+    fs::write(root.join("other.txt"), "base\n").unwrap();
+    git(root, &["add", "."]).await;
+    git(root, &["commit", "-q", "-m", "other"]).await;
+    let task = Worktrees::new(SpawnRunner)
+        .create(root, "work")
+        .await
+        .unwrap();
+    fs::write(
+        task.path.join("notes.txt"),
+        "ONE\ntwo\nthree\nfour\nfive\nsix\n",
+    )
+    .unwrap();
+    fs::write(task.path.join("added.txt"), "new\n").unwrap();
+    if moved {
+        fs::write(root.join("notes.txt"), "one\ntwo\nthree\nfour\nfive\nSIX\n").unwrap();
+        git(root, &["commit", "-q", "-a", "-m", "moved"]).await;
+    }
+    fs::write(root.join("other.txt"), "staged\n").unwrap();
+    git(root, &["add", "other.txt"]).await;
+    fs::write(root.join("other.txt"), "staged\nand edited\n").unwrap();
+    // Git would put this back unstaged after a merge.
+    git(root, &["config", "merge.autoStash", "true"]).await;
+    Some((dir, task))
+}
+
+/// The branch, the index and the files the user would see change.
+async fn state(root: &Path) -> [String; 4] {
+    [
+        git(root, &["rev-parse", "HEAD"]).await,
+        git(root, &["status", "--porcelain"]).await,
+        git(root, &["diff", "--cached"]).await,
+        git(root, &["diff"]).await,
+    ]
+}
+
+#[tokio::test]
+async fn staged_changes_stay_staged_and_out_of_the_merge() {
+    for (moved, mode) in [
+        (false, MergeMode::Squash),
+        (true, MergeMode::Squash),
+        (false, MergeMode::FastForward),
+        (true, MergeMode::FastForward),
+    ] {
+        let Some((dir, task)) = staged_beside_a_task(moved).await else {
+            return;
+        };
+        let root = dir.path();
+        let [head, before @ ..] = state(root).await;
+        let landed = Worktrees::new(SpawnRunner)
+            .merge_back(root, &task, mode, "Work")
+            .await
+            .unwrap();
+        assert!(matches!(landed, MergeOutcome::Merged { .. }), "{landed:?}");
+        let [_, after @ ..] = state(root).await;
+        assert_eq!(after, before, "moved: {moved}, {mode:?}");
+        let committed = git(root, &["log", "-1", "--format=%s %P", "--name-only"]).await;
+        assert_eq!(
+            committed.split_whitespace().collect::<Vec<_>>(),
+            ["Work", head.trim(), "added.txt", "notes.txt"],
+            "moved: {moved}, {mode:?}"
+        );
+        assert!(root.join("added.txt").is_file());
+        if moved {
+            let notes = fs::read_to_string(root.join("notes.txt")).unwrap();
+            assert_eq!(notes, "ONE\ntwo\nthree\nfour\nfive\nSIX\n");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_took_in_the_moved_branch_leaves_staged_changes_out_too() {
+    let Some((dir, task)) = staged_beside_a_task(true).await else {
+        return;
+    };
+    let root = dir.path();
+    git(&task.path, &["add", "."]).await;
+    git(&task.path, &["commit", "-q", "-m", "task"]).await;
+    git(&task.path, &["merge", "-q", "main", "-m", "take in main"]).await;
+    let [_, before @ ..] = state(root).await;
+    Worktrees::new(SpawnRunner)
+        .merge_back(root, &task, MergeMode::Squash, "Work")
+        .await
+        .unwrap();
+    let [_, after @ ..] = state(root).await;
+    assert_eq!(after, before);
+    let committed = git(root, &["show", "--format=", "--name-only", "HEAD"]).await;
+    assert_eq!(committed, "added.txt\nnotes.txt\n");
+}
+
+#[tokio::test]
+async fn a_file_changed_on_both_sides_refuses_and_changes_nothing() {
+    // The last two are the task's own content and a folder where the task has a file, which git itself lets through.
+    for (path, content, staged) in [
+        ("notes.txt", "mine\n", true),
+        ("notes.txt", "mine\n", false),
+        ("added.txt", "mine\n", false),
+        ("notes.txt", "ONE\ntwo\nthree\nfour\nfive\nsix\n", true),
+        ("added.txt/inside.txt", "mine\n", true),
+    ] {
+        for mode in [MergeMode::Squash, MergeMode::FastForward] {
+            let Some((dir, task)) = staged_beside_a_task(false).await else {
+                return;
+            };
+            let root = dir.path();
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, content).unwrap();
+            if staged {
+                git(root, &["add", path]).await;
+            }
+            let (before, task_before) = (state(root).await, state(&task.path).await);
+            let refused = Worktrees::new(SpawnRunner)
+                .merge_back(root, &task, mode, "Work")
+                .await
+                .unwrap_err();
+            assert!(refused.0.contains(path), "{refused}");
+            assert_eq!(state(root).await, before, "{path}, staged: {staged}");
+            assert_eq!(state(&task.path).await, task_before);
+            assert_eq!(fs::read_to_string(&file).unwrap(), content);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_clash_beside_staged_changes_refuses_and_leaves_them() {
+    let Some((dir, task)) = staged_beside_a_task(true).await else {
+        return;
+    };
+    let root = dir.path();
+    fs::write(task.path.join("notes.txt"), "all new\n").unwrap();
+    let before = state(root).await;
+    let trees = Worktrees::new(SpawnRunner);
+    let refused = trees
+        .merge_back(root, &task, MergeMode::Squash, "Work")
+        .await
+        .unwrap_err();
+    assert!(refused.0.contains("nothing staged"), "{refused}");
+    assert_eq!(state(root).await, before);
+
+    // Without them the conflict is left for the diff view, and unstaged changes elsewhere stay.
+    git(root, &["reset", "-q"]).await;
+    let clash = trees
+        .merge_back(root, &task, MergeMode::Squash, "Work")
+        .await
+        .unwrap();
+    assert_eq!(
+        clash,
+        MergeOutcome::Conflicts {
+            files: vec!["notes.txt".to_string()]
+        }
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("other.txt")).unwrap(),
+        "staged\nand edited\n"
+    );
+}
+
+#[tokio::test]
+async fn a_task_whose_work_is_already_on_the_branch_has_nothing_to_merge() {
+    let Some((dir, task)) = staged_beside_a_task(false).await else {
+        return;
+    };
+    let root = dir.path();
+    fs::remove_file(task.path.join("added.txt")).unwrap();
+    fs::copy(task.path.join("notes.txt"), root.join("notes.txt")).unwrap();
+    git(root, &["commit", "-q", "-m", "same", "--", "notes.txt"]).await;
+    let before = state(root).await;
+    assert_eq!(
+        Worktrees::new(SpawnRunner)
+            .merge_back(root, &task, MergeMode::Squash, "Work")
+            .await
+            .unwrap(),
+        MergeOutcome::Nothing
+    );
+    assert_eq!(state(root).await, before);
 }
 
 #[tokio::test]
