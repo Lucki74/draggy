@@ -101,6 +101,11 @@ impl Server {
         }
     }
 
+    /// Whether the server says when it has loaded the project. Until then its answers are empty, whatever is in the file.
+    pub fn reports_loading(&self) -> bool {
+        self.id == "rust-analyzer"
+    }
+
     /// Variables for the server's process. gopls keeps to the installed Go, downloads nothing and builds no cgo.
     pub fn environment(&self) -> Vec<(&'static str, &'static str)> {
         match self.id {

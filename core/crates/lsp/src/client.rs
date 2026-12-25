@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,10 @@ use crate::{Checked, Diagnostic};
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(20);
 /// A server that published once may publish again right after, as tsserver does for syntax then semantics.
 const QUIET: Duration = Duration::from_millis(300);
+/// The pause before a request the server cancelled is sent again.
+const ASK_AGAIN: Duration = Duration::from_millis(100);
+/// The command typescript-language-server passes on to tsserver.
+const TSSERVER_REQUEST: &str = "typescript.tsserverRequest";
 
 type Writer = Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Send + Unpin>>>;
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>>;
@@ -33,12 +37,38 @@ struct Published {
 #[derive(Default)]
 struct Shared {
     published: Mutex<HashMap<String, Published>>,
+    /// Whether a server that reports its state has loaded the project.
+    loaded: AtomicBool,
     changed: Notify,
 }
 
 struct Open {
     version: i32,
+    text: String,
     synced: Instant,
+}
+
+/// How a server says what it found. rust-analyzer and typescript-language-server publish nothing when a change leaves
+/// the result the same, so they are asked: their silence would read as no answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Way {
+    #[default]
+    Published,
+    Pulled,
+    Tsserver,
+}
+
+impl Way {
+    fn of(capabilities: &Value) -> Self {
+        let commands = capabilities["executeCommandProvider"]["commands"].as_array();
+        if capabilities["diagnosticProvider"].is_object() {
+            Self::Pulled
+        } else if commands.is_some_and(|all| all.iter().any(|one| one == TSSERVER_REQUEST)) {
+            Self::Tsserver
+        } else {
+            Self::Published
+        }
+    }
 }
 
 /// A running language server for one project folder.
@@ -49,6 +79,7 @@ pub struct Client {
     pending: Pending,
     shared: Arc<Shared>,
     open: Mutex<HashMap<String, Open>>,
+    way: Mutex<Way>,
     last_used: Mutex<Instant>,
     child: Mutex<Option<Child>>,
 }
@@ -149,7 +180,27 @@ fn answer(method: &str, params: &Value) -> Value {
     }
 }
 
-/// What the server published for a file since its text was last sent.
+/// A tsserver diagnostic as the protocol spells it: tsserver counts lines and columns from one.
+fn from_tsserver(raw: &Value) -> Value {
+    let from_zero = |value: &Value| value.as_u64().unwrap_or(1).saturating_sub(1);
+    let severity = match raw["category"].as_str() {
+        Some("warning") => 2,
+        Some("suggestion" | "message") => 4,
+        _ => 1,
+    };
+    json!({
+        "range": {"start": {
+            "line": from_zero(&raw["start"]["line"]),
+            "character": from_zero(&raw["start"]["offset"]),
+        }},
+        "severity": severity,
+        "code": raw["code"],
+        "source": "typescript",
+        "message": raw["text"],
+    })
+}
+
+/// What the server published for a file since its text last changed.
 fn current<'a>(
     open: &HashMap<String, Open>,
     published: &'a HashMap<String, Published>,
@@ -196,6 +247,7 @@ impl Client {
             pending: Pending::default(),
             shared: Arc::new(Shared::default()),
             open: Mutex::new(HashMap::new()),
+            way: Mutex::default(),
             last_used: Mutex::new(Instant::now()),
             child: Mutex::new(None),
         });
@@ -225,6 +277,12 @@ impl Client {
                                 diagnostics,
                             },
                         );
+                        shared.changed.notify_waiters();
+                    }
+                    (Some("experimental/serverStatus"), None) => {
+                        let status = &message["params"];
+                        let loaded = status["quiescent"] == true && status["health"] != "error";
+                        shared.loaded.store(loaded, Ordering::Relaxed);
                         shared.changed.notify_waiters();
                     }
                     (Some(method), Some(id)) => {
@@ -307,31 +365,40 @@ impl Client {
                 "textDocument": {
                     "synchronization": {"didSave": false, "dynamicRegistration": false},
                     "publishDiagnostics": {"relatedInformation": false, "versionSupport": true},
+                    "diagnostic": {"dynamicRegistration": false, "relatedDocumentSupport": false},
                 },
                 "workspace": {"configuration": true, "workspaceFolders": true},
                 "window": {"workDoneProgress": false},
+                "experimental": {"serverStatusNotification": true},
             },
             "initializationOptions": self.server.initialization_options(),
         });
-        self.request("initialize", params, INITIALIZE_TIMEOUT)
+        let reply = self
+            .request("initialize", params, INITIALIZE_TIMEOUT)
             .await?;
+        *lock(&self.way) = Way::of(&reply["capabilities"]);
         self.notify("initialized", json!({})).await
     }
 
-    /// Sends a file's text: `didOpen` the first time, a whole-text `didChange` after.
+    /// Sends a file's text: `didOpen` the first time, a whole-text `didChange` when it is another text. The same text
+    /// is not sent again, so what the server said about it still counts.
     pub async fn sync(&self, path: &Path, text: &str) -> Result<(), String> {
         *lock(&self.last_used) = Instant::now();
         let uri = path_uri(path);
-        let key = uri_key(&uri);
         let version = {
             let mut open = lock(&self.open);
-            let entry = open.entry(key.clone()).or_insert(Open {
-                version: 0,
+            let version = match open.get(&uri_key(&uri)) {
+                Some(entry) if entry.text == text => return Ok(()),
+                Some(entry) => entry.version + 1,
+                None => 1,
+            };
+            let entry = Open {
+                version,
+                text: text.to_owned(),
                 synced: Instant::now(),
-            });
-            entry.version += 1;
-            entry.synced = Instant::now();
-            entry.version
+            };
+            open.insert(uri_key(&uri), entry);
+            version
         };
         if version == 1 {
             self.notify(
@@ -356,9 +423,100 @@ impl Client {
         }
     }
 
-    /// Waits until the server published for every file since its last sync and then went quiet, or until the
-    /// deadline. What it published before the last sync is about older text, so that file counts as unanswered.
+    /// What the server finds in each file's current text. A file it gave no answer for by the deadline is unanswered.
     pub async fn diagnostics(&self, paths: &[PathBuf], deadline: Instant) -> Checked {
+        let way = *lock(&self.way);
+        if way == Way::Published {
+            return self.published(paths, deadline).await;
+        }
+        let mut checked = Checked::default();
+        for path in paths {
+            let answer = match way {
+                Way::Tsserver => self.ask_tsserver(path, deadline).await,
+                _ => self.pull(path, deadline).await,
+            };
+            let Some(found) = answer else {
+                checked.unanswered.push(path.clone());
+                continue;
+            };
+            checked.diagnostics.extend(
+                found
+                    .iter()
+                    .filter_map(|raw| Diagnostic::from_lsp(path, self.server.id, raw)),
+            );
+        }
+        checked
+    }
+
+    /// Asks with `textDocument/diagnostic`, again while the server cancels it. `cargo check` errors are not in the
+    /// answer: rust-analyzer still publishes those, so they are added.
+    async fn pull(&self, path: &Path, deadline: Instant) -> Option<Vec<Value>> {
+        let uri = path_uri(path);
+        loop {
+            self.wait_until_loaded(deadline).await?;
+            let params = json!({"textDocument": {"uri": uri}});
+            let left = deadline.saturating_duration_since(Instant::now());
+            let report = self.request("textDocument/diagnostic", params, left).await;
+            // While it loads the project rust-analyzer answers with an empty report, which says nothing.
+            if let Ok(report) = report
+                && self.has_loaded()
+            {
+                let mut found = report.get("items")?.as_array()?.clone();
+                let open = lock(&self.open);
+                let published = lock(&self.shared.published);
+                if let Some(more) = current(&open, &published, &uri_key(&uri)) {
+                    found.extend(more.diagnostics.iter().cloned());
+                }
+                return Some(found);
+            }
+            if Instant::now() + ASK_AGAIN >= deadline || self.stopped() {
+                return None;
+            }
+            tokio::time::sleep(ASK_AGAIN).await;
+        }
+    }
+
+    fn has_loaded(&self) -> bool {
+        !self.server.reports_loading() || self.shared.loaded.load(Ordering::Relaxed)
+    }
+
+    /// None when the project was not loaded by the deadline.
+    async fn wait_until_loaded(&self, deadline: Instant) -> Option<()> {
+        loop {
+            let changed = self.shared.changed.notified();
+            if self.has_loaded() {
+                return Some(());
+            }
+            if self.stopped() {
+                return None;
+            }
+            tokio::time::timeout_at(deadline.into(), changed)
+                .await
+                .ok()?;
+        }
+    }
+
+    /// Asks tsserver itself for the syntax and type errors.
+    async fn ask_tsserver(&self, path: &Path, deadline: Instant) -> Option<Vec<Value>> {
+        let mut found = Vec::new();
+        for command in ["syntacticDiagnosticsSync", "semanticDiagnosticsSync"] {
+            let params = json!({
+                "command": TSSERVER_REQUEST,
+                "arguments": [command, {"file": path_uri(path)}],
+            });
+            let left = deadline.saturating_duration_since(Instant::now());
+            let reply = self
+                .request("workspace/executeCommand", params, left)
+                .await
+                .ok()?;
+            found.extend(reply.get("body")?.as_array()?.iter().map(from_tsserver));
+        }
+        Some(found)
+    }
+
+    /// Waits until the server published for every file since its text last changed and then went quiet, or until the
+    /// deadline. What it published before that is about older text, so that file counts as unanswered.
+    async fn published(&self, paths: &[PathBuf], deadline: Instant) -> Checked {
         let keys: Vec<(PathBuf, String)> = paths
             .iter()
             .map(|path| (path.clone(), uri_key(&path_uri(path))))
