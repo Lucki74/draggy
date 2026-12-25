@@ -61,7 +61,7 @@
     /* Typography */
     --text-primary: #1a1e24;
     --text-secondary: #565b62;
-    --text-tertiary: #82878c;
+    --text-tertiary: #666b70;
     /* Chart series, the accent set without vermilion, which the app keeps for actions. */
     --series-1: #0072b2;
     --series-2: #e69f00;
@@ -82,7 +82,7 @@
     --danger: #bd1f3d;
 
     /* Syntax: one restrained palette, ember for keywords so code reads as Draggy's own. */
-    --syn-comment: #82878c;
+    --syn-comment: #666b70;
     --syn-keyword: #ad4c00;
     --syn-string: #2b6e46;
     --syn-number: #8a5a00;
@@ -157,7 +157,7 @@ body.dark,
     /* Typography */
     --text-primary: #e7eaed;
     --text-secondary: #a6abb2;
-    --text-tertiary: #767b81;
+    --text-tertiary: #858a90;
     --series-other: #7d838a;
     --series-dim: rgba(231, 234, 237, 0.16);
 
@@ -171,7 +171,7 @@ body.dark,
     --warn: #e5d183;
     --danger: #fa7f8e;
 
-    --syn-comment: #767b81;
+    --syn-comment: #858a90;
     --syn-keyword: #d96e1a;
     --syn-string: #8fd19e;
     --syn-number: #e5d183;

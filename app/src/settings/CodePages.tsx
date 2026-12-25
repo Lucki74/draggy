@@ -438,7 +438,7 @@ function RuleRow({
         onClick={onRemove}
         aria-label={`${t("remove")} ${value}`}
         title={t("remove")}
-        className="rounded-sm p-1.5 text-text-tertiary opacity-60 outline-none transition hover:bg-surface-raised hover:text-danger hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus group-hover:opacity-100"
+        className="rounded-sm p-1.5 text-text-tertiary outline-none transition hover:bg-surface-raised hover:text-danger focus-visible:ring-2 focus-visible:ring-focus"
       >
         <Icon name="x" size={16} />
       </button>
