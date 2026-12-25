@@ -1904,6 +1904,78 @@ fn a_session_saved_by_one_process_loads_in_the_next_apart_from_the_apps_chats() 
     assert!(!folder.join("draggy.db").exists());
 }
 
+/// The tool calls of an earlier process are shown to the editor again and told to the model, and new ones get new ids.
+#[test]
+fn a_loaded_session_shows_its_earlier_tool_calls_and_the_model_still_knows_them() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let read = || Reply::tool_call("read_file", json!({"path": "notes.txt"}));
+    let provider = MockProvider::start(vec![
+        read(),
+        Reply::text("Milk."),
+        read(),
+        Reply::text("Still milk."),
+    ]);
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let calls = |editor: &Editor| -> Vec<Value> {
+        editor
+            .seen
+            .iter()
+            .map(|message| message["params"]["update"].clone())
+            .filter(|update| update["sessionUpdate"] == "tool_call")
+            .collect()
+    };
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "What do my notes say?");
+    editor.response(first);
+    let shown = calls(&editor);
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let kinds: Vec<&str> = editor
+        .seen
+        .iter()
+        .filter_map(|message| message["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["user_message_chunk", "tool_call", "agent_message_chunk"]
+    );
+    let again = calls(&editor);
+    for field in ["toolCallId", "title", "kind", "rawInput", "locations"] {
+        assert_eq!(again[0][field], shown[0][field], "{field}");
+    }
+    assert_eq!(again[0]["status"], "completed");
+    let output = again[0]["content"][0]["content"]["text"].as_str();
+    assert!(output.is_some_and(|text| text.contains("remember the milk")));
+
+    let second = editor.prompt(&session, "And now?");
+    editor.response(second);
+    let sent = provider.requests()[2]["messages"].to_string();
+    assert!(sent.contains("remember the milk"), "{sent}");
+    let ids: Vec<Value> = calls(&editor)
+        .iter()
+        .map(|call| call["toolCallId"].clone())
+        .collect();
+    assert_eq!(ids, ["call_1", "call_2"]);
+    assert_eq!(editor.finish(), Some(0));
+}
+
 /// A 1x1 PNG.
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 

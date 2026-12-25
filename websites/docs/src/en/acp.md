@@ -151,7 +151,7 @@ Memory, the interactive browser and image generation are the app's alone, and `d
 ## Sessions and prompts
 
 - The editor's model menu lists the chosen model and the others Draggy knows for that provider. A model you pick (`session/set_model`) applies from the next prompt.
-- After each prompt Draggy saves the session in the `acp-sessions` folder of its data folder, a database apart from the app's chats. The editor can open it again later (`session/load`), with its conversation and mode.
+- After each prompt Draggy saves the session in the `acp-sessions` folder of its data folder, a database apart from the app's chats. The editor can open it again later (`session/load`), with its conversation, its tool calls and its mode.
 - Images go to the model with the prompt: PNG, JPEG, WebP and GIF, up to 20 MiB each and 10 per prompt.
 - Up to 64 files mentioned with `@` go along too. A text file longer than 256 KiB is cut, and the model is told to read the rest.
 - Stopping the reply in the editor (`session/cancel`) cancels the turn, including a permission question that is still open.
@@ -171,5 +171,4 @@ When the editor offers terminals (`clientCapabilities.terminal`), a command that
 
 - Audio in prompts.
 - MCP servers over SSE.
-- The tool calls of earlier prompts in a session the editor opens again. It sees the earlier prompts and answers only, so the model reads a file again when it needs it.
 - Signing in to ChatGPT or Claude directly. Use them through the running Draggy app instead.
