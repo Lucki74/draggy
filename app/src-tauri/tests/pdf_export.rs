@@ -7,17 +7,23 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let is_this = |name: &String| "pdf_export".contains(name.as_str());
-    let is_skipped = arguments
-        .windows(2)
-        .any(|pair| pair[0] == "--skip" && is_this(&pair[1]));
-    let mut names = arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
-        .peekable();
-    let is_named = names.peek().is_none() || names.any(is_this);
-    if is_skipped || !is_named || arguments.iter().any(|argument| argument == "--list") {
+    let mut arguments = std::env::args()
+        .skip(1)
+        .flat_map(|argument| argument.split('=').map(str::to_owned).collect::<Vec<_>>());
+    let is_this = |name: String| "pdf_export".contains(&name);
+    let (mut names, mut is_skipped) = (Vec::new(), false);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--list" => is_skipped = true,
+            "--skip" => is_skipped |= arguments.next().is_some_and(is_this),
+            "--color" | "--format" | "--logfile" | "--test-threads" | "-Z" => {
+                arguments.next();
+            }
+            option if option.starts_with('-') => {}
+            _ => names.push(argument),
+        }
+    }
+    if is_skipped || !(names.is_empty() || names.into_iter().any(is_this)) {
         println!("pdf_export: skipped, the arguments do not ask for it");
         return;
     }
@@ -391,6 +397,49 @@ mod export {
                     paragraphs.concat()
                 ),
                 expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // Any narrower, the sheets get shorter too and the last line moves on.
+                "a sheet with a width of its own on a page that cuts off its sides",
+                "<style>body{margin:0;overflow-x:hidden}</style><div style=\"width:210mm;height:1100px;box-sizing:border-box;padding:18mm;border:1px solid\">One.</div>Two."
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a link for screen readers on a page from right to left",
+                "<style>html{direction:rtl}</style><a style=\"position:absolute;right:-9999px\">Skip all of this</a><p>Text</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["Text".to_owned()]),
+            ),
+            (
+                "a margin at the foot of a page with a gradient",
+                "<style>html{background:#eef linear-gradient(white,silver)}body{margin:0;background:white}</style><div style=\"height:960px\">One.</div><p style=\"margin:0 0 60px;line-height:20px\">Two.</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a heading across the columns of a box that has none",
+                format!(
+                    "{}<span style=\"columns:2\"><h2 style=\"column-span:all\">Span.</h2></span>{}",
+                    paragraphs[..15].concat(),
+                    paragraphs[15..].concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
+            ),
+            (
+                // With the margins of the two overlapping, both would fit on one page.
+                "boxes with margins, stacked by a flex layout",
+                "<style>body{display:flex;flex-direction:column}div{margin:400px 0}</style><div>One.</div><div>Two.</div><h2 style=\"break-before:page\">Three.</h2>"
+                    .to_owned(),
+                expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
+            ),
+            (
+                "centred boxes with margins at their sides",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column;align-items:center}}</style><section style=\"margin:0 250px;break-after:page\">One. {}</section><section>Two.</section>",
+                    "word ".repeat(300)
+                ),
+                expect(3..=3, vec!["One.".to_owned(), "---Page3---Two.".to_owned()]),
             ),
             (
                 "boxes stacked by a flex layout, far apart",
