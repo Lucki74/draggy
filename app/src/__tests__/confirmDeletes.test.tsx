@@ -146,7 +146,7 @@ const routine = (id: string, name: string) =>
 it("asks before a routine is deleted, and keeps what changed while it asked", async () => {
   const onUpdate = vi.fn();
   const page = (routines: Routine[]) => (
-    <RoutinesPage settings={{ ...defaultSettings, routines }} onUpdate={onUpdate} workspaces={[]} onRunNow={vi.fn()} onOpenChat={vi.fn()} t={t} />
+    <RoutinesPage settings={{ ...defaultSettings, routines }} onUpdate={onUpdate} workspaces={[]} model="" onRunNow={vi.fn()} onOpenChat={vi.fn()} t={t} />
   );
   const { rerender } = render(page([routine("r1", "Digest")]));
   await asksFirst(click(t("routineDelete")), t("deleteServerTitle").replace("{name}", "Digest"), t("routineDelete"), onUpdate);

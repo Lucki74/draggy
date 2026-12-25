@@ -188,6 +188,7 @@ function Page({ schedule, onUpdate }: { schedule: string; onUpdate: (patch: Part
         if (patch.routines) setRoutines(patch.routines);
       }}
       workspaces={[workspace]}
+      model=""
       onRunNow={() => {}}
       onOpenChat={() => {}}
       t={tOf("en")}

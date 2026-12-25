@@ -281,6 +281,7 @@ export default function SettingsPage(props: SettingsPageProps) {
                 settings={settings}
                 onUpdate={onUpdate}
                 workspaces={props.runWorkspaces ?? props.projects}
+                model={props.chatModel}
                 onRunNow={props.onRunRoutine ?? (() => undefined)}
                 onOpenChat={props.onOpenChat ?? (() => undefined)}
                 t={t}

@@ -194,6 +194,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   // Routines, hooks, projects, permissions
   routinesGroup: ["my scheduled tasks, run now, edit routine, export recipe", "mes tâches planifiées, lancer maintenant", "mis tareas programadas, ejecutar ahora", "мои задачи по расписанию, запустить сейчас"],
   routineAdd: ["new routine, schedule a prompt, create a task", "nouvelle routine, planifier, créer une tâche", "nueva rutina, programar, crear una tarea", "новая рутина, запланировать, создать задачу"],
+  routineDescribe: ["routine from a sentence, plain words", "routine en une phrase, mots simples", "rutina desde una frase, palabras sencillas", "рутина из предложения, простыми словами"],
   routineSchedule: ["frequency, how often, cron, time, when to run, every day, run daily", "fréquence, à quelle heure, cron, quand lancer, tous les jours", "frecuencia, cada cuánto, a qué hora, cron, cuándo ejecutar, cada día", "частота, как часто, во сколько, cron, когда запускать, каждый день"],
   hooksUserGroup: ["my hooks, turn off hook", "mes hooks, désactiver un crochet", "mis hooks, desactivar un gancho", "мои хуки, отключить хук"],
   hooksAddGroup: ["new hook, run a script automatically", "nouveau hook, lancer un script automatiquement", "nuevo hook, ejecutar un script automáticamente", "новый хук, запускать скрипт автоматически"],
