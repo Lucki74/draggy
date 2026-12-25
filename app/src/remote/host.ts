@@ -321,7 +321,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   function chatsNow(): RemoteChatSummary[] {
     const { store, runs } = deps();
     return store.sessions
-      .filter(workspaceOf)
+      .filter((session) => !session.temporary && workspaceOf(session))
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .slice(0, LISTED_CHATS)
       .map((session) => ({

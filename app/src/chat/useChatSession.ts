@@ -405,6 +405,12 @@ export function useChatSession({
                 continue;
             }
 
+            // An imported video is copied to disk and indexed there.
+            if (plan.kind === "video" && chat.temporary) {
+                rejected.push(`${file.name} - ${t("temporaryNoVideo")}`);
+                continue;
+            }
+
             try {
                 if (plan.kind === "video") {
                     const api = window.draggy?.video;
@@ -500,6 +506,8 @@ export function useChatSession({
             const plan = planAttachment(facts, { visionSupported });
             if (plan.kind === "reject") {
                 rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
+            } else if (plan.kind === "video" && chat.temporary) {
+                rejected.push(`${entry.name} - ${t("temporaryNoVideo")}`);
             } else if (plan.kind === "video") {
                 const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
                     logRendererError("chat", "video import failed", error, { size: entry.size });
@@ -521,7 +529,8 @@ export function useChatSession({
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);
     const slashQuery = slashTokenAt(input, Math.min(caret ?? input.length, input.length))?.query ?? null;
-    const slashMatches = matchSlashCommands(input, { surface, skills, custom: customCommands, caret: caret ?? undefined });
+    const matched = matchSlashCommands(input, { surface, skills, custom: customCommands, caret: caret ?? undefined });
+    const slashMatches = chat.temporary ? matched.filter((command) => command.id !== "image" && command.id !== "files") : matched;
 
     if (lastSlashQuery !== slashQuery) {
         setLastSlashQuery(slashQuery);

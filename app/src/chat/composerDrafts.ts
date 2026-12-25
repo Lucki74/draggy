@@ -21,9 +21,14 @@ const listeners = new Set<() => void>();
 const keyOfChat = new Map<string, string>();
 const deletedChats = new Set<string>();
 
+/** A temporary chat's draft has a key of its own, which is never written to storage. */
+const TEMPORARY_PREFIX = "draft_temporary_";
+const memoryOnly = (key: string) => key.startsWith(TEMPORARY_PREFIX);
+
 /** Where a chat's unsent text is kept. A chat with nothing sent yet shares one key per mode, so a
  * draft typed on the new chat screen is still there the next time it opens. */
-export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages" | "unloaded">, surface: "chat" | "code"): string {
+export function draftKeyFor(chat: Pick<ChatSession, "id" | "messages" | "unloaded" | "temporary">, surface: "chat" | "code"): string {
+  if (chat.temporary) return `${TEMPORARY_PREFIX}${chat.id}`;
   return chat.messages.length === 0 && !chat.unloaded ? `draft_new_${surface}` : `draft_${chat.id}`;
 }
 
@@ -63,6 +68,7 @@ function savedElsewhere(key: string): number {
 }
 
 function savePastes(key: string, files: Attachment[]): void {
+  if (memoryOnly(key)) return;
   const pasted = files.filter(isPasted);
   const saved = JSON.stringify(pasted);
   try {
@@ -86,6 +92,8 @@ export function readDraft(key: string): Draft {
 function saveText(key: string): boolean {
   clearTimeout(pendingSaves.get(key));
   pendingSaves.delete(key);
+  // False keeps it in memory when the composer goes away.
+  if (memoryOnly(key)) return false;
   const text = drafts.get(key)?.text;
   if (text === undefined) return true;
   if (text) return writeLocalStorage(key, text);
@@ -116,9 +124,10 @@ export const draftKeyOfChat = (chatId: string): string => keyOfChat.get(chatId) 
 
 /** A deleted chat's draft goes with it. A file or dictation still on its way finds no chat to go to. */
 export function forgetDraft(chatId: string): void {
-  const key = `draft_${chatId}`;
-  updateDraft(key, () => ({ text: "", files: [] }));
-  drafts.delete(key);
+  for (const key of [`draft_${chatId}`, `${TEMPORARY_PREFIX}${chatId}`]) {
+    updateDraft(key, () => ({ text: "", files: [] }));
+    drafts.delete(key);
+  }
   keyOfChat.delete(chatId);
   deletedChats.add(chatId);
 }
@@ -140,7 +149,7 @@ const FILES_KEY = "draggy_reload_draft_files";
 
 /** Puts attachments where the reloaded page finds them. False when they could not be kept. */
 export async function keepDraftFiles(): Promise<boolean> {
-  const files = Object.fromEntries([...drafts].filter(([, draft]) => draft.files.length > 0).map(([key, draft]) => [key, draft.files]));
+  const files = Object.fromEntries([...drafts].filter(([key, draft]) => draft.files.length > 0 && !memoryOnly(key)).map(([key, draft]) => [key, draft.files]));
   if (Object.keys(files).length === 0) return true;
   try {
     const answer = await window.draggy?.db?.set(FILES_KEY, JSON.stringify(files));

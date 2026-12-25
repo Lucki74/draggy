@@ -1647,6 +1647,8 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  /** Never written anywhere and dropped once left. No memory is read or kept for it. */
+  temporary?: boolean;
   /** Set while the messages are only on disk: `messages` is empty and `messageCount` says how many there are. */
   unloaded?: true;
   messageCount?: number;

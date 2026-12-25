@@ -83,6 +83,7 @@ export interface MainColumnProps {
     onPickPersona: (personaId: string) => void;
     /** Opens the compare view, which sends one prompt to several models. */
     onCompare?: () => void;
+    onToggleTemporary?: () => void;
     onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onNewChat: () => void;
     /** Opens Talk from the empty chat's home. */
@@ -147,6 +148,7 @@ export function MainColumn({
     onSelectModel,
     onPickPersona,
     onCompare,
+    onToggleTemporary,
     onOpenSettings,
     onNewChat,
     onTalkTurn,
@@ -229,7 +231,8 @@ export function MainColumn({
                             onRegenerate={onRegenerateChat}
                             onSwitchVersion={onSwitchVersionChat}
                             onEditMessage={onEditMessageChat}
-                            onFork={onForkChat}
+                            onFork={currentSession?.temporary ? undefined : onForkChat}
+                            onToggleTemporary={onToggleTemporary}
                             onRewind={onRewindChat}
                             onStopGeneration={onStopGeneration}
                             onContinueGeneration={onContinueGeneration}
@@ -242,7 +245,7 @@ export function MainColumn({
                             onMeasureContext={onMeasureContext}
                             onSelectModel={onSelectModel}
                             onPickPersona={onPickPersona}
-                            onCompare={onCompare}
+                            onCompare={currentSession?.temporary ? undefined : onCompare}
                             onOpenSettings={onOpenSettings}
                             onNewChat={onNewChat}
                             surface={mode}

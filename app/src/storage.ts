@@ -469,6 +469,7 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
 /** Writes the newest version soon after the first unsaved change; `streaming` marks one that only added text.
  * Later changes never push the write back, or a streaming reply would not be saved until it ends. */
 export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure, streaming = false): void {
+  if (session.temporary) return;
   const queued = pending.get(session.id);
   // The queued save takes the newest text along, so a reply is measured once per save and not once per chunk.
   const delay = !streaming ? SAVE_DELAY_MS : queued ? LONG_STREAM_SAVE_DELAY_MS : streamSaveDelay(session);
@@ -532,6 +533,7 @@ export async function flushSessionSaves(sessions: ChatSession[] = []): Promise<v
   pending.clear();
 
   for (const session of sessions) {
+    if (session.temporary) continue;
     const known =
       due.has(session.id) ||
       written.get(session.id) === session ||

@@ -41,6 +41,7 @@ import { listInstalledModels, modelLabel } from "../llama";
 import { isRemote } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
 import { startCompare } from "../compare/startCompare";
+import { newTemporaryChat } from "../chat/temporaryChat";
 import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
@@ -652,6 +653,12 @@ export default function AppShell({
   }, [toggleSidebar, handleNewChat, openSettings]);
 
   const { showChat } = store;
+  const toggleTemporaryChat = () => {
+    if (store.getSession(selectedChatId ?? "")?.temporary) return handleNewChat();
+    const id = generateId();
+    store.addSession(newTemporaryChat(id, t("temporaryChat"), active.id));
+    setSelectedChatId(id);
+  };
   const selectChat = useCallback((id: string) => {
     // Asked for before the screen is drawn, so the read runs meanwhile.
     void showChat(id);
@@ -829,7 +836,7 @@ export default function AppShell({
   // Chat lists the sessions that sit in no project.
   const sidebarSessions = useMemo(() => {
     const projectIds = new Set(projects.map((project) => project.id));
-    return store.sessions.filter((session) => projectIds.has(workspaceIdOf(session)) === (mode === "code"));
+    return store.sessions.filter((session) => !session.temporary && projectIds.has(workspaceIdOf(session)) === (mode === "code"));
   }, [store.sessions, projects, mode]);
 
   const blankChatId = `blank-${active.id}`;
@@ -850,6 +857,16 @@ export default function AppShell({
       setAgentErrors([String(error)]),
     );
   };
+
+  // Leaving a temporary chat is the end of it.
+  useEffect(() => {
+    for (const session of store.sessions) {
+      if (!session.temporary || session.id === currentChatId) continue;
+      runs.forget(session.id);
+      store.deleteSession(session.id);
+      forgetDraft(session.id);
+    }
+  }, [currentChatId, runs, store]);
 
   const measureConversation = runs.measure;
   const queueChatId = currentChatId ?? null;
@@ -902,7 +919,7 @@ export default function AppShell({
   ) : undefined;
   useVmBoot({
     commands: environment.commandSandbox,
-    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession)),
+    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession && !currentSession.temporary)),
     workspaceId: active.id,
     chatId: currentSession?.id,
     chatFolder: Boolean(environment.chatFolder),
@@ -1627,6 +1644,7 @@ export default function AppShell({
     });
 
     for (const s of store.sessions) {
+      if (s.temporary) continue;
       items.push({
         id: `session-${s.id}`,
         label: s.title || t("newDiscussion"),
@@ -1983,6 +2001,7 @@ export default function AppShell({
           onForkChat={onForkChat}
           onRewindChat={onRewindChat}
           onEditMessageChat={onEditMessageChat}
+          onToggleTemporary={mode === "chat" && !coreRuntime ? toggleTemporaryChat : undefined}
           onStopGeneration={() => runs.stop(currentChatId!)}
           onContinueGeneration={() => runs.continueGeneration(currentChatId!)}
           onApproval={runs.answerApproval}
@@ -2109,7 +2128,7 @@ export default function AppShell({
               closeSettings();
               handleNewChat();
             }}
-            sessions={store.sessions}
+            sessions={store.sessions.filter((session) => !session.temporary)}
             onResearchFollowUp={followUpResearch}
             onClearChats={() => clearSide("chat")}
             onClearSessions={() => clearSide("code")}

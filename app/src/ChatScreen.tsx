@@ -47,6 +47,8 @@ interface ChatScreenProps {
   onSelectModel: (name: string) => void;
   onPickPersona?: (personaId: string) => void;
   onCompare?: () => void;
+  /** Starts or leaves a temporary chat. Not given where one can't be had. */
+  onToggleTemporary?: () => void;
   onOpenSettings: (tab: SettingsTab, setting?: string) => void;
   onNewChat: () => void;
   surface: "chat" | "code";
@@ -98,6 +100,7 @@ export default function ChatScreen({
   onCompare,
   onOpenSettings,
   onNewChat,
+  onToggleTemporary,
   surface,
   skills = NO_SKILLS,
   settings,
@@ -360,6 +363,8 @@ export default function ChatScreen({
         )}
       </AnimatePresence>
 
+      {chat.temporary && !isHome && <p className="shrink-0 px-4 py-1 text-center text-[0.75rem] text-text-tertiary">{t("temporaryChatOn")}</p>}
+
       {/* One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent. */}
       <div
         className={
@@ -393,6 +398,17 @@ export default function ChatScreen({
         )}
         {!isHome && notice && <div className="px-4">{notice}</div>}
         {composer}
+        {isHome && onToggleTemporary && (
+          <button
+            type="button"
+            onClick={onToggleTemporary}
+            aria-pressed={Boolean(chat.temporary)}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.8125rem] text-text-tertiary hover:text-text-primary aria-pressed:text-text-primary"
+          >
+            <Icon name="eye-slash" size={14} />
+            {t(chat.temporary ? "temporaryChatOn" : "temporaryChat")}
+          </button>
+        )}
       </div>
     </div>
   );
