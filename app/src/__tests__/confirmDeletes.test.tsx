@@ -194,7 +194,7 @@ function treeWith(entries: { name: string; path: string; isDirectory: boolean }[
     remove: vi.fn(() => later({ success: true })), watch: () => later({ success: true }), unwatch: () => later({ success: true }), onChanged: () => () => {},
   };
   bridge({ files: api });
-  render(<FileTree workspaceId="p1" root="/work" selected={null} onSelect={vi.fn()} t={t} />);
+  render(<FileTree workspaceId="p1" root="/work" selected={null} onSelect={vi.fn()} t={t} act={async (_failure, _path, change) => (await change()).success} />);
   return api;
 }
 

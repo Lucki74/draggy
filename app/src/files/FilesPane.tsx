@@ -1,4 +1,5 @@
 import FileTree from "./FileTree";
+import { useFileAction } from "./useFileAction";
 import type { GitStatus } from "../types";
 
 export interface FilesPaneProps {
@@ -24,8 +25,11 @@ export default function FilesPane({
   onOpenFile,
   onAttachContext,
 }: FilesPaneProps) {
+  const { act, notice } = useFileAction(workspaceId, t);
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-surface-canvas">
+      {notice}
       <FileTree
         workspaceId={workspaceId}
         root={rootPath}
@@ -34,6 +38,7 @@ export default function FilesPane({
           if (!entry.isDirectory) onOpenFile?.(entry.path);
         }}
         t={t}
+        act={act}
         revision={revision}
         gitStatus={gitStatus}
         onAttachContext={onAttachContext}
