@@ -2021,6 +2021,7 @@ dependencies = [
  "base64 0.22.1",
  "encoding_rs",
  "futures-util",
+ "hyper-util",
  "reqwest 0.12.28",
  "rustls",
  "rustls-platform-verifier",

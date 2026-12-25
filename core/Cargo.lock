@@ -1496,6 +1496,7 @@ dependencies = [
  "draggy-testkit",
  "encoding_rs",
  "futures-util",
+ "hyper-util",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",

@@ -302,7 +302,7 @@ async fn fetch_host_icon(app: &AppHandle, host: &str) -> Option<Vec<u8>> {
 }
 
 async fn icon_at(app: &AppHandle, url: &str) -> Option<Vec<u8>> {
-    let mut reply = fetch(app, client()?, url, Some(ICON_TIMEOUT)).await?;
+    let mut reply = fetch(app, icon_client()?, url, Some(ICON_TIMEOUT)).await?;
     if !(200..300).contains(&reply.status) {
         return None;
     }
@@ -311,7 +311,7 @@ async fn icon_at(app: &AppHandle, url: &str) -> Option<Vec<u8>> {
 }
 
 async fn declared_icon_urls(app: &AppHandle, origin: &str) -> Vec<String> {
-    let Some(client) = client() else {
+    let Some(client) = icon_client() else {
         return Vec::new();
     };
     let Some(mut reply) = fetch(app, client, origin, Some(ICON_TIMEOUT)).await else {
@@ -450,6 +450,12 @@ fn allowed(app: &AppHandle, url: &str) -> bool {
 fn client() -> Option<&'static ReqwestClient> {
     static CLIENT: OnceLock<Option<ReqwestClient>> = OnceLock::new();
     CLIENT.get_or_init(|| ReqwestClient::new().ok()).as_ref()
+}
+
+/// Any page names the hosts and links icons come from, so this client never connects to this machine or its network.
+fn icon_client() -> Option<&'static ReqwestClient> {
+    static CLIENT: OnceLock<Option<ReqwestClient>> = OnceLock::new();
+    CLIENT.get_or_init(|| ReqwestClient::public().ok()).as_ref()
 }
 
 async fn read_capped(body: &mut ReqwestBody, cap: usize) -> Option<Vec<u8>> {
