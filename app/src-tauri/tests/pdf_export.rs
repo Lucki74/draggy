@@ -57,11 +57,13 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod export {
     use std::net::TcpListener;
+    use std::ops::RangeInclusive;
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
+    use draggy_documents::office_pdf::read_pdf;
     use draggy_win::ipc::pdf_writer::write_pdf;
     use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -78,6 +80,14 @@ mod export {
             if let Err(why) = stays_offline(app, folder, page).await {
                 failures.push(format!("{name}: {why}"));
             }
+        }
+        for (name, page, expected) in paged() {
+            if let Err(why) = prints_in_pages(app, folder, &page, &expected).await {
+                failures.push(format!("{name}: {why}"));
+            }
+        }
+        if let Err(why) = a_page_without_end_is_refused(app, folder).await {
+            failures.push(format!("a page without end: {why}"));
         }
         if let Err(why) = exports_back_to_back(app, folder).await {
             failures.push(format!("exports back to back: {why}"));
@@ -211,6 +221,113 @@ mod export {
             Ok(())
         } else {
             Err("no PDF was written".to_owned())
+        }
+    }
+    /// How many pages a document must fill, and text that must be on them once, spaces aside.
+    struct Expected {
+        pages: RangeInclusive<usize>,
+        text: Vec<String>,
+    }
+
+    fn paged() -> Vec<(&'static str, String, Expected)> {
+        let each = |text: &str, count: usize| -> Vec<String> {
+            (1..=count)
+                .map(|index| text.replace('#', &index.to_string()))
+                .collect()
+        };
+        let cells = |name: &str| each(&format!("<td>{name}#.</td>"), 30).concat();
+        let table = format!(
+            "<table><tr>{}</tr><tr>{}</tr></table>",
+            cells("Column"),
+            cells("Value")
+        );
+        let wide = "<div style=\"width:1800px;text-align:right\">Edge.</div>";
+        let expect = |pages, text| Expected { pages, text };
+        vec![
+            (
+                // Each heading must be followed by its own text, not by the end of the page.
+                "a long document",
+                each(
+                    &format!("<h2>Section#.</h2><p>Start#. {}</p>", "word ".repeat(120)),
+                    60,
+                )
+                .concat(),
+                expect(10..=25, each("Section#.Start#.", 60)),
+            ),
+            (
+                "a table wider than the paper",
+                table,
+                expect(1..=2, [each("Column#.", 30), each("Value#.", 30)].concat()),
+            ),
+            (
+                "a box wider than the paper",
+                wide.to_owned(),
+                expect(1..=1, vec!["Edge.".to_owned()]),
+            ),
+            (
+                // Printing this one with WebKit's own print call ended the app.
+                "a box wider than the paper, right to left",
+                format!("<html dir=\"rtl\"><body>{wide}</body></html>"),
+                expect(1..=1, vec!["Edge".to_owned()]),
+            ),
+            (
+                "a word longer than a line",
+                format!("<p>{}End.</p>", "x".repeat(400)),
+                expect(1..=1, vec!["End.".to_owned()]),
+            ),
+            (
+                "a box as high as the screen",
+                "<html><body style=\"margin:0\"><div style=\"height:100vh\">One.</div>Two.</body></html>"
+                    .to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                "an empty document",
+                String::new(),
+                expect(1..=1, Vec::new()),
+            ),
+        ]
+    }
+
+    async fn prints_in_pages(
+        app: &AppHandle,
+        folder: &Path,
+        page: &str,
+        expected: &Expected,
+    ) -> Result<(), String> {
+        let path = folder.join("paged.pdf");
+        write_pdf(app, &path, page).await?;
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_file(&path);
+        let raw: String = String::from_utf8_lossy(&bytes).split_whitespace().collect();
+        let pages = raw.matches("/Type/Page/").count();
+        if !expected.pages.contains(&pages) {
+            return Err(format!("{pages} pages"));
+        }
+        if !raw.contains(&format!("({pages}/{pages})")) {
+            return Err("the last page has no number".to_owned());
+        }
+        if expected.text.is_empty() {
+            return Ok(());
+        }
+        let printed: String = read_pdf(&bytes)
+            .map_err(|error| error.to_string())?
+            .split_whitespace()
+            .collect();
+        for text in &expected.text {
+            let count = printed.matches(text).count();
+            if count != 1 {
+                return Err(format!("{text} is there {count} times"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn a_page_without_end_is_refused(app: &AppHandle, folder: &Path) -> Result<(), String> {
+        let page = "<div style=\"height:30000000px\">text</div>";
+        match write_pdf(app, &folder.join("endless.pdf"), page).await {
+            Err(why) if why.contains("At most 2000") => Ok(()),
+            other => Err(format!("{other:?}")),
         }
     }
 }
