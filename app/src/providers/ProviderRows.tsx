@@ -29,6 +29,7 @@ import type {
 } from "../types";
 import { swallowed } from "../logger";
 import { composing } from "../ui/shortcuts";
+import { useConfirm } from "../settings/useConfirm";
 import { ExternalLink } from "../ui/ExternalLink";
 
 type Translate = (key: string) => string;
@@ -993,6 +994,7 @@ function KeyField({
   t: Translate;
 }) {
   const [draft, setDraft] = useState("");
+  const { ask, dialog } = useConfirm(t);
   const save = () => {
     const key = draft.trim();
     if (!key) return;
@@ -1016,7 +1018,21 @@ function KeyField({
   );
   const extras = (
     <>
-      {instance.hasKey && !instance.keys?.length && <Button onClick={() => void providers.setKey(instance.id, "").then(onSaved)}>{t("remove")}</Button>}
+      {instance.hasKey && !instance.keys?.length && (
+        <Button
+          onClick={() =>
+            ask({
+              title: fill(t("removeKeyTitle"), { name: `${t("apiKeyLabel")} (${instance.label})` }),
+              body: t("removeKeyBody"),
+              confirmLabel: t("remove"),
+              onConfirm: () => void providers.setKey(instance.id, "").then(onSaved),
+            })
+          }
+        >
+          {t("remove")}
+        </Button>
+      )}
+      {dialog}
       {entry?.keyUrl && (
         <ExternalLink
           href={entry.keyUrl}
@@ -1074,9 +1090,11 @@ function KeyList({
       setKey("");
     }
   };
+  const { ask, dialog } = useConfirm(t);
   const nameOf = (index: number, given: string) => given || fill(t("keyNumbered"), { n: String(index + 1) });
   return (
     <div className="flex flex-col gap-2">
+      {dialog}
       {keys.length > 0 && (
         <ul role="radiogroup" aria-label={t("apiKeysLabel")} className="flex flex-col overflow-hidden rounded-[12px] shadow-[inset_0_0_0_1px_var(--rule)]">
           {keys.map((slot, index) => (
@@ -1098,7 +1116,14 @@ function KeyList({
                 type="button"
                 aria-label={fill(t("removeKeyNamed"), { name: nameOf(index, slot.label) })}
                 title={t("remove")}
-                onClick={() => void providers.removeKey(instance.id, slot.id).then(onSaved)}
+                onClick={() =>
+                  ask({
+                    title: fill(t("removeKeyTitle"), { name: nameOf(index, slot.label) }),
+                    body: t("removeKeyBody"),
+                    confirmLabel: t("remove"),
+                    onConfirm: () => void providers.removeKey(instance.id, slot.id).then(onSaved),
+                  })
+                }
                 className="grid size-6 cursor-pointer place-items-center rounded-full text-text-tertiary transition-colors hover:bg-surface-raised hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <Icon name="trash" size={13} />
