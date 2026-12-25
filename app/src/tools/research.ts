@@ -16,6 +16,7 @@ import {
   startRunSession,
 } from "../research/session";
 import { DEPTH_IDS, readPlan, clampDepth } from "../research/run";
+import { toolFlags } from "../agent/permissions";
 
 const webOn = (env: { webMode: string }) => env.webMode !== "off";
 
@@ -23,16 +24,7 @@ const webOn = (env: { webMode: string }) => env.webMode !== "off";
 export const mayStartResearch = (env: { webMode: string; researchModelStart?: boolean }) =>
   webOn(env) && env.researchModelStart !== false;
 
-const READ_ONLY = {
-  readOnly: true,
-  readOnlyHint: true,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: false,
-  idempotentHint: false,
-  openWorld: false,
-  openWorldHint: false,
-};
+const READ_ONLY = toolFlags({ readOnly: true });
 
 const startResearch: ToolSpec = {
   name: "start_research",

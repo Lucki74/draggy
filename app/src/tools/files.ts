@@ -4,6 +4,7 @@ import { loadProjectMemory } from "../project/load";
 import { renderFolderRules } from "../project/memory";
 import { logRendererEvent } from "../logger";
 import { sandboxOptions } from "./commands";
+import { toolFlags } from "../agent/permissions";
 
 /** The file tools. Each hands a path to the main process, the only side that knows which folders
  * this conversation was given. */
@@ -96,16 +97,7 @@ const readFile: ToolSpec = {
   },
   required: ["path"],
   usage: '{"path": "src/App.tsx"} → the text of the file',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
   run: async (args, ctx) => {
     const target = String(args.path);
@@ -169,16 +161,7 @@ const editFile: ToolSpec = {
   required: ["path", "find", "replace"],
   usage:
     '{"path": "src/App.tsx", "find": "const x = 1;", "replace": "const x = 2;"} → edits the file in place',
-  annotations: {
-    readOnly: false,
-    readOnlyHint: false,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: false,
-    idempotentHint: false,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({}),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
   run: async (args, ctx) => {
     const target = String(args.path);
@@ -242,16 +225,7 @@ const writeFile: ToolSpec = {
   },
   required: ["path", "content"],
   usage: '{"path": "src/new.ts", "content": "export const x = 1;\\n"} → writes the file',
-  annotations: {
-    readOnly: false,
-    readOnlyHint: false,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
   run: async (args, ctx) => {
     const target = String(args.path);
@@ -306,16 +280,7 @@ const writeFile: ToolSpec = {
 
 const repoMapApi = () => (typeof window === "undefined" ? undefined : window.draggy?.repomap);
 
-const READ_ONLY = {
-  readOnly: true,
-  readOnlyHint: true,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: true,
-  idempotentHint: true,
-  openWorld: false,
-  openWorldHint: false,
-};
+const READ_ONLY = toolFlags({ readOnly: true, idempotent: true });
 
 async function runRepoMap(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const api = repoMapApi();
@@ -383,16 +348,7 @@ const lspDiagnostics: ToolSpec = {
   },
   required: ["path"],
   usage: '{"path": "src/App.tsx"} → the errors the language server reports',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && !environment.chatFolder && lspApi()),
   run: async (args, ctx) => {
     const target = String(args.path);
