@@ -13,15 +13,26 @@ pub use endpoint::check_endpoint;
 pub use settings::{EmbedderChoice, Settings, StoreChoice};
 pub use store::{Point, VectorStore};
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
-/// A client that never follows a redirect, so an allowed address cannot hand a request on to one that is not.
-pub(crate) fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+/// Shorter than the 5 seconds after which many servers close an idle connection, so requests rarely race that close.
+const POOL_IDLE: Duration = Duration::from_secs(4);
+
+/// The shared client, so requests reuse connections. A failed build is not kept, so the next request tries again.
+/// It never follows a redirect, so an allowed address cannot hand a request on to one that is not.
+pub(crate) fn client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(60))
+        .pool_idle_timeout(POOL_IDLE)
         .build()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(CLIENT.get_or_init(|| built))
 }
 
 /// The response's JSON, or its status and body as the error.
