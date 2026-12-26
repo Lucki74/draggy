@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import StartupScreen from "../StartupScreen";
 import { translations } from "../translations";
 
@@ -40,12 +40,20 @@ function installBridge({ present, installs }: { present: boolean; installs: bool
   return { setupEngine, status };
 }
 
+/** Shows the screen and moves the clock past the pause that leaves its last status up. */
+async function renderPastPause(modelName: string, onReady: (model: string) => void) {
+  vi.useFakeTimers();
+  render(<StartupScreen modelName={modelName} language="en" onReady={onReady} />);
+  await act(() => vi.advanceTimersByTimeAsync(700));
+}
+
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
@@ -54,9 +62,9 @@ describe("StartupScreen engine setup", () => {
   it("installs a missing engine and carries on without an error", async () => {
     const { setupEngine, status } = installBridge({ present: false, installs: true });
     const onReady = vi.fn();
-    render(<StartupScreen modelName="tiny.gguf" language="en" onReady={onReady} />);
+    await renderPastPause("tiny.gguf", onReady);
 
-    await waitFor(() => expect(onReady).toHaveBeenCalledWith("tiny.gguf"), { timeout: 4000 });
+    expect(onReady).toHaveBeenCalledWith("tiny.gguf");
     expect(setupEngine).toHaveBeenCalledTimes(1);
     expect(status).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(t("missingGgufEngine"))).toBeNull();
@@ -65,9 +73,9 @@ describe("StartupScreen engine setup", () => {
   it("does not run setup when the engine is already there", async () => {
     const { setupEngine } = installBridge({ present: true, installs: false });
     const onReady = vi.fn();
-    render(<StartupScreen modelName="tiny.gguf" language="en" onReady={onReady} />);
+    await renderPastPause("tiny.gguf", onReady);
 
-    await waitFor(() => expect(onReady).toHaveBeenCalled(), { timeout: 4000 });
+    expect(onReady).toHaveBeenCalled();
     expect(setupEngine).not.toHaveBeenCalled();
   });
 
@@ -110,9 +118,9 @@ describe("StartupScreen first-run model", () => {
       size: 8_240_000_000,
     });
     const onReady = vi.fn();
-    render(<StartupScreen modelName="" language="en" onReady={onReady} />);
+    await renderPastPause("", onReady);
 
-    await waitFor(() => expect(onReady).toHaveBeenCalled(), { timeout: 6000 });
+    expect(onReady).toHaveBeenCalled();
     expect(resolveModelUrl).toHaveBeenCalledWith("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL");
     expect(downloadModel).toHaveBeenCalledWith({
       url: "https://huggingface.co/x/resolve/main/m.gguf",

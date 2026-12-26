@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adoptInstalled,
   autoSetup,
@@ -92,11 +92,26 @@ afterEach(() => {
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
+/** Runs the sequence through the pause that leaves its last status on screen. */
+async function finishSetup(...args: Parameters<typeof autoSetup>) {
+  const running = autoSetup(...args);
+  await vi.advanceTimersByTimeAsync(700);
+  return running;
+}
+
 describe("the splash's sequence", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("reports every status of a first download, in order", async () => {
     const { api } = machine();
     const statuses: string[] = [];
-    const model = await autoSetup(api, "", (key) => statuses.push(key), () => {});
+    const model = await finishSetup(api, "", (key) => statuses.push(key), () => {});
     expect(model).toBe("m.gguf");
     expect(statuses).toEqual([
       "checkingService",
@@ -114,7 +129,7 @@ describe("the splash's sequence", () => {
   it("takes the lighter model when the best one does not fit on the disk", async () => {
     const { api, raw } = machine();
     raw.checkDiskSpace = async () => 60;
-    await autoSetup(api, "", () => {}, () => {});
+    await finishSetup(api, "", () => {}, () => {});
     expect(raw.resolveModelUrl).toHaveBeenCalledWith("openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M");
   });
 
@@ -128,7 +143,7 @@ describe("the splash's sequence", () => {
     const { api } = machine({ hasBinary: false, installs: true, models: ["a.gguf", "b.gguf"] });
     const statuses: string[] = [];
     const bars: unknown[] = [];
-    const model = await autoSetup(api, "b.gguf", (key) => statuses.push(key), (bar) => bars.push(bar));
+    const model = await finishSetup(api, "b.gguf", (key) => statuses.push(key), (bar) => bars.push(bar));
     expect(model).toBe("b.gguf");
     expect(statuses).toEqual(["checkingService", "installingService", "verifyingAssets", "startingService", "systemCheckComplete"]);
     expect(bars).toEqual([{ percent: 0, completed: 0, total: 100, label: "AI Engine" }, null]);
@@ -142,7 +157,7 @@ describe("the splash's sequence", () => {
   it("hands a provider's model straight through, still installing the engine the Library needs", async () => {
     const { api, raw, downloadModel } = machine({ hasBinary: false, installs: true, models: ["a.gguf"] });
     const statuses: string[] = [];
-    const model = await autoSetup(api, "@openai/gpt-x", (key) => statuses.push(key), () => {});
+    const model = await finishSetup(api, "@openai/gpt-x", (key) => statuses.push(key), () => {});
     expect(model).toBe("@openai/gpt-x");
     expect(statuses).toEqual(["checkingService", "installingService", "systemCheckComplete"]);
     expect(raw.gguf.setupEngine).toHaveBeenCalled();
