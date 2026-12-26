@@ -15,6 +15,7 @@ import { SETTINGS_KEY } from "./storage";
 import { safeJsonParse } from "./utils";
 import { applyAccent } from "./app/accent";
 import { applyTheme, colorTheme } from "./app/themes";
+import { reapplyActiveThemePack } from "./app/themePacks";
 import { ReadySignal } from "./app/ReadySignal";
 import { ReloadGuard } from "./reload/ReloadGuard";
 import { watchModelLoads } from "./chat/modelLoad";
@@ -48,6 +49,7 @@ const settings = savedSettings();
 const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
 const startDark = applyTheme(settings.theme ?? "system", prefersDark);
 applyAccent(settings.accent, startDark, colorTheme(settings.theme)?.raised);
+reapplyActiveThemePack();
 
 function browserBarT(language: string) {
   return (key: string) => translations[language]?.[key] || translations.en[key] || key;

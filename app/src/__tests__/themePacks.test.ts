@@ -4,14 +4,19 @@ import {
   MAX_THEME_PACK_BYTES,
   THEME_PACK_FORMAT,
   THEME_PACK_VERSION,
+  applyThemePack,
+  clearActiveThemePack,
   exportCurrentThemePack,
   isSafeColor,
   isSafeWallpaper,
   parseThemePack,
+  readActiveThemePackId,
   readThemePacks,
+  reapplyActiveThemePack,
   removeThemePack,
   sanitizeFontFamily,
   saveThemePack,
+  setActiveThemePackId,
 } from "../app/themePacks";
 import type { AppSettings } from "../types";
 
@@ -35,6 +40,7 @@ const VALID_PACK = {
 
 afterEach(() => {
   localStorage.clear();
+  clearActiveThemePack();
 });
 
 describe("themePacks", () => {
@@ -111,5 +117,40 @@ describe("themePacks", () => {
     const after = removeThemePack("ocean-breeze");
     expect(after).toEqual([]);
     expect(readThemePacks()).toEqual([]);
+  });
+
+  it("persists active pack, reapplies on startup, and clears overrides on removal or reset", () => {
+    saveThemePack(VALID_PACK);
+    setActiveThemePackId(VALID_PACK.id);
+    expect(readActiveThemePackId()).toBe(VALID_PACK.id);
+
+    const applied = reapplyActiveThemePack();
+    expect(applied?.id).toBe(VALID_PACK.id);
+    expect(document.body.classList.contains("dark")).toBe(true);
+    expect(document.body.style.getPropertyValue("--accent")).toBe(VALID_PACK.colors.accent);
+    expect(document.body.style.getPropertyValue("--font-sans")).toBe(VALID_PACK.fontFamily);
+
+    // Removing the active pack clears persisted id and override CSS variables.
+    removeThemePack(VALID_PACK.id);
+    expect(readActiveThemePackId()).toBeNull();
+    expect(document.body.style.getPropertyValue("--accent")).toBe("");
+    expect(document.body.style.getPropertyValue("--font-sans")).toBe("");
+
+    // Missing active pack id clears itself safely.
+    setActiveThemePackId("does-not-exist");
+    expect(reapplyActiveThemePack()).toBeNull();
+    expect(readActiveThemePackId()).toBeNull();
+  });
+
+  it("rejects unsafe accent, fontFamily and wallpaper passed directly to applyThemePack", () => {
+    applyThemePack({
+      ...VALID_PACK,
+      colors: { ...VALID_PACK.colors, accent: "red; background: url(https://evil.test)" },
+      fontFamily: "Inter; } body { display: none",
+      wallpaper: "https://evil.test/bg.png",
+    });
+    expect(document.body.style.getPropertyValue("--accent")).toBe("");
+    expect(document.body.style.getPropertyValue("--font-sans")).toBe("");
+    expect(document.body.style.getPropertyValue("--theme-wallpaper")).toBe("");
   });
 });

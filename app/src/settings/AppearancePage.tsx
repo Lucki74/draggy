@@ -2,7 +2,9 @@ import { AccentPicker } from "./AccentPicker";
 import { Block, Group, Page, Row, Select, Toggle } from "./Controls";
 import { ThemePacksSection } from "./ThemePacksSection";
 import { THEME_PALETTES } from "../onboarding/palettes";
-import { COLOR_THEMES } from "../app/themes";
+import { applyAccent } from "../app/accent";
+import { COLOR_THEMES, applyTheme, colorTheme } from "../app/themes";
+import { clearActiveThemePack } from "../app/themePacks";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
 import type { AppSettings } from "../types";
 
@@ -103,7 +105,13 @@ export default function AppearancePage({
   onUpdate: (patch: Partial<AppSettings>) => void;
   t: Translate;
 }) {
-  const setTheme = (theme: Theme) => onUpdate({ theme });
+  const setTheme = (theme: Theme) => {
+    clearActiveThemePack();
+    onUpdate({ theme });
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
+    const dark = applyTheme(theme, prefersDark);
+    applyAccent(settings.accent, dark, colorTheme(theme)?.raised);
+  };
   // Turning Match system off keeps the look the computer had picked.
   const matchSystem = (on: boolean) => setTheme(on ? "system" : document.body.classList.contains("dark") ? "dark" : "light");
 

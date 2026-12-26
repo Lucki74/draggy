@@ -5,6 +5,7 @@ import { safeJsonParse, writeLocalStorage } from "../utils";
 import { logRendererEvent, swallowed } from "../logger";
 import { DEFAULT_ACCENT, applyAccent } from "./accent";
 import { applyTheme, colorTheme } from "./themes";
+import { reapplyActiveThemePack } from "./themePacks";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
 import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
@@ -415,6 +416,7 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     const apply = () => {
       const dark = applyTheme(settings.theme, query?.matches ?? true);
       applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
+      reapplyActiveThemePack();
     };
     apply();
     if (settings.theme !== "system" || !query) return;

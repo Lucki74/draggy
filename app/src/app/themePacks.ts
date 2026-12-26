@@ -10,6 +10,7 @@ export const MAX_WALLPAPER_DATA_URL_BYTES = 450 * 1024;
 export const MIN_TEXT_CONTRAST = 4.5;
 
 const STORAGE_KEY = "theme_packs_v1";
+const ACTIVE_KEY = "active_theme_pack_v1";
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const RGB_COLOR_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i;
 const HSL_COLOR_RE = /^hsl\(\s*(\d{1,3})\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%\s*\)$/i;
@@ -270,12 +271,33 @@ export function saveThemePack(pack: ThemePack): ThemePack[] {
   return next;
 }
 
+export function readActiveThemePackId(): string | null {
+  try {
+    const id = localStorage.getItem(ACTIVE_KEY)?.trim();
+    return id || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveThemePackId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(ACTIVE_KEY, id);
+    else localStorage.removeItem(ACTIVE_KEY);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
 export function removeThemePack(id: string): ThemePack[] {
   const next = readThemePacks().filter((one) => one.id !== id);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Storage may be unavailable.
+  }
+  if (readActiveThemePackId() === id) {
+    clearActiveThemePack();
   }
   return next;
 }
@@ -303,12 +325,16 @@ export function applyThemePack(pack: ThemePack): void {
   for (const [name, value] of Object.entries(vars)) {
     style.setProperty(name, value);
   }
-  if (pack.colors.accent) style.setProperty("--accent", pack.colors.accent);
-  else style.removeProperty("--accent");
-  if (pack.fontFamily) style.setProperty("--font-sans", pack.fontFamily);
+  if (pack.colors.accent && isSafeColor(pack.colors.accent)) {
+    style.setProperty("--accent", pack.colors.accent.trim());
+  } else {
+    style.removeProperty("--accent");
+  }
+  const safeFont = sanitizeFontFamily(pack.fontFamily);
+  if (safeFont) style.setProperty("--font-sans", safeFont);
   else style.removeProperty("--font-sans");
-  if (pack.wallpaper && WALLPAPER_DATA_RE.test(pack.wallpaper)) {
-    style.setProperty("--theme-wallpaper", `url("${pack.wallpaper}")`);
+  if (pack.wallpaper && isSafeWallpaper(pack.wallpaper) && WALLPAPER_DATA_RE.test(pack.wallpaper.trim())) {
+    style.setProperty("--theme-wallpaper", `url("${pack.wallpaper.trim()}")`);
   } else {
     style.removeProperty("--theme-wallpaper");
   }
@@ -317,4 +343,22 @@ export function applyThemePack(pack: ThemePack): void {
 export function clearThemePackOverrides(): void {
   const { style } = document.body;
   for (const key of PACK_STYLE_KEYS) style.removeProperty(key);
+}
+
+export function clearActiveThemePack(): void {
+  setActiveThemePackId(null);
+  clearThemePackOverrides();
+}
+
+/** Re-applies the persisted active theme pack on startup or after theme resets. */
+export function reapplyActiveThemePack(): ThemePack | null {
+  const activeId = readActiveThemePackId();
+  if (!activeId) return null;
+  const pack = readThemePacks().find((one) => one.id === activeId);
+  if (!pack) {
+    clearActiveThemePack();
+    return null;
+  }
+  applyThemePack(pack);
+  return pack;
 }

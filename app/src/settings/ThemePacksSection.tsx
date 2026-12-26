@@ -3,13 +3,17 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { IconButton } from "../ui/IconButton";
 import { Block, Group } from "./Controls";
+import { applyAccent } from "../app/accent";
+import { applyTheme, colorTheme } from "../app/themes";
 import {
   applyThemePack,
   exportCurrentThemePack,
   parseThemePack,
+  readActiveThemePackId,
   readThemePacks,
   removeThemePack,
   saveThemePack,
+  setActiveThemePackId,
   themePackWarnings,
   type ThemePack,
 } from "../app/themePacks";
@@ -23,7 +27,7 @@ interface ThemePacksSectionProps {
 /** Import, preview, apply, export and delete shareable Draggy theme packs. */
 export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
   const [packs, setPacks] = useState<ThemePack[]>(() => readThemePacks());
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(() => readActiveThemePackId());
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -66,12 +70,18 @@ export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
 
   const applyPack = (pack: ThemePack) => {
     applyThemePack(pack);
+    setActiveThemePackId(pack.id);
     setActiveId(pack.id);
   };
 
   const deletePack = (id: string) => {
     setPacks(removeThemePack(id));
-    if (activeId === id) setActiveId(null);
+    if (activeId === id) {
+      setActiveId(null);
+      const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
+      const dark = applyTheme(settings.theme, prefersDark);
+      applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
+    }
   };
 
   return (
