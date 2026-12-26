@@ -11,6 +11,7 @@ import {
   queueSessionSave,
   storageBackend,
 } from "../storage";
+import { backendError } from "../backendErrors";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
 import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
@@ -21,12 +22,12 @@ import { onlyGrew, setLiveSession, settleLiveSessions } from "./liveSessions";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotDeleted" | "chatsNotDeleted" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
   values: Record<string, string>;
 }
 
 export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
-  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => backendError(value)), t(key));
 }
 
 /** The setup shows the database's notice before its first step, so the app does not say it again after. */
@@ -105,6 +106,8 @@ function patched(session: ChatSession, event: CoreAgentEvent): ChatSession {
       return reply({ steps: event.steps }, session.updatedAt);
     case "metrics":
       return reply({ metrics: event.metrics }, session.updatedAt);
+    case "startContext":
+      return reply({ startContext: event.context }, session.updatedAt);
     case "outOfContext":
       return { ...session, isOutOfContext: event.value, outOfContextInfo: undefined };
     case "plan":
@@ -356,6 +359,13 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     [getSession, loadChat, updateSession],
   );
 
+  /** The user asked for the delete, so each failure is said, not only the first. */
+  const noteNotDeleted = useCallback((key: "chatNotDeleted" | "chatsNotDeleted", error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    logRendererEvent("storage", "ERROR", "delete failed", { reason });
+    setChatStorageProblem({ key, values: { reason } });
+  }, []);
+
   const deleteSession = useCallback((chatId: string) => {
     forgetChatTasks(chatId);
     deletedIds.current.add(chatId);
@@ -366,19 +376,25 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     (core ? inChatOrder(chatId, () => deleteStoredSession(chatId)) : deleteStoredSession(chatId))
       .catch((error: unknown) => {
         // The chat is still on disk and would come back on the next launch, so it comes back now instead.
-        swallowed("app", "the chat stays listed when its file could not be removed")(error);
+        noteNotDeleted("chatNotDeleted", error);
         if (!removed || sessionsRef.current.some((s) => s.id === chatId)) return;
         sessionsRef.current = [removed, ...sessionsRef.current];
         setSessions(sessionsRef.current);
       });
-  }, [core]);
+  }, [core, noteNotDeleted]);
 
   const clearSessions = useCallback(() => {
+    const removed = sessionsRef.current;
     for (const session of sessionsRef.current) forgetChatTasks(session.id);
     sessionsRef.current = [];
     setSessions(sessionsRef.current);
-    clearStoredSessions().catch(swallowed("app", "best effort, the screen works without it"));
-  }, []);
+    clearStoredSessions().catch((error: unknown) => {
+      noteNotDeleted("chatsNotDeleted", error);
+      const listed = new Set(sessionsRef.current.map((session) => session.id));
+      sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
+      setSessions(sessionsRef.current);
+    });
+  }, [noteNotDeleted]);
 
   const deleteSessionsWhere = useCallback(
     (matches: (session: ChatSession) => boolean) => {

@@ -2,9 +2,12 @@
 //! unless the user turns it on.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
+use tokio::sync::Notify;
 use tracing::{debug, info};
 
 use crate::js::{stringify, text, trim, truthy, utf16_prefix};
@@ -13,11 +16,14 @@ use crate::net::{Http, Method, NetError, Request, Response};
 /// The protocol version sent on every request.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
-/// How long any single request may take before it is given up on.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// The goodbye is best effort and gives up quickly.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a server sends when the tools it offers are not the ones it listed before.
+pub const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
+
+/// What tells a server that nobody waits for the answer to a request any more.
+pub const CANCELLED: &str = "notifications/cancelled";
 
 /// How much of an error body is kept, in UTF-16 units.
 const ERROR_PREFIX: usize = 200;
@@ -65,6 +71,49 @@ pub enum TransportError {
     Json,
 }
 
+/// Tells the server when a request is given up on. To a server, a closed connection alone does not mean that.
+struct CancelOnDrop<H: Http + Clone + 'static> {
+    http: H,
+    /// The cancellation to send. None once there is nothing left to cancel.
+    notice: Option<Request>,
+}
+
+impl<H: Http + Clone + 'static> CancelOnDrop<H> {
+    /// Watches over `request`, which carries `body`. A notification and `initialize` cannot be cancelled.
+    fn new(http: &H, request: &Request, body: &Value) -> Self {
+        let id = body
+            .get("id")
+            .filter(|_| body.get("method") != Some(&json!("initialize")));
+        let notice = id.map(|id| Request {
+            body: Some(stringify(&rpc_body(
+                None,
+                CANCELLED,
+                Some(json!({"requestId": id})),
+            ))),
+            timeout: CLOSE_TIMEOUT,
+            ..request.clone()
+        });
+        Self {
+            http: http.clone(),
+            notice,
+        }
+    }
+}
+
+impl<H: Http + Clone + 'static> Drop for CancelOnDrop<H> {
+    fn drop(&mut self) {
+        let (Some(notice), Ok(runtime)) = (self.notice.take(), Handle::try_current()) else {
+            return;
+        };
+        let http = self.http.clone();
+        runtime.spawn(async move {
+            if let Err(error) = http.send(notice).await {
+                debug!(target: "mcp", reason = %error, "a cancellation did not arrive");
+            }
+        });
+    }
+}
+
 /// One MCP connection over HTTP: the session it holds and the next request id.
 pub struct Transport<H, C> {
     http: H,
@@ -72,9 +121,13 @@ pub struct Transport<H, C> {
     url: String,
     session: Option<String>,
     next_id: u64,
+    /// The `initialize` parameters, kept to open a new session once the server has ended this one.
+    hello: Option<Value>,
+    expired: bool,
+    tools_changed: Arc<Notify>,
 }
 
-impl<H: Http, C: Credentials> Transport<H, C> {
+impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
     pub fn new(http: H, url: impl Into<String>, credentials: C) -> Self {
         Self {
             http,
@@ -82,6 +135,9 @@ impl<H: Http, C: Credentials> Transport<H, C> {
             url: url.into(),
             session: None,
             next_id: 1,
+            hello: None,
+            expired: false,
+            tools_changed: Arc::new(Notify::new()),
         }
     }
 
@@ -90,16 +146,60 @@ impl<H: Http, C: Credentials> Transport<H, C> {
         self.session.as_deref()
     }
 
-    /// Sends a request and waits for its answer. An error answer becomes an error, and a missing answer is one too.
+    /// Told when the listed tools may be out of date: the server said so, or a new session replaced an ended one.
+    pub fn tools_changed(&self) -> Arc<Notify> {
+        Arc::clone(&self.tools_changed)
+    }
+
+    /// Sends a request and waits for its answer. Only a 404 to a held session is sent again, once and in a new session:
+    /// the server refused it unread. After any other failure the request may have run.
     pub async fn send(
         &mut self,
         method: &str,
         params: Option<Value>,
+        limit: Duration,
+    ) -> Result<Value, TransportError> {
+        if method == "initialize" {
+            self.hello.clone_from(&params);
+        }
+        let renewed = self.expired;
+        if renewed {
+            self.renew(limit).await?;
+        }
+        match self.exchange(method, params.clone(), limit).await {
+            Err(TransportError::Status { status: 404, .. }) if self.expired && !renewed => {
+                self.renew(limit).await?;
+                self.exchange(method, params, limit).await
+            }
+            answer => answer,
+        }
+    }
+
+    /// Opens a new session the way the first one was opened. Until it succeeds, the next request tries again.
+    async fn renew(&mut self, limit: Duration) -> Result<(), TransportError> {
+        info!(target: "mcp", transport = "http", "session ended by the server, opening a new one");
+        self.session = None;
+        self.exchange("initialize", self.hello.clone(), limit)
+            .await?;
+        self.notify("notifications/initialized", Some(json!({})), limit)
+            .await?;
+        self.expired = false;
+        // The new session may offer other tools than the old one did.
+        self.tools_changed.notify_one();
+        Ok(())
+    }
+
+    /// One request and its answer. An error answer becomes an error, and a missing answer is one too.
+    async fn exchange(
+        &mut self,
+        method: &str,
+        params: Option<Value>,
+        limit: Duration,
     ) -> Result<Value, TransportError> {
         let id = self.next_id;
         self.next_id += 1;
 
-        let answer = match self.post(rpc_body(Some(id), method, params)).await? {
+        let answer = match self.post(rpc_body(Some(id), method, params), limit).await? {
             Some(answer) if truthy(Some(&answer)) => answer,
             _ => return Err(TransportError::NoAnswer(method.to_owned())),
         };
@@ -123,9 +223,26 @@ impl<H: Http, C: Credentials> Transport<H, C> {
         &mut self,
         method: &str,
         params: Option<Value>,
+        limit: Duration,
     ) -> Result<(), TransportError> {
-        self.post(rpc_body(None, method, params)).await?;
+        self.post(rpc_body(None, method, params), limit).await?;
         Ok(())
+    }
+
+    /// The request that opens the stream on which a server may speak without being asked.
+    pub async fn listen_request(&self, limit: Duration) -> Request {
+        let token = self.credentials.token().await;
+        let custom = self.credentials.headers().await.unwrap_or_default();
+        let mut headers = post_headers(token.as_deref(), self.session.as_deref(), &custom);
+        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+        set_header(&mut headers, "Accept", "text/event-stream");
+        Request {
+            method: Method::Get,
+            url: self.url.clone(),
+            headers,
+            body: None,
+            timeout: limit,
+        }
     }
 
     /// Says goodbye when a session is held, so the server can free it. A failed goodbye still ends the session here.
@@ -151,7 +268,11 @@ impl<H: Http, C: Credentials> Transport<H, C> {
         self.session = None;
     }
 
-    async fn post(&mut self, body: Value) -> Result<Option<Value>, TransportError> {
+    async fn post(
+        &mut self,
+        body: Value,
+        limit: Duration,
+    ) -> Result<Option<Value>, TransportError> {
         let encoded = stringify(&body);
         let mut attempt = 1;
 
@@ -163,10 +284,15 @@ impl<H: Http, C: Credentials> Transport<H, C> {
                 url: self.url.clone(),
                 headers: post_headers(token.as_deref(), self.session.as_deref(), &custom),
                 body: Some(encoded.clone()),
-                timeout: DEFAULT_TIMEOUT,
+                timeout: limit,
             };
 
-            let response = self.http.send(request).await?;
+            let mut cancel = CancelOnDrop::new(&self.http, &request, &body);
+            let outcome = self.http.send(request).await;
+            if !matches!(outcome, Err(NetError::Timeout)) {
+                cancel.notice = None;
+            }
+            let response = outcome?;
             debug!(
                 target: "mcp",
                 transport = "http",
@@ -193,6 +319,10 @@ impl<H: Http, C: Credentials> Transport<H, C> {
         response: &Response,
     ) -> Result<Option<Value>, TransportError> {
         if !response.ok() {
+            // With a session, a 404 says the session is over. Without one, the address is wrong.
+            if response.status == 404 && self.session.is_some() {
+                self.expired = true;
+            }
             return Err(TransportError::Status {
                 status: response.status,
                 message: status_error(response.status, &response.body),
@@ -212,6 +342,9 @@ impl<H: Http, C: Credentials> Transport<H, C> {
 
         if is_event_stream(response.header("content-type")) {
             let messages = parse_event_stream(&response.body);
+            if messages.iter().any(announces_tools) {
+                self.tools_changed.notify_one();
+            }
             return Ok(messages
                 .into_iter()
                 .find(|message| message.get("id") == body.get("id")));
@@ -234,6 +367,11 @@ pub fn is_event_stream(content_type: Option<&str>) -> bool {
         .contains("text/event-stream")
 }
 
+/// Whether a message from the server says its tools changed.
+pub fn announces_tools(message: &Value) -> bool {
+    message.get("method").and_then(Value::as_str) == Some(TOOLS_CHANGED)
+}
+
 /// The JSON-RPC messages in a complete event stream. Lines that are not `data:` lines, and data that is not JSON, are
 /// skipped. A final event with no blank line after it is dropped, as the reference drops it.
 // TS quirk: readEventStream discards whatever is left in its buffer at the end of the stream.
@@ -244,16 +382,15 @@ pub fn parse_event_stream(body: &str) -> Vec<Value> {
     let mut messages = Vec::new();
     for event in complete {
         for line in event.split('\n') {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            let Some(data) = line.strip_prefix("data:") else {
-                continue;
-            };
-            if let Ok(message) = serde_json::from_str::<Value>(trim(data)) {
-                messages.push(message);
-            }
+            messages.extend(message_of_line(line));
         }
     }
     messages
+}
+
+/// The JSON-RPC message one line of an event stream carries, if it is a `data:` line that holds one.
+pub fn message_of_line(line: &str) -> Option<Value> {
+    serde_json::from_str(trim(line.strip_prefix("data:")?)).ok()
 }
 
 /// The session id a response carries: `Mcp-Session-Id`, else `Session-Id`. An empty value is no id.

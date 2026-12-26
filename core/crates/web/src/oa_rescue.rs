@@ -1,10 +1,6 @@
 //! Open-access rescue for `read_url`: a paper whose publisher page is a paywall, an error or a challenge is looked for
 //! on arXiv, Europe PMC and OpenAlex, all keyless. A page that is not academic costs no extra request.
 
-use serde_json::Value;
-use url::Url;
-
-use crate::js::encode_uri_component;
 use crate::page::{
     BlockKind, Fetched, OaRescue, PageCache, PageMeta, PageRead, PageSource, PdfReader,
     ReadOutcome, decode_body, decode_entities, fetch_following, host_for_log, percent_decode,
@@ -12,6 +8,8 @@ use crate::page::{
 };
 use crate::policy::UrlPolicy;
 use crate::sources::{SourceKeys, normalise_doi};
+use serde_json::Value;
+use url::Url;
 
 /// The least text a rescued copy must have to count as the article.
 pub const MIN_RESCUED_CHARS: usize = 800;
@@ -435,7 +433,7 @@ impl<S: PageSource> Attempt<'_, S> {
         };
         let search = format!(
             "{EUROPE_PMC}/search?query={}&format=json&resultType=core&pageSize=1",
-            encode_uri_component(&query)
+            draggy_js::encode_uri_component(&query)
         );
         let found = self.api_json(&search).await;
         let hit = found
@@ -482,10 +480,13 @@ impl<S: PageSource> Attempt<'_, S> {
         let key = if self.keys.openalex.is_empty() {
             String::new()
         } else {
-            format!("&api_key={}", encode_uri_component(&self.keys.openalex))
+            format!(
+                "&api_key={}",
+                draggy_js::encode_uri_component(&self.keys.openalex)
+            )
         };
         let work = if let Some(doi) = &ids.doi {
-            let path = encode_uri_component(doi).replace("%2F", "/");
+            let path = draggy_js::encode_uri_component(doi).replace("%2F", "/");
             self.api_json(&format!(
                 "https://api.openalex.org/works/https://doi.org/{path}?select={OPENALEX_FIELDS}{key}"
             ))
@@ -502,7 +503,7 @@ impl<S: PageSource> Attempt<'_, S> {
             let found = self
                 .api_json(&format!(
                     "https://api.openalex.org/works?filter=title.search:{}&per-page=5&select={OPENALEX_FIELDS}{key}",
-                    encode_uri_component(&query_words.join(" "))
+                    draggy_js::encode_uri_component(&query_words.join(" "))
                 ))
                 .await?;
             let matches: Vec<&Value> = found

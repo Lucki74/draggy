@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../settings/Controls";
 import { logRendererError } from "../logger";
 import type { TaskWorktree } from "../types";
+import { backendError } from "../backendErrors";
 
 interface TaskBarProps {
   workspaceId: string;
@@ -31,10 +32,10 @@ export function TaskBar({ workspaceId, task, t, onDone, onOpenParent, onSendMess
     try {
       const reply = await run();
       if (reply?.success) onSuccess();
-      else setProblem(reply?.error || t("worktreeFailed"));
+      else setProblem(backendError(reply?.error) || t("worktreeFailed"));
     } catch (error) {
       logRendererError("diff", "task worktree action failed", error);
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(backendError(error));
     } finally {
       setBusy(false);
     }

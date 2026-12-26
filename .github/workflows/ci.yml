@@ -284,5 +284,6 @@ jobs:
       - name: Measure the base branch
         run: npm run bench:ui -- --app ../../base/app --speeds 50,200 --out "$RUNNER_TEMP/base.json"
 
+      # A slowdown only counts when it comes back after both were measured again.
       - name: Compare this branch with it
-        run: npm run bench:ui -- --speeds 50,200 --compare "$RUNNER_TEMP/base.json"
+        run: npm run bench:ui -- --speeds 50,200 --compare "$RUNNER_TEMP/base.json" --base-app ../../base/app

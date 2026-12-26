@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { TaskBar } from "../diff/TaskBar";
+import { setUiLanguage } from "../i18n";
 import { translations } from "../translations";
 import type { TaskWorktree } from "../types";
 
@@ -32,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setUiLanguage("en");
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
@@ -120,6 +122,15 @@ describe("TaskBar", () => {
     fireEvent.click(dialog.getByText("Discard"));
     await screen.findByText("locked by another session");
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("says a refusal the app knows in the user's language", async () => {
+    setUiLanguage("fr");
+    discard.mockResolvedValue({ success: false, error: "The project this task came from is gone." });
+    show();
+    const dialog = await askToDiscard();
+    fireEvent.click(dialog.getByText("Discard"));
+    await screen.findByText("Le projet d'origine de cette tâche n'existe plus.");
   });
 
   it("sends the install command as a chat message", () => {

@@ -67,6 +67,9 @@ export function inPlainView(...elements: (Element | null)[]): boolean {
     });
 }
 
+/** What the topmost dialog holds, or null with none open. Settings and menus name no content, so they don't count. */
+export const topModal = (): Element | null => [...layers].filter((layer) => layer.content).at(-1)?.content?.() ?? null;
+
 export function subscribeOverlays(listener: () => void): () => void {
     listeners.add(listener);
     return () => {

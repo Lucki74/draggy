@@ -22,7 +22,8 @@ import {
   takeTheirs,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
-import { forgetUnsaved, keepUnsaved, reopenState, writeInTurn, writesEnded } from "./unsaved";
+import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
+import { backendError } from "../backendErrors";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
@@ -80,6 +81,7 @@ export default function Canvas({
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
 
   const isMarkdown = isMarkdownFile(path);
   const isImage = isImageFile(path);
@@ -108,6 +110,8 @@ export default function Canvas({
   /** The text of the save under way. */
   const writingText = useRef<string | null>(null);
   const movedTo = useRef<string | null>(null);
+  /** Settles when the rename under way has ended, with the save before it. */
+  const renameEnds = useRef<Promise<unknown> | null>(null);
   const deleted = useRef(false);
 
   // Opening, and following the file when something else changes it.
@@ -125,7 +129,7 @@ export default function Canvas({
           if (!current) return;
 
           if (!result?.success) {
-            setProblem(result?.error || t("canvasCouldNotOpen"));
+            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
             return;
           }
 
@@ -140,7 +144,7 @@ export default function Canvas({
           }
 
           if (typeof result.text !== "string") {
-            setProblem(result?.error || t("canvasCouldNotOpen"));
+            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
             return;
           }
 
@@ -171,7 +175,7 @@ export default function Canvas({
   }, [api, workspaceId, path, t, onMoved]);
 
   const save = async () => {
-    if (!api || !state || saving || deleting) return;
+    if (!api || !state || saving || deleting || moving) return;
 
     const text = state.draft;
     writingText.current = text;
@@ -181,7 +185,7 @@ export default function Canvas({
       const result = await writeInTurn(workspaceId, path, () => api.write(workspaceId, path, text));
 
       if (!result?.success) {
-        setProblem(result?.error || t("canvasCouldNotOpen"));
+        setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
         return;
       }
 
@@ -248,25 +252,38 @@ export default function Canvas({
   useEffect(() => {
     movedTo.current = null;
     deleted.current = false;
+    takeMove(workspaceId, path);
     return () => {
-      const { state: left, deleting: beingDeleted } = latest.current;
-      if (!api || !left || deleted.current) return;
-      // A save under way may be writing something the user has since taken back.
-      if (!isDirty(left) && (writingText.current ?? left.draft) === left.draft) return;
-      const target = movedTo.current ?? path;
-      keepUnsaved(workspaceId, target, left);
+      const { state: last, deleting: beingDeleted } = latest.current;
+      const moved = movedTo.current ?? takeMove(workspaceId, path);
+      if (!api || !last || deleted.current) return;
+      const writing = writingText.current;
+      if (!isDirty(last) && (writing ?? last.draft) === last.draft) return;
+      // A save under way decides what will be on disk, also when the user has since taken that text back.
+      const left = writing !== null && writing !== last.draft ? { ...last, saved: writing } : last;
+      keepUnsaved(workspaceId, moved ?? path, left);
       if (left.conflict !== null || beingDeleted) return;
-      const earlier = writesEnded(workspaceId, path);
-      void writeInTurn(workspaceId, target, () => earlier.then(() => api.write(workspaceId, target, left.draft)))
-        .then((result) => {
-          if (!result?.success) throw new Error(result?.error);
-          forgetUnsaved(workspaceId, target, left);
-        })
-        .catch((error: unknown) => logSwallow("canvas", error, "the edits wait until the file is opened again"));
+      const writeTo = async (target: string) => {
+        const earlier = writesEnded(workspaceId, path);
+        const result = await writeInTurn(workspaceId, target, () =>
+          earlier.then(() => api.write(workspaceId, target, left.draft)),
+        );
+        if (!result?.success) throw new Error(result?.error);
+        forgetUnsaved(workspaceId, target, left);
+      };
+      // Until a rename has ended, a write to the old name could bring the old file back.
+      const afterRename = async () => {
+        await renameEnds.current;
+        const target = takeMove(workspaceId, path) ?? path;
+        if (isKept(workspaceId, target, left)) await writeTo(target);
+      };
+      void (renameEnds.current && !moved ? afterRename() : writeTo(moved ?? path)).catch((error: unknown) =>
+        logSwallow("canvas", error, "the edits wait until the file is opened again"),
+      );
     };
   }, [api, workspaceId, path]);
 
-  const canAutosave = dirty && state?.conflict === null && !saving && !deleting;
+  const canAutosave = dirty && state?.conflict === null && !saving && !deleting && !moving;
   useEffect(() => {
     if (!canAutosave) return;
     const timer = window.setTimeout(() => void saveRef.current(), AUTOSAVE_MS);
@@ -343,10 +360,22 @@ export default function Canvas({
   const commitRename = async () => {
     setRenaming(false);
     if (!onRename || !renameDraft.trim() || renameDraft === baseName(path)) return;
-    // The edits go to disk first, so they move with the file.
-    if (canAutosave) await save();
-    else if (saving) await writesEnded(workspaceId, path);
-    await onRename(renameDraft);
+    const rename = async () => {
+      // The edits go to disk first, so they move with the file.
+      if (canAutosave) await save();
+      else if (saving) await writesEnded(workspaceId, path);
+      // Until the file has its new name, a save would write to the old one.
+      setMoving(true);
+      await onRename(renameDraft);
+    };
+    const renamed = rename();
+    renameEnds.current = Promise.allSettled([renamed]);
+    try {
+      await renamed;
+    } finally {
+      renameEnds.current = null;
+      setMoving(false);
+    }
   };
 
   const deleteFile = async () => {

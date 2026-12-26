@@ -24,7 +24,7 @@ fn images_of(content: &Value) -> Vec<String> {
                 .filter_map(|part| {
                     part.get("image_url")
                         .and_then(|image| image.get("url"))
-                        .filter(|url| truthy(Some(url)))
+                        .filter(|url| truthy(*url))
                 })
                 .map(to_string)
                 .collect()
@@ -84,7 +84,7 @@ pub fn to_items(message: &Value) -> Vec<Value> {
                 items.push(json!({
                     "type": "function_call",
                     "call_id": text_or_empty(call.get("id")),
-                    "name": function.and_then(|f| f.get("name")).filter(|n| truthy(Some(n))).map(to_string).unwrap_or_default(),
+                    "name": function.and_then(|f| f.get("name")).filter(|n| truthy(*n)).map(to_string).unwrap_or_default(),
                     "arguments": arguments,
                 }));
             }
@@ -124,10 +124,10 @@ pub fn dynamic_tools(tools: &Value) -> Vec<Value> {
             if !truthy(function.get("name")) {
                 return None;
             }
-            let description = function.get("description").filter(|v| truthy(Some(v))).cloned().unwrap_or(json!(""));
+            let description = function.get("description").filter(|v| truthy(*v)).cloned().unwrap_or(json!(""));
             let schema = function
                 .get("parameters")
-                .filter(|v| truthy(Some(v)))
+                .filter(|v| truthy(*v))
                 .cloned()
                 .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
             Some(json!({ "type": "function", "name": function["name"], "description": description, "inputSchema": schema }))
@@ -229,7 +229,7 @@ pub fn turn_failure(error: Option<&Value>, limits: Option<&Value>) -> AccountFai
     let tag = tag_of(error.and_then(|e| e.get("codexErrorInfo")));
     let raw = error
         .and_then(|e| e.get("message"))
-        .filter(|m| truthy(Some(m)))
+        .filter(|m| truthy(*m))
         .map(to_string);
     let message = raw.unwrap_or_else(|| DEFAULT_TURN_FAILURE.to_owned());
     let kind = match tag.as_str() {

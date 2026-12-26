@@ -4,21 +4,7 @@ use serde_json::Value;
 
 /// `String(value)`: a missing argument reads as `undefined`, as the reference prints it.
 pub(crate) fn string(value: Option<&Value>) -> String {
-    match value {
-        None => "undefined".to_owned(),
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number_text(number.as_f64().unwrap_or(f64::NAN)),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null => String::new(),
-                other => string(Some(other)),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::Object(_)) => "[object Object]".to_owned(),
-        Some(other) => other.to_string(),
-    }
+    value.map_or_else(|| "undefined".to_owned(), draggy_js::to_string)
 }
 
 /// `String(value ?? "")`.
@@ -29,27 +15,11 @@ pub(crate) fn string_or_empty(value: Option<&Value>) -> String {
     }
 }
 
-/// How JavaScript prints a number with no fraction or exponent beyond what it needs.
-pub(crate) fn number_text(value: f64) -> String {
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e21 {
-        format!("{value:.0}")
-    } else {
-        value.to_string()
-    }
-}
-
 /// `Number(value)`: NaN for anything that is not a number, a numeric string, a boolean or null.
 pub(crate) fn number(value: Option<&Value>) -> f64 {
     match value {
         Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                0.0
-            } else {
-                trimmed.parse::<f64>().unwrap_or(f64::NAN)
-            }
-        }
+        Some(Value::String(text)) => draggy_js::string_to_number(text),
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
         Some(Value::Null) => 0.0,
         _ => f64::NAN,
@@ -69,7 +39,7 @@ pub(crate) fn round(value: f64) -> f64 {
 /// `value.toFixed(digits)` for finite values below 1e21: the exact binary value rounded, ties going up.
 pub(crate) fn to_fixed(value: f64, digits: usize) -> String {
     if !value.is_finite() {
-        return number_text(value);
+        return draggy_js::number_to_string(value);
     }
     let sign = if value < 0.0 { "-" } else { "" };
     // A double has at most 1074 fractional digits, so this expansion is exact and rounding it is not a guess.
@@ -127,11 +97,6 @@ pub(crate) fn take_units(text: &str, units: usize) -> String {
         .collect()
 }
 
-/// `text.length`: UTF-16 code units.
-pub(crate) fn units(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -157,6 +122,6 @@ mod tests {
         assert!(number(Some(&json!("x"))).is_nan());
         assert_eq!(round(2.5), 3.0);
         assert_eq!(take_units("a😀b", 2), "a");
-        assert_eq!(units("a😀b"), 4);
+        assert_eq!(draggy_js::utf16_len("a😀b"), 4);
     }
 }

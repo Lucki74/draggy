@@ -1088,9 +1088,144 @@ const NO_CHOICE: [(&str, &str); 3] = [
 ];
 
 /// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
+/// Saves the app's settings with these hooks, and `dir` as a project whose hooks file is trusted by `digest`.
+#[cfg(unix)]
+fn save_hooks(data: &Path, dir: &Path, hooks: &Value, digest: &str) {
+    let folder = data.join("Draggy");
+    std::fs::create_dir_all(&folder).expect("data folder");
+    let storage = draggy_storage::Storage::open(&folder).expect("storage");
+    let project = draggy_storage::Workspace {
+        id: "ws-1".to_owned(),
+        name: "Project".to_owned(),
+        kind: draggy_storage::WorkspaceKind::Project,
+        root_path: Some(dir.to_string_lossy().into_owned()),
+        ..draggy_storage::Workspace::default()
+    };
+    storage.save_workspace(&project).expect("project");
+    let settings = json!({"hooks": hooks, "hookTrust": {"ws-1": digest}});
+    storage
+        .set_value("draggy_settings", &settings.to_string())
+        .expect("settings");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_saved_in_the_app_blocks_a_call_in_every_mode_and_never_sees_the_key() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let command = "cat > payload.json; echo \"key:$DRAGGY_API_KEY:\" > env.txt; echo 'Not in this project.' >&2; exit 2";
+    let hooks = json!([{"event": "PreToolUse", "matcher": "write_file", "command": command, "timeout": 30, "enabled": true}]);
+    save_hooks(data.path(), dir.path(), &hooks, "");
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+        Reply::text("Understood."),
+    ]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "write_file", "--mode", "yolo"],
+        &[("APPDATA", appdata), ("DRAGGY_API_KEY", "sk-test-hooks")],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Write it");
+    assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    assert!(!dir.path().join("out.txt").exists(), "the write ran");
+    let second = provider.requests()[1].to_string();
+    assert!(second.contains("Not in this project."), "{second}");
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).expect(name);
+    let payload: Value = serde_json::from_str(&read("payload.json")).expect("payload");
+    assert_eq!(payload["hook_event_name"], "PreToolUse");
+    assert_eq!(payload["session_id"], session.as_str());
+    assert_eq!(payload["permission_mode"], "auto");
+    assert_eq!(payload["tool_input"]["path"], "out.txt");
+    assert_eq!(read("env.txt"), "key::\n");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_hooks_file_runs_only_while_it_is_the_one_trusted_in_the_app() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let file = r#"{"hooks": {"Stop": [{"command": "echo ran >> stops.txt"}]}}"#;
+    std::fs::create_dir(dir.path().join(".draggy")).expect("folder");
+    let hooks_file = dir.path().join(".draggy/hooks.json");
+    std::fs::write(&hooks_file, file).expect("hooks file");
+    let trusted = draggy_storage::sha256_hex(file.as_bytes());
+    save_hooks(data.path(), dir.path(), &json!([]), &trusted);
+    let provider = MockProvider::start(vec![Reply::text("One."), Reply::text("Two.")]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "read_file"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let stops = || std::fs::read_to_string(dir.path().join("stops.txt")).unwrap_or_default();
+    let first = editor.prompt(&session, "First");
+    editor.response(first);
+    assert_eq!(stops(), "ran\n");
+    std::fs::write(&hooks_file, file.replace("ran", "changed")).expect("changed file");
+    let second = editor.prompt(&session, "Second");
+    editor.response(second);
+    assert_eq!(stops(), "ran\n", "a file nobody trusted ran");
+    let told = editor
+        .seen
+        .iter()
+        .any(|message| message.to_string().contains("not trusted yet"));
+    assert!(told, "{:?}", editor.seen);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_session_start_hook_runs_once_and_a_loaded_session_still_knows_what_it_said() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let command = "echo run >> starts.txt; echo 'Use tabs here.'";
+    let hooks = json!([{"event": "SessionStart", "matcher": "", "command": command, "timeout": 30, "enabled": true}]);
+    save_hooks(data.path(), dir.path(), &hooks, "");
+    let provider = MockProvider::start(vec![Reply::text("One."), Reply::text("Two.")]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "First");
+    editor.response(first);
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let second = editor.prompt(&session, "Second");
+    editor.response(second);
+    let starts = std::fs::read_to_string(dir.path().join("starts.txt")).expect("starts");
+    assert_eq!(starts, "run\n");
+    for request in provider.requests() {
+        assert!(request["messages"].to_string().contains("Use tabs here."));
+    }
+    assert_eq!(editor.finish(), Some(0));
+}
+
 fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
+    use draggy_storage::secrets::keyring::Ask;
     use draggy_storage::secrets::{SecretStore, WindowsVault, load_or_create_key};
-    let secret = match load_or_create_key(folder) {
+    let secret = match load_or_create_key(folder, Ask::Never) {
         Ok(secret) => secret,
         Err(error) => {
             eprintln!("skipped: the keystore needs this machine's id: {error}");
@@ -1767,6 +1902,78 @@ fn a_session_saved_by_one_process_loads_in_the_next_apart_from_the_apps_chats() 
     );
     assert_eq!(editor.finish(), Some(0));
     assert!(!folder.join("draggy.db").exists());
+}
+
+/// The tool calls of an earlier process are shown to the editor again and told to the model, and new ones get new ids.
+#[test]
+fn a_loaded_session_shows_its_earlier_tool_calls_and_the_model_still_knows_them() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let read = || Reply::tool_call("read_file", json!({"path": "notes.txt"}));
+    let provider = MockProvider::start(vec![
+        read(),
+        Reply::text("Milk."),
+        read(),
+        Reply::text("Still milk."),
+    ]);
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let calls = |editor: &Editor| -> Vec<Value> {
+        editor
+            .seen
+            .iter()
+            .map(|message| message["params"]["update"].clone())
+            .filter(|update| update["sessionUpdate"] == "tool_call")
+            .collect()
+    };
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let first = editor.prompt(&session, "What do my notes say?");
+    editor.response(first);
+    let shown = calls(&editor);
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let kinds: Vec<&str> = editor
+        .seen
+        .iter()
+        .filter_map(|message| message["params"]["update"]["sessionUpdate"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["user_message_chunk", "tool_call", "agent_message_chunk"]
+    );
+    let again = calls(&editor);
+    for field in ["toolCallId", "title", "kind", "rawInput", "locations"] {
+        assert_eq!(again[0][field], shown[0][field], "{field}");
+    }
+    assert_eq!(again[0]["status"], "completed");
+    let output = again[0]["content"][0]["content"]["text"].as_str();
+    assert!(output.is_some_and(|text| text.contains("remember the milk")));
+
+    let second = editor.prompt(&session, "And now?");
+    editor.response(second);
+    let sent = provider.requests()[2]["messages"].to_string();
+    assert!(sent.contains("remember the milk"), "{sent}");
+    let ids: Vec<Value> = calls(&editor)
+        .iter()
+        .map(|call| call["toolCallId"].clone())
+        .collect();
+    assert_eq!(ids, ["call_1", "call_2"]);
+    assert_eq!(editor.finish(), Some(0));
 }
 
 /// A 1x1 PNG.

@@ -62,7 +62,11 @@ describe("mermaid render with a stubbed library", () => {
     '<rect style="mask:u\\72 l(https://outside.example/a.png)"/>',
     '<style>rect{mask:&#117;rl(https://outside.example/a.png)}</style>',
     '<use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="//outside.example/a.svg#b"/>',
-    "<g>",
+    '<text>a&nbsp;b</text><image href="https://outside.example/a.png"/>',
+    '<rect style="mask:url&lpar;https://outside.example/a.png)"/>',
+    '<g><image xlink:href="https://outside.example/a.png">',
+    '<foreignObject><br><img src="https://outside.example/a.png"></foreignObject>',
+    "<style>rect{mask:&#117;rl(https://outside.example/a.png)}</style><br>",
   ])("does not show a finished drawing that holds %s", async (part) => {
     render.mockResolvedValue({ svg: `<svg>${part}</svg>` });
     expect(await renderMermaid(`flowchart TD\nA["${part.length}"]`)).toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
@@ -79,6 +83,16 @@ describe("mermaid render with a stubbed library", () => {
     const result = await renderMermaid("flowchart TD\nLinkA-->LinkB\nclick LinkA href \"https://example.com\"");
     if (!result.ok) throw new Error(result.error);
     expect(new DOMParser().parseFromString(result.svg, "image/svg+xml").querySelector("a")?.textContent).toBe("x");
+  });
+
+  it("shows a drawing that Mermaid wrote in HTML's spelling", async () => {
+    const label = '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><b>Go</b><br>a:&nbsp;1 &lt;b&gt;</div></foreignObject>';
+    render.mockResolvedValue({ svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path marker-end="url(#a)"/>${label}</svg>` });
+    const result = await renderMermaid("eventmodeling\ntf 01 evt Start { a: 1 }");
+    if (!result.ok) throw new Error(result.error);
+    const drawing = new DOMParser().parseFromString(result.svg, "image/svg+xml").documentElement;
+    expect(drawing.textContent).toBe("Goa:\u00a01 <b>");
+    expect([drawing.getAttribute("viewBox"), drawing.querySelector("foreignObject br")?.namespaceURI]).toEqual(["0 0 10 10", "http://www.w3.org/1999/xhtml"]);
   });
 
   it("skips the render when the caller is cancelled before it runs", async () => {

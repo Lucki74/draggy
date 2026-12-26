@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::scrub::{is_secret_key, scrub_with};
-use crate::text::{cut16, is_js_space, js_len, sha8};
+use crate::text::{cut16, js_len, sha8};
 
 /// Payload keys that carry chat text or file content. Every string under one is hashed, at any depth.
 const SENSITIVE_KEYS: [&str; 10] = [
@@ -227,7 +227,7 @@ pub(crate) fn error_json(info: &ErrorInfo) -> Value {
 
 /// A stack frame: indented, then `at `. The JavaScript test is `/^\s+at /`.
 fn is_frame(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(is_js_space);
+    let trimmed = line.trim_start_matches(draggy_js::is_space);
     line.len() > trimmed.len() && trimmed.starts_with("at ")
 }
 

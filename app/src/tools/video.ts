@@ -4,6 +4,7 @@ import type { ToolContext, ToolSpec } from "./registry";
 import { startVideoIndex, waitForVideoIndex } from "../chat/videoStatus";
 import { describeMeta, formatDuration, videoFrameKey, videoFrameUrls, videoRefOf } from "../chat/videoRef";
 import type { Message, VideoMeta, VideoSegment } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** A video of the chat as the model knows it: `v1`, `v2`… in order of first appearance. */
 export interface TrackedVideo {
@@ -181,16 +182,7 @@ async function indexOf(video: TrackedVideo) {
   return stored.success ? stored.index : null;
 }
 
-const readOnly = {
-  readOnly: true,
-  readOnlyHint: true,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: true,
-  idempotentHint: true,
-  openWorld: false,
-  openWorldHint: false,
-};
+const readOnly = toolFlags({ readOnly: true, idempotent: true });
 
 const available: ToolSpec["available"] = (environment) => environment.vision === true && Boolean(environment.hasVideos);
 

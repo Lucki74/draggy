@@ -6,6 +6,8 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 use std::sync::LazyLock;
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,8 +18,12 @@ use base64::engine::general_purpose::STANDARD;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
 use tauri::AppHandle;
+#[cfg(target_os = "macos")]
+use tauri::WindowEvent;
 #[cfg(any(windows, target_os = "macos"))]
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tokio::sync::Notify;
 
 use crate::browser::cdp::Cdp;
 #[cfg(windows)]
@@ -34,6 +40,15 @@ const FOOTER_TEMPLATE: &str = r##"<div style="width:100%; font-family:sans-serif
 
 #[cfg(any(windows, target_os = "macos"))]
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+/// Tauri tells macOS windows apart by address. A window opened before the last one is fully gone can get its address,
+/// and then be closed in its place, so no print window opens while another closes.
+#[cfg(target_os = "macos")]
+static OPEN_OR_CLOSE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long a closing print window may take before the next one opens anyway.
+#[cfg(target_os = "macos")]
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const PRINT_STYLES: &str = r##"
   @page { size: A4; margin: 18mm 16mm 16mm 16mm; }
@@ -137,10 +152,20 @@ static HTML_TAG: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DOCTYPE_OR_HTML: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<!doctype\b|<html\b").expect("regex"));
-static HEAD_OPEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<head\b[^>]*>").expect("regex"));
 static SCRIPT_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(/?script)\b").expect("regex"));
+static REACHES_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i-u)<(link|meta|iframe|frame|object|embed)([\t\n\x0C\r />])").expect("regex")
+});
+/// A document's own doctype, which only counts with nothing but space, comments and an XML declaration before it.
+static DOCTYPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?is)\A(?:\s|<!--.*?-->|<\?[^>]*>)*(<!doctype\b[^>]*>)").expect("regex")
+});
+
+/// Goes before all of a document, so no markup in it can hide the policy. Browsers look hosts up in advance despite
+/// a policy, and once that is turned off a later tag cannot turn it on again.
+const OFFLINE: &str = r##"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;" />
+<meta http-equiv="x-dns-prefetch-control" content="off" />"##;
 
 /// Escapes the five HTML-significant characters.
 pub fn escape_html(value: &str) -> String {
@@ -414,27 +439,49 @@ fn strip_scripts(html: &str) -> String {
     SCRIPT_TAG.replace_all(&current, "&lt;$1").into_owned()
 }
 
-/// The full page handed to the printer. Its policy blocks every network fetch; scripts are off too.
+/// Disarms the elements that can open a connection despite the policy: links, frames, a redirect in a meta tag, and
+/// PDFs in WebKit's own viewer. Of two attributes with one name the first counts, so the document's own is ignored.
+fn disarm(html: &str) -> String {
+    REACHES_OUT
+        .replace_all(html, |tag: &Captures<'_>| {
+            let first = match tag[1].to_ascii_lowercase().as_str() {
+                "link" => "rel=none",
+                "meta" => "http-equiv=none",
+                "iframe" => "srcdoc=&nbsp;",
+                "object" => "data type=none",
+                "embed" => "src type=none",
+                _ => "src=about:blank",
+            };
+            format!("<{} {first} {}", &tag[1], &tag[2])
+        })
+        .into_owned()
+}
+
+/// The full page handed to the printer. The policy, `disarm` and the window's refusal to leave the page keep it off
+/// the network together; none of them does alone.
 pub fn build_document(content: &str, title: &str) -> String {
     let safe_title = escape_html(if title.is_empty() { "Document" } else { title });
-    let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;\" />";
+    // A file may start with a byte order mark, and a doctype after any text no longer counts.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
 
     if is_html(content) {
-        let raw = strip_scripts(content);
+        let raw = disarm(&strip_scripts(content));
         if DOCTYPE_OR_HTML.is_match(&raw) {
-            if let Some(head) = HEAD_OPEN.find(&raw) {
-                let insert = format!("\n{csp}\n<style>{PRINT_STYLES}</style>");
-                return format!("{}{insert}{}", &raw[..head.end()], &raw[head.end()..]);
-            }
-            return format!("{csp}\n<style>{PRINT_STYLES}</style>\n{raw}");
+            // Old pages rely on the layout an old or missing doctype asks for, so theirs goes first, if any.
+            // The parser skips the second copy and merges the document's html, head and body into this page.
+            let doctype = DOCTYPE
+                .captures(&raw)
+                .and_then(|found| found.get(1))
+                .map_or("", |tag| tag.as_str());
+            return format!("{doctype}\n{OFFLINE}\n<style>{PRINT_STYLES}</style>\n{raw}");
         }
         return format!(
-            "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{csp}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{raw}\n</body>\n</html>"
+            "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{OFFLINE}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{raw}\n</body>\n</html>"
         );
     }
 
     format!(
-        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{csp}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{}\n</body>\n</html>",
+        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n{OFFLINE}\n<title>{safe_title}</title>\n<style>{PRINT_STYLES}</style>\n</head>\n<body>\n{}\n</body>\n</html>",
         markdown_to_html(content)
     )
 }
@@ -456,12 +503,31 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     let label = format!("pdf-writer-{}", WINDOWS.fetch_add(1, Ordering::Relaxed));
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     // No capability names this label, so the page has no IPC, events or plugins.
-    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .visible(false)
         .focused(false)
         .inner_size(794.0, 1123.0)
-        .build()
-        .map_err(|error| error.to_string())?;
+        // A second lock: `disarm` leaves the page no way to send itself elsewhere, which the policy would allow.
+        .on_navigation(|url| url.scheme() == "about");
+    // On Windows the printing code switches scripts off itself, through the DevTools Protocol.
+    #[cfg(target_os = "macos")]
+    let builder = builder.disable_javascript();
+    #[cfg(target_os = "macos")]
+    let turn = OPEN_OR_CLOSE.lock().await;
+    let window = builder.build().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    drop(turn);
+    #[cfg(target_os = "macos")]
+    let gone = {
+        let gone = Arc::new(Notify::new());
+        let told = gone.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                told.notify_one();
+            }
+        });
+        gone
+    };
 
     let printed = match app.get_webview(&label) {
         #[cfg(windows)]
@@ -470,7 +536,11 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         Some(webview) => webkit::print(&webview, html).await,
         None => Err("the print window is not available".to_owned()),
     };
+    #[cfg(target_os = "macos")]
+    let _turn = OPEN_OR_CLOSE.lock().await;
     let _ = window.destroy();
+    #[cfg(target_os = "macos")]
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, gone.notified()).await;
     printed
 }
 
@@ -654,5 +724,107 @@ mod tests {
         assert!(page.contains("<p>hi</p>"));
         assert!(!page.to_ascii_lowercase().contains("<script>x"));
         assert!(page.contains("Content-Security-Policy"));
+    }
+
+    #[test]
+    fn the_policy_comes_before_anything_a_document_says() {
+        for document in [
+            "<!doctype html><html><head></head><body>x</body></html>",
+            "<!doctype html><!-- <head> --><html><head></head><body>x</body></html>",
+            "<html><head title=\"> \"></head><body>x</body></html>",
+            "<html><img src=\"https://x.test/a\"><head></head></html>",
+            "<p>x</p>",
+            "# Markdown",
+        ] {
+            let page = build_document(document, "t");
+            let policy = page.find(OFFLINE).expect("the policy");
+            let before = page[..policy].replace("<meta charset=\"utf-8\" />", "");
+            let tags: Vec<&str> = before.split_whitespace().collect();
+            assert!(
+                matches!(
+                    tags[..],
+                    [] | ["<!doctype", "html>"] | ["<!doctype", "html>", "<html>", "<head>"]
+                ),
+                "{document}: {tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_document_keeps_its_language_title_and_styles() {
+        let document = "<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><title>T</title><style>p{color:red}</style></head><body>x</body></html>";
+        let page = build_document(document, "t");
+        assert!(page.ends_with(document));
+        // The document's own styles come after the print styles, so they win.
+        let print_styles = page.find("size: A4").expect("the print styles");
+        assert!(print_styles < page.find("p{color:red}").expect("its own styles"));
+    }
+
+    #[test]
+    fn a_whole_document_keeps_the_layout_its_doctype_asks_for() {
+        let old = "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">";
+        for (document, doctype) in [
+            (format!("{old}<html><p>x</p></html>"), old),
+            (
+                format!("<?xml version=\"1.0\"?>\n<!-- a -->{old}<html></html>"),
+                old,
+            ),
+            ("<!doctype html><html></html>".to_owned(), "<!doctype html>"),
+            (format!("\u{feff}{old}<html></html>"), old),
+            ("<html><p>x</p></html>".to_owned(), ""),
+            (
+                "<html><p>&lt;!doctype html> <!doctype html></p></html>".to_owned(),
+                "",
+            ),
+        ] {
+            let page = build_document(&document, "t");
+            let before = &page[..page.find(OFFLINE).expect("the policy")];
+            assert_eq!(before.trim(), doctype, "{document}");
+        }
+    }
+
+    #[test]
+    fn elements_that_reach_out_get_a_harmless_attribute_first() {
+        for (written, disarmed) in [
+            ("<link rel=preconnect href=//x.test>", "<link rel=none "),
+            ("<LINK\nrel=preconnect href=//x.test>", "<LINK rel=none "),
+            ("<link/rel=preconnect href=//x.test>", "<link rel=none "),
+            (
+                "<link =\"x\" rel=preconnect href=//x.test>",
+                "<link rel=none ",
+            ),
+            (
+                "<meta http-equiv=refresh content=0;url=//x.test>",
+                "<meta http-equiv=none ",
+            ),
+            (
+                "<iframe srcdoc=\"&lt;link rel=preconnect&gt;\"></iframe>",
+                "<iframe srcdoc=&nbsp; ",
+            ),
+            ("<iFrame/src=//x.test></iframe>", "<iFrame srcdoc=&nbsp; "),
+            (
+                "<frameset><frame src=//x.test></frameset>",
+                "<frameset><frame src=about:blank ",
+            ),
+            (
+                "<object type=application/pdf data=//x.test>a</object>",
+                "<object data type=none ",
+            ),
+            (
+                "<EMBED TYPE=application/pdf SRC=//x.test>",
+                "<EMBED src type=none ",
+            ),
+        ] {
+            let page = build_document(&format!("<p>x</p>{written}"), "t");
+            let body = &page[page.find("<p>x</p>").expect("the body") + 8..];
+            assert!(body.starts_with(disarmed), "{written}: {body}");
+        }
+    }
+
+    #[test]
+    fn other_elements_and_escaped_text_stay_as_they_are() {
+        let document =
+            "<link-card>a</link-card><iframe-box>b</iframe-box><p>&lt;link rel=x&gt;</p>";
+        assert!(build_document(document, "t").contains(document));
     }
 }

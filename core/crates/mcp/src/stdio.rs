@@ -11,6 +11,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::http::{CANCELLED, announces_tools};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
 use crate::lines::{LineBuffer, Parsed, parse_line};
 use crate::log::{Level, Log};
@@ -44,6 +45,7 @@ struct Shared {
     exited: AtomicBool,
     exit_logged: AtomicBool,
     failure: Mutex<Option<String>>,
+    tools_changed: Arc<Notify>,
     /// Told when the process ends without a stop, so the owner can drop it from what it reports.
     crashed: Arc<Notify>,
 }
@@ -75,6 +77,45 @@ impl Shared {
     }
 }
 
+/// How one process is doing, readable while a request holds its connection.
+#[derive(Clone)]
+pub struct Health(Arc<Shared>);
+
+impl Health {
+    /// Whether the process is still there to talk to.
+    pub fn is_live(&self) -> bool {
+        !self.0.stopping.load(Ordering::SeqCst) && !self.0.exited.load(Ordering::SeqCst)
+    }
+
+    /// The reason the process failed without ending, if it has.
+    pub fn failure(&self) -> Option<String> {
+        self.0.failure().clone()
+    }
+}
+
+/// Forgets a request once nobody waits for its answer any more, and tells the server when it had not answered yet.
+struct Waiting<'a, P: Process> {
+    conn: &'a Conn<P>,
+    message_id: u64,
+    /// `initialize` is the one request MCP does not let a client cancel.
+    cancellable: bool,
+}
+
+impl<P: Process> Drop for Waiting<'_, P> {
+    fn drop(&mut self) {
+        let unanswered = self
+            .conn
+            .shared
+            .pending()
+            .remove(&self.message_id)
+            .is_some();
+        if unanswered && self.cancellable {
+            self.conn
+                .notify(CANCELLED, json!({"requestId": self.message_id}));
+        }
+    }
+}
+
 /// The client's end of one process: requests go out, answers come back by id, and exits are logged once.
 pub struct Conn<P: Process> {
     shared: Arc<Shared>,
@@ -96,6 +137,7 @@ impl<P: Process> Conn<P> {
             exited: AtomicBool::new(false),
             exit_logged: AtomicBool::new(false),
             failure: Mutex::new(None),
+            tools_changed: Arc::new(Notify::new()),
             crashed,
         });
         let process = Arc::new(process);
@@ -109,14 +151,17 @@ impl<P: Process> Conn<P> {
         }
     }
 
-    /// Whether the process is still there to talk to.
-    pub fn is_live(&self) -> bool {
-        !self.shared.stopping.load(Ordering::SeqCst) && !self.shared.exited.load(Ordering::SeqCst)
+    pub fn health(&self) -> Health {
+        Health(Arc::clone(&self.shared))
     }
 
-    /// The reason the process failed without ending, if it has.
-    pub fn failure(&self) -> Option<String> {
-        self.shared.failure().clone()
+    fn is_live(&self) -> bool {
+        self.health().is_live()
+    }
+
+    /// Told when the server says that it offers other tools now.
+    pub fn tools_changed(&self) -> Arc<Notify> {
+        Arc::clone(&self.shared.tools_changed)
     }
 
     /// Whether a crash has already been logged, so a failed handshake does not log it a second time.
@@ -134,7 +179,8 @@ impl<P: Process> Conn<P> {
         self.shared.stderr_dump()
     }
 
-    /// Sends a request and waits for its answer. A reply that does not come within `limit` is an error and is dropped if it arrives late.
+    /// Sends a request and waits for its answer. One given up on, at `limit` or because the caller stopped waiting, is
+    /// cancelled, and its answer is dropped if it arrives late.
     pub async fn request(
         &mut self,
         method: &str,
@@ -150,12 +196,11 @@ impl<P: Process> Conn<P> {
 
         let (sender, receiver) = oneshot::channel();
         self.shared.pending().insert(message_id, sender);
-
-        // The reader may have seen the exit after the check above and drained before this waiter was added.
-        if !self.is_live() {
-            self.shared.pending().remove(&message_id);
-            return Err(self.not_running());
-        }
+        let _waiting = Waiting {
+            conn: self,
+            message_id,
+            cancellable: method != "initialize",
+        };
 
         let line = format!(
             "{}\n",
@@ -163,37 +208,23 @@ impl<P: Process> Conn<P> {
                 &json!({"jsonrpc": "2.0", "id": message_id, "method": method, "params": params})
             )
         );
-        // A server that stops reading its stdin would hold the write, and every other call behind it, for good.
-        match timeout(limit, self.process.write_line(line)).await {
-            Ok(true) => {}
-            Ok(false) => {
-                self.shared.pending().remove(&message_id);
-                return Err(self.not_running());
-            }
-            Err(_) => {
-                self.shared.pending().remove(&message_id);
-                return Err(format!(
-                    "The {} server did not answer {method} in time.",
-                    self.shared.id
-                ));
-            }
+        // The reader may have seen the exit after the check above and drained before this waiter was added.
+        if !self.is_live() || !self.process.write_line(line) {
+            return Err(self.not_running());
         }
 
         match timeout(limit, receiver).await {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err(format!("The {} server stopped.", self.shared.id)),
-            Err(_) => {
-                self.shared.pending().remove(&message_id);
-                Err(format!(
-                    "The {} server did not answer {method} in time.",
-                    self.shared.id
-                ))
-            }
+            Err(_) => Err(format!(
+                "The {} server did not answer {method} in time.",
+                self.shared.id
+            )),
         }
     }
 
     /// Sends a notification. Nothing comes back, so nothing is waited for.
-    pub async fn notify(&self, method: &str, params: Value) {
+    pub fn notify(&self, method: &str, params: Value) {
         if !self.is_live() {
             return;
         }
@@ -202,7 +233,7 @@ impl<P: Process> Conn<P> {
             "{}\n",
             stringify(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
         );
-        self.process.write_line(line).await;
+        self.process.write_line(line);
     }
 
     /// Marks the process as being stopped on purpose, so its exit is logged as a stop and not a crash, and ends its stdin.
@@ -226,6 +257,13 @@ impl<P: Process> Conn<P> {
 
     fn not_running(&self) -> String {
         format!("The {} server is not running.", self.shared.id)
+    }
+}
+
+/// A process nobody can talk to any more ends, such as one whose start was given up on.
+impl<P: Process> Drop for Conn<P> {
+    fn drop(&mut self) {
+        self.detach();
     }
 }
 
@@ -282,6 +320,9 @@ fn handle_line(shared: &Shared, raw: &str) {
 fn deliver(shared: &Shared, message: &Value) {
     // A message with a method is the server asking something of its own, not an answer to a call of ours.
     if message.get("method").is_some() {
+        if announces_tools(message) {
+            shared.tools_changed.notify_one();
+        }
         return;
     }
     let Some(id) = message
@@ -296,7 +337,7 @@ fn deliver(shared: &Shared, message: &Value) {
         return;
     };
 
-    let outcome = match message.get("error").filter(|error| truthy(Some(error))) {
+    let outcome = match message.get("error").filter(|error| truthy(*error)) {
         Some(error) => Err(error_text(error)),
         None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
     };
@@ -313,7 +354,7 @@ fn message_id(value: &Value) -> Option<u64> {
 }
 
 fn error_text(error: &Value) -> String {
-    match error.get("message").filter(|text| truthy(Some(text))) {
+    match error.get("message").filter(|text| truthy(*text)) {
         Some(text) => to_js_string(text),
         None => "The server reported an error.".to_owned(),
     }

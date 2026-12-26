@@ -456,7 +456,7 @@ pub fn check_access(
         .get("x-api-key")
         .map(header_text)
         .unwrap_or_default();
-    if same_key(api_key.trim_matches(is_js_space), key) {
+    if same_key(api_key.trim_matches(draggy_js::is_space), key) {
         return None;
     }
     Some(Refusal {
@@ -482,7 +482,9 @@ fn bearer_token(header: &str) -> Option<&str> {
         return None;
     }
     // `\s+` takes the white space in front, but the token keeps at least one character of its own.
-    let lead = rest.find(|c: char| !is_js_space(c)).unwrap_or(rest.len());
+    let lead = rest
+        .find(|c: char| !draggy_js::is_space(c))
+        .unwrap_or(rest.len());
     let split = if lead == rest.len() {
         rest.char_indices()
             .next_back()
@@ -498,22 +500,7 @@ fn bearer_token(header: &str) -> Option<&str> {
     if token.contains(is_line_terminator) {
         return None;
     }
-    Some(token.trim_matches(is_js_space))
-}
-
-/// The characters that JavaScript's `\s` and `trim` remove: white space and line terminators.
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
+    Some(token.trim_matches(draggy_js::is_space))
 }
 
 /// The characters that `.` does not match in a regular expression.
@@ -613,22 +600,11 @@ pub fn read_completion_request(body: &Value) -> Result<CompletionRequest, Comple
     })
 }
 
-/// A part is refused when it names a type that is truthy and is not "text". A missing or falsy type passes.
+/// A part is refused when it names a type that is draggy_js::truthy and is not "text". A missing or falsy type passes.
 fn is_non_text_part(part: &Value) -> bool {
     match part.get("type") {
-        Some(kind) => truthy(kind) && kind.as_str() != Some("text"),
+        Some(kind) => draggy_js::truthy(kind) && kind.as_str() != Some("text"),
         None => false,
-    }
-}
-
-/// JavaScript truthiness for a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -636,75 +612,8 @@ fn truthy(value: &Value) -> bool {
 fn part_text(part: &Value) -> String {
     match part.get("text") {
         None | Some(Value::Null) => String::new(),
-        Some(text) => js_string(text),
+        Some(text) => draggy_js::to_string(text),
     }
-}
-
-/// `String(value)` for a JSON value, as a text part is converted.
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => js_number(number.as_f64().unwrap_or(f64::NAN)),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    js_string(item)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// `Number.prototype.toString` for a double: shortest digits, in fixed or exponent form as JavaScript picks.
-fn js_number(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-
-    let sign = if value < 0.0 { "-" } else { "" };
-    // `{:e}` gives the shortest digits that round-trip, such as `1.5e-7`.
-    let scientific = format!("{:e}", value.abs());
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .unwrap_or((scientific.as_str(), "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let point = exponent + 1;
-    let count = digits.len() as i32;
-
-    let body = if count <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - count) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat((-point) as usize))
-    } else {
-        let e = point - 1;
-        let e_sign = if e < 0 { "-" } else { "+" };
-        if digits.len() == 1 {
-            format!("{digits}e{e_sign}{}", e.abs())
-        } else {
-            format!("{}.{}e{e_sign}{}", &digits[..1], &digits[1..], e.abs())
-        }
-    };
-    format!("{sign}{body}")
 }
 
 /// An error body in the shape OpenAI clients know how to show.

@@ -274,7 +274,7 @@ async fn call(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let server = config::text(arg(&args, 0));
     let tool = config::text(arg(&args, 1));
     let tool_args = arg(&args, 2)
-        .filter(|value| config::truthy(Some(value)))
+        .filter(|value| config::truthy(*value))
         .cloned()
         .unwrap_or_else(|| json!({}));
     let options = CallOptions {

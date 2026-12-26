@@ -1,6 +1,7 @@
 //! Handlers for the storage channels: chats, workspaces, key-value settings, metrics, checkpoints and
 //! first-run setup. They answer in the Electron-era shapes, since the renderer is unchanged.
 
+pub(crate) use draggy_js::truthy;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,16 +62,6 @@ pub(crate) fn refused(message: &str) -> Value {
 
 pub(crate) fn closed() -> Value {
     refused(CLOSED)
-}
-
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
-    }
 }
 
 /// JavaScript's `String(value)` for what a renderer call can send.
@@ -450,7 +441,7 @@ async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 async fn checkpoint_list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = args
         .first()
-        .filter(|value| truthy(value))
+        .filter(|value| truthy(*value))
         .map(|value| js_string(Some(value)))
         .unwrap_or_default();
     let empty = json!({ "success": true, "checkpoints": [] });

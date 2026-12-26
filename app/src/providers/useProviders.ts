@@ -27,6 +27,11 @@ function providersChanged() {
   for (const listener of listeners) listener();
 }
 
+/** The keys can be read after all, so lists and menus ask again. */
+export function savedKeysOpened(): void {
+  providersChanged();
+}
+
 type Api = NonNullable<NonNullable<Window["draggy"]>["providers"]>;
 const api = (): Api | undefined => (typeof window === "undefined" ? undefined : window.draggy?.providers);
 
@@ -85,14 +90,20 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
   }, []);
 
   useEffect(() => {
+    // The catalog says which providers can be switched on, which changes when the saved keys open.
+    const loadCatalog = () =>
+      void api()
+        ?.catalog()
+        .then(setCatalog)
+        .catch(swallowed("providers", "the main process already logged this call"));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch populates instances on mount
     void reload();
-    void api()
-      ?.catalog()
-      .then(setCatalog)
-      .catch(swallowed("providers", "the main process already logged this call"));
+    loadCatalog();
     if (scanOnOpen) void scan();
-    return onProvidersChange(() => void reload());
+    return onProvidersChange(() => {
+      void reload();
+      loadCatalog();
+    });
   }, [reload, scan, scanOnOpen]);
 
   /** Runs one change, then lists again, so the page shows what main kept rather than what was asked. */

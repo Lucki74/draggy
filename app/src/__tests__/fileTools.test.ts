@@ -9,6 +9,7 @@ import {
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { SearchStep } from "../types";
 import fileSteps from "../../../shared/fixtures/tools/file-steps.json";
+import lspDiagnostics from "../../../shared/fixtures/tools/lsp-diagnostics.json";
 import filePlaces from "../../../shared/fixtures/tools/file-tools-place.json";
 
 /** File tools as the model meets them: calls carry the workspace, refusals come back readable, and
@@ -370,7 +371,7 @@ export async function driveFileStep(input: {
   const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
   const calls = stubFiles({ read: reply, write: reply, edit: reply });
   const report = input.diagnostics;
-  if (report) window.draggy!.lsp = { check: async () => ({ report, covered: true }) } as never;
+  if (report) window.draggy!.lsp = { check: async () => ({ report, covered: true, answered: true }) } as never;
   const { context, steps } = harness();
   const text = await runTool(input.tool, input.args, context, WITH_FOLDER);
   // What the tool asked the main process, without the workspace and chat it always sends.
@@ -407,6 +408,20 @@ export async function driveFileStep(input: {
 describe("file steps shared with the Rust tools", () => {
   it.each(fileSteps.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
     expect(await driveFileStep(entry.input as never)).toEqual(entry.expected);
+  });
+});
+
+describe("language server answers shared with the Rust tools", () => {
+  it.each(lspDiagnostics.cases.map((entry) => [entry.name, entry] as const))("%s", async (_name, entry) => {
+    const { path, found } = entry.input;
+    stubFiles({ edit: { success: true, path, checkpointId: 1, replaced: 1, before: "1", after: "2", bytes: 1 } });
+    window.draggy!.lsp = { check: async () => ({ ...found, path }) } as never;
+    const run = (tool: string, args: Record<string, unknown>) => runTool(tool, args, harness().context, WITH_FOLDER);
+    const edited = await run("edit_file", { path, find: "1", replace: "2" });
+    expect({
+      tool: await run("lsp_diagnostics", { path }),
+      edit: edited.replace(`TOOL RESULT (edit_file): Replaced 1 occurrence(s) in ${path}.`, ""),
+    }).toEqual(entry.expected);
   });
 });
 

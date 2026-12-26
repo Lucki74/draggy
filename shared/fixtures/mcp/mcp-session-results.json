@@ -432,6 +432,72 @@
         }
       },
       "expected": "{\"x\":3,\"y\":0.5}"
+    },
+    {
+      "name": "names a resource link with its address, type and description",
+      "input": {
+        "op": "render",
+        "result": {
+          "content": [
+            {
+              "type": "resource_link",
+              "uri": "file:///project/src/main.rs",
+              "name": "main.rs",
+              "description": "Primary entry point",
+              "mimeType": "text/x-rust"
+            }
+          ]
+        }
+      },
+      "expected": "[resource link: main.rs, file:///project/src/main.rs (text/x-rust): Primary entry point]"
+    },
+    {
+      "name": "prefers a resource link's title to its name",
+      "input": {
+        "op": "render",
+        "result": {
+          "content": [
+            {
+              "type": "resource_link",
+              "uri": "https://example.com/q3",
+              "name": "q3.pdf",
+              "title": "Third quarter"
+            }
+          ]
+        }
+      },
+      "expected": "[resource link: Third quarter, https://example.com/q3]"
+    },
+    {
+      "name": "names a resource link that has only an address",
+      "input": {
+        "op": "render",
+        "result": {
+          "content": [
+            {
+              "type": "resource_link",
+              "uri": "https://example.com/page"
+            }
+          ]
+        }
+      },
+      "expected": "[resource link: https://example.com/page]"
+    },
+    {
+      "name": "names an interface behind a resource link as an interface",
+      "input": {
+        "op": "render",
+        "result": {
+          "content": [
+            {
+              "type": "resource_link",
+              "uri": "ui://chart",
+              "name": "Chart"
+            }
+          ]
+        }
+      },
+      "expected": "[interface: ui://chart]"
     }
   ]
 }

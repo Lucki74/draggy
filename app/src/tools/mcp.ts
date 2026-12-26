@@ -256,7 +256,8 @@ export function syncMcpTools(
 
   const specs: ToolSpec[] = [];
   for (const server of servers) {
-    if (server.status !== "ready") continue;
+    // A server that crashed is idle, and a call starts it again.
+    if (server.status !== "ready" && server.status !== "idle") continue;
     for (const tool of server.tools) {
       specs.push(describeMcpTool(server.id, tool, call));
     }

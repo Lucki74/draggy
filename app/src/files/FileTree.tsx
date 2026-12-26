@@ -1,11 +1,13 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { backendError } from "../backendErrors";
 import { Icon } from "../ui/icons/Icon";
 import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
+import type { FileAction } from "./useFileAction";
+import { Button } from "../ui/Button";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { isCodeFile, isImageFile, isMarkdownFile } from "../canvas/drafts";
 import type { DirectoryEntry, GitChange, GitChangeKind, GitStatus } from "../types";
 import { useConfirm } from "../settings/useConfirm";
-import { swallowed } from "../logger";
 import { OpenOutsideContext } from "../chat/openFileContext";
 
 interface FileTreeProps {
@@ -14,6 +16,8 @@ interface FileTreeProps {
   selected: string | null;
   onSelect: (entry: DirectoryEntry) => void;
   t: (key: string) => string;
+  /** From the screen's `useFileAction`, which shows what went wrong. */
+  act: FileAction;
   /** Bumped by the screen when something on disk changed under it. */
   revision?: number;
   gitStatus?: GitStatus | null;
@@ -73,6 +77,7 @@ export default function FileTree({
   selected,
   onSelect,
   t,
+  act,
   revision = 0,
   gitStatus,
   onAttachContext,
@@ -87,7 +92,8 @@ export default function FileTree({
   const loaded = cache.revision === revision ? cache.dirs : {};
 
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set([root]));
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  /** Why each folder that could not be read was refused. */
+  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
   const [showFolded, setShowFolded] = useState<ReadonlySet<string>>(new Set());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -103,8 +109,7 @@ export default function FileTree({
   const moveInto = async (source: string, folder: string) => {
     const api = window.draggy?.files;
     if (!api || sameOrInside(folder, source) || parentOf(source) === folder.replace(/[\\/]+$/, "")) return;
-    const result = await api.move(workspaceId, source, joinPath(folder, baseName(source)));
-    if (result?.success) {
+    if (await act("fileNotMoved", source, () => api.move(workspaceId, source, joinPath(folder, baseName(source))))) {
       setOpen((prev) => new Set(prev).add(folder));
     }
   };
@@ -115,7 +120,10 @@ export default function FileTree({
       title: t("deleteFileTitle").replace("{name}", () => entry.name),
       body: t("deleteFileBody"),
       confirmLabel: t("delete"),
-      onConfirm: () => void window.draggy?.files?.remove(workspaceId, entry.path),
+      onConfirm: () => {
+        const api = window.draggy?.files;
+        if (api) void act("fileNotDeleted", entry.path, () => api.remove(workspaceId, entry.path));
+      },
     });
 
   const gitChangeMap = useMemo(() => {
@@ -169,17 +177,30 @@ export default function FileTree({
   ];
   };
 
+  const forgetFailure = useCallback((folder: string) => {
+    setFailed((prev) => (prev.has(folder) ? new Map([...prev].filter(([path]) => path !== folder)) : prev));
+  }, []);
+
+  /** The newest read of each folder. An older one that answers later is out of date. */
+  const reads = useRef(new Map<string, symbol>());
+
   const load = useCallback(
     async (folder: string) => {
       const api = window.draggy?.files;
       if (!api) return;
+      const read = Symbol(folder);
+      reads.current.set(folder, read);
 
-      const result = await api.list(workspaceId, folder).catch(swallowed("files", "the main process already logged this call"));
+      const result = await api
+        .list(workspaceId, folder)
+        .catch((error: unknown) => ({ success: false, entries: undefined, error: error instanceof Error ? error.message : String(error) }));
+      if (reads.current.get(folder) !== read) return;
 
-      if (!result?.success || !result.entries) {
-        setFailed((prev) => new Set(prev).add(folder));
+      if (!result.success || !result.entries) {
+        setFailed((prev) => new Map(prev).set(folder, result.error ?? ""));
         return;
       }
+      forgetFailure(folder);
 
       setCache((prev) => ({
         revision,
@@ -189,7 +210,7 @@ export default function FileTree({
         },
       }));
     },
-    [workspaceId, revision],
+    [workspaceId, revision, forgetFailure],
   );
 
   // Reloads all open folders when the disk changed, since `load` is rebuilt per revision.
@@ -241,20 +262,34 @@ export default function FileTree({
   const renderLevel = (folder: string, depth: number) => {
     const entries = loaded[folder];
 
+    const reason = failed.get(folder);
+
+    if (!entries && reason !== undefined) {
+      return (
+        <div role="alert" className="flex flex-col items-start gap-1 py-1 pe-2 text-xs text-danger" style={{ paddingInlineStart: depth * 12 + 8 }}>
+          <span className="max-w-full wrap-anywhere">{t("folderNotRead").replace("{reason}", () => backendError(reason))}</span>
+          <Button
+            variant="secondary"
+            size="dense"
+            onClick={() => {
+              forgetFailure(folder);
+              void load(folder);
+            }}
+          >
+            {t("retry")}
+          </Button>
+        </div>
+      );
+    }
+
     if (!entries) {
       return (
         <div
           className="flex items-center gap-2 h-7 text-xs text-text-tertiary"
           style={{ paddingInlineStart: depth * 12 + 8 }}
         >
-          {failed.has(folder) ? (
-            t("emptyFolder")
-          ) : (
-            <>
-              <Icon name="circle-notch" size={14} className="animate-spin" />
-              <span>{t("loading")}</span>
-            </>
-          )}
+          <Icon name="circle-notch" size={14} className="animate-spin" />
+          <span>{t("loading")}</span>
         </div>
       );
     }
@@ -265,7 +300,7 @@ export default function FileTree({
     if (visible.length === 0 && folded.length === 0) {
       return (
         <div
-          className="flex items-center h-7 text-xs text-text-tertiary opacity-70"
+          className="flex items-center h-7 text-xs text-text-tertiary"
           style={{ paddingInlineStart: depth * 12 + 8 }}
         >
           {t("emptyFolder")}

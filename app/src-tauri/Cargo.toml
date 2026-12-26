@@ -18,6 +18,11 @@ crate-type = ["rlib"]
 name = "draggy-win"
 path = "src/main.rs"
 
+# WebKit prints on the main thread only, so this test runs its own main.
+[[test]]
+name = "pdf_export"
+harness = false
+
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 
@@ -36,6 +41,7 @@ draggy-api = { path = "../../core/crates/api" }
 draggy-diagnostics = { path = "../../core/crates/diagnostics" }
 tracing = "0.1"
 draggy-documents = { path = "../../core/crates/documents" }
+draggy-js = { path = "../../core/crates/js" }
 draggy-engine = { path = "../../core/crates/engine" }
 draggy-mcp = { path = "../../core/crates/mcp" }
 draggy-media = { path = "../../core/crates/media" }

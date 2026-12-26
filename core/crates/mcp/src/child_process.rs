@@ -124,13 +124,12 @@ pub struct ChildProcess {
 }
 
 impl Process for ChildProcess {
-    async fn write_line(&self, line: String) -> bool {
-        let sender = self
-            .input
+    fn write_line(&self, line: String) -> bool {
+        self.input
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        sender.is_some_and(|sender| sender.send(format!("{line}\n")).is_ok())
+            .as_ref()
+            .is_some_and(|sender| sender.send(format!("{line}\n")).is_ok())
     }
 
     async fn next_event(&self) -> Event {
@@ -281,7 +280,7 @@ mod tests {
         ]
         .map(str::to_owned);
         let process = sh().spawn(&args, &Map::new()).expect("spawn");
-        assert!(process.write_line("hello".to_owned()).await);
+        assert!(process.write_line("hello".to_owned()));
         let (out, err, code) = until_exit(&process).await;
         assert_eq!(out, "got:hello\n");
         assert_eq!(err, "oops\n");
@@ -304,7 +303,7 @@ mod tests {
         let process = sh().spawn(&args, &Map::new()).expect("spawn");
         process.stop();
         until_exit(&process).await;
-        assert!(!process.write_line("late".to_owned()).await);
+        assert!(!process.write_line("late".to_owned()));
     }
 
     /// True while `pid` is a process that has not ended. A zombie waiting for its reaper has ended.

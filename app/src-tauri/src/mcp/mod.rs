@@ -128,14 +128,14 @@ impl Host {
             Arc::clone(&log),
             ports.clone(),
         );
-        let crashes = servers.crashes();
+        let changes = servers.changes();
         let servers = Arc::new(tokio::sync::Mutex::new(servers));
         let snapshot = Arc::new(Snapshot::default());
-        // A server that dies on its own leaves the list, so its tools stop being offered.
+        // A server can crash, start again or change its tools at any time. What is shown and offered follows.
         let (table, shown, events) = (Arc::clone(&servers), Arc::clone(&snapshot), app.clone());
         tauri::async_runtime::spawn(async move {
             loop {
-                crashes.notified().await;
+                changes.notified().await;
                 let states = table.lock().await.list();
                 shown.replace(states.clone());
                 crate::ipc::emit(&events, "mcp-state", json!({ "servers": states }));
@@ -195,16 +195,12 @@ impl Host {
         args: Value,
         options: &CallOptions,
     ) -> CallOutcome {
-        let link = self.servers.lock().await.link(server);
-        let outcome = match link {
-            Some(link) => link.call_tool(tool, args, options).await,
-            None => {
-                self.servers
-                    .lock()
-                    .await
-                    .call_tool(server, tool, args, options)
-                    .await
-            }
+        let mut servers = self.servers.lock().await;
+        let path = servers.call_path(server, tool, options).await;
+        drop(servers);
+        let outcome = match path {
+            Ok(link) => link.call_tool(tool, args, options).await,
+            Err(refused) => refused,
         };
         self.snapshot.replace(self.servers.lock().await.list());
         outcome

@@ -494,7 +494,7 @@ fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
     };
     format!(
         "TOOL RESULT (run_command): The command is still running: it passed its {} second limit or the user sent it away. It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}",
-        js::number_text(seconds)
+        draggy_js::number_to_string(seconds)
     )
 }
 
@@ -567,7 +567,7 @@ fn describe(
         };
         format!(
             "The command was still running after {} seconds and was stopped.{hint}",
-            js::number_text(seconds)
+            draggy_js::number_to_string(seconds)
         )
     } else {
         match (output.exit_code, &output.signal) {

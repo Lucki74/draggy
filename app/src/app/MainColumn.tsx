@@ -175,7 +175,7 @@ export function MainColumn({
 
     return (
         <ComposerQueueContext.Provider value={composerQueue ?? null}>
-        <div className="flex-1 flex flex-col min-w-0 relative">
+        <div inert={viewMode === "settings"} className="flex-1 flex flex-col min-w-0 relative">
             {(arrivingModel ?? engineInstall) && viewMode !== "settings" && (
                 <DownloadBar download={(arrivingModel ?? engineInstall)!} placement="top" language={settings.language} t={t} />
             )}

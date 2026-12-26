@@ -7,6 +7,7 @@ import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
 import type { McpServerConfig } from "../types";
+import { backendError } from "../backendErrors";
 
 interface RemoteServersProps {
   /** Every saved server, of which the ones with a url are shown here. */
@@ -68,7 +69,7 @@ export default function RemoteServers({
     });
 
     if (!saved?.success) {
-      setProblem(saved?.error ?? null);
+      setProblem(backendError(saved?.error) || null);
       return;
     }
 
@@ -91,7 +92,7 @@ export default function RemoteServers({
     act(id, async () => {
       const answer = await api?.signIn(id);
       if (answer && !answer.success) {
-        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" "));
+        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), backendError(answer.error)].filter(Boolean).join(" "));
       }
     });
 

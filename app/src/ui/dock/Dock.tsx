@@ -1,9 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { Icon, type IconName } from "../icons/Icon";
 import { IconButton } from "../IconButton";
+import { ResizeHandle } from "../ResizeHandle";
 import { PaneHeader } from "./PaneHeader";
 import type { DockLayout, PaneId } from "../../app/dockLayout";
 import { modHeld } from "../shortcuts";
+
+/** How the dock's edge moves: its limits, the start of a drag, and a width set from the keyboard. */
+export interface PaneResize {
+  min: number;
+  max: number;
+  onStart: (event: React.PointerEvent) => void;
+  onResize: (width: number) => void;
+}
 
 export interface DockProps {
   layout: DockLayout;
@@ -18,7 +27,7 @@ export interface DockProps {
   /** Whether the active tab fills the chat area. */
   isMaximized?: boolean;
   onToggleMaximize?: (pane: PaneId) => void;
-  onStartResize?: (e: React.PointerEvent) => void;
+  resize?: PaneResize;
   paneTitles?: Partial<Record<PaneId, string>>;
   paneIcons?: Partial<Record<PaneId, IconName>>;
   /** A dot on a tab: ember while the agent works there, warn while it waits for the user. */
@@ -49,7 +58,7 @@ export function Dock({
   onMovePane,
   onSplitPane,
   onUnsplit,
-  onStartResize,
+  resize,
   isMaximized = false,
   onToggleMaximize,
   paneTitles = {},
@@ -116,11 +125,16 @@ export function Dock({
           : "flex h-full flex-shrink-0 relative"
       } ${className}`}
     >
-      {onStartResize && !isMaximized && (
-        <div
-          onPointerDown={onStartResize}
-          className="w-1.5 cursor-col-resize hover:bg-rule-strong active:bg-text-secondary flex-shrink-0 select-none z-10 transition-colors"
-          title={t("resizePane")}
+      {resize && !isMaximized && (
+        <ResizeHandle
+          label={t("resizePane")}
+          width={width}
+          min={resize.min}
+          max={resize.max}
+          side="start"
+          onResize={resize.onResize}
+          onPointerDown={resize.onStart}
+          className="w-1.5 active:bg-text-secondary flex-shrink-0 select-none z-10"
         />
       )}
 
