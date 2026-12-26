@@ -78,34 +78,6 @@ jobs:
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
 
-  fixtures:
-    name: Fixtures in vitest
-    if: github.event_name != 'schedule'
-    timeout-minutes: 15
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: app
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: app/.nvmrc
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-
-      # The same JSON files run under cargo test in the job above.
-      - run: npx vitest run src/__tests__/fixtures
-
   deny:
     name: Licences and advisories (${{ matrix.workspace }})
     strategy:
