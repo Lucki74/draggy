@@ -35,7 +35,8 @@ impl<'a> Encodings<'a> {
     }
 }
 
-/// lopdf also lists the codes by letter, for writing text. That takes far more memory than the table itself.
+/// lopdf also lists the codes by letter, both for a table and for the names in /Differences. Only writing text needs
+/// that list, and it can take far more memory than everything else.
 fn drop_reverse_list(encoding: &mut Encoding<'_>) {
     match encoding {
         Encoding::UnicodeMapEncoding(table) => {
@@ -43,7 +44,10 @@ fn drop_reverse_list(encoding: &mut Encoding<'_>) {
             *table = Default::default();
             table.bf_ranges = ranges;
         }
-        Encoding::Differences(differences) => drop_reverse_list(&mut differences.base),
+        Encoding::Differences(differences) => {
+            differences.inverse = Default::default();
+            drop_reverse_list(&mut differences.base);
+        }
         _ => {}
     }
 }
@@ -195,6 +199,24 @@ mod tests {
 
     fn ranges(entries: &str) -> String {
         format!("1 beginbfrange\n{entries}\nendbfrange\n")
+    }
+
+    #[test]
+    fn a_font_keeps_its_letter_names_without_the_reverse_list() {
+        use lopdf::dictionary;
+        let names = ["ffi", "Lslash"].map(|name| Object::Name(name.into()));
+        let font = dictionary! {
+            "Type" => "Font",
+            "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => names.to_vec() },
+        };
+        let document = Document::with_version("1.5");
+        let mut encoding = font.get_font_encoding(&document).expect("reads");
+        let before = encoding.bytes_to_string(&[0, 1, b'A']).expect("decodes");
+        assert_eq!(before, "\u{FB03}\u{141}A");
+        drop_reverse_list(&mut encoding);
+        let after = encoding.bytes_to_string(&[0, 1, b'A']).expect("decodes");
+        assert_eq!(after, before);
+        assert!(matches!(encoding, Encoding::Differences(names) if names.inverse.is_empty()));
     }
 
     #[test]
