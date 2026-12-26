@@ -103,7 +103,7 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
    file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
-3. A changed pin's files reach the dev release first. On a push to `main` the `sandbox-publish` job adds them to
+3. A changed pin's files reach the dev release first. In a dev build the `sandbox-publish` job adds them to
    `build-latest-dev` once they pass their pins, without waiting for the Windows, macOS and Linux jobs, so an app that
    carries the new pin finds them even when one of those jobs fails. The next stable build carries them too. To test a
    pin before it is merged, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or
@@ -142,10 +142,11 @@ Installs that predate Tauri read other files. Electron builds use electron-updat
 
 ## The dev channel
 
-A push to `main` that changes `app/`, `core/` or `shared/` runs the Release workflow on the dev channel. Markdown files,
-the vitest tests and the gallery do not count. A newer push cancels a dev build still running; a stable build is never
-cancelled. The dev build is version `3.0.N-dev.R`, where N is the next build number and R the workflow run, so it sorts
-after build N-1 and before build N. `draggy --version` prints `draggy build N-dev.R`.
+Every two hours the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
+`main` since the commit `build-latest-dev` points at. Markdown files, tests, the gallery and the screenshot and debugging
+scripts do not count. A running build is never cancelled. The dev build is version `3.0.N-dev.R`, where N is the next
+build number and R the workflow run, so it sorts after build N-1 and before build N. `draggy --version` prints
+`draggy build N-dev.R`.
 
 It runs the same jobs and checks as a stable build, then replaces the files of one prerelease, `build-latest-dev`:
 the sandbox files as soon as they are checked, the installers once every system is built, the `latest-<os>.json` feeds
