@@ -12,7 +12,7 @@ use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner};
 use draggy_mcp::process::{Event, Launcher, Process};
 use draggy_mcp::provision::InstallCommand;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 
 /// How the server answers one request.
 #[derive(Debug, Clone, PartialEq)]
@@ -385,6 +385,8 @@ pub struct ProvisionState {
     pub installs: Vec<Vec<String>>,
     /// Whether a successful install makes its package found. False models an install that leaves no entry point.
     pub adds_on_install: bool,
+    /// Keeps an install running until it is told.
+    pub hold: Option<Arc<Notify>>,
 }
 
 /// A provisioner the test scripts: which packages are on disk, whether npm exists, and how an install ends.
@@ -403,6 +405,7 @@ impl FakeProvisioner {
                 install_outcome: None,
                 installs: Vec::new(),
                 adds_on_install: true,
+                hold: None,
             })),
         }
     }
@@ -433,6 +436,14 @@ impl Provisioner for FakeProvisioner {
         let mut state = lock_provision(&self.state);
         state.installs.push(command.args.clone());
         let outcome = state.install_outcome.clone().unwrap_or(Ok(()));
+        if let Some(hold) = state.hold.clone() {
+            let (shared, package) = (Arc::clone(&self.state), command.args.get(1).cloned());
+            return Box::pin(async move {
+                hold.notified().await;
+                lock_provision(&shared).installed.extend(package);
+                outcome
+            });
+        }
         if let (Ok(()), true, Some(package)) = (
             &outcome,
             state.adds_on_install,
