@@ -30,9 +30,17 @@ relay.example.com {
 }
 ```
 
-The relay pings each connection every 25 seconds, so your proxy's idle timeout needs to be longer than that.
+The relay pings each connection every 25 seconds, so your proxy's idle timeout needs to be longer than that. A computer that has not answered for 75 seconds loses its room.
 
 Then, in Draggy, open Settings > Remote access, choose Advanced and enter `wss://relay.example.com`.
+
+## Limits
+
+The relay holds 10,000 rooms, one for each computer that is connected. One network address may hold 100 of them, and an IPv6 /64 counts as one address.
+
+Behind a proxy, every computer seems to come from the proxy's address. Start the relay with `--proxies 1` so it reads the real address from the `X-Forwarded-For` header your proxy adds, or with a higher number if several proxies are chained and each one adds to that header. Only set it when the relay can't be reached without going through the proxy, because anyone who calls it directly can write that header themselves. With Docker, add `--listen 0.0.0.0:8787 --proxies 1` after the image name.
+
+Without `--proxies` the header is ignored, and the limit per address is not applied to local and private addresses, since those are usually a proxy.
 
 ## What it can see
 
