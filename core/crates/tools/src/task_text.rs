@@ -40,8 +40,18 @@ fn is_control(c: char) -> bool {
 /// Output as a person would see it at the end: no color codes, progress bars reduced to their last frame,
 /// and runs of identical lines folded into `line (x37)`.
 pub fn clean_output(text: &str) -> String {
+    let mut folder = LineFolder::default();
+    for line in visible_lines(text) {
+        folder.push(line);
+    }
+    folder.finish();
+    folder.text
+}
+
+/// The lines of raw output without color codes and control characters, each reduced to its last frame.
+pub(crate) fn visible_lines(text: &str) -> Vec<String> {
     let plain = ANSI.replace_all(text, "").replace("\r\n", "\n");
-    let lines: Vec<String> = plain
+    plain
         .split('\n')
         .map(|line| {
             let frames: Vec<&str> = line.split('\r').collect();
@@ -52,24 +62,55 @@ pub fn clean_output(text: &str) -> String {
             }
             frames[last].chars().filter(|c| !is_control(*c)).collect()
         })
-        .collect();
+        .collect()
+}
 
-    let mut folded: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let mut j = i + 1;
-        while j < lines.len() && lines[j] == lines[i] {
-            j += 1;
+/// Folds runs of identical lines while lines keep arriving.
+#[derive(Default)]
+pub(crate) struct LineFolder {
+    /// The lines whose run is over, each with its line break.
+    pub(crate) text: String,
+    /// The last line and how often it has come in a row, when it may still repeat.
+    pub(crate) run: Option<(String, usize)>,
+}
+
+impl LineFolder {
+    pub(crate) fn push(&mut self, line: String) {
+        if let Some((repeated, count)) = &mut self.run
+            && *repeated == line
+        {
+            *count += 1;
+            return;
         }
-        let count = j - i;
-        if count > 2 && !lines[i].trim().is_empty() {
-            folded.push(format!("{} (x{count})", lines[i]));
+        self.end_run();
+        if line.trim().is_empty() {
+            // Blank lines are never folded.
+            self.text.push_str(&line);
+            self.text.push('\n');
         } else {
-            folded.push(lines[i..j].join("\n"));
+            self.run = Some((line, 1));
         }
-        i = j;
     }
-    folded.join("\n")
+
+    fn end_run(&mut self) {
+        let Some((line, count)) = self.run.take() else {
+            return;
+        };
+        if count > 2 {
+            self.text.push_str(&format!("{line} (x{count})\n"));
+        } else {
+            for _ in 0..count {
+                self.text.push_str(&line);
+                self.text.push('\n');
+            }
+        }
+    }
+
+    /// Writes the last run out. The last line of a text has no line break.
+    pub(crate) fn finish(&mut self) {
+        self.end_run();
+        self.text.pop();
+    }
 }
 
 /// A cut text and whether it was cut.

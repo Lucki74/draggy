@@ -20,6 +20,7 @@ use crate::shell::{HostLookup, ShellError, command_env, shell_invocation};
 use crate::spawn::{
     CancelToken, StdChild as Child, StdChildStdin as ChildStdin, spawn_task_blocking,
 };
+use crate::task_match::OutputSearch;
 use crate::task_text::{
     MAX_OUTPUT_CHARS, clean_output, clip_with_pointer, grep_lines, slice_since, tail_lines,
 };
@@ -130,6 +131,7 @@ struct Run {
     buf: String,
     /// Characters dropped from the front of `buf`; offsets stay absolute across drops.
     dropped: usize,
+    dropped_bytes: usize,
     status: Status,
     exit_code: Option<i32>,
     ended_at: Option<Instant>,
@@ -296,6 +298,7 @@ impl TaskManager {
             state: Mutex::new(Run {
                 buf: String::new(),
                 dropped: 0,
+                dropped_bytes: 0,
                 status: Status::Running,
                 exit_code: None,
                 ended_at: None,
@@ -439,12 +442,13 @@ impl TaskManager {
         cancel: &CancelToken,
     ) -> Result<WaitResult, TaskError> {
         let task = self.find(chat, id)?;
-        let regex = pattern
+        let mut search = pattern
             .filter(|p| !p.is_empty())
             .map(|p| {
                 RegexBuilder::new(p)
                     .case_insensitive(true)
                     .build()
+                    .map(|regex| OutputSearch::new(regex, p))
                     .map_err(|_| TaskError::BadPattern)
             })
             .transpose()?;
@@ -455,23 +459,19 @@ impl TaskManager {
         let mut timed_out = false;
         let mut cancelled = false;
         loop {
-            if let Some(regex) = &regex {
-                let fresh = clean_output(&run.buf);
-                if regex.is_match(&fresh) {
-                    matched = true;
-                    break;
-                }
-            }
-            if !run.status.is_running() {
-                break;
-            }
-            if cancel.is_cancelled() {
-                cancelled = true;
-                break;
-            }
+            let ended = !run.status.is_running();
+            let stopped = cancel.is_cancelled();
             let now = Instant::now();
-            if now >= deadline {
-                timed_out = true;
+            let last = ended || stopped || now >= deadline;
+            if let Some(search) = &mut search
+                && search.matches(&run.buf, run.dropped_bytes, last)
+            {
+                matched = true;
+                break;
+            }
+            if last {
+                cancelled = !ended && stopped;
+                timed_out = !ended && !stopped;
                 break;
             }
             let step = (deadline - now).min(Duration::from_millis(100));
@@ -644,6 +644,7 @@ fn append(task: &Task, sink: &Mutex<Option<File>>, text: &str) {
                 .map_or(run.buf.len(), |(i, _)| i);
             run.buf.drain(..at);
             run.dropped += drop_chars;
+            run.dropped_bytes += at;
         }
     }
     task.changed.notify_all();
@@ -784,6 +785,32 @@ mod tests {
         assert!(found.matched && found.info.status.is_running());
         let stopped = m.stop("chat", &info.id).expect("stop");
         assert_eq!(stopped.status, Status::Stopped);
+    }
+
+    #[test]
+    fn a_wait_without_a_match_says_why_it_ended() {
+        let (manager, dir) = manager();
+        let info = start(&manager, dir.path(), "echo starting; sleep 1; echo done");
+        let wait = |timeout, cancel: &CancelToken| {
+            let result = manager
+                .wait("chat", &info.id, Some("ready"), timeout, cancel)
+                .expect("wait");
+            assert!(!result.matched);
+            (result.timed_out, result.cancelled, result.info.status)
+        };
+        let token = CancelToken::new();
+        let short = wait(Duration::from_millis(50), &token);
+        assert_eq!(short, (true, false, Status::Running));
+        let whole = wait(Duration::from_secs(10), &token);
+        assert_eq!(whole, (false, false, Status::Exited));
+
+        let info = start(&manager, dir.path(), "sleep 30");
+        token.cancel();
+        let stopped = manager
+            .wait("chat", &info.id, Some("ready"), MAX_WAIT, &token)
+            .expect("wait");
+        assert!(stopped.cancelled && !stopped.timed_out && !stopped.matched);
+        manager.shutdown();
     }
 
     #[test]

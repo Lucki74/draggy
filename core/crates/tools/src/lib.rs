@@ -11,6 +11,7 @@ pub mod shell;
 pub mod shells;
 pub mod skills;
 pub mod spawn;
+mod task_match;
 pub mod task_text;
 pub mod tasks;
 pub mod vm;
