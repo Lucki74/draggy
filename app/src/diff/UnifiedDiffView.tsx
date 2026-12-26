@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { DiffLine, ParsedFileDiff } from "./diffParser";
 import { LINE_MARKS, LINE_TINTS, segmentStyle, useDiffHighlight, type Segment } from "./diffHighlight";
 
@@ -21,7 +22,7 @@ export function LineCode({ line, runs, className = "" }: { line: DiffLine; runs?
 }
 
 /** One column of lines, each with its number and a tint for what changed. */
-export function UnifiedDiffView({ fileDiff }: UnifiedDiffViewProps) {
+export const UnifiedDiffView = memo(function UnifiedDiffView({ fileDiff }: UnifiedDiffViewProps) {
   const runs = useDiffHighlight(fileDiff);
 
   return (
@@ -48,4 +49,4 @@ export function UnifiedDiffView({ fileDiff }: UnifiedDiffViewProps) {
       ))}
     </div>
   );
-}
+});
