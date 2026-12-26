@@ -699,3 +699,190 @@ fn malformed_heads_are_refused_with_400() {
         assert_eq!(status, Some(BAD_REQUEST), "{head:?}");
     }
 }
+
+/// Listens with a backlog already full, so Linux drops every new SYN and a connection attempt stalls.
+struct Stalled {
+    _listener: TcpListener,
+    _fillers: JoinSet<io::Result<TcpStream>>,
+}
+
+impl Stalled {
+    fn bind(address: &str, port: u16) -> Self {
+        let socket = tokio::net::TcpSocket::new_v4().expect("opens");
+        let address = std::net::SocketAddr::new(ip(address), port);
+        socket.bind(address).expect("binds");
+        let listener = socket.listen(1).expect("listens");
+        let mut fillers = JoinSet::new();
+        for _ in 0..4 {
+            fillers.spawn(TcpStream::connect(address));
+        }
+        Self {
+            _listener: listener,
+            _fillers: fillers,
+        }
+    }
+}
+
+/// Asks for a tunnel to `addresses` with the first `stalled` of them blackholed, and times the answer.
+async fn race_to(
+    addresses: &[&str],
+    stalled: usize,
+    port: u16,
+    adjust: impl FnOnce(&mut Policy),
+) -> (String, Duration) {
+    let _stalled: Vec<Stalled> = addresses[..stalled]
+        .iter()
+        .map(|address| Stalled::bind(address, port))
+        .collect();
+    sleep(Duration::from_millis(100)).await;
+    let resolver = Fixed(addresses.iter().map(|text| ip(text)).collect());
+    let mut policy = allowing(addresses, port);
+    adjust(&mut policy);
+    let spare = policy.racers.available_permits();
+    let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+    let started = Instant::now();
+    let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+    let took = started.elapsed();
+    // A cancelled attempt gives its permit back when the runtime drops it, just after the race ends.
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(policy.racers.available_permits(), spare);
+    (answer, took)
+}
+
+/// Accepts and closes connections on 127.0.0.2, so a tunnel to it ends at once.
+async fn healthy() -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+    let port = listener.local_addr().expect("has an address").port();
+    let accepting = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    (port, accepting)
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux stalls on a full backlog"
+)]
+async fn each_stalled_address_costs_one_stagger_before_the_healthy_one_answers() {
+    let addresses = ["127.0.0.3", "127.0.0.4", "127.0.0.2"];
+    for stalled in 0..=2 {
+        let (port, accepting) = healthy().await;
+        let (answer, took) = race_to(&addresses[2 - stalled..], stalled, port, |_| {}).await;
+        accepting.abort();
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{stalled}: {answer}");
+        let least = CONNECT_STAGGER * u32::try_from(stalled).expect("fits");
+        assert!(
+            took >= least && took < least + CONNECT_STAGGER,
+            "{stalled} stalled addresses took {took:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Windows retries a refused connection and macOS has only 127.0.0.1"
+)]
+async fn a_refused_address_moves_on_without_waiting_for_the_stagger() {
+    let (port, accepting) = healthy().await;
+    let (answer, took) = race_to(&["127.0.0.3", "127.0.0.2"], 0, port, |_| {}).await;
+    accepting.abort();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(took < CONNECT_STAGGER, "took {took:?}");
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux stalls on a full backlog"
+)]
+async fn dead_addresses_end_in_502_by_the_connect_timeout() {
+    let (port, accepting) = healthy().await;
+    accepting.abort();
+    let limit = Duration::from_millis(600);
+    let shorten = |policy: &mut Policy| policy.connect_timeout = limit;
+    let (answer, took) = race_to(&["127.0.0.3", "127.0.0.4"], 2, port, shorten).await;
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+    assert!(answer.ends_with("public.test timed out\n"), "{answer}");
+    assert!(took >= limit && took < limit * 2, "took {took:?}");
+
+    let (answer, took) = race_to(&["127.0.0.5", "127.0.0.6"], 0, port, |_| {}).await;
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+    assert!(answer.contains("at 127.0.0.6: "), "{answer}");
+    assert!(took < CONNECT_STAGGER, "took {took:?}");
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux stalls on a full backlog"
+)]
+async fn a_vm_without_spare_racers_keeps_to_one_attempt_at_a_time() {
+    let (port, accepting) = healthy().await;
+    let (answer, _) = race_to(&["127.0.0.3", "127.0.0.2"], 1, port, |policy| {
+        policy.connect_timeout = Duration::from_millis(800);
+        policy.racers = Arc::new(Semaphore::new(0));
+    })
+    .await;
+    accepting.abort();
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+}
+
+#[tokio::test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS has only 127.0.0.1 on its loopback interface"
+)]
+async fn a_refused_address_behind_others_stops_the_race_before_any_connection() {
+    let listener = TcpListener::bind("127.0.0.2:0").await.expect("binds");
+    let port = listener.local_addr().expect("has an address").port();
+    let request = format!("CONNECT public.test:{port} HTTP/1.1\r\n\r\n");
+    // 10.0.0.1 is private and not allowed; 127.0.0.1 is allowed but is this computer's own address.
+    for (last, reason) in [
+        ("10.0.0.1", "a private or local address"),
+        ("127.0.0.1", "this computer's own address or network"),
+    ] {
+        let resolver = Fixed(vec![ip("127.0.0.3"), ip("127.0.0.2"), ip(last)]);
+        let policy = allowing(&["127.0.0.3", "127.0.0.2", "127.0.0.1"], port);
+        let answer = exchange(request.as_bytes(), &resolver, &policy).await;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+        assert!(
+            answer.ends_with(&format!("public.test is {last}, {reason}\n")),
+            "{answer}"
+        );
+    }
+    assert_no_connection(&listener).await;
+}
+
+// Skips the check before connecting, so only the one on the connected stream can refuse.
+#[tokio::test]
+async fn a_race_won_by_this_computers_own_address_is_refused() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let port = listener.local_addr().expect("has an address").port();
+    let host = Host::Name("self.test".to_owned());
+    let won = race(&host, vec![ip("127.0.0.1")], port, &Policy::default()).await;
+    let reject = won.expect_err("the own address was let through");
+    assert_eq!(reject.status, FORBIDDEN);
+    assert_eq!(
+        reject.reason,
+        "self.test is 127.0.0.1, this computer's own address"
+    );
+}
+
+#[test]
+fn address_families_alternate_from_the_resolvers_first_choice() {
+    let order = |texts: &[&str]| alternate_families(texts.iter().map(|text| ip(text)).collect());
+    let expected = |texts: &[&str]| texts.iter().map(|text| ip(text)).collect::<Vec<_>>();
+    assert_eq!(
+        order(&["2003::1", "2003::2", "2003::3", "8.8.8.8", "8.8.4.4"]),
+        expected(&["2003::1", "8.8.8.8", "2003::2", "8.8.4.4", "2003::3"])
+    );
+    assert_eq!(
+        order(&["8.8.8.8", "2003::1", "2003::2", "::ffff:8.8.4.4"]),
+        expected(&["8.8.8.8", "2003::1", "::ffff:8.8.4.4", "2003::2"])
+    );
+    assert_eq!(
+        order(&["8.8.8.8", "8.8.4.4"]),
+        expected(&["8.8.8.8", "8.8.4.4"])
+    );
+    assert!(order(&[]).is_empty());
+}
