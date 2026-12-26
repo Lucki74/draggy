@@ -350,7 +350,7 @@ pub(crate) fn rebuild(db_path: &Path) -> Result<(Connection, PathBuf), StorageEr
     }
 
     let conn = Connection::open(db_path)?;
-    conn.execute_batch(schema::SCHEMA)?;
+    schema::prepare(&conn)?;
     tracing::info!(target: "storage.recover", rescued, "rebuilt the database");
     Ok((conn, quarantine))
 }
@@ -396,7 +396,7 @@ pub(crate) fn finish(db_path: &Path) -> Result<Option<PathBuf>, StorageError> {
 /// Makes a database at `fresh` and fills it from the damaged one. It is closed again, so its journal is written in.
 fn build(fresh: &Path, damaged: &Path) -> Result<usize, StorageError> {
     let conn = Connection::open(fresh)?;
-    conn.execute_batch(schema::SCHEMA)?;
+    schema::prepare(&conn)?;
     migrate::ensure_columns(&conn)?;
     let rescued = if damaged.exists() {
         salvage(&conn, damaged)?

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::chat_writes::chat_exists;
 use crate::research::table_exists;
-use crate::{Storage, StorageError};
+use crate::{Storage, StorageError, schema};
 
 /// Created on first save, not at open, so a database that never queued keeps the schema 1.2.7 knows.
 pub(crate) const QUEUE_SCHEMA: &str = r#"
@@ -91,6 +91,7 @@ impl Storage {
                 imported += 1;
             }
             tx.commit()?;
+            schema::sync_commits(conn)?;
             Ok(imported)
         })
     }
