@@ -86,12 +86,12 @@ async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
         provisioner: Arc::new(NoPackages),
         clock: Arc::new(Zero),
     };
-    let mut servers = Servers::new(Offline, NoLauncher, Arc::new(Nothing), ports);
+    let servers = Servers::new(Offline, NoLauncher, Arc::new(Nothing), ports);
     let config = ServerConfig {
         command: Some("fake".to_owned()),
         ..ServerConfig::default()
     };
-    servers.live.push(Live {
+    servers.table().live.push(Live {
         id: "fake".to_owned(),
         launch: Arc::new(Launch {
             definition: direct_definition("fake", &config).expect("it names a program"),

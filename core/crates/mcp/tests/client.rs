@@ -72,7 +72,7 @@ fn a_crash_nobody_asked_about_is_logged_and_leaves_the_server_idle() {
     run(async {
         let recorder = Arc::new(Recorder::default());
         let fake = Fake::new(Vec::new());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake },
             DyingLauncher,
             recorder.clone(),
@@ -100,7 +100,7 @@ fn a_crash_nobody_asked_about_is_logged_and_leaves_the_server_idle() {
 fn a_crash_nobody_asked_about_is_announced() {
     run(async {
         let fake = Fake::new(Vec::new());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake },
             DyingLauncher,
             Arc::new(Recorder::default()),
@@ -122,7 +122,7 @@ fn a_crash_nobody_asked_about_is_announced() {
 fn a_stop_is_not_announced_as_a_crash() {
     run(async {
         let fake = Fake::new(vec![session(json!({"replies": [init(), list(&["note"])]}))]);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -155,7 +155,7 @@ fn an_interface_past_the_size_limit_is_not_handed_over() {
                 {"uri": "ui://board/1", "mimeType": "text/html", "text": markup}]}},
         ]}))]);
         let recorder = Arc::new(Recorder::default());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             recorder.clone(),
@@ -190,7 +190,7 @@ fn a_held_token_goes_out_as_a_bearer_header() {
         ports
             .vault
             .set("oauth:docs", json!({"access_token": "tok-123"}));
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -219,7 +219,7 @@ fn an_argument_never_reaches_the_log_in_any_form_but_its_short_hash() {
             {"method": "tools/call", "result": {"content": [{"type": "text", "text": "ok"}]}},
         ]}))]);
         let recorder = Arc::new(Recorder::default());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             recorder.clone(),
@@ -253,7 +253,7 @@ fn a_session_that_answers_nothing_is_a_timeout_not_a_hang() {
             replies: VecDeque::from([reply(Answer::Silent)]),
             ..Session::default()
         }]);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -285,7 +285,7 @@ fn the_limits_come_in_as_parameters() {
             handshake: Duration::from_millis(250),
             call: CALL_TIMEOUT,
         };
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -403,7 +403,7 @@ fn a_local_server_runs_its_own_command_without_npm() {
         let fake = Fake::new(vec![session(json!({"replies": [init(), list(&[])]}))]);
         let provisioner = FakeProvisioner::new(true, true, &[]);
         let (launcher, started_with) = recording(&fake);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             launcher,
             Arc::new(Recorder::default()),
@@ -453,7 +453,7 @@ fn a_package_that_is_not_installed_is_installed_then_run_from_its_entry_point() 
         let provisioner = FakeProvisioner::new(true, true, &[]);
         let (launcher, started_with) = recording(&fake);
         let recorder = Arc::new(Recorder::default());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             launcher,
             recorder.clone(),
@@ -507,7 +507,7 @@ fn a_failed_install_is_logged_and_its_stderr_is_the_error() {
             .install_outcome = Some(Err("npm ERR! 404 Not Found".to_owned()));
         let (launcher, started_with) = recording(&fake);
         let recorder = Arc::new(Recorder::default());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             launcher,
             recorder.clone(),
@@ -550,7 +550,7 @@ fn an_install_that_leaves_no_entry_point_says_so_and_starts_nothing() {
             .unwrap_or_else(PoisonError::into_inner)
             .adds_on_install = false;
         let (launcher, started_with) = recording(&fake);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             launcher,
             Arc::new(Recorder::default()),
@@ -578,7 +578,7 @@ fn an_install_that_leaves_no_entry_point_says_so_and_starts_nothing() {
 fn extensions_that_are_not_set_up_yet_are_refused_before_anything_else() {
     run(async {
         let fake = Fake::new(Vec::new());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -603,7 +603,7 @@ fn a_sign_out_forgets_the_token_before_the_server_stops() {
             "oauth:docs",
             json!({"access_token": "tok-123", "refresh_token": "rt"}),
         );
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -632,7 +632,7 @@ fn a_process_error_during_a_call_fails_the_call_and_lists_the_server_as_failed()
             {"process_error": "pipe broke"},
         ]}))]);
         let recorder = Arc::new(Recorder::default());
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             recorder.clone(),
@@ -671,7 +671,7 @@ fn a_direct_server_named_like_a_catalogue_entry_runs_what_it_was_given() {
         let fake = Fake::new(vec![session(
             json!({"replies": [init(), list(&["search"])]}),
         )]);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -699,7 +699,7 @@ fn a_direct_server_sends_its_headers_on_every_post_and_on_the_delete() {
         let initialized = json!({"method": "initialize", "headers": {"mcp-session-id": "s-1"}, "result": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "docs", "version": "1"}}});
         let fake = Fake::new(vec![session(json!({"replies": [initialized, list(&[])]}))]);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             Arc::new(Recorder::default()),
@@ -772,7 +772,7 @@ fn tool_names(servers: &Servers<FakeHttp, FakeLauncher>) -> Vec<String> {
 #[test]
 fn a_call_in_an_ended_session_opens_a_new_one_and_is_sent_there_once() {
     run(async {
-        let (fake, _, mut servers) = scripted(json!([
+        let (fake, _, servers) = scripted(json!([
             opens_session("s-1"),
             list(&["note"]),
             {"status": 404, "body": "session not found"},
@@ -822,7 +822,7 @@ fn a_call_in_an_ended_session_opens_a_new_one_and_is_sent_there_once() {
 fn a_call_refused_in_the_new_session_too_is_not_sent_a_third_time() {
     run(async {
         let gone = json!({"status": 404, "body": "session not found"});
-        let (fake, _, mut servers) = scripted(json!([
+        let (fake, _, servers) = scripted(json!([
             opens_session("s-1"),
             list(&["note"]),
             gone,
@@ -850,7 +850,7 @@ fn a_call_that_may_have_reached_the_server_is_never_sent_again() {
         json!({"status": 502, "body": ""}),
     ] {
         run(async {
-            let (fake, _, mut servers) =
+            let (fake, _, servers) =
                 scripted(json!([opens_session("s-1"), list(&["note"]), failure]));
             servers.start("docs", &remote_config()).await;
 
@@ -871,7 +871,7 @@ fn a_call_that_may_have_reached_the_server_is_never_sent_again() {
 #[test]
 fn a_404_without_a_session_is_a_wrong_address() {
     run(async {
-        let (fake, _, mut servers) = scripted(json!([
+        let (fake, _, servers) = scripted(json!([
             init(),
             list(&["note"]),
             {"status": 404, "body": "no such page"},
@@ -890,7 +890,7 @@ fn a_404_without_a_session_is_a_wrong_address() {
 #[test]
 fn a_session_that_could_not_be_renewed_is_renewed_by_the_next_call() {
     run(async {
-        let (_, _, mut servers) = scripted(json!([
+        let (_, _, servers) = scripted(json!([
             opens_session("s-1"),
             list(&["note"]),
             {"status": 404, "body": "session not found"},
@@ -920,7 +920,7 @@ fn page(names: &[&str], next: &str) -> Value {
 #[test]
 fn every_page_of_tools_is_listed() {
     run(async {
-        let (fake, _, mut servers) = scripted(json!([
+        let (fake, _, servers) = scripted(json!([
             init(),
             page(&["one", "two"], "p2"),
             page(&[], "p3"),
@@ -948,7 +948,7 @@ fn a_server_that_always_names_another_page_is_asked_a_limited_number_of_times() 
     run(async {
         let endless = (0..500).map(|at| page(&["one"], &format!("p{at}")));
         let replies: Vec<Value> = [init()].into_iter().chain(endless).collect();
-        let (fake, recorder, mut servers) = scripted(json!(replies));
+        let (fake, recorder, servers) = scripted(json!(replies));
 
         let state = servers.start("memory", &memory_config()).await;
 
@@ -989,7 +989,7 @@ fn a_repeated_page_ends_the_list_and_a_failed_one_keeps_what_came_before() {
         ),
     ] {
         run(async {
-            let (fake, _, mut servers) = scripted(replies);
+            let (fake, _, servers) = scripted(replies);
 
             let state = servers.start("memory", &memory_config()).await;
 
@@ -1009,8 +1009,7 @@ fn a_changed_tool_list_is_read_again_and_announced() {
             let mut call = says("ok");
             // Over HTTP each entry is one message, over stdio one chunk of output.
             call["before"] = json!([CHANGED, "\n"]);
-            let (_, _, mut servers) =
-                scripted(json!([init(), list(&["old"]), call, list(&["new"])]));
+            let (_, _, servers) = scripted(json!([init(), list(&["old"]), call, list(&["new"])]));
             servers.start("any", &config).await;
             let changes = servers.changes();
             assert_eq!(tool_names(&servers), ["any__old"]);
@@ -1037,7 +1036,7 @@ fn a_server_that_announces_a_change_on_every_look_is_asked_less_and_less() {
             listed
         });
         let replies: Vec<Value> = [init()].into_iter().chain(noisy).collect();
-        let (fake, _, mut servers) = scripted(json!(replies));
+        let (fake, _, servers) = scripted(json!(replies));
         servers.start("memory", &memory_config()).await;
 
         tokio::time::sleep(Duration::from_secs(600)).await;
@@ -1057,7 +1056,7 @@ fn a_failed_look_at_a_changed_list_keeps_the_tools() {
     run(async {
         let mut call = says("ok");
         call["before"] = json!([format!("{CHANGED}\n")]);
-        let (_, recorder, mut servers) = scripted(json!([
+        let (_, recorder, servers) = scripted(json!([
             init(),
             list(&["old"]),
             call,
@@ -1103,7 +1102,7 @@ fn stream(status: u16, text: &str, lasts: u64) -> Stream {
 fn a_change_a_remote_server_announces_on_its_own_stream_is_heard() {
     run(async {
         let text = format!("event: message\r\ndata: {CHANGED}\r\n\r\n");
-        let (_, mut servers) = announcing(
+        let (_, servers) = announcing(
             json!([list(&["old"]), list(&["new"])]),
             vec![stream(200, &text, 86_400)],
         );
@@ -1119,7 +1118,7 @@ fn a_change_a_remote_server_announces_on_its_own_stream_is_heard() {
 #[test]
 fn a_stream_the_server_ends_is_opened_again_and_a_missed_change_is_found() {
     run(async {
-        let (fake, mut servers) = announcing(
+        let (fake, servers) = announcing(
             json!([list(&["old"]), list(&["new"])]),
             vec![
                 stream(503, "", 0),
@@ -1139,12 +1138,12 @@ fn a_stream_the_server_ends_is_opened_again_and_a_missed_change_is_found() {
 #[test]
 fn a_server_without_a_stream_is_asked_for_one_once_and_a_quiet_server_never() {
     run(async {
-        let (fake, mut servers) = announcing(json!([list(&["note"])]), Vec::new());
+        let (fake, servers) = announcing(json!([list(&["note"])]), Vec::new());
         servers.start("docs", &remote_config()).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
         assert_eq!(fake.streams_opened(), 1);
 
-        let (fake, _, mut servers) = scripted(json!([opens_session("s-1"), list(&["note"])]));
+        let (fake, _, servers) = scripted(json!([opens_session("s-1"), list(&["note"])]));
         servers.start("docs", &remote_config()).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
         assert_eq!(fake.streams_opened(), 0);
@@ -1155,7 +1154,7 @@ fn a_server_without_a_stream_is_asked_for_one_once_and_a_quiet_server_never() {
 fn a_stopped_server_is_not_listened_to_any_more() {
     run(async {
         let endless = vec![stream(200, "", 60); 1000];
-        let (fake, mut servers) = announcing(json!([list(&["note"])]), endless);
+        let (fake, servers) = announcing(json!([list(&["note"])]), endless);
         servers.start("docs", &remote_config()).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(fake.streams_opened(), 1);
@@ -1170,7 +1169,7 @@ fn a_stopped_server_is_not_listened_to_any_more() {
 #[test]
 fn a_remote_call_may_take_as_long_as_a_local_one() {
     run(async {
-        let (fake, _, mut servers) = scripted(json!([init(), list(&["note"]), says("ok")]));
+        let (fake, _, servers) = scripted(json!([init(), list(&["note"]), says("ok")]));
         servers.start("docs", &remote_config()).await;
         servers
             .call_tool("docs", "note", json!({}), &CallOptions::default())
@@ -1211,7 +1210,7 @@ fn a_stopped_call_is_cancelled_and_the_next_one_gets_its_own_answer_at_once() {
                 let late = json!({"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": "late"}]}});
                 next["before"] = json!([format!("{late}\n")]);
             }
-            let (fake, _, mut servers) = scripted(json!([
+            let (fake, _, servers) = scripted(json!([
                 opens_session("s-1"),
                 list(&["slow"]),
                 {"silent": true},
@@ -1240,8 +1239,7 @@ fn a_stopped_call_is_cancelled_and_the_next_one_gets_its_own_answer_at_once() {
 fn a_call_past_its_limit_is_cancelled_and_a_handshake_never_is() {
     for config in [memory_config(), remote_config()] {
         run(async {
-            let (fake, _, mut servers) =
-                scripted(json!([init(), list(&["slow"]), {"silent": true}]));
+            let (fake, _, servers) = scripted(json!([init(), list(&["slow"]), {"silent": true}]));
             servers.start("any", &config).await;
 
             let started = tokio::time::Instant::now();
@@ -1254,7 +1252,7 @@ fn a_call_past_its_limit_is_cancelled_and_a_handshake_never_is() {
             assert!(started.elapsed() >= CALL_TIMEOUT);
             assert_eq!(cancelled(&fake.wire()), [json!(3)]);
 
-            let (fake, _, mut servers) = scripted(json!([{"silent": true}]));
+            let (fake, _, servers) = scripted(json!([{"silent": true}]));
             assert_eq!(servers.start("any", &config).await.status, "error");
             tokio::time::sleep(Duration::from_millis(1)).await;
             assert_eq!(fake.methods(), ["initialize"]);
@@ -1283,7 +1281,7 @@ fn count(fake: &Fake, wanted: &str) -> usize {
 #[test]
 fn a_call_the_server_crashed_on_is_not_repeated_and_the_next_one_starts_it_again() {
     run(async {
-        let (fake, mut servers) = restartable(vec![
+        let (fake, servers) = restartable(vec![
             json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
             json!({"replies": [init(), list(&["note", "search"]), says("back")]}),
         ]);
@@ -1324,7 +1322,7 @@ fn a_call_the_server_crashed_on_is_not_repeated_and_the_next_one_starts_it_again
 #[test]
 fn a_server_that_will_not_start_again_is_tried_once_and_leaves_the_list() {
     run(async {
-        let (fake, mut servers) = restartable(vec![
+        let (fake, servers) = restartable(vec![
             json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
             json!({"replies": [{"exit": 4}]}),
             json!({"replies": [init(), list(&["note"]), says("never")]}),
@@ -1355,7 +1353,7 @@ fn a_server_that_will_not_start_again_is_tried_once_and_leaves_the_list() {
 #[test]
 fn a_restart_the_user_stops_can_be_tried_again() {
     run(async {
-        let (fake, mut servers) = restartable(vec![
+        let (fake, servers) = restartable(vec![
             json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
             json!({"replies": [{"silent": true}]}),
             json!({"replies": [init(), list(&["note"]), says("back")]}),
@@ -1381,7 +1379,7 @@ fn a_restart_the_user_stops_can_be_tried_again() {
 #[test]
 fn a_stopped_server_is_never_started_by_a_call() {
     run(async {
-        let (fake, mut servers) = restartable(vec![
+        let (fake, servers) = restartable(vec![
             json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
             json!({"replies": [init(), list(&["note"]), says("never")]}),
         ]);
@@ -1403,5 +1401,91 @@ fn a_stopped_server_is_never_started_by_a_call() {
             Some("The memory server is not running.")
         );
         assert_eq!(count(&fake, "initialize"), 1);
+    });
+}
+
+#[test]
+fn a_restart_that_hangs_holds_up_no_other_server_and_ends_when_stopped() {
+    run(async {
+        let (fake, servers) = restartable(vec![
+            json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
+            json!({"replies": [init(), list(&["ping"])]}),
+            json!({"replies": [{"method": "initialize", "silent": true}, says("pong")]}),
+        ]);
+        let options = CallOptions::default();
+        servers.start("memory", &memory_config()).await;
+        servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        fake.begin_session();
+        servers.start("docs", &remote_config()).await;
+        fake.begin_session();
+
+        let soon = Duration::from_secs(1);
+        let meanwhile = async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let answer = servers.call_tool("docs", "ping", json!({}), &options);
+            let answer = tokio::time::timeout(soon, answer).await;
+            tokio::time::timeout(soon, servers.stop("memory"))
+                .await
+                .expect("a stop must not wait for the restart");
+            answer.expect("another server must answer during the restart")
+        };
+        let (first, second, answer) = tokio::join!(
+            servers.call_tool("memory", "note", json!({}), &options),
+            servers.call_tool("memory", "note", json!({}), &options),
+            meanwhile,
+        );
+
+        assert_eq!(answer.text.as_deref(), Some("pong"));
+        let stopped = "The memory server had stopped and could not be started again: The memory server was stopped.";
+        assert_eq!(first.error.as_deref(), Some(stopped));
+        assert_eq!(second.error.as_deref(), Some(stopped));
+        // Each server once, and one restart for the two calls.
+        assert_eq!(count(&fake, "initialize"), 3);
+        let listed: Vec<String> = servers.list().into_iter().map(|state| state.id).collect();
+        assert_eq!(listed, ["docs"]);
+    });
+}
+
+#[test]
+fn a_stop_ends_a_start_that_waits_for_its_package_and_the_next_start_uses_the_whole_one() {
+    run(async {
+        let fake = Fake::new(vec![session(json!({"replies": [init(), list(&["note"])]}))]);
+        fake.begin_session();
+        let provisioner = FakeProvisioner::new(true, true, &[]);
+        let hold = Arc::new(tokio::sync::Notify::new());
+        let state = Arc::clone(&provisioner.state);
+        state.lock().expect("state").hold = Some(Arc::clone(&hold));
+        let servers = Servers::new(
+            FakeHttp { fake: fake.clone() },
+            FakeLauncher { fake: fake.clone() },
+            Arc::new(Recorder::default()),
+            ports(provisioner),
+        );
+        let config = memory_config();
+        let moment = || tokio::time::sleep(Duration::from_millis(1));
+
+        let (given_up, ()) = tokio::join!(servers.start("memory", &config), async {
+            moment().await;
+            tokio::time::timeout(Duration::from_secs(1), servers.stop("memory"))
+                .await
+                .expect("a stop must not wait for the install");
+        });
+        assert_eq!(
+            given_up.error.as_deref(),
+            Some("The memory server was stopped.")
+        );
+
+        // The install is still running, and its files are there before it is done.
+        let half = MEMORY_PACKAGE.to_owned();
+        state.lock().expect("state").installed.push(half);
+        let (started, ()) = tokio::join!(servers.start("memory", &config), async {
+            moment().await;
+            assert_eq!(count(&fake, "initialize"), 0, "a half package was started");
+            hold.notify_one();
+        });
+        assert_eq!(started.status, "ready", "{started:?}");
+        assert_eq!(state.lock().expect("state").installs.len(), 1);
     });
 }
