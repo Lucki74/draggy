@@ -17,7 +17,7 @@ use crate::js::{
     sqlite_real_text, text_or_empty, utf16_prefix,
 };
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
-use crate::{Storage, StorageError, search_index};
+use crate::{Storage, StorageError, schema, search_index};
 
 /// How much of a message's text is indexed. Counted in UTF-16 units, as JavaScript counts string length.
 const SEARCH_BODY_UNITS: usize = 20_000;
@@ -331,6 +331,7 @@ impl Storage {
 
     /// Saves each session that has an id and skips the rest. Sessions arrive as the renderer sent them,
     /// and everything the database can hold is carried, which the reference's import did not do.
+    /// The renderer drops its own copy on this count, so it is given only once the chats are on disk.
     pub fn import_sessions(&self, sessions: &[Value]) -> usize {
         if self.is_closed() {
             return 0;
@@ -353,6 +354,10 @@ impl Storage {
                     tracing::error!(target: "storage.import", chat = %js_text(id), error = %error, "import failed for a chat");
                 }
             }
+        }
+        let synced = self.write("syncImport", |conn| Ok(schema::sync_commits(conn)?));
+        if synced.is_err() {
+            return 0;
         }
         tracing::info!(target: "storage.import", imported, "imported chats");
         imported

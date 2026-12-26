@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
-use crate::{Storage, StorageError};
+use crate::{Storage, StorageError, schema};
 
 pub(crate) fn blob_path(blob_dir: &Path, hash: &str) -> PathBuf {
     blob_dir.join(hash.get(..2).unwrap_or(hash)).join(hash)
@@ -46,7 +46,9 @@ pub(crate) fn read_blob(blob_dir: &Path, hash: &str) -> String {
 }
 
 /// Deletes blob files and rows no attachment references any more. A file that will not delete does not stop the rest.
+/// The commits before it are on disk first, so a power cut cannot bring back a chat whose files are gone.
 pub(crate) fn collect_garbage(conn: &Connection, blob_dir: &Path) -> Result<usize, StorageError> {
+    schema::sync_commits(conn)?;
     let orphans: Vec<String> = {
         let mut statement = conn.prepare(
             "SELECT hash FROM blobs WHERE hash NOT IN (SELECT blob_hash FROM attachments)",

@@ -267,7 +267,7 @@ fn open_existing(db_path: &Path, depth: Depth) -> Result<Opened, StorageError> {
             known: SCHEMA_VERSION,
         });
     }
-    conn.execute_batch(schema::SCHEMA)?;
+    schema::prepare(&conn)?;
     let schema_before = migrate::schema_version(&conn)?;
     migrate::migrate(&mut conn)?;
     migrate::ensure_columns(&conn)?;
