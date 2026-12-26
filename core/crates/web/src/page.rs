@@ -406,35 +406,51 @@ pub fn extract_metadata(html: &str, page_url: &str) -> PageMeta {
     }
 }
 
-/// Removes every `<name ...>...</name>` block for the listed names, as the CJS regex does. Case does not matter.
-fn strip_blocks(html: &str, names: &[&str]) -> String {
+/// Blocks a reader never sees: how each one opens, up to its name, and how it closes.
+const HIDDEN_BLOCKS: [(&str, &str); 5] = [
+    ("<script", "</script>"),
+    ("<style", "</style>"),
+    ("<noscript", "</noscript>"),
+    ("<template", "</template>"),
+    ("<svg", "</svg>"),
+];
+
+/// Replaces every hidden `<name ...>...</name>` block with a space, as the CJS regex does. Case does not matter.
+fn strip_blocks(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
-    let mut at = 0;
-    while at < html.len() {
-        let block = names.iter().find_map(|name| {
-            let open = format!("<{name}");
-            if !lower[at..].starts_with(&open) {
-                return None;
-            }
-            let after = lower.as_bytes().get(at + open.len()).copied();
-            if after.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
-                return None;
-            }
-            let close = format!("</{name}>");
-            let end = lower[at + open.len()..].find(&close)? + at + open.len() + close.len();
-            Some(end)
-        });
-        if let Some(end) = block {
-            out.push(' ');
-            at = end;
-        } else if let Some(ch) = html[at..].chars().next() {
-            out.push(ch);
-            at += ch.len_utf8();
-        } else {
-            break;
+    // A closing tag missing from here on is missing from every later place too, so it is looked for once.
+    let mut never_closes = [false; HIDDEN_BLOCKS.len()];
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = lower[from..].find('<') {
+        let start = from + found;
+        from = start + 1;
+        let Some(index) = HIDDEN_BLOCKS
+            .iter()
+            .position(|(open, _)| lower[start..].starts_with(open))
+        else {
+            continue;
+        };
+        let (open, close) = HIDDEN_BLOCKS[index];
+        let inner = start + open.len();
+        let longer_name = lower
+            .as_bytes()
+            .get(inner)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        if longer_name || never_closes[index] {
+            continue;
         }
+        let Some(len) = lower[inner..].find(close) else {
+            never_closes[index] = true;
+            continue;
+        };
+        out.push_str(&html[copied..start]);
+        out.push(' ');
+        copied = inner + len + close.len();
+        from = copied;
     }
+    out.push_str(&html[copied..]);
     out
 }
 
@@ -475,19 +491,20 @@ fn strip_tags(html: &str) -> String {
 
 /// Text a reader would see: no scripts, styles or tags.
 pub fn visible_text(html: &str) -> String {
-    let blocks = strip_blocks(html, &["script", "style", "noscript", "template", "svg"]);
+    let blocks = strip_blocks(html);
     let text = strip_tags(&strip_comments(&blocks));
     tidy(&decode_entities(&text)).unwrap_or_default()
 }
 
 /// A page whose content arrives through script: almost no text in the HTML and scripts to build it.
-pub fn is_script_shell(html: &str) -> bool {
-    html.to_ascii_lowercase().contains("<script") && visible_text(html).chars().count() < 300
+/// `visible` is the page's `visible_text`.
+pub fn is_script_shell(html: &str, visible: &str) -> bool {
+    visible.chars().count() < 300 && html.to_ascii_lowercase().contains("<script")
 }
 
-/// Whether the fast path's Markdown is too thin to trust.
-pub fn needs_render(markdown: &str, html: &str) -> bool {
-    markdown.trim().chars().count() < MIN_TEXT || is_script_shell(html)
+/// Whether the fast path's Markdown is too thin to trust. `visible` is the page's `visible_text`.
+pub fn needs_render(markdown: &str, html: &str, visible: &str) -> bool {
+    markdown.trim().chars().count() < MIN_TEXT || is_script_shell(html, visible)
 }
 
 /// Whether a response is a PDF, by its content type first and by the address when the type says nothing.
@@ -1205,9 +1222,10 @@ pub async fn read_page<S: PageSource>(
             meta.author = meta
                 .author
                 .or_else(|| clean(Some(extracted.byline.as_str())));
-            needs_browser = needs_render(&markdown, &html);
+            let visible = visible_text(&html);
+            needs_browser = needs_render(&markdown, &html, &visible);
             let title = meta.title.as_deref().unwrap_or("");
-            if is_challenge(title, &markdown) || is_challenge(title, &visible_text(&html)) {
+            if is_challenge(title, &markdown) || is_challenge(title, &visible) {
                 return blocked(BlockKind::HumanVerification, "");
             }
         }
@@ -1280,6 +1298,167 @@ mod tests {
     fn a_page_with_no_body_text_is_empty() {
         let (title, text) = page_text("<html><body></body></html>");
         assert_eq!((title.as_str(), text.as_str()), ("", ""));
+    }
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    /// The plain reading of the rule, one character at a time, that `strip_blocks` has to agree with.
+    fn by_character(html: &str) -> String {
+        let names = ["script", "style", "noscript", "template", "svg"];
+        let lower = html.to_ascii_lowercase();
+        let mut out = String::with_capacity(html.len());
+        let mut at = 0;
+        while at < html.len() {
+            let block = names.iter().find_map(|name| {
+                let open = format!("<{name}");
+                if !lower[at..].starts_with(&open) {
+                    return None;
+                }
+                let after = lower.as_bytes().get(at + open.len()).copied();
+                if after.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+                    return None;
+                }
+                let close = format!("</{name}>");
+                let end = lower[at + open.len()..].find(&close)? + at + open.len() + close.len();
+                Some(end)
+            });
+            if let Some(end) = block {
+                out.push(' ');
+                at = end;
+            } else if let Some(ch) = html[at..].chars().next() {
+                out.push(ch);
+                at += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    fn assert_strips(html: &str, expected: &str) {
+        assert_eq!(strip_blocks(html), expected, "{html}");
+        assert_eq!(by_character(html), expected, "{html}");
+    }
+
+    #[test]
+    fn every_hidden_block_becomes_a_space() {
+        assert_strips(
+            "<p>a</p><script>x<y</script><style>p{}</style>b<noscript><i>n</i></noscript><template></template><svg><path/></svg>c",
+            "<p>a</p>  b   c",
+        );
+        assert_strips("a<ScRiPt>x</SCRIPT>B<STYLE>y</style>C", "a B C");
+    }
+
+    #[test]
+    fn a_block_is_known_by_its_whole_name() {
+        assert_strips("a<script src=x>1</script>b", "a b");
+        assert_strips("a<svg\nwidth=1>1</svg>b<svg/>2</svg>c", "a b c");
+        assert_strips("a<style-x>1</style>b", "a b");
+        for kept in [
+            "<scripts>1</script>",
+            "<svg_a>1</svg>",
+            "<style2>1</style>",
+            "< script>1</script>",
+        ] {
+            assert_strips(kept, kept);
+        }
+    }
+
+    #[test]
+    fn a_block_ends_at_its_first_exact_closing_tag() {
+        assert_strips("<svg>1<svg>2</svg>3</svg>4", " 3</svg>4");
+        assert_strips("<script>1</script >2</script>3", " 3");
+        assert_strips("<script></style><style></script>a</style>", " a</style>");
+    }
+
+    #[test]
+    fn an_unclosed_block_stays_and_later_blocks_still_go() {
+        assert_strips("a<svg>b<style>c</style>d<svg>e", "a<svg>b d<svg>e");
+        assert_strips("<svg>1</svg><svg>2<svg>3", " <svg>2<svg>3");
+        assert_strips("a<script", "a<script");
+        assert_strips("</svg><svg>a", "</svg><svg>a");
+    }
+
+    #[test]
+    fn text_without_blocks_is_unchanged() {
+        for html in ["", "plain text", "<", "<<<", "1 < 2", "<p>é</p>"] {
+            assert_strips(html, html);
+        }
+    }
+
+    #[test]
+    fn wide_characters_next_to_a_tag_survive() {
+        assert_strips("é<script>日本</script>語<é<svg>🦀</svg>🦀", "é 語<é 🦀");
+        assert_strips("<svgé>1</svg>İ<svg>K</svg>K", " İ K");
+        assert_strips("日<svg>本", "日<svg>本");
+    }
+
+    /// Looking for the missing `</svg>` again at each of these takes far longer than the limit.
+    #[test]
+    fn many_unclosed_blocks_are_read_in_one_pass() {
+        let html = "<svg><path d=\"M0\">".repeat(50_000);
+        let started = std::time::Instant::now();
+        assert!(strip_blocks(&html) == html);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn agrees_with_the_plain_reading_on_random_markup() {
+        const PIECES: [&str; 30] = [
+            "<script>",
+            "</script>",
+            "<SCRIPT src=x>",
+            "</ScRiPt>",
+            "</script >",
+            "<scripty>",
+            "<script_",
+            "<style>",
+            "</style>",
+            "<STYLE\n",
+            "<noscript>",
+            "</noscript>",
+            "<template a>",
+            "</template>",
+            "<svg",
+            "<svg>",
+            "</svg>",
+            "</SVG>",
+            "<",
+            "<<",
+            "</",
+            ">",
+            "/",
+            "<!--",
+            "-->",
+            "text ",
+            "é",
+            "İ",
+            "日本",
+            "🦀",
+        ];
+        let mut state = 0x4d59_5df4_d0f3_3173_u64;
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % limit as u64).unwrap_or(0)
+        };
+        let mut stripped = 0;
+        for _ in 0..20_000 {
+            let html: String = (0..below(28))
+                .map(|_| PIECES[below(PIECES.len())])
+                .collect();
+            let expected = by_character(&html);
+            assert_eq!(strip_blocks(&html), expected, "{html}");
+            stripped += usize::from(expected != html);
+        }
+        assert!(
+            stripped > 5_000,
+            "only {stripped} pages had a block to strip"
+        );
     }
 }
 
