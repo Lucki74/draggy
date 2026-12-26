@@ -480,12 +480,20 @@ jobs:
           path: app/dist-tauri/*
           if-no-files-found: error
 
-  macos:
+  # Each architecture builds on its own runner, since one runner building both was the slowest part of most releases.
+  # The macos job below joins the two apps, signs the result and packages it.
+  macos-build:
     needs: prepare
     runs-on: macos-15
-    timeout-minutes: 150
+    timeout-minutes: 90
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      TARGET: ${{ matrix.target }}
     defaults:
       run:
         working-directory: app
@@ -502,26 +510,29 @@ jobs:
 
       - run: rustup toolchain install
 
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: rustup target add "$TARGET"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             app/src-tauri
             core
+          key: ${{ matrix.target }}
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
       # vendor/ is git-ignored, so the pinned node for both architectures is fetched and checked against
-      # node-pin-macos.json. stage-sidecars-mac.sh lipos the sidecars during the build.
+      # node-pin-macos.json. stage-sidecars-mac.sh stages the one this build needs.
       - name: Fetch the pinned sidecars
         run: bash scripts/fetch-sidecars-unix.sh mac
 
-      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache is saved only when
-      # the job succeeds and expires after 7 days unread, so a pin change, a failed run or a quiet week rebuilds it.
+      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache expires
+      # after 7 days unread, so a pin change or a quiet week rebuilds it.
       - name: Restore the LGPL ffmpeg build
         id: ffmpeg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: app/vendor/ffmpeg
           key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
@@ -529,6 +540,14 @@ jobs:
       - name: Build the LGPL ffmpeg and ffprobe
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-ffmpeg-mac.sh
+
+      # Saved right after the build, since a newer push to main often cancels the job before it ends.
+      - name: Save the LGPL ffmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Set the version
         env:
@@ -540,27 +559,91 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version
           node scripts/cargo-version.mjs "$VERSION"
 
-      # stage-sidecars-mac.sh joins the two into the universal Contents/MacOS/draggy.
+      # stage-sidecars-mac.sh puts it in the bundle as Contents/MacOS/draggy.
       - name: Build the command line tool
         working-directory: core
         env:
           DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
-        run: cargo build --release -p draggy-acp --target aarch64-apple-darwin --target x86_64-apple-darwin
+        run: cargo build --release -p draggy-acp --target "$TARGET"
 
-      # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
+      # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it. The Intel build needs
+      # one as well, since the bundle config names the file.
       - name: Build the sandbox launcher
         working-directory: app/sandbox
         run: cargo build --release
 
       # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
-        run: npx tauri build --no-sign --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+        run: npx tauri build --no-sign --target "$TARGET" --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
 
       # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
+      # They run for the runner's own architecture whatever the target, so one build runs them.
       - name: Rust tests
-        if: ${{ inputs.dry_run }}
+        if: ${{ inputs.dry_run && matrix.target == 'aarch64-apple-darwin' }}
         working-directory: app/src-tauri
         run: cargo test -q
+
+      # upload-artifact drops the executable bits, so the app travels in a tar.
+      - name: Pack the app for the macos job
+        run: tar -cf "$RUNNER_TEMP/Draggy-$TARGET.tar" -C "src-tauri/target/$TARGET/release/bundle/macos" Draggy.app
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-build-${{ matrix.target }}
+          path: ${{ runner.temp }}/Draggy-${{ matrix.target }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos:
+    needs: [prepare, macos-build]
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      # Only the Tauri CLI is needed, and it has no install script. This job holds the update key, so none run here.
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-build-*
+          path: ${{ runner.temp }}/builds
+          merge-multiple: true
+
+      # The arm64 app is the base, so the arm64-only sandbox launcher comes along as it is. The last check fails the
+      # release if the bundle gains another binary that is not joined here.
+      - name: Join the two builds into one universal app
+        run: |
+          arm64="$RUNNER_TEMP/arm64/Draggy.app"
+          x64="$RUNNER_TEMP/x64/Draggy.app"
+          app="$RUNNER_TEMP/universal/Draggy.app"
+          mkdir -p "$RUNNER_TEMP/arm64" "$RUNNER_TEMP/x64" "$RUNNER_TEMP/universal"
+          tar -xf "$RUNNER_TEMP/builds/Draggy-aarch64-apple-darwin.tar" -C "$RUNNER_TEMP/arm64"
+          tar -xf "$RUNNER_TEMP/builds/Draggy-x86_64-apple-darwin.tar" -C "$RUNNER_TEMP/x64"
+          ditto "$arm64" "$app"
+          for bin in "$arm64"/Contents/MacOS/* "$arm64/Contents/Resources/node/node"; do
+            name="${bin#"$arm64/"}"
+            lipo -create -output "$app/$name" "$arm64/$name" "$x64/$name"
+            archs="$(lipo -archs "$app/$name")"
+            case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::$name is $archs, not universal"; exit 1 ;; esac
+          done
+          single="$(find "$app" -type f -exec file {} + | grep 'Mach-O' \
+            | grep -v -e 'universal binary' -e '(for architecture' -e '/Resources/sandbox/draggy-sandbox:' || true)"
+          [ -z "$single" ] || { echo "::error::these are not universal: $single"; exit 1; }
 
       # The ad hoc signature changes the bundle, so the updater archive is rebuilt here and signed in the next step.
       - name: Sign ad hoc and package
@@ -568,7 +651,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           version="$VERSION"
-          bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          bundle="$RUNNER_TEMP/universal"
           app="$bundle/Draggy.app"
           launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
           codesign --force --deep --sign - "$app"
@@ -621,7 +704,8 @@ jobs:
           version="$("$RUNNER_TEMP/unzipped/Draggy.app/Contents/MacOS/draggy" --version)"
           [ "$version" = "draggy build $BUILD" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
 
-      # An ACP client unpacks this archive and starts draggy from its root. The copy is signed so core/target stays untouched.
+      # An ACP client unpacks this archive and starts draggy from its root. It is the arm64 build's own copy,
+      # since the one in the universal app holds both architectures.
       - name: Package and check the ACP archive
         env:
           BUILD: ${{ needs.prepare.outputs.build }}
@@ -629,7 +713,7 @@ jobs:
           archive="dist-tauri/draggy-acp-darwin-aarch64.tar.gz"
           stage="$RUNNER_TEMP/acp-stage"
           rm -rf "$stage" && mkdir -p "$stage"
-          cp ../core/target/aarch64-apple-darwin/release/draggy "$stage/draggy"
+          cp "$RUNNER_TEMP/arm64/Draggy.app/Contents/MacOS/draggy" "$stage/draggy"
           chmod 0755 "$stage/draggy"
           xattr -c "$stage/draggy"
           codesign --force --sign - "$stage/draggy"
