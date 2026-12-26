@@ -160,20 +160,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            pin: scripts/node-pin-linux.json
-            stage: scripts/stage-sidecars-linux.sh
-          - os: macos-15
-            pin: scripts/node-pin-macos.json
-            stage: scripts/stage-sidecars-mac.sh
+        os: [ubuntu-24.04, macos-15]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Only the Linux UI test below needs Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os == 'Linux'
         with:
           node-version-file: app/.nvmrc
           cache: npm
@@ -200,10 +196,11 @@ jobs:
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        if: runner.os == 'Linux'
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
 
-      # The Linux and macOS bundles carry the VM sandbox launcher, and the macOS staging signs it, so it is built first.
+      # The Linux and macOS bundles carry the VM sandbox launcher, so it must exist before cargo builds the app crate.
       - name: Test and build the sandbox launcher
         working-directory: app/sandbox
         run: |
@@ -212,32 +209,18 @@ jobs:
           cargo test -q
           cargo build --release
 
-      # vendor/ is git-ignored, so the pinned node is fetched and checked against the platform's node pin.
-      # cargo only checks that ffmpeg and ffprobe exist, so empty files stand in for them.
-      - name: Stage the sidecars
-        env:
-          PIN: ${{ matrix.pin }}
-          STAGE: ${{ matrix.stage }}
+      # tauri-build only checks that the other bundled files exist, so empty ones stand in for them.
+      # The names cover both tauri.linux.conf.json and tauri.macos.conf.json.
+      - name: Stage placeholder sidecars
         run: |
-          version="$(node -p "require('./$PIN').version")"
-          archive="$(node -p "require('./$PIN').archive")"
-          expected="$(node -p "require('./$PIN').archiveSha256")"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" "https://nodejs.org/dist/$version/$archive"
-          echo "$expected  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          mkdir -p vendor/node vendor/ffmpeg
-          tar -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          cp "$RUNNER_TEMP/${archive%.tar.*}/bin/node" vendor/node/node
-          cp -R "$RUNNER_TEMP/${archive%.tar.*}/lib/node_modules/npm" vendor/node/npm
-          touch vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe
-          TAURI_ENV_DEBUG=true bash "$STAGE"
+          triple="$(rustc --print host-tuple)"
+          mkdir -p src-tauri/binaries/{npm,krun,node-res}
+          touch src-tauri/binaries/{node,ffmpeg,ffprobe,draggy}-"$triple" src-tauri/binaries/node-res/node
 
-      # Tauri's frontendDist must exist before cargo builds the crate.
-      - run: npm run build
-
-      # The UI tests also run on Windows, in the job above.
-      - name: UI tests
+      # The Windows job runs the full suite, and this is the only file it skips.
+      - name: UI test that Windows skips
         if: runner.os == 'Linux'
-        run: npx vitest run --reporter=dot
+        run: npx vitest run src/__tests__/fetchKrun.test.ts --reporter=dot
 
       - name: Rust format
         working-directory: app/src-tauri
