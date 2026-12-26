@@ -50,7 +50,10 @@ fn unhide(trigger: &mut CbTrigger, sites: Option<&Option<HashSet<String>>>) -> b
         Some(None) => return false,
         Some(Some(sites)) => match &mut trigger.if_domain {
             Some(domains) => {
-                domains.retain(|domain| !sites.iter().any(|site| related(domain, site)));
+                domains.retain(|domain| {
+                    let bare = domain.strip_prefix('*').unwrap_or(domain);
+                    !sites.iter().any(|site| related(bare, site))
+                });
                 if domains.is_empty() {
                     return false;
                 }
@@ -58,6 +61,11 @@ fn unhide(trigger: &mut CbTrigger, sites: Option<&Option<HashSet<String>>>) -> b
             None => {
                 let unless = trigger.unless_domain.get_or_insert_default();
                 unless.extend(sites.iter().cloned());
+                for domain in unless.iter_mut() {
+                    if !domain.starts_with('*') {
+                        domain.insert(0, '*');
+                    }
+                }
                 unless.sort();
                 unless.dedup();
             }
@@ -65,9 +73,12 @@ fn unhide(trigger: &mut CbTrigger, sites: Option<&Option<HashSet<String>>>) -> b
         None => {}
     }
     // A filter's site covers its subdomains, which WebKit only does with a leading `*`.
+    // adblock 0.13.8+ already adds it for cosmetic rules, so do not double it.
     for domains in [&mut trigger.if_domain, &mut trigger.unless_domain] {
         for domain in domains.iter_mut().flatten() {
-            domain.insert(0, '*');
+            if !domain.starts_with('*') {
+                domain.insert(0, '*');
+            }
         }
     }
     true
