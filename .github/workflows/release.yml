@@ -1,11 +1,7 @@
 name: Release
 
-# Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
-# than the highest b-N tag, then publishes a release named build-N with the installers, the signed
-# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the draggy-acp archives, the sandbox files
-# and SHA256SUMS.txt.
-# A push to main that changes the app builds the dev channel instead: version 3.0.N-dev.R, published by replacing the
-# files of the build-latest-dev prerelease, which installs with "Updates from main" on read.
+# Run by hand on main for a stable build-N release. Every hour a changed main replaces the build-latest-dev prerelease.
+# RELEASING.md describes both channels.
 on:
   workflow_dispatch:
     inputs:
@@ -22,32 +18,15 @@ on:
         description: Build everything but do not publish
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - app/**
-      - core/**
-      - shared/**
-      - .github/workflows/release.yml
-      - '!**/*.md'
-      - '!app/src/__tests__/**'
-      - '!app/src/ui/gallery/**'
-      - '!app/e2e/**'
-      - '!app/scripts/clips.cjs'
-      - '!app/scripts/screenshots.cjs'
-      - '!app/scripts/tauri-app.cjs'
-      - '!app/scripts/logs.cjs'
-      - '!app/scripts/browser-eval.cjs'
-      - '!app/scripts/bench-engine.cjs'
-      - '!app/scripts/make-video-fixtures.cjs'
-      - '!**/*.test.*'
+  schedule:
+    - cron: "0 * * * *"
 
 permissions: {}
 
-# A newer push to main cancels the dev build still running; a stable build always finishes.
+# A running build always finishes, since cancelling one throws away up to 40 minutes of work on three systems.
 concurrency:
-  group: release-${{ github.event_name == 'push' && 'dev' || 'stable' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: release-${{ (github.event_name == 'schedule' || inputs.channel == 'dev') && 'dev' || 'stable' }}
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -57,6 +36,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      skip: ${{ steps.next.outputs.skip }}
       n: ${{ steps.next.outputs.n }}
       last: ${{ steps.next.outputs.last }}
       channel: ${{ steps.next.outputs.channel }}
@@ -65,15 +45,34 @@ jobs:
       build: ${{ steps.next.outputs.build }}
       notes: ${{ steps.next.outputs.notes }}
     steps:
-      # The notes and the commit message reach the shell only through env, so their text never runs as code.
+      # The notes reach the shell only through env, so their text never runs as code.
       - id: next
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ github.event_name == 'push' && 'dev' || inputs.channel }}
+          EVENT: ${{ github.event_name }}
+          CHANNEL: ${{ github.event_name == 'schedule' && 'dev' || inputs.channel }}
           NOTES: ${{ inputs.notes }}
-          COMMIT: ${{ github.event.head_commit.message }}
           RUN: ${{ github.run_number }}
         run: |
+          skip=false
+          # gh prints the error body to stdout, so only its exit code tells a missing tag from a real one.
+          if [ "$EVENT" = schedule ] && prev=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/build-latest-dev" --jq '.object.sha' 2> /dev/null); then
+            if [ "$prev" = "$GITHUB_SHA" ]; then
+              skip=true
+            elif files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA" --jq '.files[].filename'); then
+              # The compare API lists at most 300 files, so a longer list always builds.
+              if [ "$(printf '%s\n' "$files" | wc -l)" -lt 300 ] && ! printf '%s\n' "$files" \
+                | grep -E '^(app|core|shared)/|^\.github/workflows/release\.yml$' \
+                | grep -vE '\.md$|\.test\.[^/]*$|^app/(src/__tests__|src/ui/gallery|e2e)/' \
+                | grep -qvE '^app/scripts/(clips|screenshots|tauri-app|logs|browser-eval|bench-engine|make-video-fixtures)\.cjs$'; then
+                skip=true
+              fi
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            echo "Nothing the app is built from changed since the last dev build."; exit 0
+          fi
           last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/b-" --jq '.[].ref' \
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
           n=$(( ${last:-0} + 1 ))
@@ -85,7 +84,10 @@ jobs:
             echo "version=3.0.$n-dev.$RUN" >> "$GITHUB_OUTPUT"
             echo "tag=build-latest-dev" >> "$GITHUB_OUTPUT"
             echo "build=$n-dev.$RUN" >> "$GITHUB_OUTPUT"
-            [ -n "$NOTES" ] || NOTES="Built from main at ${GITHUB_SHA::7}: $(printf '%s\n' "$COMMIT" | head -1)"
+            if [ -z "$NOTES" ]; then
+              commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message') || commit=""
+              NOTES="Built from main at ${GITHUB_SHA::7}: $(printf '%s\n' "$commit" | head -1)"
+            fi
           else
             echo "version=3.0.$n" >> "$GITHUB_OUTPUT"
             echo "tag=b-$n" >> "$GITHUB_OUTPUT"
@@ -98,6 +100,7 @@ jobs:
   # A copy is uploaded under the artifact name its build would use.
   sandbox-plan:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -250,6 +253,7 @@ jobs:
 
   windows:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
@@ -484,6 +488,7 @@ jobs:
 
   macos:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: macos-15
     timeout-minutes: 150
     permissions:
@@ -866,7 +871,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      # A dev build starts with the same push as CI, so this waits for it. A run that failed or was cancelled stops
+      # A dev build can overlap CI on its commit, so this waits for it. A run that failed or was cancelled stops
       # the release, and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran.
       - name: Require passing CI for this commit
         shell: bash
