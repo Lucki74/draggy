@@ -508,6 +508,8 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     // On Windows the printing code switches scripts off itself, through the DevTools Protocol.
     #[cfg(not(windows))]
     let builder = builder.disable_javascript();
+    #[cfg(target_os = "linux")]
+    let builder = builder.theme(super::pdf_webkitgtk::shown_theme(app).await);
     #[cfg(target_os = "macos")]
     let turn = OPEN_OR_CLOSE.lock().await;
     let window = builder.build().map_err(|error| error.to_string())?;

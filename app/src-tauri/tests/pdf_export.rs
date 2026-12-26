@@ -119,7 +119,8 @@ mod export {
                 .await
                 .map_err(|error| format!("export {turn}: {error}"))?;
         }
-        // An export that misses the end of its window waits five seconds for it, which is a minute for all of them.
+        // Five seconds of waiting in each is a minute for all of them. On macOS an export that misses the end of its
+        // window waits that long for it, on Linux one that asks a desktop that does not answer for its theme.
         match started.elapsed() {
             took if took < Duration::from_secs(40) => Ok(()),
             took => Err(format!("they took {took:?}")),

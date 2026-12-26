@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use draggy_documents::pdf_numbers::number_pages;
 use gtk::glib;
 use gtk::prelude::*;
-use tauri::{AppHandle, Webview};
+use tauri::{AppHandle, Theme, Webview};
 use tokio::sync::{Mutex, oneshot};
 use webkit2gtk::{PrintOperation, PrintOperationExt, WebView, WebViewExt};
 
@@ -61,6 +61,19 @@ impl Drop for EndPrint {
     fn drop(&mut self) {
         let _ = self.0.run_on_main_thread(|| drop(UNDER_WAY.take()));
     }
+}
+
+/// The theme the app shows now, for the print window. A window without one asks the desktop, which can hold up the
+/// whole app for five seconds, and then gives the answer to every other window too.
+pub async fn shown_theme(app: &AppHandle) -> Option<Theme> {
+    let (tx, rx) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        let dark = gtk::Settings::default()
+            .is_some_and(|settings| settings.is_gtk_application_prefer_dark_theme());
+        let _ = tx.send(if dark { Theme::Dark } else { Theme::Light });
+    })
+    .ok()?;
+    rx.await.ok()
 }
 
 /// Runs `job` on the main thread against the window's page and waits for its answer.
