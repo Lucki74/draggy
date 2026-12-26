@@ -99,3 +99,41 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }
+
+# Tests hash, unpack and search enough data in these dependencies to run many times slower without optimization.
+# The dev profile also covers tests, and dependencies stay cached when a workspace crate changes.
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.lopdf]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.ruzstd]
+opt-level = 3
+
+[profile.dev.package.sha1]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.zopfli]
+opt-level = 3
