@@ -68,6 +68,18 @@ pub enum NetError {
 pub trait Http: Send + Sync {
     fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send;
 
+    /// The client for one sign-in to `server`, or `None` when this one will do. A server names the addresses its sign-in
+    /// uses, so the network client keeps a public server's sign-in on the public internet.
+    fn for_sign_in(
+        &self,
+        _server: &str,
+    ) -> impl Future<Output = Result<Option<Self>, String>> + Send
+    where
+        Self: Sized,
+    {
+        std::future::ready(Ok(None))
+    }
+
     /// Opens an event stream and hands its text to `heard` until the server ends it. The response comes without the
     /// body, and the request's timeout covers only the wait for its status. By default no server offers a stream.
     fn listen(
