@@ -46,6 +46,7 @@ import {
   renderSkill,
   skillInvocations,
 } from "../skills/skills";
+import { recordSkillUsage } from "../skills/skillDoctor";
 import type { LoadedSkill } from "../types";
 import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
@@ -669,6 +670,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
       if (!alreadyLoaded.has(skill.id)) {
         const loadedResult = await loadSingleSkill(request.workspaceId || "default", skill.id);
         if (loadedResult?.success && loadedResult.skill) {
+          recordSkillUsage(loadedResult.skill.id);
           invokedSkillBodies.push(loadedResult.skill);
         }
       }

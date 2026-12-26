@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SKILL_BODY_WARN_CHARS,
   diagnoseSkills,
@@ -8,6 +8,9 @@ import {
   recordSkillUsage,
 } from "../skills/skillDoctor";
 import { MAX_LISTED_SKILLS } from "../skills/skills";
+import { registerSkillTools } from "../tools/skills";
+import { resetRegistry, runTool } from "../tools/registry";
+import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import type { InstalledSkill } from "../types";
 
 function makeSkill(overrides: Partial<InstalledSkill> & { id: string }): InstalledSkill {
@@ -24,6 +27,8 @@ function makeSkill(overrides: Partial<InstalledSkill> & { id: string }): Install
 
 afterEach(() => {
   localStorage.clear();
+  resetRegistry();
+  vi.unstubAllGlobals();
 });
 
 describe("skillDoctor", () => {
@@ -109,5 +114,39 @@ describe("skillDoctor", () => {
     const summary = diagnoseSkills([makeSkill({ id: "pdf" }), makeSkill({ id: "docx" })], {}, readSkillUsage());
     expect(summary.reports.find((one) => one.id === "pdf")!.usageCount).toBe(2);
     expect(summary.reports.find((one) => one.id === "docx")!.usageCount).toBeNull();
+  });
+
+  it("records usage from use_skill on skill load but not file reads or failures", async () => {
+    registerSkillTools();
+    const env: ToolEnvironment = { webMode: "on", codeExecution: false, libraryReady: false, hasSkills: true };
+    const ctx: ToolContext = {
+      t: (key) => key,
+      settings: {} as never,
+      workspaceId: "w1",
+      newId: () => "step-1",
+      pushStep: () => {},
+      patchStep: () => {},
+      syncSteps: () => {},
+      signal: new AbortController().signal,
+      memo: new Map<string, unknown>(),
+    };
+
+    const read = vi.fn(async (_workspace: string, id: string, opts?: { file?: string }) => {
+      if (id === "missing") return { success: false, error: "not found" };
+      const skill = { ...makeSkill({ id }), body: "Follow steps.", files: ["ref.md"] };
+      return opts?.file
+        ? { success: true, skill, file: { name: opts.file, content: "ref" } }
+        : { success: true, skill };
+    });
+    vi.stubGlobal("window", { draggy: { skills: { read } } });
+
+    await runTool("use_skill", { id: "pdf" }, ctx, env);
+    expect(readSkillUsage().pdf?.count).toBe(1);
+
+    await runTool("use_skill", { id: "pdf", file: "ref.md" }, ctx, env);
+    expect(readSkillUsage().pdf?.count).toBe(1);
+
+    await runTool("use_skill", { id: "missing" }, ctx, env);
+    expect(readSkillUsage().missing).toBeUndefined();
   });
 });
