@@ -45,9 +45,34 @@ jobs:
           if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  check:
-    # No matrix, so a skipped run still reports the exact name the ruleset requires.
-    name: Typecheck, lint, test and Rust checks (windows-latest)
+  # On Windows too, since some UI tests only run there.
+  check-js:
+    name: Typecheck, lint and test (windows-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run check
+
+  check-windows-rust:
+    name: Rust checks and e2e (windows-latest)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
@@ -74,6 +99,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -114,28 +140,23 @@ jobs:
             if ($hash -ne $pin.$tool.sha256) { throw "$tool.exe sha256 $hash does not match pin $($pin.version)" }
           }
 
-      - run: npm run stage:sidecars
-
-      - run: npm run check
-
-      # Tauri's frontendDist must exist before cargo builds the crate.
-      - run: npm run build
-
       - name: Rust format
         working-directory: app/src-tauri
         run: cargo fmt --check
+
+      # Runs before clippy and the tests, since it stages the sidecars and builds the frontend they need.
+      # The tests turn on tokio/test-util, so the app gets it too and they reuse this build.
+      - name: Build the debug app
+        run: npx tauri build --debug --no-bundle --features tokio/test-util
 
       - name: Rust clippy
         working-directory: app/src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+      # tauri build turns on custom-protocol. Without it here, cargo would rebuild the app to load the dev server.
       - name: Rust tests
         working-directory: app/src-tauri
-        run: cargo test -q
-
-      # The smoke test drives the built app over WebView2's debugging port, against a mock provider.
-      - name: Build the debug app
-        run: npx tauri build --debug --no-bundle
+        run: cargo test -q --features tauri/custom-protocol
 
       # Runner steps are elevated, and an elevated WebView2 app ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
       # The machine policy still applies, so the debugging port is set there.
@@ -146,6 +167,25 @@ jobs:
           New-Item $policy -Force | Out-Null
           Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
           npm run e2e
+
+  check:
+    # The ruleset requires this exact name, and a skipped run still reports it.
+    name: Typecheck, lint, test and Rust checks (windows-latest)
+    needs: [changes, check-js, check-windows-rust]
+    # Without always(), a failed job above would skip this one, and the ruleset counts skipped as passed.
+    if: always() && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both Windows jobs
+        env:
+          JS_RESULT: ${{ needs.check-js.result }}
+          RUST_RESULT: ${{ needs.check-windows-rust.result }}
+        run: |
+          if [ "$JS_RESULT" != success ] || [ "$RUST_RESULT" != success ]; then
+            echo "::error::Windows checks did not pass: typecheck, lint and test: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
+            exit 1
+          fi
 
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
@@ -230,7 +270,7 @@ jobs:
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build
 
-      # The UI tests also run on Windows, in the job above.
+      # The UI tests also run on Windows, in check-js.
       - name: UI tests
         if: runner.os == 'Linux'
         run: npx vitest run --reporter=dot
