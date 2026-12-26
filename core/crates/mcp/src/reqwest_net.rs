@@ -257,7 +257,24 @@ mod tests {
     use super::*;
     use hyper_util::client::proxy::matcher::Matcher;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// Reads one request to the end of its body and gives it back in lower case. Closing a connection with bytes unread
+    /// resets it, and the client can then lose the answer.
+    async fn read_request(socket: &mut TcpStream) -> String {
+        let mut request = Vec::new();
+        loop {
+            let read = socket.read_buf(&mut request).await.expect("a request");
+            let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
+            let mut headers = head.lines();
+            let length = headers.find_map(|line| line.strip_prefix("content-length:"));
+            let length = length.map_or(0, |length| length.trim().parse().expect("a length"));
+            if read == 0 || (!head.is_empty() && body.len() >= length) {
+                return text;
+            }
+        }
+    }
 
     /// Serves one canned response on a loopback port and returns the port.
     async fn serve_once(reply: &'static str) -> u16 {
@@ -265,8 +282,7 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         tokio::spawn(async move {
             if let Ok((mut socket, _)) = listener.accept().await {
-                let mut buffer = [0_u8; 4096];
-                let _ = socket.read(&mut buffer).await;
+                read_request(&mut socket).await;
                 let _ = socket.write_all(reply.as_bytes()).await;
             }
         });
@@ -473,10 +489,9 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let heard = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("a request");
-            let mut buffer = [0_u8; 4096];
-            let read = socket.read(&mut buffer).await.expect("a request");
+            let request = read_request(&mut socket).await;
             let _ = socket.write_all(reply.as_bytes()).await;
-            String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase()
+            request
         });
         (port, heard)
     }
