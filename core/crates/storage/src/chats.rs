@@ -269,7 +269,7 @@ impl Storage {
     pub fn delete_chat(&self, id: &str) -> Result<(), StorageError> {
         self.write("deleteChat", |conn| {
             conn.execute("DELETE FROM chats WHERE id = ?1", [id])?;
-            conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [id])?;
+            search_index::drop_chat(conn, Some(id))?;
             crate::queues::delete_rows(conn, id)?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
