@@ -333,6 +333,7 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
             return;
         };
         let mut pause = LISTEN_PAUSE;
+        let mut broken = false;
         loop {
             let request = match &*self.link.lock().await {
                 Link::Http(transport) => transport.listen_request(self.limit).await,
@@ -357,16 +358,22 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
                     }
                     // Whatever changed until the next stream is open goes unheard, so the list is read again.
                     self.stale.notify_one();
+                    broken = false;
                 }
                 // The session or the token can be a new one next time, and a busy server can recover.
                 Ok(answer) if !matches!(answer.status, 401 | 404 | 408 | 429 | 500..) => return,
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                Err(_) => broken = true,
             }
             if opened.elapsed() >= MAX_LISTEN_PAUSE {
                 pause = LISTEN_PAUSE;
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(MAX_LISTEN_PAUSE);
+            // A server that broke off is often restarting, so the list is read again with each new try, not at once.
+            if broken {
+                self.stale.notify_one();
+            }
         }
     }
 

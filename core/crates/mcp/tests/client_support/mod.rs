@@ -148,6 +148,8 @@ pub struct Stream {
     pub status: u16,
     pub text: String,
     pub lasts: Duration,
+    /// Whether it ends in an error instead of a clean end.
+    pub breaks: bool,
 }
 
 #[derive(Default)]
@@ -514,6 +516,9 @@ impl Http for FakeHttp {
         let kind = ("content-type".to_owned(), "text/event-stream".to_owned());
         heard(&stream.text);
         tokio::time::sleep(stream.lasts).await;
+        if stream.breaks {
+            return Err(NetError::Failed("connection reset".to_owned()));
+        }
         Ok(response(stream.status, vec![kind], String::new()))
     }
 }

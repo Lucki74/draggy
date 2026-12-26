@@ -1212,6 +1212,14 @@ fn stream(status: u16, text: &str, lasts: u64) -> Stream {
         status,
         text: text.to_owned(),
         lasts: Duration::from_secs(lasts),
+        breaks: false,
+    }
+}
+
+fn broken_stream(lasts: u64) -> Stream {
+    Stream {
+        breaks: true,
+        ..stream(200, "", lasts)
     }
 }
 
@@ -1249,6 +1257,47 @@ fn a_stream_the_server_ends_is_opened_again_and_a_missed_change_is_found() {
 
         assert_eq!(fake.streams_opened(), 3);
         assert_eq!(tool_names(&servers), ["docs__new"]);
+    });
+}
+
+#[test]
+fn a_change_missed_while_a_broken_stream_was_down_is_found() {
+    run(async {
+        let restarting = json!({"error": {"message": "restarting"}});
+        let (fake, servers) = announcing(
+            json!([list(&["old"]), restarting, restarting, list(&["new"])]),
+            vec![
+                broken_stream(30),
+                broken_stream(0),
+                stream(503, "", 0),
+                stream(200, "", 86_400),
+            ],
+        );
+        servers.start("docs", &remote_config()).await;
+
+        tokio::time::sleep(Duration::from_secs(120)).await;
+
+        assert_eq!(fake.streams_opened(), 4);
+        assert_eq!(tool_names(&servers), ["docs__new"]);
+    });
+}
+
+#[test]
+fn a_stream_that_breaks_again_and_again_is_looked_after_less_and_less() {
+    run(async {
+        let lists = vec![list(&["same"]); 1000];
+        let (fake, servers) = announcing(json!(lists), vec![broken_stream(0); 1000]);
+        servers.start("docs", &remote_config()).await;
+
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+
+        let methods = fake.methods();
+        let asked = methods.iter().filter(|method| *method == "tools/list");
+        assert!(
+            (3..20).contains(&asked.clone().count()),
+            "{}",
+            asked.count()
+        );
     });
 }
 
