@@ -1,9 +1,11 @@
 //! Round trips against small in-process fakes of Qdrant, Chroma and an OpenAI-style embeddings endpoint.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use draggy_knowledge::{CloudEmbedder, Point, StoreChoice, VectorStore};
 use serde_json::{Value, json};
@@ -339,4 +341,142 @@ fn a_store_on_the_local_network_is_refused() {
             .unwrap()
             .is_none()
     );
+}
+
+const EMPTY_ANSWER: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+
+/// Reads one request, or returns false once the client has closed the connection.
+fn read_request(reader: &mut BufReader<TcpStream>) -> bool {
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+            return false;
+        }
+        let header = header.trim_end().to_ascii_lowercase();
+        if header.is_empty() {
+            break;
+        }
+        if let Some(value) = header.strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap();
+        }
+    }
+    reader.read_exact(&mut vec![0; length]).is_ok()
+}
+
+/// Keeps connections alive and counts them. Each one closes unannounced after `answers_per_connection` answers.
+fn serve_keep_alive(answer: String, answers_per_connection: usize) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let connections: Arc<AtomicUsize> = Arc::default();
+    let opened = connections.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            opened.fetch_add(1, Ordering::SeqCst);
+            let answer = answer.clone();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                for _ in 0..answers_per_connection {
+                    if !read_request(&mut reader) || stream.write_all(answer.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (address, connections)
+}
+
+fn qdrant_at(address: &str) -> VectorStore {
+    let choice = StoreChoice::Qdrant {
+        url: address.to_owned(),
+        collection: "docs".into(),
+    };
+    VectorStore::from_choice(&choice, None).unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn store_requests_reuse_connections() {
+    let (address, connections) = serve_keep_alive(EMPTY_ANSWER.into(), usize::MAX);
+    for _ in 0..40 {
+        qdrant_at(&address).reset().await.unwrap();
+    }
+    let opened = connections.load(Ordering::SeqCst);
+    assert!(opened <= 10, "40 requests opened {opened} connections");
+}
+
+#[tokio::test]
+async fn embedder_requests_reuse_connections() {
+    let body = json!({ "data": [{ "index": 0, "embedding": [1.0] }] }).to_string();
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let (address, connections) = serve_keep_alive(answer, usize::MAX);
+    for _ in 0..40 {
+        let embedder = CloudEmbedder::new(&address, "m", None).unwrap();
+        assert_eq!(embedder.embed(&["a".into()]).await.unwrap(), [[1.0]]);
+    }
+    let opened = connections.load(Ordering::SeqCst);
+    assert!(opened <= 10, "40 requests opened {opened} connections");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_requests_share_the_pool() {
+    let (address, connections) = serve_keep_alive(EMPTY_ANSWER.into(), usize::MAX);
+    let store = Arc::new(qdrant_at(&address));
+    let workers: Vec<_> = (0..10)
+        .map(|_| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                for _ in 0..20 {
+                    store.reset().await.unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.await.unwrap();
+    }
+    let opened = connections.load(Ordering::SeqCst);
+    assert!(opened <= 100, "200 requests opened {opened} connections");
+}
+
+#[tokio::test]
+async fn a_connection_the_server_dropped_is_replaced() {
+    let (address, connections) = serve_keep_alive(EMPTY_ANSWER.into(), 1);
+    let store = qdrant_at(&address);
+    for _ in 0..5 {
+        store.reset().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(connections.load(Ordering::SeqCst) >= 5);
+}
+
+#[test]
+fn a_later_runtime_can_use_the_shared_client() {
+    let (address, _) = serve_keep_alive(EMPTY_ANSWER.into(), usize::MAX);
+    let store = qdrant_at(&address);
+    for _ in 0..3 {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(store.reset())
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let (target, reached) = serve_keep_alive(EMPTY_ANSWER.into(), usize::MAX);
+    let answer = format!(
+        "HTTP/1.1 307 Temporary Redirect\r\nlocation: {target}/\r\ncontent-length: 0\r\n\r\n"
+    );
+    let (address, _) = serve_keep_alive(answer, usize::MAX);
+    let error = qdrant_at(&address).reset().await.unwrap_err();
+    assert!(error.contains("307"), "{error}");
+    let embedder = CloudEmbedder::new(&address, "m", None).unwrap();
+    let error = embedder.embed(&["a".into()]).await.unwrap_err();
+    assert!(error.contains("307"), "{error}");
+    assert_eq!(reached.load(Ordering::SeqCst), 0);
 }
