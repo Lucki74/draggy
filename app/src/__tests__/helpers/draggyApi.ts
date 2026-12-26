@@ -375,7 +375,13 @@ export function installFakeDraggyApi(): FakeApi {
       stack: async () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } }, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
       onProgress: () => () => {},
     },
-    db: { stats: async () => ({ stats: null }), set: async () => ({ success: true }) },
+    // A chat shown in the app is saved a moment later, so a missing call here fails only on a slow machine.
+    db: {
+      stats: async () => ({ stats: null }),
+      set: async () => ({ success: true }),
+      saveChat: async () => ({ success: true }),
+      saveMessages: async () => ({ success: true }),
+    },
     sd: {
       status: async () => ({
         success: true,
