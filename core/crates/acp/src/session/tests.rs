@@ -13,15 +13,15 @@ fn shared_specs() -> Vec<ToolSpec> {
 
 #[test]
 fn acp_keeps_the_never_allow_rules_for_every_project() {
-    let settings = r#"{"permissionRules":[
-            {"id":"a","effect":"deny","kind":"command","value":"curl"},
-            {"id":"b","effect":"allow","kind":"command","value":"npm"},
-            {"id":"c","effect":"deny","kind":"command","value":"wget","workspaceId":"w1"},
-            {"id":"d","effect":"deny","kind":"path","value":"secret"},
-            {"id":"e","effect":"deny","kind":"path","value":"/etc"},
-            {"id":"f","effect":"deny","kind":"path","value":"*.key, .env"}
-        ]}"#;
-    let rules = rules_from_settings(settings, Path::new("/p"));
+    let settings = serde_json::json!({"permissionRules":[
+        {"id":"a","effect":"deny","kind":"command","value":"curl"},
+        {"id":"b","effect":"allow","kind":"command","value":"npm"},
+        {"id":"c","effect":"deny","kind":"command","value":"wget","workspaceId":"w1"},
+        {"id":"d","effect":"deny","kind":"path","value":"secret"},
+        {"id":"e","effect":"deny","kind":"path","value":"/etc"},
+        {"id":"f","effect":"deny","kind":"path","value":"*.key, .env"}
+    ]});
+    let rules = rules_from_settings(&settings, Path::new("/p"));
     let kept: Vec<(&str, String)> = rules
         .iter()
         .map(|rule| (rule.id.as_str(), rule.value.clone()))
@@ -38,7 +38,6 @@ fn acp_keeps_the_never_allow_rules_for_every_project() {
             ("f", "/p/.env".to_owned()),
         ]
     );
-    assert!(rules_from_settings("not json", Path::new("/p")).is_empty());
 }
 
 #[test]

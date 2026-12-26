@@ -10,7 +10,7 @@ mod export;
 mod import;
 mod js;
 mod kv;
-pub use kv::read_value;
+pub use kv::{read_value, try_read_value};
 mod metrics;
 mod migrate;
 pub mod onboarding;
