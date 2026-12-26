@@ -177,12 +177,19 @@ mod fake {
     }
 }
 
+/// How long a check waits for a WSL that hangs. Only for one that never answers: a slow machine needs ANSWER.
+#[cfg(unix)]
+const HANG: Duration = Duration::from_millis(500);
+/// How long a failed check stands once a test wants the next one.
+#[cfg(unix)]
+const PAUSE: Duration = Duration::from_millis(200);
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_check_that_timed_out_is_looked_at_again_after_a_pause() {
     let machine = fake::Machine::new();
     machine.program("wsl/wslc.exe", "exec sleep 30");
-    let setup = machine.setup();
+    let setup = machine.setup().with_waits(HANG, RECHECK);
     let Status::Failed { error } = setup.status().await else {
         panic!("not failed");
     };
@@ -192,10 +199,11 @@ async fn a_check_that_timed_out_is_looked_at_again_after_a_pause() {
         matches!(setup.status().await, Status::Failed { .. }),
         "looked again at once"
     );
-    tokio::time::sleep(RECHECK).await;
+    let setup = setup.with_waits(wslc::ANSWER, PAUSE);
+    tokio::time::sleep(PAUSE).await;
     assert_eq!(setup.status().await, Status::Ready);
     machine.program("wsl/wslc.exe", "exit 1");
-    tokio::time::sleep(RECHECK).await;
+    tokio::time::sleep(PAUSE).await;
     assert_eq!(setup.status().await, Status::Ready, "a ready sandbox stays");
 }
 
@@ -204,9 +212,11 @@ async fn a_check_that_timed_out_is_looked_at_again_after_a_pause() {
 async fn a_command_is_refused_at_once_while_wsl_still_hangs() {
     let machine = fake::Machine::new();
     machine.program("wsl/wslc.exe", "exec sleep 30");
-    let setup = machine.setup();
+    let setup = machine.setup().with_waits(HANG, RECHECK);
     assert!(matches!(setup.status().await, Status::Failed { .. }));
-    tokio::time::sleep(RECHECK).await;
+    // Another check would now wait ANSWER, far past the two seconds allowed below.
+    let setup = setup.with_waits(wslc::ANSWER, PAUSE);
+    tokio::time::sleep(PAUSE).await;
     let answer = tokio::time::timeout(Duration::from_secs(2), setup.last()).await;
     assert!(
         matches!(answer, Ok(Status::Failed { .. })),

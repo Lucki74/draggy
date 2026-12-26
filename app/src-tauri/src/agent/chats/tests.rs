@@ -353,6 +353,24 @@ fn strings() -> BTreeMap<String, String> {
     .collect()
 }
 
+/// How long a harness's waits last.
+struct Waits {
+    /// How long the window that asks through the outbox waits for an answer; None for the scripted window.
+    ask: Option<Duration>,
+    /// How long a turn waits for the run that holds its chat.
+    unwind: Duration,
+}
+
+impl Default for Waits {
+    /// A replaced run always gets long enough to let go, however slow the machine.
+    fn default() -> Self {
+        Self {
+            ask: None,
+            unwind: WAIT,
+        }
+    }
+}
+
 impl Harness {
     fn new(answers: Vec<Answer>) -> Self {
         Self::with_window(answers, None)
@@ -380,6 +398,19 @@ impl Harness {
         Self::assemble(answers, None, None, false, research, None)
     }
 
+    /// `with_research`, for a chat whose other run never lets go, so its turn gives up after `unwind`.
+    fn with_research_held(
+        answers: Vec<Answer>,
+        unwind: Duration,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+    ) -> Self {
+        let waits = Waits {
+            unwind,
+            ..Waits::default()
+        };
+        Self::assemble_with(answers, waits, None, false, Arc::default(), research, None)
+    }
+
     /// A harness whose turns have the app's own file tools, in the chat's folder under the data folder.
     fn with_files(answers: Vec<Answer>) -> Self {
         Self::assemble(answers, None, None, true, |_| None, None)
@@ -398,9 +429,13 @@ impl Harness {
         research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
         hooks: Option<Vec<HookEntry>>,
     ) -> Self {
+        let waits = Waits {
+            ask,
+            ..Waits::default()
+        };
         Self::assemble_with(
             answers,
-            ask,
+            waits,
             commands,
             files,
             Arc::default(),
@@ -411,7 +446,7 @@ impl Harness {
 
     fn assemble_with(
         answers: Vec<Answer>,
-        ask: Option<Duration>,
+        waits: Waits,
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
         money: Arc<budget::TestMoney>,
@@ -427,7 +462,7 @@ impl Harness {
             Arc::new(KeptEvents::default()),
             Box::new(NoBrowser),
         ));
-        let port: Arc<dyn TurnWindow> = match ask {
+        let port: Arc<dyn TurnWindow> = match waits.ask {
             Some(within) => Arc::new(AskWindow::new(Arc::clone(&kept) as Arc<dyn Outbox>, within)),
             None => Arc::clone(&window) as Arc<dyn TurnWindow>,
         };
@@ -443,7 +478,7 @@ impl Harness {
             research,
             hooks,
         };
-        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
+        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock, waits.unwind);
         let harness = Self {
             clock,
             turns,
@@ -477,7 +512,7 @@ impl Harness {
             research: None,
             hooks: None,
         };
-        Self::open_with(storage, runs, kept, port, launch, &clock)
+        Self::open_with(storage, runs, kept, port, launch, &clock, WAIT)
     }
 
     fn open_with(
@@ -487,6 +522,7 @@ impl Harness {
         port: Arc<dyn TurnWindow>,
         launch: TestLaunch,
         clock: &Arc<HandClock>,
+        unwind: Duration,
     ) -> Arc<ChatTurns> {
         ChatTurns::new(
             Some(Arc::clone(storage)),
@@ -494,9 +530,8 @@ impl Harness {
             Arc::clone(kept) as Arc<dyn Outbox>,
             port,
             Arc::new(launch),
-            // A replaced run always gets long enough to let go, however slow the machine.
             Timing {
-                unwind: WAIT,
+                unwind,
                 save: SAVE_DELAY,
                 clock: Arc::clone(clock) as Arc<dyn Clock>,
             },
@@ -2984,7 +3019,9 @@ fn a_resumed_run_whose_turn_is_stopped_before_it_starts_is_let_go() {
 #[test]
 fn a_resumed_run_whose_turn_fails_to_start_is_let_go() {
     let held = Mutex::new(None);
-    let harness = Harness::with_research(vec![Answer::Hang(vec![text_delta("Busy")])], |storage| {
+    let unwind = Duration::from_millis(300);
+    let busy = vec![Answer::Hang(vec![text_delta("Busy")])];
+    let harness = Harness::with_research_held(busy, unwind, |storage| {
         let slot = gathering_run(storage, "run-f");
         *held.lock().unwrap() = Some(slot.clone());
         Some(TurnResearch {

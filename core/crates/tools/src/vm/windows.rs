@@ -57,6 +57,10 @@ pub struct Setup {
     installing: tokio::sync::Mutex<()>,
     /// Draggy's documentation that ships with the app, if found.
     docs: Option<PathBuf>,
+    /// How long one wslc call may take, except the import.
+    answer_timeout: Duration,
+    /// How long a failed check stands.
+    recheck_pause: Duration,
 }
 
 impl Setup {
@@ -75,7 +79,17 @@ impl Setup {
             checking: tokio::sync::Mutex::new(()),
             installing: tokio::sync::Mutex::new(()),
             docs: None,
+            answer_timeout: wslc::ANSWER,
+            recheck_pause: RECHECK,
         }
+    }
+
+    /// For tests whose WSL hangs: other waits than ANSWER and RECHECK.
+    #[cfg(all(test, unix))]
+    fn with_waits(mut self, answer_timeout: Duration, recheck_pause: Duration) -> Self {
+        self.answer_timeout = answer_timeout;
+        self.recheck_pause = recheck_pause;
+        self
     }
 
     /// Draggy's documentation, which each VM mounts read-only at `GUEST_DOCS` when the folder is there.
@@ -183,7 +197,7 @@ impl Setup {
 
     fn cached(&self) -> Option<Status> {
         match self.status.lock().ok()?.clone()? {
-            (Status::Failed { .. }, at) if at.elapsed() >= RECHECK => None,
+            (Status::Failed { .. }, at) if at.elapsed() >= self.recheck_pause => None,
             (status, _) => Some(status),
         }
     }
@@ -217,7 +231,7 @@ impl Setup {
             };
         }
         let answer = self
-            .wslc_call(&["image", "inspect", &image], wslc::ANSWER)
+            .wslc_call(&["image", "inspect", &image], self.answer_timeout)
             .await;
         match answer {
             Ok(output) if output.success => Status::Ready,
@@ -265,7 +279,7 @@ impl Setup {
     /// Every image WSL lists, as `repository:tag`, or None when its list cannot be read.
     async fn images_listed(&self) -> Option<Vec<String>> {
         let args = ["image", "list", "--format", "json"];
-        let output = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
+        let output = self.wslc_call(&args, self.answer_timeout).await.ok()?;
         if !output.success {
             return None;
         }
@@ -485,7 +499,7 @@ impl Setup {
                     continue;
                 }
                 let output = self
-                    .wslc_call(&["image", "remove", "--force", &name], wslc::ANSWER)
+                    .wslc_call(&["image", "remove", "--force", &name], self.answer_timeout)
                     .await?;
                 if !output.success {
                     return Err(output.text.into());
@@ -507,7 +521,7 @@ impl Setup {
     /// Every sandbox container with the process that started it, or None when WSL does not list them.
     async fn containers(&self) -> Option<Vec<(String, u32)>> {
         let args = ["list", "--all", "--format", "json"];
-        let listed = self.wslc_call(&args, wslc::ANSWER).await.ok()?;
+        let listed = self.wslc_call(&args, self.answer_timeout).await.ok()?;
         listed.success.then(|| container_names(&listed.stdout))
     }
 
@@ -525,7 +539,7 @@ impl Setup {
             if !alive.contains(&pid) {
                 tracing::info!(target: "tools.vm", %name, "leftover container removed");
                 let _ = self
-                    .wslc_call(&["remove", "--force", &name], wslc::ANSWER)
+                    .wslc_call(&["remove", "--force", &name], self.answer_timeout)
                     .await;
             }
         }

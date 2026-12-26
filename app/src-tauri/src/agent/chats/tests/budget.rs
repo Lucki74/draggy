@@ -59,8 +59,15 @@ impl Prices for TestMoney {
 
 /// A harness whose project holds `notes.txt`, which a tool pass reads.
 fn harness_with(answers: Vec<Answer>, money: TestMoney) -> Harness {
-    let harness =
-        Harness::assemble_with(answers, None, None, false, Arc::new(money), |_| None, None);
+    let harness = Harness::assemble_with(
+        answers,
+        Waits::default(),
+        None,
+        false,
+        Arc::new(money),
+        |_| None,
+        None,
+    );
     std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
     harness
 }
@@ -538,7 +545,15 @@ fn hooked_with(
     research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
 ) -> Harness {
     let money = Arc::new(TestMoney::default());
-    let harness = Harness::assemble_with(answers, None, None, false, money, research, Some(hooks));
+    let harness = Harness::assemble_with(
+        answers,
+        Waits::default(),
+        None,
+        false,
+        money,
+        research,
+        Some(hooks),
+    );
     std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
     harness
 }
