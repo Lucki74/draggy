@@ -291,7 +291,7 @@ fn main_updates_in(raw: Option<&str>) -> bool {
 }
 
 /// The dev channel's feed for this system, in the build-latest-dev prerelease the Release workflow refreshes
-/// every two hours when main changed. The stable feed stays in the config files.
+/// every hour when main changed. The stable feed stays in the config files.
 fn main_feed() -> &'static str {
     if cfg!(target_os = "windows") {
         "https://github.com/Lucki74/draggy/releases/download/build-latest-dev/latest-windows.json"

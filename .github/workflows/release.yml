@@ -1,6 +1,6 @@
 name: Release
 
-# Run by hand on main for a stable build-N release. Every two hours a changed main replaces the build-latest-dev prerelease.
+# Run by hand on main for a stable build-N release. Every hour a changed main replaces the build-latest-dev prerelease.
 # RELEASING.md describes both channels.
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: "0 */2 * * *"
+    - cron: "0 * * * *"
 
 permissions: {}
 

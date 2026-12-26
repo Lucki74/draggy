@@ -142,7 +142,7 @@ Installs that predate Tauri read other files. Electron builds use electron-updat
 
 ## The dev channel
 
-Every two hours the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
+Every hour the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
 `main` since the commit `build-latest-dev` points at. Markdown files, tests, the gallery and the screenshot and debugging
 scripts do not count. A running build is never cancelled. The dev build is version `3.0.N-dev.R`, where N is the next
 build number and R the workflow run, so it sorts after build N-1 and before build N. `draggy --version` prints
