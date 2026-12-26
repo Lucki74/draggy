@@ -421,7 +421,7 @@ pub fn run() {
             page_crash::ended(webview.app_handle(), "web content process terminated", true);
         } else {
             // A hook replaces Tauri's own reload for every webview, so the others get it back here.
-            let _ = webview.reload();
+            ipc::browser::load_again(webview);
         }
     });
     builder
