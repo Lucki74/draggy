@@ -7,13 +7,29 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let mut names = arguments
-        .iter()
-        .filter(|argument| !argument.starts_with('-') && argument.parse::<u32>().is_err())
-        .peekable();
-    let is_named = names.peek().is_none() || names.any(|name| "pdf_export".contains(name.as_str()));
-    if !is_named || arguments.iter().any(|argument| argument == "--list") {
+    let mut arguments =
+        std::env::args()
+            .skip(1)
+            .flat_map(|argument| match argument.split_once('=') {
+                Some((option, value)) if option.starts_with("--") => {
+                    vec![option.into(), value.into()]
+                }
+                _ => vec![argument],
+            });
+    let is_this = |name: String| "pdf_export".contains(&name);
+    let (mut names, mut is_skipped) = (Vec::new(), false);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--list" => is_skipped = true,
+            "--skip" => is_skipped |= arguments.next().is_some_and(is_this),
+            "--color" | "--format" | "--logfile" | "--shuffle-seed" | "--test-threads" | "-Z" => {
+                arguments.next();
+            }
+            option if option.starts_with('-') => {}
+            _ => names.push(argument),
+        }
+    }
+    if is_skipped || !(names.is_empty() || names.into_iter().any(is_this)) {
         println!("pdf_export: skipped, the arguments do not ask for it");
         return;
     }
@@ -57,11 +73,13 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod export {
     use std::net::TcpListener;
+    use std::ops::RangeInclusive;
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
+    use draggy_documents::office_pdf::read_pdf;
     use draggy_win::ipc::pdf_writer::write_pdf;
     use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -77,6 +95,17 @@ mod export {
         for (name, page) in OFFLINE {
             if let Err(why) = stays_offline(app, folder, page).await {
                 failures.push(format!("{name}: {why}"));
+            }
+        }
+        for (name, page, expected) in paged() {
+            if let Err(why) = prints_in_pages(app, folder, &page, &expected).await {
+                failures.push(format!("{name}: {why}"));
+            }
+        }
+        for (name, page, reason) in REFUSED {
+            match write_pdf(app, &folder.join("refused.pdf"), page).await {
+                Err(why) if why.contains(reason) => {}
+                other => failures.push(format!("{name}: {other:?}")),
             }
         }
         if let Err(why) = exports_back_to_back(app, folder).await {
@@ -207,10 +236,680 @@ mod export {
         written?;
         let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
         let _ = std::fs::remove_file(&path);
-        if bytes.starts_with(b"%PDF-") {
-            Ok(())
-        } else {
-            Err("no PDF was written".to_owned())
+        match pages_in(&bytes) {
+            0 => Err("no page was written".to_owned()),
+            _ => Ok(()),
         }
     }
+
+    /// The file without its spaces, which are not the same in every writer.
+    fn squeezed(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).split_whitespace().collect()
+    }
+
+    fn pages_in(bytes: &[u8]) -> usize {
+        squeezed(bytes).matches("/Type/Page/").count()
+    }
+
+    /// How many pages a document must fill, and text that must be on them once, spaces aside.
+    struct Expected {
+        pages: RangeInclusive<usize>,
+        text: Vec<String>,
+    }
+
+    fn paged() -> Vec<(&'static str, String, Expected)> {
+        let each = |text: &str, count: usize| -> Vec<String> {
+            (1..=count)
+                .map(|index| text.replace('#', &index.to_string()))
+                .collect()
+        };
+        let cells = |name: &str| each(&format!("<td>{name}#.</td>"), 30).concat();
+        let table = format!(
+            "<table><tr>{}</tr><tr>{}</tr></table>",
+            cells("Column"),
+            cells("Value")
+        );
+        let wide = "<div style=\"width:1800px;text-align:right\">Edge.</div>";
+        let expect = |pages, text| Expected { pages, text };
+        let paragraphs = each(&format!("<p>Line#. {}</p>", "word ".repeat(60)), 30);
+        let mut cases = vec![
+            (
+                // Each heading must be followed by its own text, not by the end of the page.
+                "a long document",
+                each(
+                    &format!("<h2>Section#.</h2><p>Start#. {}</p>", "word ".repeat(120)),
+                    60,
+                )
+                .concat(),
+                expect(10..=25, each("Section#.Start#.", 60)),
+            ),
+            (
+                "a table wider than the paper",
+                table,
+                expect(1..=2, [each("Column#.", 30), each("Value#.", 30)].concat()),
+            ),
+            (
+                "a box wider than the paper",
+                wide.to_owned(),
+                expect(1..=1, vec!["Edge.".to_owned()]),
+            ),
+            (
+                // Printing this one with WebKit's own print call ended the app.
+                "a box wider than the paper, right to left",
+                format!("<html dir=\"rtl\"><body>{wide}</body></html>"),
+                expect(1..=1, vec!["Edge".to_owned()]),
+            ),
+            (
+                "a word longer than a line",
+                format!("<p>{}End.</p>", "x".repeat(400)),
+                expect(1..=1, vec!["End.".to_owned()]),
+            ),
+            (
+                "a box as high as the screen",
+                "<html><body style=\"margin:0\"><div style=\"height:100vh\">One.</div>Two.</body></html>"
+                    .to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                "page breaks, also at the end of a box and of the page",
+                "<style>i{display:block;page-break-after:always}</style><div>One.<i></i></div><div>Two.<i></i></div><h1 style=\"break-before:page\">Three.</h1><i></i>"
+                    .to_owned(),
+                expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
+            ),
+            (
+                "page breaks between boxes stacked by a flex layout",
+                "<!doctype html><html><head><style>body{display:flex;flex-direction:column;align-items:center}section{break-after:page}</style></head><body><section>One.</section><section>Two.</section></body></html>"
+                    .to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                "a page break after a heading",
+                "<p>Company.</p><h1 style=\"break-after:page\">Title.</h1><p>Body.</p>".to_owned(),
+                expect(2..=2, vec!["Company.Title.---Page2---Body.".to_owned()]),
+            ),
+            (
+                "a page break in a hidden box",
+                "<div>One.<p style=\"display:none;page-break-after:always\">x</p></div><p>Two.</p>".to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a margin that reaches over the foot of the page",
+                "<div style=\"height:960px\">One.</div><p style=\"margin:0 0 20px;line-height:20px\">Two.</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a heading above a table that moves on",
+                format!(
+                    "<div style=\"height:900px\"></div><h2>Head.</h2><table>{}</table>",
+                    each("<tr><td>Row#.</td></tr>", 10).concat()
+                ),
+                expect(2..=2, vec!["---Page2---Head.Row1.".to_owned()]),
+            ),
+            (
+                "a heading across all columns",
+                format!(
+                    "<style>h2{{column-span:all}}</style>{}<h2>Span.</h2>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
+            ),
+            (
+                // Each across both columns, they need more height than one after another in the first.
+                "headings across the page's own columns",
+                format!(
+                    "<style>h2{{column-span:all}}p{{height:200px;margin:0}}</style><div style=\"columns:2\">{}</div><div style=\"height:280px;break-inside:avoid\">End.</div>",
+                    each("<h2>Head#.</h2><p>Left#.</p><p>Right#.</p>", 3).concat()
+                ),
+                expect(2..=2, vec!["Right3.---Page2---End.".to_owned()]),
+            ),
+            (
+                "columns of the page's own that need several sheets",
+                format!(
+                    "<style>p{{height:400px;margin:0;break-inside:avoid}}</style><div style=\"columns:2\">{}</div>",
+                    each("<p>Item#.</p>", 6).concat()
+                ),
+                expect(
+                    3..=3,
+                    vec!["Item1.Item2.---Page2---Item3.Item4.---Page3---Item5.Item6.".to_owned()],
+                ),
+            ),
+            (
+                "text that a style adds at the end",
+                "<style>body::after{content:'Tail.';display:block}</style><div style=\"height:980px\">Top.</div>"
+                    .to_owned(),
+                expect(2..=2, vec!["Top.---Page2---Tail.".to_owned()]),
+            ),
+            (
+                "empty space that reaches over the foot of the page",
+                "<div style=\"height:900px\">One.</div><div style=\"padding:20px 0 60px;line-height:20px\">Two.</div>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                // Small enough to fit without a cut, all would fit on one page.
+                "a long address in a table",
+                format!(
+                    "{}<table><tr><td>One.</td><td>https://example.com/{}</td></tr></table>",
+                    paragraphs.concat(),
+                    "a1".repeat(200)
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["One.".to_owned()]].concat()),
+            ),
+            (
+                "a bar that the page cuts off at the side",
+                format!(
+                    "<style>body{{overflow-x:hidden}}</style><div style=\"width:400vw;height:4px;background:teal\"></div>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // Any narrower, the sheets get shorter too and the last line moves on.
+                "a sheet with a width of its own on a page that cuts off its sides",
+                "<style>body{margin:0;overflow-x:hidden}</style><div style=\"width:210mm;height:1100px;box-sizing:border-box;padding:18mm;border:1px solid\">One.</div>Two."
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a link for screen readers on a page from right to left",
+                "<style>html{direction:rtl}</style><a style=\"position:absolute;right:-9999px\">Text</a><p>Text</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["Text".to_owned()]),
+            ),
+            (
+                // Left of the second sheet it must not show up on the first one too.
+                "a box that sticks out at the left",
+                format!(
+                    "{}<div style=\"position:relative\"><div style=\"position:absolute;top:60px;left:-350px;width:500px\">Side.</div></div>{}",
+                    paragraphs[..10].concat(),
+                    paragraphs[10..].concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Side.".to_owned()]].concat()),
+            ),
+            (
+                "a margin at the foot of a page with a gradient",
+                "<style>html{background:#eef linear-gradient(white,silver)}body{margin:0;background:white}</style><div style=\"height:960px\">One.</div><p style=\"margin:0 0 60px;line-height:20px\">Two.</p>"
+                    .to_owned(),
+                expect(1..=1, vec!["One.Two.".to_owned()]),
+            ),
+            (
+                "a heading across the columns of a box that has none",
+                format!(
+                    "{}<span style=\"columns:2\"><h2 style=\"column-span:all\">Span.</h2></span>{}",
+                    paragraphs[..15].concat(),
+                    paragraphs[15..].concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Span.".to_owned()]].concat()),
+            ),
+            (
+                // If the box in the middle lost its height, all would fit on one page.
+                "a chart that fills the rest of the window",
+                "<style>body{margin:20px}main{height:100vh;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main>".to_owned(),
+                expect(2..=2, vec!["Title.---Page2---Legend.".to_owned()]),
+            ),
+            (
+                "a footer below a page with a side bar",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column;min-height:100vh}}main{{flex:1}}aside{{height:100%}}</style><main><aside>Side.</aside>{}<p>Tail.</p></main><footer>Foot.</footer>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, vec!["Tail.Foot.".to_owned()]),
+            ),
+            (
+                // Kept as high as with the gap before the break, the main part would push the footer to a fourth sheet.
+                "a page break beside a side bar",
+                format!(
+                    "<style>main{{display:grid}}section{{display:flex}}section>div{{flex:1}}div>div{{display:flex;flex-direction:column}}aside{{height:100%}}h2{{break-before:page}}footer{{height:550px;break-inside:avoid}}</style><p>Top.</p><h2>Start.</h2><main><section><div><div><p>One.</p><h2>Two.</h2></div><ul>{}</ul></div><aside>Side.</aside></section></main><footer>Next.</footer>",
+                    each("<li>Item#.</li>", 8).concat()
+                ),
+                expect(3..=3, vec!["Next.".to_owned()]),
+            ),
+            (
+                "a cover page that is higher than a sheet",
+                "<style>main{height:120vh;display:flex;flex-direction:column;justify-content:space-between}</style><main><h1>Title.</h1><p>Author.</p></main><p>Text.</p>".to_owned(),
+                expect(2..=2, vec!["Title.---Page2---Author.Text.".to_owned()]),
+            ),
+            (
+                // Measured from a wrapper without a box of its own, the text after it would start on a new sheet.
+                "a stack with a wrapper that has no box",
+                format!(
+                    "{}<section style=\"display:flex;flex-direction:column\"><div style=\"display:contents\"><p>In.</p></div>{}</section>",
+                    paragraphs[..8].concat(),
+                    each("<p>After#.</p>", 40).concat()
+                ),
+                expect(3..=3, vec!["In.After1.".to_owned()]),
+            ),
+            (
+                // The chart moves on to the second sheet, and must take what follows along.
+                "a chart in a column with a height of its own",
+                "<style>main{height:1500px;display:flex;flex-direction:column}div{flex:1}hr{height:100%}</style><main><h1>Title.</h1><div><hr></div><p>Legend.</p></main><p>Next.</p>".to_owned(),
+                expect(3..=3, vec!["Legend.Next.".to_owned()]),
+            ),
+            (
+                // A line cut in two at the edge of a sheet would be there twice.
+                "paragraphs stacked by a flex layout",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // With the margins of the two overlapping, both would fit on one page.
+                "boxes with margins, stacked by a flex layout",
+                "<style>body{display:flex;flex-direction:column}div{margin:400px 0}</style><div>One.</div><div>Two.</div><h2 style=\"break-before:page\">Three.</h2>"
+                    .to_owned(),
+                expect(3..=3, vec!["One.---Page2---Two.---Page3---Three.".to_owned()]),
+            ),
+            (
+                // Without the margins of the headings all five fit on one page.
+                "cards stacked by a flex layout",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column}}h2{{height:100px;margin:70px 0}}h3{{break-before:page}}</style>{}<h3>End.</h3>",
+                    each("<section><h2>Card#.</h2></section>", 5).concat()
+                ),
+                expect(
+                    3..=3,
+                    vec!["Card4.---Page2---Card5.---Page3---End.".to_owned()],
+                ),
+            ),
+            (
+                "centred boxes with margins at their sides",
+                format!(
+                    "<style>body{{display:flex;flex-direction:column;align-items:center}}</style><section style=\"margin:0 250px;break-after:page\">One. {}</section><section>Two.</section>",
+                    "word ".repeat(300)
+                ),
+                expect(3..=3, vec!["One.".to_owned(), "---Page3---Two.".to_owned()]),
+            ),
+            (
+                "boxes stacked by a flex layout, far apart",
+                "<style>body{display:flex;flex-direction:column;gap:600px}</style><div>One.</div><div>Two.</div><div>Three.</div><h2 style=\"break-before:page\">Four.</h2>"
+                    .to_owned(),
+                expect(3..=3, vec!["Two.---Page2---Three.---Page3---Four.".to_owned()]),
+            ),
+            (
+                "a heading above a hidden box",
+                format!(
+                    "<div style=\"height:905px\"></div><h2>Head.</h2><div style=\"display:none\">x</div><p>Body. {}</p>",
+                    "word ".repeat(120)
+                ),
+                expect(2..=2, vec!["---Page2---Head.Body.".to_owned()]),
+            ),
+            (
+                "sections that are laid out only when seen",
+                each(
+                    &format!("<section style=\"content-visibility:auto\">Line#. {}</section>", "word ".repeat(60)),
+                    30,
+                )
+                .concat(),
+                expect(2..=5, each("Line#.", 30)),
+            ),
+            (
+                "headings in a row",
+                "<div style=\"height:890px\"></div><h1>Big.</h1><h2>Small.</h2><p>Text.</p>".to_owned(),
+                expect(2..=2, vec!["---Page2---Big.Small.Text.".to_owned()]),
+            ),
+            (
+                "styles for paper",
+                "<style>@media screen{p{display:none}}@media print{b{display:none}}</style><p>Paper.</p><b>Screen.</b>"
+                    .to_owned(),
+                expect(1..=1, vec!["Paper.".to_owned()]),
+            ),
+            (
+                "a box far down the page",
+                "<p>Top.</p><div style=\"position:absolute;top:3000px\">Deep.</div>".to_owned(),
+                expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
+            ),
+            (
+                "a box far down an old page",
+                "<html><body><p>Top.</p><div style=\"position:absolute;top:3000px\">Deep.</div></body></html>"
+                    .to_owned(),
+                expect(4..=4, vec!["Top.".to_owned(), "Deep.".to_owned()]),
+            ),
+            (
+                "a header fixed to the window",
+                format!(
+                    "<style>header{{position:fixed;top:0}}main{{position:relative}}</style><header>Head.</header><main>{}</main>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Head.".to_owned()]].concat()),
+            ),
+            (
+                "a header that sticks to the window",
+                format!(
+                    "<style>header{{position:sticky;top:0;background:white}}p{{position:relative}}</style><header>Head.</header>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Head.".to_owned()]].concat()),
+            ),
+            (
+                "text with depth",
+                format!(
+                    "<style>p{{transform:translateZ(0)}}p+p{{transform:none;rotate:x 0deg}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that fades in",
+                format!(
+                    "<style>@keyframes show{{to{{opacity:1}}}}p{{opacity:0;animation:show 1s 1s forwards}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a page that scrolls inside a box",
+                format!(
+                    "<style>div{{height:100vh;display:flex;overflow:hidden}}main{{flex:1;display:flex;flex-direction:column;overflow:auto}}</style><div><nav>Menu.</nav><main>{}</main></div>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Menu.".to_owned()]].concat()),
+            ),
+            (
+                "a page break in a box that has nothing to scroll",
+                "<style>div{height:100vh;overflow:hidden}main{height:100%;overflow:auto}h2{break-before:page}</style><div><main><p>One.</p><h2>Two.</h2></main></div>".to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                // Let out at the side, the row would be too wide for any sheet.
+                "a page break in a box that cuts off a wide row",
+                format!(
+                    "<style>main{{overflow-x:hidden}}div{{width:2400px}}h2{{break-before:page}}</style><main><div>One.</div>{}<h2>Two.</h2></main>",
+                    paragraphs[..8].concat()
+                ),
+                expect(2..=2, vec!["One.".to_owned(), "---Page2---Two.".to_owned()]),
+            ),
+            (
+                // The table is too wide for the box, but not for a sheet that is scaled down.
+                "a wide table in a page that scrolls only downwards",
+                format!(
+                    "<style>div{{height:100vh;display:flex}}nav{{width:180px}}main{{flex:1;overflow-x:hidden;overflow-y:auto}}td{{min-width:100px}}</style><div><nav>Menu.</nav><main><table><tr>{}</tr></table>{}</main></div>",
+                    each("<td>Cell#.</td>", 8).concat(),
+                    paragraphs.concat()
+                ),
+                expect(2..=5, [each("Cell#.", 8), each("Line#.", 30)].concat()),
+            ),
+            (
+                "a page that scrolls in a row of a grid",
+                format!(
+                    "<style>body{{margin:0;display:grid;grid-template-rows:50px calc(100vh - 90px) 40px}}main{{overflow-x:hidden;overflow-y:auto}}</style><header>Head.</header><main>{}</main><footer>Foot.</footer>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Foot.".to_owned()]].concat()),
+            ),
+            (
+                "a page break in a row of a grid",
+                "<style>body{margin:0;display:grid;grid-template-rows:50px calc(100vh - 50px)}main{overflow:auto}h2{break-before:page}</style><header>Head.</header><main><p>One.</p><h2>Two.</h2></main>".to_owned(),
+                expect(2..=2, vec!["One.---Page2---Two.".to_owned()]),
+            ),
+            (
+                "a page that scrolls beside a bar placed from the last row",
+                format!(
+                    "<style>body{{margin:0;height:100vh;display:grid;grid-template:56px 1fr/64px 1fr}}aside{{grid-row:1/-1}}main{{overflow:auto}}</style><aside>Bar.</aside><header>Head.</header><main>{}</main>",
+                    paragraphs[..12].concat()
+                ),
+                expect(2..=2, each("Line#.", 12)),
+            ),
+            (
+                "a box that scrolls beside a bar placed from the last row",
+                format!(
+                    "<style>div{{margin:0;height:100vh;display:grid;grid-template:56px 1fr/64px 1fr}}aside{{grid-row:1/-1}}main{{overflow:auto}}</style><div><aside>Bar.</aside><header>Head.</header><main>{}</main></div>",
+                    paragraphs[..12].concat()
+                ),
+                expect(2..=2, each("Line#.", 12)),
+            ),
+            (
+                "a page that scrolls inside a box with a message waiting below it",
+                format!(
+                    "<style>div{{position:relative;height:100vh;display:flex;flex-direction:column;overflow:hidden}}main{{flex:1 1 0;overflow:auto}}aside{{position:absolute;bottom:-60px}}</style><div><main>{}</main><aside>Saved</aside></div>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // It stays cut off as on a screen, and so does not cover what follows.
+                "a list that scrolls inside a panel",
+                format!(
+                    "<style>section{{height:300px;display:flex;flex-direction:column}}ul{{flex:1;overflow:auto}}</style><section><ul>{}</ul></section><p>Next.</p>",
+                    each("<li>Item#.</li>", 80).concat()
+                ),
+                expect(1..=1, vec!["Item1.".to_owned(), "Next.".to_owned()]),
+            ),
+            (
+                // As on a screen, only its left part is there.
+                "a table wider than three sheets in a box that scrolls",
+                format!(
+                    "<div style=\"overflow-x:auto\"><table style=\"min-width:2400px\"><tr><td>Left.</td><td>Right.</td></tr></table></div>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [each("Line#.", 30), vec!["Left.".to_owned()]].concat()),
+            ),
+            (
+                "text that appears as the page scrolls",
+                format!(
+                    "<style>@keyframes show{{to{{opacity:1}}}}p{{opacity:0;animation:show linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // Where WebKit cannot tie it to scrolling, as on macOS 15, it would hide the text on a screen too.
+                "text that leaves as the page scrolls",
+                format!(
+                    "<style>@keyframes hide{{to{{opacity:0}}}}@supports(animation-timeline:view()){{p{{animation:hide linear forwards;animation-timeline:view();animation-range:exit}}}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that grows as the page scrolls",
+                format!(
+                    "<style>@keyframes grow{{to{{transform:none}}}}p{{transform:scale(0);animation:grow linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text that slides in as the page scrolls",
+                format!(
+                    "<style>@keyframes slide{{to{{transform:none}}}}p{{transform:translateX(-100%);animation:slide linear forwards;animation-timeline:view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "text with two effects as the page scrolls",
+                format!(
+                    "<style>@keyframes show{{to{{opacity:1}}}}@keyframes grow{{to{{transform:none}}}}p{{opacity:0;transform:scale(0);animation:show linear forwards,grow linear forwards;animation-timeline:view(),view()}}</style>{}",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a wide table that scrolls sideways on a centred page",
+                format!(
+                    "<style>body{{max-width:600px;margin:0 auto}}div{{overflow-x:auto}}td{{min-width:100px}}</style><div><table><tr>{}</tr></table></div>",
+                    each("<td>Cell#.</td>", 9).concat()
+                ),
+                expect(1..=1, each("Cell#.", 9)),
+            ),
+            (
+                "a long line of code that scrolls sideways",
+                format!("<pre style=\"overflow-x:auto\">{}End.</pre>", "word ".repeat(60)),
+                expect(1..=1, vec!["End.".to_owned()]),
+            ),
+            (
+                "a dialog that scrolls over the page",
+                format!(
+                    "<style>main{{position:fixed;inset:0;display:flex;align-items:center}}section{{max-height:90vh;display:flex;flex-direction:column}}div{{overflow:auto}}</style><main><section><h1>Title.</h1><div>{}</div></section></main>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, [vec!["Title.".to_owned()], each("Line#.", 30)].concat()),
+            ),
+            (
+                // With room for it the page would get wider, and its text smaller on fewer sheets. A scroll bar that
+                // takes some of the window must not make it look like a part of the page.
+                "a closed menu beside the window",
+                format!(
+                    "<style>::-webkit-scrollbar{{width:17px}}</style><nav style=\"position:fixed;top:0;bottom:0;right:-300px;width:300px;overflow:auto\">{}</nav>{}",
+                    each("<p>Link#.</p>", 60).concat(),
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                "a float in a box that could scroll",
+                "<div style=\"overflow:auto\"><div style=\"float:left\">Left.</div></div><p>Next.</p>".to_owned(),
+                expect(1..=1, vec!["Left.".to_owned(), "Next.".to_owned()]),
+            ),
+            (
+                "a heading indented far off a page from right to left",
+                format!(
+                    "<html dir=\"rtl\"><body><h1 style=\"text-indent:-99999px\">Away.</h1><main dir=\"ltr\">{}</main></body></html>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, each("Line#.", 30)),
+            ),
+            (
+                // Any narrower than they are drawn, each takes two lines and they need another page.
+                "boxes stacked by a flex layout on a page with a zoom",
+                format!(
+                    "<style>body{{zoom:.8}}main{{display:flex;flex-direction:column;align-items:center}}h2{{break-before:page}}</style><main>{}<h2>End.</h2></main>",
+                    each("<div>A short line of text, number #.</div>", 45).concat()
+                ),
+                expect(2..=2, vec!["number45.---Page2---End.".to_owned()]),
+            ),
+            (
+                "forms named like parts of the page",
+                format!(
+                    "{}<div><form style=\"break-after:page\"><input name=\"parentNode\"><input name=\"style\">Form.</form></div>{}",
+                    ["documentElement", "querySelector", "createElement"]
+                        .map(|name| format!("<form name=\"{name}\"></form>"))
+                        .concat(),
+                    paragraphs.concat()
+                ),
+                expect(4..=6, each("Line#.", 30)),
+            ),
+            (
+                "a picture wider than the paper",
+                "<p>Before.</p><img width=\"4000\" height=\"4000\" src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='4000'/>\"><div style=\"height:300px\"></div><p>After.</p>"
+                    .to_owned(),
+                // At full width the picture is as high as it is wide. Shrunk with the page, all would fit on one.
+                expect(2..=2, vec!["Before.".to_owned(), "After.".to_owned()]),
+            ),
+            (
+                "a caption placed on a picture wider than the paper",
+                "<!doctype html><html><body><figure style=\"position:relative;display:inline-block\"><img width=\"4000\" height=\"1000\" src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4000' height='1000'/>\"><figcaption style=\"position:absolute;right:20px\">Caption.</figcaption></figure></body></html>"
+                    .to_owned(),
+                expect(1..=1, vec!["Caption.".to_owned()]),
+            ),
+            (
+                "text far off the screen",
+                format!(
+                    "<!doctype html><html dir=\"rtl\"><body>{}<div style=\"position:absolute;left:-9999px\">Away.</div></body></html>",
+                    paragraphs.concat()
+                ),
+                expect(3..=5, Vec::new()),
+            ),
+            (
+                "a link within the page",
+                "<p><a href=\"#end\">Go.</a></p><p id=\"end\">End.</p>".to_owned(),
+                expect(1..=1, vec!["Go.End.".to_owned()]),
+            ),
+            (
+                "an empty document",
+                String::new(),
+                expect(1..=1, Vec::new()),
+            ),
+        ];
+        // Each of these on the page itself keeps text out of the columns.
+        for style in [
+            "display:flex",
+            "display:none",
+            "zoom:1.5",
+            "writing-mode:vertical-rl",
+            "position:absolute;left:300px",
+            "transform:rotate(90deg)",
+            "contain:strict;height:100vh",
+            "display:flex!important;height:50px!important",
+        ] {
+            let text = paragraphs.concat();
+            cases.push((
+                style,
+                format!("<html style=\"{style}\"><body>{text}</body></html>"),
+                expect(3..=5, each("Line#.", 30)),
+            ));
+        }
+        cases
+    }
+
+    async fn prints_in_pages(
+        app: &AppHandle,
+        folder: &Path,
+        page: &str,
+        expected: &Expected,
+    ) -> Result<(), String> {
+        let path = folder.join("paged.pdf");
+        write_pdf(app, &path, page).await?;
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_file(&path);
+        let (raw, pages) = (squeezed(&bytes), pages_in(&bytes));
+        if !expected.pages.contains(&pages) {
+            return Err(format!("{pages} pages"));
+        }
+        if !raw.contains(&format!("({pages}/{pages})")) {
+            return Err("the last page has no number".to_owned());
+        }
+        if raw.matches("/MediaBox[00595.44841.68]").count() != pages {
+            return Err("not every page is A4".to_owned());
+        }
+        // A link within the page leads nowhere yet, and must not lead to some other part of the file.
+        if raw
+            .split("/Dest")
+            .skip(1)
+            .any(|target| !target.starts_with("null"))
+        {
+            return Err("a link leads to something that is not there".to_owned());
+        }
+        if expected.text.is_empty() {
+            return Ok(());
+        }
+        let printed: String = read_pdf(&bytes)
+            .map_err(|error| error.to_string())?
+            .split_whitespace()
+            .collect();
+        for text in &expected.text {
+            let count = printed.matches(text).count();
+            if count != 1 {
+                return Err(format!("{text} is there {count} times"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Pages that would lose something on paper, and what the reason must say.
+    const REFUSED: [(&str, &str, &str); 4] = [
+        (
+            "a page without end",
+            "<div style=\"height:30000000px\">text</div>",
+            "At most 2000",
+        ),
+        (
+            "a box wider than three sheets",
+            "<div style=\"width:2100px;text-align:right\">text</div>",
+            "three times as wide",
+        ),
+        (
+            "a bar of forty sheets that the page cuts off",
+            "<style>body{overflow-x:hidden}</style><p>One.</p><div style=\"width:30000px;height:4px;background:teal\"></div>",
+            "three times as wide",
+        ),
+        (
+            "a box placed four sheets to the right",
+            "<p>One.</p><div style=\"position:absolute;left:400vw\">Two.</div>",
+            "three times as wide",
+        ),
+    ];
 }
