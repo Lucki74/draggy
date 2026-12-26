@@ -31,6 +31,8 @@ export default function FilesPane({
     <div className="flex-1 min-h-0 overflow-y-auto bg-surface-canvas">
       {notice}
       <FileTree
+        // The open folders belong to one project, so another one starts a fresh tree.
+        key={`${workspaceId}:${rootPath}`}
         workspaceId={workspaceId}
         root={rootPath}
         selected={selectedFile}
