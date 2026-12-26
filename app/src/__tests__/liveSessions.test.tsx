@@ -30,6 +30,21 @@ describe("telling growth from change", () => {
     expect(onlyGrew(chat(reply({ steps: nested("a") })), chat(reply({ steps: nested("ab") })))).toBe(true);
   });
 
+  it("takes more output of a running command as growth, also inside a subagent", () => {
+    const command = (stdout?: string) => step({ type: "command", stdout, isComplete: false });
+    const nested = (stdout: string) => step({ subagent: { steps: [command(stdout)] } as unknown as SearchStep["subagent"] });
+    expect(onlyGrew(chat(reply({ steps: [command("a")] })), chat(reply({ steps: [command("ab")] })))).toBe(true);
+    expect(onlyGrew(chat(reply({ steps: [nested("a")] })), chat(reply({ steps: [nested("ab")] })))).toBe(true);
+    expect(onlyGrew(chat(reply({ steps: [command()] })), chat(reply({ steps: [command("a")] })))).toBe(false);
+  });
+
+  it("takes the end of a command as a change, whatever it printed last", () => {
+    const running = step({ type: "command", stdout: "a", isComplete: false });
+    const before = chat(reply({ steps: [running] }));
+    const ends: Partial<SearchStep>[] = [{ isComplete: true }, { isComplete: true, failed: true }, { isComplete: true, type: "error" }];
+    for (const end of ends) expect(onlyGrew(before, chat(reply({ steps: [{ ...running, stdout: "ab", ...end }] })))).toBe(false);
+  });
+
   it("takes anything else as a change", () => {
     const before = chat(reply({ steps }));
     expect(onlyGrew(before, chat(reply({ steps: [step({ status: "complete" } as Partial<SearchStep>)] })))).toBe(false);
