@@ -151,10 +151,11 @@ fn add_cost(table: &str, limit: usize, cost: &mut usize) -> Option<()> {
                 None => target.strip_prefix('<')?.split_once('>')?,
             };
             rest = after;
-            // A code of a list has one string of it, and the smallest string is <0000>.
+            // A code of a list has one string of it, and the smallest string is <0000>. lopdf reads a list with only one
+            // string as that string, which every code then has.
             let (each, once) = match list {
-                Some(_) => (4, letters.len()),
-                None => (letters.len(), 0),
+                Some(_) if letters.matches('<').count() > 1 => (4, letters.len()),
+                _ => (letters.trim_matches(['<', '>', ' ', '\t']).len(), 0),
             };
             longest_list = longest_list.max(once);
             if each == 0 {
@@ -213,6 +214,20 @@ mod tests {
     }
 
     #[test]
+    fn a_list_with_one_string_counts_like_the_string() {
+        let long = "0041".repeat(256);
+        let string = cost(&ranges(&format!("<0000> <000F> <{long}>")));
+        assert_eq!(string, Some(16 * 1024));
+        for list in [format!("[<{long}>]"), format!("[ <{long}>\t]")] {
+            assert_eq!(cost(&ranges(&format!("<0000> <000F> {list}"))), string);
+            assert_eq!(cost(&ranges(&format!("<0000> <00FF> {list}"))), None);
+        }
+        // With two strings, each belongs to one code.
+        let two = cost(&ranges(&format!("<0000> <00FF> [<{long}> <{long}>]")));
+        assert_eq!(two, Some(256 * 4 + 2 * 1026 + 1));
+    }
+
+    #[test]
     fn a_table_over_the_limit_is_refused_however_it_is_written() {
         for entries in [
             "<00000000> <FFFFFFFF> <0041>",
@@ -235,6 +250,8 @@ mod tests {
             "<01> <00> <0041>",
             "<00> <01>",
             "<00> <01> <>",
+            "<00> <01> [<>]",
+            "<00> <01> []",
             "<00> <01> [<0041>",
             "00 01 0041",
         ] {
