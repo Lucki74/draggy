@@ -28,6 +28,13 @@ const MAX_PDF_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 /// between. A code has one to four bytes, and this is a multiple of each.
 const DECODED_AT_ONCE: usize = 48 * 1024;
 
+/// The most values and commands read from one page, counted by [`first_commands`]. This leaves room for a drawing of
+/// about 260,000 lines.
+#[cfg(not(test))]
+const MAX_PDF_PAGE_PARTS: usize = 2 * 1024 * 1024;
+#[cfg(test)]
+const MAX_PDF_PAGE_PARTS: usize = 256 * 1024;
+
 static SPACES: Pattern = LazyLock::new(|| compile(r"[ \t]+"));
 static BLANK_LINES: Pattern = LazyLock::new(|| compile(r"\n{3,}"));
 
@@ -132,7 +139,7 @@ fn page_content_text<'a>(
         .as_ref()
         .map_or(limit, |content| content.len().min(limit));
     *budget -= size;
-    let decoded = inflated.and_then(|content| Content::decode(&content).ok());
+    let decoded = inflated.and_then(|content| Content::decode(first_commands(&content)).ok());
     let Some(content) = decoded else {
         tracing::debug!(target: "files.documents", "pdf page content skipped");
         return String::new();
@@ -184,6 +191,31 @@ fn page_content_text<'a>(
     }
     *budget = budget.saturating_sub(text.len().saturating_sub(size));
     text
+}
+
+/// The start of `content`, up to the most values and commands read from one page, as lopdf keeps each of them in memory.
+/// A command counts twice, for the room it takes. Parts need no space between them, so a change between letters and
+/// digits starts a new one. A command cut in half is not read.
+fn first_commands(content: &[u8]) -> &[u8] {
+    let mut parts = 0;
+    let mut last = b' ';
+    for (index, &byte) in content.iter().enumerate() {
+        let kind = match byte {
+            b' ' | b'\t' | b'\r' | b'\n' => b' ',
+            b'0'..=b'9' => b'0',
+            b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'/' | b'%' | b'+' | b'-' | b'.' => b'(',
+            _ => b'a',
+        };
+        if kind == b'(' || (kind != b' ' && kind != last) {
+            parts += if kind == b'a' { 2 } else { 1 };
+            if parts > MAX_PDF_PAGE_PARTS {
+                tracing::debug!(target: "files.documents", "pdf page command limit reached");
+                return &content[..index];
+            }
+        }
+        last = kind;
+    }
+    content
 }
 
 fn number(operands: &[Object], index: usize) -> Option<f32> {
@@ -396,6 +428,29 @@ mod tests {
     fn a_first_page_past_the_document_limit_reads_the_fonts_that_fit() {
         let bytes = pdf_with_letter_tables(&[FULL_TABLE; 5], 5);
         assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nX\nX\nX");
+    }
+
+    #[test]
+    fn a_page_keeps_the_text_before_the_command_limit() {
+        for filler in ["1 g ", "1g", "[1]", "0 0 l\n", "()Tj"] {
+            let mut content = HELLO.to_vec();
+            content.extend(filler.repeat(MAX_PDF_PAGE_PARTS / 2).into_bytes());
+            content.truncate(MAX_PDF_STREAM_BYTES - 1024);
+            assert!(first_commands(&content).len() < content.len(), "{filler}");
+            content.extend(b" BT 72 700 Td (Later) Tj ET\n");
+            let bytes = pdf_with_page(content, 16);
+            let text = read_pdf(&bytes).expect("reads");
+            assert_eq!(text, "--- Page 1 ---\nHello", "{filler}");
+        }
+    }
+
+    #[test]
+    fn a_detailed_drawing_stays_under_the_command_limit() {
+        let mut content = "123.45 678.9 l\n".repeat(30_000).into_bytes();
+        content.extend(HELLO);
+        assert_eq!(first_commands(&content).len(), content.len());
+        let bytes = pdf_with_page(content, 16);
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nHello");
     }
 
     /// `count` pages with the same content, in a font whose code 1 stands for `letters` and code 2 for an X.
