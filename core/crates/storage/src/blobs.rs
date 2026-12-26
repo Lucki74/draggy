@@ -56,12 +56,16 @@ pub(crate) fn collect_garbage(conn: &Connection, blob_dir: &Path) -> Result<usiz
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
 
+    // One commit for all. The rows go only at the end, so files a crash leaves behind are tried again.
+    let tx = conn.unchecked_transaction()?;
     for hash in &orphans {
+        tx.prepare_cached("DELETE FROM blobs WHERE hash = ?1")?
+            .execute([hash])?;
         if let Err(error) = remove_if_present(&blob_path(blob_dir, hash)) {
             tracing::warn!(target: "storage.blobs", error = %error, "could not remove an orphaned blob");
         }
-        conn.execute("DELETE FROM blobs WHERE hash = ?1", [hash])?;
     }
+    tx.commit()?;
     let videos = crate::videos::collect_video_garbage(conn, blob_dir)?;
     Ok(orphans.len() + videos)
 }
@@ -80,5 +84,88 @@ impl Storage {
         self.write("collectGarbage", |conn| {
             collect_garbage(conn, &self.blob_dir)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COUNT: usize = 300;
+
+    /// A store with many blobs nothing points at, and one an attachment does.
+    fn littered(folder: &Path) -> (Storage, String) {
+        let storage = Storage::open(folder).expect("opens");
+        let chat = serde_json::from_value(serde_json::json!({
+            "id": "c", "title": "T", "updatedAt": 1,
+            "messages": [{"id": "m", "role": "user", "content": "",
+                "attachments": [{"name": "a.txt", "type": "text/plain", "content": "kept"}]}],
+        }))
+        .expect("a chat");
+        storage.save_chat(&chat).expect("saves");
+        {
+            let conn = storage.lock().expect("open");
+            for number in 0..COUNT {
+                write_blob(&conn, &storage.blob_dir, &format!("orphan {number}")).expect("writes");
+            }
+        }
+        (storage, hex::encode(Sha256::digest(b"kept")))
+    }
+
+    fn row_count(storage: &Storage) -> usize {
+        let conn = storage.lock().expect("open");
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM blobs", [], |row| row.get(0))
+            .expect("counts");
+        usize::try_from(count).expect("a count")
+    }
+
+    fn file_count(storage: &Storage) -> usize {
+        fs::read_dir(&storage.blob_dir)
+            .expect("lists")
+            .map(|folder| {
+                fs::read_dir(folder.expect("folder").path())
+                    .expect("lists")
+                    .count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn many_orphans_go_together_and_a_referenced_blob_stays() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (storage, kept) = littered(dir.path());
+        assert_eq!(file_count(&storage), COUNT + 1);
+
+        assert_eq!(storage.collect_garbage().expect("collects"), COUNT);
+        assert_eq!((row_count(&storage), file_count(&storage)), (1, 1));
+        assert_eq!(read_blob(&storage.blob_dir, &kept), "kept");
+        assert_eq!(storage.collect_garbage().expect("collects"), 0);
+    }
+
+    #[test]
+    fn a_collection_that_fails_part_way_keeps_every_row_and_can_be_run_again() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (storage, kept) = littered(dir.path());
+        storage
+            .lock()
+            .expect("open")
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE DELETE ON blobs WHEN (SELECT COUNT(*) FROM blobs) < 100
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            )
+            .expect("a trigger");
+
+        assert!(storage.collect_garbage().is_err());
+        assert_eq!(row_count(&storage), COUNT + 1);
+        assert_eq!(read_blob(&storage.blob_dir, &kept), "kept");
+
+        storage
+            .lock()
+            .expect("open")
+            .execute_batch("DROP TRIGGER refuse")
+            .expect("drops");
+        assert_eq!(storage.collect_garbage().expect("collects"), COUNT);
+        assert_eq!((row_count(&storage), file_count(&storage)), (1, 1));
     }
 }
