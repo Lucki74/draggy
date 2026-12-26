@@ -1,6 +1,7 @@
 import { Fragment, isValidElement, memo, useEffect, useMemo, useState } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
+import ChunkedCode, { type HighlightedCode } from "./ChunkedCode";
 import { SYNTAX_THEME } from "./syntaxTheme";
 import { Icon } from "../ui";
 import { copyText } from "../utils";
@@ -26,6 +27,21 @@ const CODE_STYLE = {
 
 /** How many lines are coloured together while code is still arriving. */
 const LIVE_CHUNK_LINES = 40;
+
+/** Finished code longer than this gets its colours a chunk at a time. Shorter code mounts fast enough whole. */
+const LONG_CODE_LINES = 120;
+
+function isLongCode(value: string): boolean {
+  let lineCount = 1;
+  for (let at = value.indexOf("\n"); at !== -1; at = value.indexOf("\n", at + 1)) {
+    lineCount += 1;
+    if (lineCount > LONG_CODE_LINES) return true;
+  }
+  return false;
+}
+
+/** A constant, so the highlighter does not read the code again on every render. */
+const renderChunks = (code: HighlightedCode) => <ChunkedCode {...code} />;
 
 const Bare = ({ children }: { children?: React.ReactNode }) => <Fragment>{children}</Fragment>;
 
@@ -105,6 +121,18 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
       </div>
       {live ? (
         <LiveCode language={language} value={value} />
+      ) : isLongCode(value) ? (
+        <SyntaxHighlighter
+          style={SYNTAX_THEME}
+          language={language}
+          PreTag="div"
+          customStyle={CODE_STYLE}
+          // Set, because a renderer alone would turn it on and wrap every line in one more element.
+          wrapLines={false}
+          renderer={renderChunks}
+        >
+          {value}
+        </SyntaxHighlighter>
       ) : (
         <SyntaxHighlighter style={SYNTAX_THEME} language={language} PreTag="div" customStyle={CODE_STYLE}>
           {value}
