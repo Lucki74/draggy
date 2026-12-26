@@ -1147,6 +1147,7 @@ dependencies = [
 name = "draggy-agent"
 version = "0.1.0"
 dependencies = [
+ "draggy-js",
  "draggy-providers",
  "draggy-risk",
  "draggy-testkit",
@@ -1167,6 +1168,7 @@ dependencies = [
  "base64 0.22.1",
  "draggy-agent",
  "draggy-documents",
+ "draggy-js",
  "draggy-lsp",
  "draggy-mcp",
  "draggy-media",
@@ -1189,6 +1191,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "draggy-js",
  "draggy-testkit",
  "futures-util",
  "http-body-util",
@@ -1206,6 +1209,7 @@ dependencies = [
 name = "draggy-diagnostics"
 version = "0.1.0"
 dependencies = [
+ "draggy-js",
  "draggy-testkit",
  "regex",
  "serde_json",
@@ -1219,6 +1223,7 @@ name = "draggy-documents"
 version = "0.1.0"
 dependencies = [
  "docx-rs",
+ "draggy-js",
  "draggy-testkit",
  "lopdf",
  "regex",
@@ -1235,6 +1240,7 @@ name = "draggy-engine"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "draggy-js",
  "draggy-models",
  "draggy-testkit",
  "draggy-tools",
@@ -1249,6 +1255,13 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "draggy-js"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -1281,6 +1294,7 @@ name = "draggy-mcp"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "draggy-js",
  "draggy-testkit",
  "draggy-tools",
  "draggy-web",
@@ -1311,6 +1325,7 @@ dependencies = [
 name = "draggy-models"
 version = "0.1.0"
 dependencies = [
+ "draggy-js",
  "draggy-testkit",
  "draggy-web",
  "fancy-regex 0.19.2",
@@ -1332,6 +1347,7 @@ name = "draggy-providers"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "draggy-js",
  "draggy-testkit",
  "fancy-regex 0.19.2",
  "regex",
@@ -1400,6 +1416,7 @@ dependencies = [
 name = "draggy-research"
 version = "0.1.0"
 dependencies = [
+ "draggy-js",
  "draggy-storage",
  "draggy-testkit",
  "serde",
@@ -1432,6 +1449,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
  "cbc 0.1.2",
+ "draggy-js",
  "draggy-testkit",
  "draggy-tools",
  "getrandom 0.4.3",
@@ -1467,6 +1485,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "draggy-diagnostics",
+ "draggy-js",
  "draggy-testkit",
  "hex",
  "icu_collator",
@@ -1506,6 +1525,7 @@ name = "draggy-web"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "draggy-js",
  "draggy-testkit",
  "encoding_rs",
  "futures-util",

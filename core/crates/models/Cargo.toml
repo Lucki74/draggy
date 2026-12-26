@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+draggy-js = { path = "../js" }
 draggy-web = { path = "../web" }
 fancy-regex = "0.19"
 icu_collator = { version = "2", features = ["compiled_data"] }

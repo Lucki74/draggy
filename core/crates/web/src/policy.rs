@@ -4,8 +4,6 @@ use std::net::{IpAddr, Ipv6Addr};
 
 use url::{Host, Url};
 
-use crate::js::js_trim;
-
 const ALLOWED_SCHEMES: [&str; 2] = ["http", "https"];
 
 /// Hostnames that always mean this machine. Compared after lowercasing.
@@ -134,7 +132,7 @@ impl UrlPolicy {
 }
 
 fn check(value: &str, allow_private: bool) -> Result<(), Refusal> {
-    let raw = js_trim(value);
+    let raw = draggy_js::trim(value);
     if raw.is_empty() {
         return Err(Refusal::Empty);
     }
@@ -286,7 +284,7 @@ pub fn permission_granted(permission: &str, from_app_window: bool, from_app_page
 
 /// Why a URL was refused, worded for the model. A refusal it cannot interpret reads as a transient failure.
 pub fn refusal_for(value: &str) -> String {
-    let raw = js_trim(value);
+    let raw = draggy_js::trim(value);
     let Ok(url) = Url::parse(raw) else {
         return NOT_A_WEB_ADDRESS.to_owned();
     };

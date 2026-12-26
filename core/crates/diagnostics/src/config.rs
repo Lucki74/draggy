@@ -5,9 +5,6 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::format::{js_string, js_truthy};
-use crate::text::js_trim;
-
 /// Four levels, in the order logger.cjs numbers them: a line is written when its level is at or above a threshold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -94,7 +91,7 @@ pub(crate) fn scope_names(scopes: Scopes<'_>) -> Vec<String> {
         Scopes::Text(text) => parse_scopes(text),
         Scopes::List(items) => items
             .iter()
-            .map(|item| js_trim(item))
+            .map(|item| draggy_js::trim(item))
             .filter(|item| !item.is_empty())
             .map(str::to_owned)
             .collect(),
@@ -125,7 +122,7 @@ fn resolve(raw: Option<&str>, fallback: Level) -> Level {
 pub(crate) fn parse_scopes(value: &str) -> Vec<String> {
     value
         .split(',')
-        .map(js_trim)
+        .map(draggy_js::trim)
         .filter(|scope| !scope.is_empty())
         .map(str::to_owned)
         .collect()
@@ -136,13 +133,13 @@ pub(crate) fn parse_scopes_value(value: Option<&Value>) -> Vec<String> {
     match value {
         Some(Value::Array(items)) => items
             .iter()
-            .map(|item| js_trim(&js_string(item)).to_owned())
+            .map(|item| draggy_js::trim(&draggy_js::to_string(item)).to_owned())
             .filter(|scope| !scope.is_empty())
             .collect(),
         other => {
             let text = other
-                .filter(|value| js_truthy(value))
-                .map(js_string)
+                .filter(|value| draggy_js::truthy(*value))
+                .map(draggy_js::to_string)
                 .unwrap_or_default();
             parse_scopes(&text)
         }

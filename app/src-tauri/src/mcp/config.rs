@@ -1,6 +1,7 @@
 //! Pure rules behind the MCP channels: the enabled list, the save checks, the credential split and the
 //! catalogue's custom entries. Ports of the checks in main.cjs and secrets.cjs `adopt`.
 
+pub use draggy_js::truthy;
 use serde_json::{Map, Value, json};
 
 /// The workspace key the enabled list is kept under. Chat and every project share it.
@@ -8,17 +9,6 @@ pub const DEFAULT_WORKSPACE: &str = "default";
 
 /// The npm registry page a custom package links to when it names no docs.
 const NPM_PAGE: &str = "https://www.npmjs.com/package/";
-
-/// JavaScript truthiness for a stored JSON value.
-pub fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
-    }
-}
 
 /// The value as `String(value)` reads it. Absent and null read as empty.
 pub fn text(value: Option<&Value>) -> String {

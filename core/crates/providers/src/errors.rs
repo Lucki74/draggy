@@ -164,7 +164,7 @@ fn message_of(body: &Value) -> String {
     let message = ["message", "msg", "detail"]
         .iter()
         .filter_map(|key| error.get(*key))
-        .find(|value| truthy(Some(value)))
+        .find(|value| truthy(*value))
         .map(to_string)
         .unwrap_or_else(|| json_text(error));
     slice_units(&message, MAX_MESSAGE)
@@ -176,7 +176,7 @@ fn code_of(body: &Value) -> String {
     ["code", "type", "status"]
         .iter()
         .filter_map(|key| error.get(*key))
-        .find(|value| truthy(Some(value)))
+        .find(|value| truthy(*value))
         .map(to_string)
         .unwrap_or_default()
 }

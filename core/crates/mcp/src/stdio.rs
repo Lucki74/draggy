@@ -337,7 +337,7 @@ fn deliver(shared: &Shared, message: &Value) {
         return;
     };
 
-    let outcome = match message.get("error").filter(|error| truthy(Some(error))) {
+    let outcome = match message.get("error").filter(|error| truthy(*error)) {
         Some(error) => Err(error_text(error)),
         None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
     };
@@ -354,7 +354,7 @@ fn message_id(value: &Value) -> Option<u64> {
 }
 
 fn error_text(error: &Value) -> String {
-    match error.get("message").filter(|text| truthy(Some(text))) {
+    match error.get("message").filter(|text| truthy(*text)) {
         Some(text) => to_js_string(text),
         None => "The server reported an error.".to_owned(),
     }

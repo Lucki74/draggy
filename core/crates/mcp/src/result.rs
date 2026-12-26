@@ -101,7 +101,7 @@ fn render_link(link: &Map<String, Value>) -> String {
         return render_resource(Some(&Value::Object(link.clone())));
     }
 
-    let part = |key: &str| link.get(key).filter(|value| truthy(Some(value)));
+    let part = |key: &str| link.get(key).filter(|value| truthy(*value));
     let name = part("title")
         .or(part("name"))
         .map(|name| format!("{}, ", to_js_string(name)));

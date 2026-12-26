@@ -9,7 +9,6 @@ use url::Url;
 
 use super::{Provider, RESULT_LIMIT, SearchResult, dom};
 use crate::http::HttpError;
-use crate::js::{js_trim, text_or_empty, utf16_prefix};
 
 /// Why an engine gave no results.
 #[derive(Debug, thiserror::Error)]
@@ -140,14 +139,16 @@ pub fn normalise_results(raw: &Value) -> Vec<SearchResult> {
     let mut seen = HashSet::new();
     let mut results = Vec::new();
     for entry in entries {
-        let raw_url = text_or_empty(field(entry, "url"));
-        let url = unwrap_redirect(js_trim(&raw_url));
-        let title = js_trim(&text_or_empty(field(entry, "title"))).to_owned();
+        let raw_url = draggy_js::text_or_empty(field(entry, "url"));
+        let url = unwrap_redirect(draggy_js::trim(&raw_url));
+        let title = draggy_js::trim(&draggy_js::text_or_empty(field(entry, "title"))).to_owned();
         if title.is_empty() || !is_http_url(&url) || !seen.insert(canonical_url(&url)) {
             continue;
         }
-        let snippet =
-            utf16_prefix(js_trim(&text_or_empty(field(entry, "snippet"))), 500).into_owned();
+        let snippet = draggy_js::utf16_prefix(
+            draggy_js::trim(&draggy_js::text_or_empty(field(entry, "snippet"))),
+            500,
+        );
         results.push(SearchResult {
             title,
             url,
