@@ -6,7 +6,7 @@
 //! itself to public addresses, so a name that answers differently the second time gets nowhere. A proxy looks names up
 //! itself, so there only the first half applies.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,8 +19,11 @@ use crate::policy::{is_private_hostname, is_private_ip};
 /// answer.
 const LOOKUP_WAIT: Duration = Duration::from_secs(3);
 
-fn any_local(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
-    addresses.into_iter().any(is_private_ip)
+fn local_among(found: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    found
+        .into_iter()
+        .filter(|address| is_private_ip(address.ip()))
+        .collect()
 }
 
 /// Resolves names for a client and drops local addresses. The user's own proxy is the exception: it is often on this
@@ -28,18 +31,21 @@ fn any_local(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct PublicNet {
     proxies: Arc<[String]>,
+    /// Tells which requests a proxy carries. `None` stands for no proxy.
+    rules: Option<Arc<Matcher>>,
     /// Names a test gives an address, since no public name leads to a local one everywhere.
     #[cfg(test)]
-    names: Arc<[(&'static str, IpAddr)]>,
+    names: Arc<[(&'static str, std::net::IpAddr)]>,
 }
 
 impl PublicNet {
     /// Knows the proxies reqwest takes from the environment and the system settings.
     pub fn system() -> Self {
-        Self::behind(&Matcher::from_system())
+        Self::behind(Matcher::from_system())
     }
 
-    fn behind(proxies: &Matcher) -> Self {
+    /// Knows these proxies instead of the system's.
+    pub fn behind(proxies: Matcher) -> Self {
         // One address per scheme, since each scheme can have its own proxy.
         let hosts = ["http://any.invalid/", "https://any.invalid/"]
             .into_iter()
@@ -47,6 +53,7 @@ impl PublicNet {
             .filter_map(|proxy| Some(proxy.uri().host()?.to_ascii_lowercase()));
         Self {
             proxies: hosts.collect(),
+            rules: Some(Arc::new(proxies)),
             #[cfg(test)]
             names: Arc::default(),
         }
@@ -78,10 +85,35 @@ impl PublicNet {
         let Some(Host::Domain(name)) = url.host() else {
             return false;
         };
-        match tokio::time::timeout(LOOKUP_WAIT, self.look_up(name)).await {
-            Ok(Ok(found)) => any_local(found.into_iter().map(|address| address.ip())),
-            _ => self.proxies.iter().any(|proxy| proxy == name),
+        match self.local_addresses(name).await {
+            Some(local) => !local.is_empty(),
+            None => self.proxies.iter().any(|proxy| proxy == name),
         }
+    }
+
+    /// The local addresses that a server's name has now, to connect to and nowhere else. Empty when there are none, and
+    /// when a proxy carries the request, because the proxy may find another server under the same name.
+    pub async fn direct_local_addresses(&self, url: &Url) -> Vec<SocketAddr> {
+        match url.host() {
+            Some(Host::Domain(name)) if !self.is_proxied(url) => {
+                self.local_addresses(name).await.unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether a proxy carries a request to this address.
+    pub fn is_proxied(&self, url: &Url) -> bool {
+        let target = url.as_str().parse();
+        let carries = |rules: &Arc<Matcher>| target.is_ok_and(|to| rules.intercept(&to).is_some());
+        self.rules.as_ref().is_some_and(carries)
+    }
+
+    /// The local addresses among those a name has now, or `None` when it cannot be looked up. Their port is 0, which a
+    /// client replaces with the port of the address it opens.
+    async fn local_addresses(&self, name: &str) -> Option<Vec<SocketAddr>> {
+        let look_up = tokio::time::timeout(LOOKUP_WAIT, self.look_up(name));
+        Some(local_among(look_up.await.ok()?.ok()?))
     }
 
     async fn look_up(&self, name: &str) -> std::io::Result<Vec<SocketAddr>> {
@@ -178,10 +210,10 @@ mod tests {
     #[tokio::test]
     async fn the_users_own_proxy_may_be_local_and_no_other_name() {
         let proxies = Matcher::builder().https("http://LocalHost:8080").build();
-        assert!(resolves(&PublicNet::behind(&proxies), "localhost").await);
+        assert!(resolves(&PublicNet::behind(proxies), "localhost").await);
 
         let elsewhere = Matcher::builder().all("http://proxy.example:8080").build();
-        assert!(!resolves(&PublicNet::behind(&elsewhere), "localhost").await);
+        assert!(!resolves(&PublicNet::behind(elsewhere), "localhost").await);
     }
 
     #[tokio::test]
@@ -201,7 +233,7 @@ mod tests {
     #[tokio::test]
     async fn the_proxys_own_name_is_no_page_even_when_it_cannot_be_looked_up() {
         let proxies = Matcher::builder().all("http://proxy.invalid:8080").build();
-        let net = PublicNet::behind(&proxies);
+        let net = PublicNet::behind(proxies);
         assert!(
             net.leads_to_local_network("http://proxy.invalid:9000/")
                 .await
@@ -212,10 +244,36 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_name_tells_where_a_server_is_only_without_a_proxy() {
+        let proxies = Matcher::builder()
+            .all("http://proxy.example:8080")
+            .no("direct.example")
+            .build();
+        let names = [
+            ("direct.example", "192.168.1.20"),
+            ("proxied.example", "192.168.1.20"),
+            ("public.example", "93.184.216.34"),
+        ];
+        let net = PublicNet {
+            names: PublicNet::with_names(&names).names,
+            ..PublicNet::behind(proxies)
+        };
+        let local = async |url: &str| net.direct_local_addresses(&Url::parse(url).unwrap()).await;
+        assert_eq!(
+            local("https://direct.example:8443/mcp").await,
+            ["192.168.1.20:0".parse().unwrap()]
+        );
+        assert!(local("https://proxied.example/mcp").await.is_empty());
+        assert!(local("https://public.example/mcp").await.is_empty());
+        assert!(net.leads_to_local_network("https://proxied.example/").await);
+    }
+
     #[test]
     fn one_local_answer_among_public_ones_leads_to_local_network() {
-        let answers = |texts: [&str; 2]| texts.map(|text| text.parse::<IpAddr>().unwrap());
-        assert!(any_local(answers(["93.184.216.34", "10.0.0.5"])));
-        assert!(!any_local(answers(["93.184.216.34", "2606:2800:220:1::1"])));
+        let answers = |texts: [&str; 2]| texts.map(|text| text.parse::<SocketAddr>().unwrap());
+        let mixed = local_among(answers(["93.184.216.34:0", "10.0.0.5:0"]));
+        assert_eq!(mixed, ["10.0.0.5:0".parse().unwrap()]);
+        assert!(local_among(answers(["93.184.216.34:0", "[2606:2800:220:1::1]:0"])).is_empty());
     }
 }
