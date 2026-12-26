@@ -50,7 +50,7 @@ pub fn available() -> bool {
     return true;
 }
 
-/// Stops the run with this id. False when there is none. An elevated run on Windows ends by itself or at its limit.
+/// Stops the run with this id. False when there is none that can be stopped.
 pub fn cancel(run_id: &str) -> bool {
     let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
     running.get(run_id).map(CancelToken::cancel).is_some()
@@ -65,6 +65,11 @@ impl Listed {
         running.insert(run_id.to_owned(), cancel.clone());
         Self(run_id.to_owned())
     }
+}
+
+/// The run's place on the list once the user has agreed. On Windows nothing here can end it any more, so it has none.
+fn stoppable(listed: Listed) -> Option<Listed> {
+    cfg!(unix).then_some(listed)
 }
 
 impl Drop for Listed {
@@ -321,8 +326,9 @@ pub async fn run_elevated(
         Err(error) => return refused(&error.to_string()),
     };
     let cancel = CancelToken::new();
-    let _listed = Listed::new(run_id, &cancel);
+    let listed = Listed::new(run_id, &cancel);
     let agreed = agreed(ask(app, &shown), &cancel).await;
+    let _listed = stoppable(listed);
     let started = Instant::now();
     let ran = if cancel.is_cancelled() {
         Ok((Ended::Stopped, Clipped::default()))
@@ -419,6 +425,14 @@ mod tests {
             }
             assert_eq!(agreed(answered, &cancel).await, expected);
         }
+    }
+
+    #[test]
+    fn a_stop_says_yes_only_where_it_can_end_the_run() {
+        let token = CancelToken::new();
+        let _listed = stoppable(Listed::new("chat-admin-3", &token));
+        assert_eq!(cancel("chat-admin-3"), cfg!(unix));
+        assert_eq!(token.is_cancelled(), cfg!(unix));
     }
 
     #[test]

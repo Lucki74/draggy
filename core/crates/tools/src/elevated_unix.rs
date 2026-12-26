@@ -2,7 +2,7 @@
 //! as root, because a user's process can neither stop one of root's nor learn how it ended.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::shell::{Clipped, OUTPUT_LIMITS, render};
 use crate::spawn::{self, CancelToken, Captured, Child, SpawnOptions};
@@ -46,7 +46,7 @@ impl RootPrompt {
     }
 
     /// The program to start and its arguments, for the script with `args`.
-    fn call(self, args: &[&str; 5]) -> (&'static str, Vec<String>) {
+    fn call(self, args: &[&str; 6]) -> (&'static str, Vec<String>) {
         let mut line = vec!["/bin/sh", "-c", SCRIPT, "draggy"];
         line.extend(args);
         match self {
@@ -70,6 +70,14 @@ impl RootPrompt {
             ),
         }
     }
+}
+
+/// The time in `after` as the script's `date +%s` tells it.
+fn clock(after: Duration) -> String {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    (now + after).as_secs().to_string()
 }
 
 /// `text` as one word of an sh command line.
@@ -96,7 +104,14 @@ pub async fn run_as_root(
     let leash_id = leash.id().unwrap_or(0).to_string();
     let seconds = limit.as_secs().max(1).to_string();
     let folder = cwd.display().to_string();
-    let (program, args) = prompt.call(&[token, &leash_id, &seconds, &folder, command]);
+    let (program, args) = prompt.call(&[
+        token,
+        &leash_id,
+        &seconds,
+        &folder,
+        command,
+        &clock(PROMPT_TIME),
+    ]);
     let options = SpawnOptions {
         cwd: None,
         env: None,
@@ -230,16 +245,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stop_ends_the_command_through_the_script_alone() {
+    async fn the_run_lasts_as_long_as_what_it_left_in_the_background() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (ended, text) = run(dir.path(), "(sleep 1; echo late) & echo first; exit 4", 20).await;
+        assert_eq!(
+            (ended, text.as_str()),
+            (RootEnded::Exit(4), "first\nlate\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_time_limit_ends_what_the_command_left_in_the_background() {
         let dir = tempfile::tempdir().expect("temp dir");
         let started = Instant::now();
-        let mut leash =
-            spawn::spawn_hidden_with_input("/bin/cat", &[] as &[&str], |_| {}).expect("a leash");
-        let id = leash.id().expect("runs").to_string();
-        let folder = dir.path().display().to_string();
+        let (ended, text) = run(dir.path(), "sleep 30 & echo $!; exit 4", 1).await;
+        assert_eq!(ended, RootEnded::TimedOut);
+        assert!(!spawn::pid_alive(
+            text.trim().parse().expect("a process id")
+        ));
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    /// macOS has no `setsid` to leave the group with.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_program_that_left_the_group_does_not_hold_the_run_open() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let started = Instant::now();
+        let (ended, text) = run(dir.path(), "setsid sleep 15 & echo ok; sleep 0.5", 20).await;
+        assert_eq!((ended, text.as_str()), (RootEnded::Exit(0), "ok\n"));
+        assert!(started.elapsed() < Duration::from_secs(12));
+    }
+
+    /// Runs the script as `run_as_root` does. Nothing signals it, as nothing can when it runs as root.
+    async fn script(leash: u32, cwd: &Path, command: &str, until: &str) -> (Captured, RootEnded) {
+        let (leash, folder) = (leash.to_string(), cwd.display().to_string());
         let (program, args) =
-            RootPrompt::Skipped.call(&[TOKEN, &id, "60", &folder, "echo $$; sleep 60"]);
-        // Nothing signals the script here, as nothing can when it runs as root.
+            RootPrompt::Skipped.call(&[TOKEN, &leash, "60", &folder, command, until]);
         let options = SpawnOptions {
             cwd: None,
             env: None,
@@ -248,17 +290,54 @@ mod tests {
             merge_output: false,
             capture: OUTPUT_LIMITS,
         };
-        let stop = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            end(&mut leash).await;
-        };
-        let (output, ()) = tokio::join!(spawn::run(program, &args, options), stop);
-        let (text, ended) = marks(TOKEN, output.expect("runs").stdout).expect("started");
-        assert_eq!(ended, Some(RootEnded::Stopped));
-        assert!(!spawn::pid_alive(
-            text.head.trim().parse().expect("a process id")
-        ));
-        assert!(started.elapsed() < Duration::from_secs(20));
+        let output = spawn::run(program, &args, options).await.expect("runs");
+        let (text, ended) = marks(TOKEN, output.stdout).expect("started");
+        (text, ended.expect("ended"))
+    }
+
+    fn leash() -> Child {
+        spawn::spawn_hidden_with_input("/bin/cat", &[] as &[&str], |_| {}).expect("a leash")
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_when_the_password_comes_after_draggy_is_gone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut gone = leash();
+        let id = gone.id().expect("runs");
+        end(&mut gone).await;
+        let (_, ended) = script(id, dir.path(), "echo > ran", &clock(PROMPT_TIME)).await;
+        assert_eq!(ended, RootEnded::Stopped);
+        assert!(!dir.path().join("ran").exists());
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_when_the_password_comes_too_late() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let alive = leash();
+        let id = alive.id().expect("runs");
+        let (_, ended) = script(id, dir.path(), "echo > ran", "1000").await;
+        assert_eq!(ended, RootEnded::Stopped);
+        assert!(!dir.path().join("ran").exists());
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_command_through_the_script_alone() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for command in ["echo $$; sleep 60", "sleep 60 & echo $!"] {
+            let started = Instant::now();
+            let mut leash = leash();
+            let id = leash.id().expect("runs");
+            let stop = async {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                end(&mut leash).await;
+            };
+            let until = clock(PROMPT_TIME);
+            let ((text, ended), ()) = tokio::join!(script(id, dir.path(), command, &until), stop);
+            assert_eq!(ended, RootEnded::Stopped, "{command}");
+            let left = text.head.trim().parse().expect("a process id");
+            assert!(!spawn::pid_alive(left), "{command}");
+            assert!(started.elapsed() < Duration::from_secs(20), "{command}");
+        }
     }
 
     #[test]
@@ -286,13 +365,13 @@ mod tests {
 
     #[test]
     fn each_system_gets_the_command_whole() {
-        let args = ["t", "1", "9", "/it's", "echo 'a b'"];
+        let args = ["t", "1", "9", "/it's", "echo 'a b'", "77"];
         let (program, call) = RootPrompt::Pkexec.call(&args);
         assert_eq!(program, PKEXEC);
-        assert_eq!(call[call.len() - 5..], args);
+        assert_eq!(call[call.len() - 6..], args);
         let (program, call) = RootPrompt::Osascript.call(&args);
         assert_eq!(program, OSASCRIPT);
         let line = call.last().expect("a command line");
-        assert!(line.ends_with(r"'draggy' 't' '1' '9' '/it'\''s' 'echo '\''a b'\'''"));
+        assert!(line.ends_with(r"'draggy' 't' '1' '9' '/it'\''s' 'echo '\''a b'\''' '77'"));
     }
 }

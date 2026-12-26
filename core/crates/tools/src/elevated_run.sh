@@ -1,16 +1,27 @@
 # Runs one command as root and ends it when Draggy goes away or the time is up.
-token=$1 leash=$2 limit=$3 folder=$4 command=$5
+token=$1 leash=$2 limit=$3 folder=$4 command=$5 until=$6
 echo "$token start"
+# A password prompt can outlive Draggy. After `until` the leash's number may belong to another program.
+if ! kill -0 "$leash" 2>/dev/null || [ "$(date +%s)" -gt "$until" ]; then
+  echo; echo "$token end 1 2"; exit
+fi
 cd -- "$folder" 2>&1 || { echo; echo "$token end 1 0"; exit; }
+# The output passes through this cat, so that the script can close it whoever still writes there.
+{ pipe=$(mktemp -d) && mkfifo "$pipe/out"; } 2>&1 || { echo; echo "$token end 1 0"; exit; }
 exec 2>/dev/null
+cat <"$pipe/out" &
+output=$!
+exec 3>"$pipe/out"
+rm "$pipe/out"; rmdir "$pipe"
 # The command gets a process group of its own, so that everything it started can be ended with it.
 if command -v setsid >/dev/null; then
-  setsid /bin/sh -c "$command" </dev/null 2>&1 &
+  setsid /bin/sh -c "$command" </dev/null >&3 2>&1 3>&- &
 else
   set -m
-  /bin/sh -c "$command" </dev/null 2>&1 &
+  /bin/sh -c "$command" </dev/null >&3 2>&1 3>&- &
 fi
 run=$!
+exec 3>&-
 (
   left=$((limit * 2)) why=2
   while kill -0 "$leash"; do
@@ -27,8 +38,15 @@ run=$!
 watch=$!
 wait "$run"
 code=$?
+# What the command left in the background is root's as well, so the run lasts until that has ended too.
+while kill -s 0 -- "-$run" && kill -0 "$watch"; do sleep 0.2; done
 kill "$watch"
 wait "$watch"
 why=$?
+# A program that left the group can hold the output open for good. The rest of it gets two seconds.
+tries=20
+while [ "$tries" -gt 0 ] && kill -0 "$output"; do tries=$((tries - 1)); sleep 0.1; done
+kill -s KILL "$output"
+wait "$output"
 echo
 echo "$token end $code $why"
