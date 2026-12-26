@@ -27,6 +27,8 @@ pub struct Summary {
     pub error: Option<String>,
     /// What the session-start hooks said, kept with the reply so later turns are told it too.
     pub start_context: Option<String>,
+    /// The hooks could not be read, so the session-start hooks have not run.
+    pub hooks_unread: bool,
     /// The work of the turn and what its tools returned, kept for the same reason.
     pub steps: Vec<SearchStep>,
     pub tool_results: Vec<String>,

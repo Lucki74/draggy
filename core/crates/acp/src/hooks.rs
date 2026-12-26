@@ -117,6 +117,14 @@ pub struct Hooks {
 }
 
 impl Hooks {
+    /// Runs the session-start hooks and returns what they said.
+    pub fn start_session(&mut self) -> Option<String> {
+        match self.run(HookEvent::SessionStart, None, None, None, Some(false)) {
+            HookDecision::Continue { context } => context.filter(|context| !context.is_empty()),
+            _ => None,
+        }
+    }
+
     /// Runs the hooks of `event` and tells the editor about each one that failed.
     pub fn run(
         &mut self,

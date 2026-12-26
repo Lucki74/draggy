@@ -1276,6 +1276,58 @@ fn a_session_start_hook_runs_once_and_a_loaded_session_still_knows_what_it_said(
     assert_eq!(editor.finish(), Some(0));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_session_start_hook_runs_on_the_first_prompt_whose_hooks_can_be_read() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let database = data.path().join("Draggy/draggy.db");
+    std::fs::create_dir_all(database.parent().expect("folder")).expect("data folder");
+    std::fs::write(&database, "not a database ".repeat(400)).expect("damaged database");
+    let replies = ["One.", "Two.", "Three.", "Four."].map(Reply::text);
+    let provider = MockProvider::start(replies.into());
+    let appdata = data.path().to_str().expect("utf-8");
+    let start = || {
+        let mut editor = Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        );
+        editor.init(false);
+        editor
+    };
+    let ask = |editor: &mut Editor, session: &str| {
+        let prompt = editor.prompt(session, "Go on");
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    };
+    let mut editor = start();
+    let session = editor.session(dir.path());
+    ask(&mut editor, &session);
+    ask(&mut editor, &session);
+    assert_eq!(editor.finish(), Some(0));
+
+    std::fs::remove_file(&database).expect("remove");
+    let command = "echo run >> starts.txt; echo 'Use tabs here.'";
+    let hooks = json!([{"event": "SessionStart", "matcher": "", "command": command, "timeout": 30, "enabled": true}]);
+    save_hooks(data.path(), dir.path(), &hooks, "");
+    let mut editor = start();
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    ask(&mut editor, &session);
+    ask(&mut editor, &session);
+    let starts = std::fs::read_to_string(dir.path().join("starts.txt")).expect("starts");
+    assert_eq!(starts, "run\n");
+    let told = provider.requests().into_iter().map(|request| {
+        let messages = request["messages"].to_string();
+        messages.matches("Use tabs here.").count()
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [0, 0, 1, 1]);
+    assert_eq!(editor.finish(), Some(0));
+}
+
 /// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
 fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
     use draggy_storage::secrets::keyring::Ask;

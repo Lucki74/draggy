@@ -795,6 +795,11 @@ fn run_prompt(
             state.history.push(turn.prompt);
             let mut reply = session::message("assistant", &summary.text, at + 1);
             reply.start_context = summary.start_context;
+            if summary.hooks_unread {
+                reply
+                    .extra
+                    .insert(session::HOOKS_UNREAD.to_owned(), Value::Bool(true));
+            }
             reply.stopped = (summary.stop_reason == Outcome::Cancelled).then_some(true);
             reply.steps = Some(summary.steps).filter(|steps| !steps.is_empty());
             reply.tool_results = Some(summary.tool_results).filter(|results| !results.is_empty());

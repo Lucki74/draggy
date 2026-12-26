@@ -347,6 +347,16 @@ impl Notices {
     }
 }
 
+/// Marks a saved reply whose hooks could not be read.
+pub const HOOKS_UNREAD: &str = "hooksUnread";
+
+/// Whether no reply so far could read the hooks. The loop starts a session on its first message only, so the
+/// session-start hooks are still owed then.
+fn owes_session_start(history: &[Message]) -> bool {
+    let mut replies = history.iter().filter(|message| message.role == "assistant");
+    !history.is_empty() && replies.all(|reply| reply.extra.contains_key(HOOKS_UNREAD))
+}
+
 /// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
 pub struct Turn {
     pub session_id: String,
@@ -610,7 +620,7 @@ impl Session {
                 (Err(error), Vec::new())
             }
         };
-        let request = turn_request(
+        let mut request = turn_request(
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
@@ -649,7 +659,8 @@ impl Session {
         } else {
             "on this computer"
         };
-        let hooks = Hooks {
+        let hooks_unread = hooks.is_err();
+        let mut hooks = Hooks {
             runner: hooks,
             runtime: self.runtime.clone(),
             session_id: turn.session_id.clone(),
@@ -659,6 +670,14 @@ impl Session {
             cancel: halt.cancel.clone(),
             notices: self.notices.clone(),
         };
+        let start_context = if !hooks_unread && owes_session_start(&turn.history) {
+            hooks.start_session()
+        } else {
+            None
+        };
+        if let Some(prompt) = request.messages.last_mut() {
+            prompt.start_context.clone_from(&start_context);
+        }
         let mut host = Host::new(
             Rc::clone(&sink),
             asker,
@@ -670,7 +689,7 @@ impl Session {
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
-            start_context: None,
+            start_context,
         };
         let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
@@ -693,6 +712,7 @@ impl Session {
         );
         Summary {
             start_context: observer.start_context,
+            hooks_unread,
             ..summarize(result, halt, &sink)
         }
     }
@@ -965,6 +985,7 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
         text,
         error: error.filter(|_| stop_reason == Outcome::Failed),
         start_context: None,
+        hooks_unread: false,
         steps,
         tool_results,
     }
