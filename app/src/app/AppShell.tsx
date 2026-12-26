@@ -254,17 +254,6 @@ export default function AppShell({
   } = useShellLayout({ canvasPath });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
-  const [, setFileRevision] = useState(0);
-
-  useEffect(() => {
-    const stop = window.draggy?.files?.onChanged?.((change: { workspaceId?: string }) => {
-      if (change.workspaceId && active && change.workspaceId !== active.id && !change.workspaceId.startsWith("chat:")) return;
-      setFileRevision((r) => r + 1);
-    });
-    return () => {
-      stop?.();
-    };
-  }, [active]);
 
   const closeCanvas = useCallback(() => setCanvas(null), []);
   const followCanvas = useCallback(
