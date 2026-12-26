@@ -247,6 +247,15 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test -q
 
+      # It prints in real windows, so it needs a display. The time limit is for a window that never answers.
+      - name: PDF export on Linux
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        working-directory: app/src-tauri
+        env:
+          DRAGGY_PDF_TEST: "1"
+        run: xvfb-run -a cargo test -q --test pdf_export
+
   smoothness:
     name: UI benchmark against the base branch
     needs: changes

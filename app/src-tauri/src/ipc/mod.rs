@@ -51,6 +51,8 @@ pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
+#[cfg(target_os = "linux")]
+mod pdf_webkitgtk;
 pub mod pdf_writer;
 pub mod pending;
 mod pricing;

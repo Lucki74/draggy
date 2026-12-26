@@ -1,11 +1,17 @@
-//! Exports PDFs through the app's real hidden window on macOS, where WebKit loads and prints them. WebKit needs the
-//! main thread, which the test harness keeps for itself, so this target has its own `main`.
+//! Exports PDFs through the app's real hidden window on macOS and Linux, where WebKit loads and prints them. WebKit
+//! needs the main thread, which the test harness keeps for itself, so this target has its own `main`. On Linux it also
+//! needs a display, so it runs only when asked: `DRAGGY_PDF_TEST=1 xvfb-run -a cargo test --test pdf_export`.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn main() {}
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DRAGGY_PDF_TEST").is_none() {
+        println!("pdf_export: skipped, DRAGGY_PDF_TEST is not set");
+        return;
+    }
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let mut names = arguments
@@ -19,14 +25,21 @@ fn main() {
     }
     // In the target folder, because WebKit's own processes may put a file back after the folder is removed.
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temp home");
-    // SAFETY: nothing else runs yet. It keeps the web view's storage out of the real Library folder.
-    unsafe { std::env::set_var("CFFIXED_USER_HOME", home.path()) };
+    // SAFETY: nothing else runs yet. It keeps the web view's storage out of the user's real folders.
+    unsafe {
+        for name in ["CFFIXED_USER_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+            std::env::set_var(name, home.path());
+        }
+    }
     let mut context = draggy_win::context();
     context.config_mut().app.windows.clear();
-    let mut app = tauri::Builder::default()
+    let app = tauri::Builder::default()
         .build(context)
         .expect("the app builds");
+    #[cfg(target_os = "macos")]
+    let mut app = app;
     // Set before the app starts, which would otherwise take the focus from whoever is working.
+    #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     // A case that panics or hangs must fail the test, not leave it running.
     let left_behind = home.path().to_owned();
@@ -54,7 +67,7 @@ fn main() {
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 mod export {
     use std::net::TcpListener;
     use std::path::Path;
@@ -85,6 +98,14 @@ mod export {
         if let Err(why) = exports_at_once(app, folder).await {
             failures.push(format!("exports at once: {why}"));
         }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::every_page_is_printed(app, folder).await {
+            failures.push(format!("a long document: {why}"));
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::print_backends_come_back(app, folder).await {
+            failures.push(format!("GTK's print backends: {why}"));
+        }
         failures
     }
 
@@ -98,7 +119,8 @@ mod export {
                 .await
                 .map_err(|error| format!("export {turn}: {error}"))?;
         }
-        // An export that misses the end of its window waits five seconds for it, which is a minute for all of them.
+        // Five seconds of waiting in each is a minute for all of them. On macOS an export that misses the end of its
+        // window waits that long for it, on Linux one that asks a desktop that does not answer for its theme.
         match started.elapsed() {
             took if took < Duration::from_secs(40) => Ok(()),
             took => Err(format!("they took {took:?}")),
@@ -211,6 +233,76 @@ mod export {
             Ok(())
         } else {
             Err("no PDF was written".to_owned())
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use draggy_documents::office_pdf::read_pdf;
+        use gtk::prelude::GtkSettingsExt as _;
+
+        use super::*;
+
+        pub async fn every_page_is_printed(app: &AppHandle, folder: &Path) -> Result<(), String> {
+            let mut content = "# Quarterly report\n\nПривет, café.\n".to_owned();
+            for line in 1..=120 {
+                content.push_str(&format!("\nParagraph number {line} of the report.\n"));
+            }
+            let path = folder.join("a name with spaces é.pdf");
+            write_pdf(app, &path, &content).await?;
+            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let text = read_pdf(&bytes).map_err(|error| error.to_string())?;
+            for wanted in [
+                "Quarterly report",
+                "Привет, café.",
+                "Paragraph number 120 of the report.",
+                "--- Page 2 ---",
+            ] {
+                if !text.contains(wanted) {
+                    return Err(format!("{wanted:?} is missing from:\n{text}"));
+                }
+            }
+            let pages: Vec<&str> = text.split("--- Page ").skip(1).collect();
+            for (index, page) in pages.iter().enumerate() {
+                let number = format!("{} / {}", index + 1, pages.len());
+                if !page.contains(&number) {
+                    return Err(format!("{number:?} is missing from:\n{page}"));
+                }
+            }
+            Ok(())
+        }
+
+        /// The setting is the whole app's, so exports that overlap must not leave their own value in it.
+        pub async fn print_backends_come_back(
+            app: &AppHandle,
+            folder: &Path,
+        ) -> Result<(), String> {
+            let mark = "file,draggy-test";
+            backends(app, Some(mark)).await?;
+            exports_at_once(app, folder).await?;
+            match backends(app, None).await? {
+                Some(value) if value == mark => Ok(()),
+                other => Err(format!("they were left at {other:?}")),
+            }
+        }
+
+        /// Sets the print backends if `value` is given, and answers what they are then.
+        async fn backends(
+            app: &AppHandle,
+            value: Option<&'static str>,
+        ) -> Result<Option<String>, String> {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || {
+                let settings = gtk::Settings::default();
+                if let (Some(settings), Some(value)) = (&settings, value) {
+                    settings.set_gtk_print_backends(Some(value));
+                }
+                let _ = tx.send(settings.and_then(|settings| settings.gtk_print_backends()));
+            })
+            .map_err(|error| error.to_string())?;
+            rx.await
+                .map(|value| value.map(Into::into))
+                .map_err(|error| error.to_string())
         }
     }
 }

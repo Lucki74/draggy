@@ -19,9 +19,6 @@ import { awaitsApproval } from "../agent/allSteps";
 import type { SettingsTab } from "../settings/pages";
 import { composing, keyLabel } from "../ui/shortcuts";
 
-// WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
-const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
-
 type ExportFormat = ChatExportFormat;
 /** The exports that are text, so they can go to the clipboard as well as to a file. */
 type CopyFormat = Exclude<ExportFormat, "pdf" | "recipe">;
@@ -763,7 +760,6 @@ export function Sidebar({
           open={exportFor !== null}
           onClose={() => setExportFor(null)}
           t={t}
-          pdf={PDF_EXPORT}
           onExport={(format, choices) => exportFor && onExportChat(exportFor, format, choices)}
           onCopy={onCopyChat ? (format, choices) => exportFor && onCopyChat(exportFor, format, choices) : undefined}
         />
