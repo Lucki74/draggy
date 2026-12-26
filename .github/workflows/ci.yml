@@ -17,6 +17,10 @@ concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
+env:
+  # No job reads debug info, and without it the Rust caches are much smaller and compile faster.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   # Whether a pull request touches what the jobs below check. Main always runs them, so a release never
   # rests on a run that skipped the tests. A skipped job still counts as passed for the ruleset.
@@ -74,6 +78,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -191,6 +197,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -277,12 +285,18 @@ jobs:
         with:
           node-version-file: head/app/.nvmrc
           cache: npm
-          cache-dependency-path: "*/app/package-lock.json"
+          # The same key as main's npm cache. Hashing both lock files would save a separate one per pull request.
+          cache-dependency-path: head/app/package-lock.json
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       - run: npm ci
         working-directory: base/app
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       # Both run on this machine with this branch's benchmark, so only the app differs.
       - name: Measure the base branch

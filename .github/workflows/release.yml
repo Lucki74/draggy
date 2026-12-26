@@ -275,6 +275,8 @@ jobs:
           workspaces: |
             app/src-tauri
             core
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
@@ -509,6 +511,8 @@ jobs:
           workspaces: |
             app/src-tauri
             core
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
@@ -517,11 +521,11 @@ jobs:
       - name: Fetch the pinned sidecars
         run: bash scripts/fetch-sidecars-unix.sh mac
 
-      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache is saved only when
-      # the job succeeds and expires after 7 days unread, so a pin change, a failed run or a quiet week rebuilds it.
+      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache expires
+      # after 7 days unread, so a pin change or a quiet week rebuilds it.
       - name: Restore the LGPL ffmpeg build
         id: ffmpeg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: app/vendor/ffmpeg
           key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
@@ -529,6 +533,14 @@ jobs:
       - name: Build the LGPL ffmpeg and ffprobe
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-ffmpeg-mac.sh
+
+      # Saved right after the build, since a newer push to main often cancels the job before it ends.
+      - name: Save the LGPL ffmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Set the version
         env:
@@ -687,6 +699,8 @@ jobs:
           workspaces: |
             app/src-tauri
             core
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
