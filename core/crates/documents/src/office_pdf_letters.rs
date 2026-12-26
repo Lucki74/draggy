@@ -202,6 +202,23 @@ mod tests {
     }
 
     #[test]
+    fn a_font_is_read_once_for_all_its_pages() {
+        let document = Document::with_version("1.5");
+        let font = lopdf::dictionary! { "Type" => "Font" };
+        let mut encodings = Encodings::default();
+        encodings.read(&document, &font);
+        assert!(encodings.get(&font).is_some());
+
+        // A second read would bring the encoding back.
+        encodings
+            .0
+            .values_mut()
+            .for_each(|encoding| *encoding = None);
+        encodings.read(&document, &font);
+        assert!(encodings.get(&font).is_none());
+    }
+
+    #[test]
     fn a_font_keeps_its_letter_names_without_the_reverse_list() {
         use lopdf::dictionary;
         let names = ["ffi", "Lslash"].map(|name| Object::Name(name.into()));

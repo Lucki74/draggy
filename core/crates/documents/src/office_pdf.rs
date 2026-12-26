@@ -512,6 +512,106 @@ mod tests {
         assert!(read_pdf(&bytes).is_err());
     }
 
+    /// A Type0 font whose ToUnicode map shows code 0x0041 as `letter`.
+    fn font_showing(document: &mut Document, letter: char) -> lopdf::Dictionary {
+        use lopdf::{Stream, dictionary};
+        let map = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n\
+             2 beginbfchar\n<0041> <{:04X}>\n<4E01> <4E01>\nendbfchar\n\
+             endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n",
+            u32::from(letter)
+        );
+        let map_id = document.add_object(Stream::new(dictionary! {}, map.into_bytes()));
+        dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "Identity-H", "ToUnicode" => map_id,
+        }
+    }
+
+    /// Adds a page per entry of `fonts`, which is the page's /F1. Every page shows the codes 0x0041 and 0x4E01.
+    fn with_page_fonts(mut document: Document, fonts: Vec<Object>) -> Document {
+        use lopdf::{Stream, dictionary};
+        let content = b"BT /F1 12 Tf 72 720 Td <00414E01> Tj ET\n".to_vec();
+        let content_id = document.add_object(Stream::new(dictionary! {}, content));
+        let pages_id = document.new_object_id();
+        let count = fonts.len() as i64;
+        let kids: Vec<Object> = fonts
+            .into_iter()
+            .map(|font| {
+                document
+                    .add_object(dictionary! {
+                        "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+                        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+                    })
+                    .into()
+            })
+            .collect();
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }),
+        );
+        let catalog_id =
+            document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog_id);
+        document
+    }
+
+    fn read(mut document: Document) -> String {
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("saves");
+        read_pdf(&bytes).expect("reads")
+    }
+
+    #[test]
+    fn pages_that_reuse_a_name_for_other_fonts_keep_them_apart() {
+        let mut document = Document::with_version("1.5");
+        let first = font_showing(&mut document, 'P');
+        let second = font_showing(&mut document, 'Q');
+        let first_id = document.add_object(first);
+        let second_id = document.add_object(second);
+        let fonts = vec![first_id.into(), second_id.into(), first_id.into()];
+        let document = with_page_fonts(document, fonts);
+        assert_eq!(
+            read(document),
+            "--- Page 1 ---\nP\u{4E01}\n\n--- Page 2 ---\nQ\u{4E01}\n\n--- Page 3 ---\nP\u{4E01}"
+        );
+    }
+
+    #[test]
+    fn fonts_written_inside_their_pages_are_kept_apart() {
+        let mut document = Document::with_version("1.5");
+        let fonts = ['P', 'Q', 'R']
+            .map(|letter| Object::Dictionary(font_showing(&mut document, letter)))
+            .to_vec();
+        let document = with_page_fonts(document, fonts);
+        assert_eq!(
+            read(document),
+            "--- Page 1 ---\nP\u{4E01}\n\n--- Page 2 ---\nQ\u{4E01}\n\n--- Page 3 ---\nR\u{4E01}"
+        );
+    }
+
+    #[test]
+    fn a_damaged_font_reads_the_same_on_every_page() {
+        use lopdf::{Stream, dictionary};
+        let mut document = Document::with_version("1.5");
+        let good = font_showing(&mut document, 'Z');
+        let good_id = document.add_object(good);
+        let untyped_id = document.add_object(dictionary! { "Subtype" => "Type0" });
+        let map_id = document.add_object(Stream::new(dictionary! {}, b"not a map".to_vec()));
+        let bad_map_id = document.add_object(dictionary! {
+            "Type" => "Font", "Encoding" => "Identity-H", "ToUnicode" => map_id,
+        });
+        let missing_id = document.new_object_id();
+        let fonts = [untyped_id, bad_map_id, missing_id, good_id].repeat(2);
+        let document = with_page_fonts(document, fonts.into_iter().map(Object::from).collect());
+
+        // The standard encoding stands in for a map that cannot be parsed; the other two have no encoding.
+        assert_eq!(
+            read(document),
+            "--- Page 2 ---\nAN\n\n--- Page 4 ---\nZ\u{4E01}\n\n--- Page 6 ---\nAN\n\n--- Page 8 ---\nZ\u{4E01}"
+        );
+    }
+
     #[test]
     fn bytes_that_are_not_a_pdf_are_refused() {
         assert!(matches!(
