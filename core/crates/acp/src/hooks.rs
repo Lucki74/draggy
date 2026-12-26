@@ -12,39 +12,52 @@ use draggy_agent::hooks::{
     UnansweredCause, build_hook_payload, is_project_hooks_trusted, parse_hooks_config,
     sanitize_hook_entries,
 };
-use draggy_agent::permissions::PermissionMode;
+use draggy_agent::permissions::{PermissionMode, PermissionRule};
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent_tools::web::block_on;
-use draggy_storage::sha256_hex;
+use draggy_storage::{StorageError, sha256_hex};
 use draggy_tools::shells::{self, Env, build_env};
 use draggy_tools::spawn::{self, CancelToken, CaptureLimits, Captured, SpawnOptions};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::host::STOP_POLL;
-use crate::session::Notices;
+use crate::session::{Notices, rules_from_settings};
 
 const OUTPUT_CAP: usize = 64 * 1024;
 /// How long past its limit a hook's output is still waited for, when a program it left behind holds the pipes.
 const GRACE: Duration = Duration::from_secs(1);
 
-/// The hooks of a turn in `cwd`, read again for every prompt, so a change in the app counts from the next one.
-pub fn hook_set(cwd: &Path) -> HookSet {
+/// What the user set up in the app for a turn in `cwd`.
+#[derive(Default)]
+pub struct Guards {
+    pub hooks: HookSet,
+    /// The "Never allow" rules that hold outside any project.
+    pub rules: Vec<PermissionRule>,
+}
+
+/// The guards of a turn in `cwd`, read again for every prompt, so a change in the app counts from the next one.
+/// An error when the app's database is there and cannot be read, since nobody knows then what it guards.
+pub fn guards(cwd: &Path) -> Result<Guards, StorageError> {
     let Ok(data) = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")) else {
-        return HookSet::default();
+        return Ok(Guards::default());
     };
-    let settings = draggy_storage::read_value(&data, "draggy_settings")
-        .and_then(|settings| serde_json::from_str::<Value>(&settings).ok())
-        .unwrap_or_default();
+    let settings: Value = match draggy_storage::try_read_value(&data, "draggy_settings")? {
+        Some(settings) => serde_json::from_str(&settings)?,
+        None => Value::Null,
+    };
     // The app keeps its trust per project, so the folder's hooks are trusted when the project that has it is.
-    let projects: Vec<String> = draggy_storage::read_projects(&data)
+    let projects: Vec<String> = draggy_storage::read_projects(&data)?
         .into_iter()
         .filter(|(_, root)| std::fs::canonicalize(root).is_ok_and(|root| same_folder(&root, cwd)))
         .map(|(id, _)| id)
         .collect();
     let file = std::fs::read(cwd.join(PROJECT_HOOKS_PATH)).ok();
     let file = file.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    read_hooks(&settings, &projects, file.as_deref())
+    Ok(Guards {
+        hooks: read_hooks(&settings, &projects, file.as_deref()),
+        rules: rules_from_settings(&settings, cwd),
+    })
 }
 
 fn same_folder(root: &Path, cwd: &Path) -> bool {
@@ -91,7 +104,8 @@ fn read_hooks(settings: &Value, projects: &[String], file: Option<&str>) -> Hook
 
 /// One prompt's hooks, and what they are told about the session.
 pub struct Hooks {
-    pub runner: HookRunner,
+    /// The hooks, or why the app's database that holds them cannot be read.
+    pub runner: Result<HookRunner, String>,
     pub runtime: Handle,
     pub session_id: String,
     pub cwd: PathBuf,
@@ -103,6 +117,14 @@ pub struct Hooks {
 }
 
 impl Hooks {
+    /// Runs the session-start hooks and returns what they said.
+    pub fn start_session(&mut self) -> Option<String> {
+        match self.run(HookEvent::SessionStart, None, None, None, Some(false)) {
+            HookDecision::Continue { context } => context.filter(|context| !context.is_empty()),
+            _ => None,
+        }
+    }
+
     /// Runs the hooks of `event` and tells the editor about each one that failed.
     pub fn run(
         &mut self,
@@ -112,6 +134,10 @@ impl Hooks {
         response: Option<&str>,
         stop_hook_active: Option<bool>,
     ) -> HookDecision {
+        let runner = match &mut self.runner {
+            Ok(runner) => runner,
+            Err(error) => return without_guards(event, error),
+        };
         let payload = build_hook_payload(
             event,
             HookContext {
@@ -126,7 +152,6 @@ impl Hooks {
         );
         let payload = serde_json::to_string(&payload).unwrap_or_default();
         let Self {
-            runner,
             runtime,
             cwd,
             keys,
@@ -167,6 +192,25 @@ impl Hooks {
     }
 }
 
+/// What the editor is told when the hooks and rules cannot be read, on each prompt until they can.
+pub fn unreadable_notice(error: &str) -> String {
+    format!(
+        "Your hooks and \"Never allow\" rules cannot be read from the Draggy app's database, so every tool call in this reply is blocked: {error}. Open the Draggy app and check Settings > Code > Hooks. If the app is busy with the database, close it. Then send your message again."
+    )
+}
+
+/// Hooks and rules nobody can read may forbid any call, so every one is blocked until they can be read again.
+fn without_guards(event: HookEvent, error: &str) -> HookDecision {
+    if event != HookEvent::PreToolUse {
+        return HookDecision::Continue { context: None };
+    }
+    HookDecision::Deny {
+        message: format!(
+            "This call was blocked because the user's hooks and rules cannot be read from the Draggy app's database: {error}. Tell the user; every call stays blocked until they can be read."
+        ),
+    }
+}
+
 /// Runs one hook with its payload on stdin, and answers as the app's `hooks:run` does.
 async fn run_hook(
     entry: &HookEntry,
@@ -180,7 +224,7 @@ async fn run_hook(
         Err(error) => return cannot_start(&error),
     };
     let mut env = build_env(&invocation.env);
-    env.retain(|name, _| !keys.contains(name));
+    env.retain(|name, _| !spawn::is_variable_in(name.as_ref(), keys));
     let limit = Duration::from_secs(u64::from(entry.timeout));
     let stop = CancelToken::new();
     let options = SpawnOptions {
