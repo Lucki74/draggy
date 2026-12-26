@@ -732,6 +732,94 @@ fn a_multi_byte_character_split_across_reads_is_read_whole() {
     assert_eq!(splitter.push(b"\n"), vec!["€".to_owned()]);
 }
 
+/// Splits all the bytes at once, the answer any way of cutting them must give.
+fn lines_of(bytes: &[u8]) -> (Vec<String>, String) {
+    let mut lines: Vec<String> = bytes
+        .split(|byte| *byte == b'\n')
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
+    let rest = lines.pop().unwrap_or_default();
+    (lines, rest)
+}
+
+/// Pushes the pieces one by one and checks that each line comes out with the piece that ends it.
+fn assert_pieces_split_whole(pieces: &[&[u8]]) {
+    let mut splitter = LineSplitter::default();
+    let mut received = Vec::new();
+    let mut lines = Vec::new();
+    for piece in pieces {
+        received.extend_from_slice(piece);
+        lines.extend(splitter.push(piece));
+        assert_eq!(lines, lines_of(&received).0, "pieces: {pieces:?}");
+    }
+    let rest = lines_of(&received).1;
+    assert_eq!(splitter.take_rest(), rest, "pieces: {pieces:?}");
+    assert_eq!(splitter.take_rest(), "");
+}
+
+#[test]
+fn every_cut_of_a_stream_gives_the_same_lines() {
+    let stream = "data: €\r\n\r\ndata: a\rb\n\n\n😀\r".as_bytes();
+    let single_bytes: Vec<&[u8]> = stream.chunks(1).collect();
+    assert_pieces_split_whole(&single_bytes);
+    for first in 0..=stream.len() {
+        for second in first..=stream.len() {
+            assert_pieces_split_whole(&[
+                &stream[..first],
+                &stream[first..second],
+                &stream[second..],
+            ]);
+        }
+    }
+}
+
+#[test]
+fn random_streams_cut_at_random_give_the_same_lines() {
+    let parts: [&[u8]; 9] = [
+        b"\n",
+        b"\r\n",
+        b"\r",
+        b"\n\n",
+        b"data: {\"a\":1}",
+        "é€😀".as_bytes(),
+        b"\xff\xe2\x82",
+        b"data: [DONE]",
+        b"a longer run of text with no line end in it",
+    ];
+    let mut seed = 0x2545_f491_u32;
+    let mut random = move |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % limit
+    };
+    for _ in 0..2_000 {
+        let mut stream = Vec::new();
+        for _ in 0..random(24) {
+            stream.extend_from_slice(parts[random(parts.len())]);
+        }
+        let longest = 1 + random(40);
+        let mut pieces: Vec<&[u8]> = Vec::new();
+        let mut unread = stream.as_slice();
+        while !unread.is_empty() {
+            let (piece, later) = unread.split_at(random(longest + 1).min(unread.len()));
+            pieces.push(piece);
+            unread = later;
+        }
+        assert_pieces_split_whole(&pieces);
+    }
+}
+
+#[test]
+fn a_splitter_that_was_reset_or_emptied_starts_over() {
+    let mut splitter = LineSplitter::default();
+    assert!(splitter.push(b"a long partial line").is_empty());
+    splitter.reset();
+    assert_eq!(splitter.push(b"b\nc"), vec!["b".to_owned()]);
+    assert_eq!(splitter.take_rest(), "c");
+    assert_eq!(splitter.push(b"\nd\n"), vec![String::new(), "d".to_owned()]);
+}
+
 #[test]
 fn a_frame_is_a_data_line_and_a_blank_line() {
     let mut clock = 0u64;
