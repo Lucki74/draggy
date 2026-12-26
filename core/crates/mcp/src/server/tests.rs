@@ -100,9 +100,7 @@ async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
         tools: Arc::new(Mutex::new(vec![json!({"name": "slow"})])),
         health: None,
         tools_changed: Arc::new(Notify::new()),
-        link: Arc::new(tokio::sync::Mutex::new(Link::Gate(Arc::new(
-            tokio::sync::Notify::new(),
-        )))),
+        link: Arc::new(Link::Gate(Arc::new(Notify::new()))),
         stopped: tokio::sync::watch::channel(false).0,
     });
 

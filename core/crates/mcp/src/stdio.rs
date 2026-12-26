@@ -2,14 +2,14 @@
 //! nothing is asked still leaves the log and the server list right.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::http::{CANCELLED, announces_tools};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
@@ -26,7 +26,12 @@ const RING_LINE_CHARS: usize = 500;
 /// How long stopping may wait for the reader to finish before it is left behind.
 const JOIN_LIMIT: Duration = Duration::from_secs(10);
 
-type Waiter = oneshot::Sender<Result<Value, String>>;
+/// A request that has no answer yet.
+struct Waiter {
+    answer: oneshot::Sender<Result<Value, String>>,
+    /// When the server could first turn to this request: once sent, or once an earlier one was settled.
+    since: Instant,
+}
 
 #[derive(Default)]
 struct Stderr {
@@ -53,6 +58,20 @@ struct Shared {
 impl Shared {
     fn pending(&self) -> MutexGuard<'_, HashMap<u64, Waiter>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes a request out. A server that works one by one starts on the next only now, so later requests get their full
+    /// time from here.
+    fn settle(&self, message_id: u64) -> Option<Waiter> {
+        let mut pending = self.pending();
+        let settled = pending.remove(&message_id)?;
+        let now = Instant::now();
+        for (later_id, waiter) in pending.iter_mut() {
+            if *later_id > message_id {
+                waiter.since = now;
+            }
+        }
+        Some(settled)
     }
 
     fn stderr(&self) -> MutexGuard<'_, Stderr> {
@@ -103,12 +122,7 @@ struct Waiting<'a, P: Process> {
 
 impl<P: Process> Drop for Waiting<'_, P> {
     fn drop(&mut self) {
-        let unanswered = self
-            .conn
-            .shared
-            .pending()
-            .remove(&self.message_id)
-            .is_some();
+        let unanswered = self.conn.shared.settle(self.message_id).is_some();
         if unanswered && self.cancellable {
             self.conn
                 .notify(CANCELLED, json!({"requestId": self.message_id}));
@@ -116,12 +130,13 @@ impl<P: Process> Drop for Waiting<'_, P> {
     }
 }
 
-/// The client's end of one process: requests go out, answers come back by id, and exits are logged once.
+/// The client's end of one process: requests go out, answers come back by id, and exits are logged once. Any number of
+/// requests may wait at the same time.
 pub struct Conn<P: Process> {
     shared: Arc<Shared>,
     process: Arc<P>,
-    next_id: u64,
-    reader: Option<JoinHandle<()>>,
+    next_id: AtomicU64,
+    reader: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl<P: Process> Conn<P> {
@@ -146,8 +161,8 @@ impl<P: Process> Conn<P> {
         Self {
             shared,
             process,
-            next_id: 1,
-            reader: Some(reader),
+            next_id: AtomicU64::new(1),
+            reader: Mutex::new(Some(reader)),
         }
     }
 
@@ -182,7 +197,7 @@ impl<P: Process> Conn<P> {
     /// Sends a request and waits for its answer. One given up on, at `limit` or because the caller stopped waiting, is
     /// cancelled, and its answer is dropped if it arrives late.
     pub async fn request(
-        &mut self,
+        &self,
         method: &str,
         params: Value,
         limit: Duration,
@@ -191,11 +206,12 @@ impl<P: Process> Conn<P> {
             return Err(self.not_running());
         }
 
-        let message_id = self.next_id;
-        self.next_id += 1;
-
-        let (sender, receiver) = oneshot::channel();
-        self.shared.pending().insert(message_id, sender);
+        let message_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (answer, receiver) = oneshot::channel();
+        let since = Instant::now();
+        self.shared
+            .pending()
+            .insert(message_id, Waiter { answer, since });
         let _waiting = Waiting {
             conn: self,
             message_id,
@@ -213,13 +229,39 @@ impl<P: Process> Conn<P> {
             return Err(self.not_running());
         }
 
-        match timeout(limit, receiver).await {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => Err(format!("The {} server stopped.", self.shared.id)),
-            Err(_) => Err(format!(
+        match self.answer_within(limit, message_id, receiver).await {
+            Some(Ok(outcome)) => outcome,
+            Some(Err(_)) => Err(format!("The {} server stopped.", self.shared.id)),
+            None => Err(format!(
                 "The {} server did not answer {method} in time.",
                 self.shared.id
             )),
+        }
+    }
+
+    /// The answer, or none once `limit` has passed since the server could turn to the request.
+    async fn answer_within<T>(
+        &self,
+        limit: Duration,
+        message_id: u64,
+        mut receiver: oneshot::Receiver<T>,
+    ) -> Option<Result<T, oneshot::error::RecvError>> {
+        let mut deadline = Instant::now() + limit;
+        loop {
+            if let Ok(answered) = timeout_at(deadline, &mut receiver).await {
+                return Some(answered);
+            }
+            let since = self
+                .shared
+                .pending()
+                .get(&message_id)
+                .map(|waiter| waiter.since);
+            match since {
+                Some(since) if since + limit > Instant::now() => deadline = since + limit,
+                Some(_) => return None,
+                // Taken out just now, so its answer is on the way.
+                None => return Some(receiver.await),
+            }
         }
     }
 
@@ -243,14 +285,19 @@ impl<P: Process> Conn<P> {
     }
 
     /// Stops the process and waits for its exit to be logged.
-    pub async fn stop(&mut self) {
+    pub async fn stop(&self) {
         self.detach();
         self.join().await;
     }
 
     /// Waits for the reader task to finish, for at most `JOIN_LIMIT`. A reader that will not finish is left behind.
-    pub async fn join(&mut self) {
-        if let Some(reader) = self.reader.take() {
+    pub async fn join(&self) {
+        let reader = self
+            .reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(reader) = reader {
             let _ = timeout(JOIN_LIMIT, reader).await;
         }
     }
@@ -333,7 +380,7 @@ fn deliver(shared: &Shared, message: &Value) {
         return;
     };
 
-    let Some(waiter) = shared.pending().remove(&id) else {
+    let Some(waiter) = shared.settle(id) else {
         return;
     };
 
@@ -343,7 +390,7 @@ fn deliver(shared: &Shared, message: &Value) {
     };
 
     // The waiter may have given up just now; then nobody is left to hear the answer.
-    let _ = waiter.send(outcome);
+    let _ = waiter.answer.send(outcome);
 }
 
 fn message_id(value: &Value) -> Option<u64> {
@@ -393,7 +440,7 @@ fn fail(shared: &Shared, reason: &str) {
 
     let waiting: Vec<Waiter> = shared.pending().drain().map(|(_, waiter)| waiter).collect();
     for waiter in waiting {
-        let _ = waiter.send(Err(reason.to_owned()));
+        let _ = waiter.answer.send(Err(reason.to_owned()));
     }
 }
 
@@ -427,7 +474,7 @@ fn finish(shared: &Shared, code: Option<i32>) {
     let code_text = code.map_or_else(|| "null".to_owned(), |code| code.to_string());
     let waiting: Vec<Waiter> = shared.pending().drain().map(|(_, waiter)| waiter).collect();
     for waiter in waiting {
-        let _ = waiter.send(Err(format!(
+        let _ = waiter.answer.send(Err(format!(
             "The {} server stopped (exit code {code_text}).",
             shared.id
         )));
