@@ -78,41 +78,9 @@ jobs:
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
 
-  fixtures:
-    name: Fixtures in vitest
-    if: github.event_name != 'schedule'
-    timeout-minutes: 15
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: app
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: app/.nvmrc
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-
-      # The same JSON files run under cargo test in the job above.
-      - run: npx vitest run src/__tests__/fixtures
-
   deny:
-    name: Licences and advisories (${{ matrix.workspace }})
-    strategy:
-      fail-fast: false
-      matrix:
-        workspace: [core, app/src-tauri, app/sandbox]
-    timeout-minutes: 20
+    name: Licences and advisories
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
 
     steps:
@@ -120,8 +88,30 @@ jobs:
         with:
           persist-credentials: false
 
+      # cargo-deny runs cargo metadata, which needs the pinned toolchain.
       - run: rustup toolchain install
 
-      - run: cargo install cargo-deny --locked --version 0.20.2
+      # Compiling cargo-deny takes longer than the checks, so use the release binary. Update the version and hash together.
+      - name: Install cargo-deny
+        env:
+          VERSION: 0.20.2
+          SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - run: cargo deny --manifest-path ${{ matrix.workspace }}/Cargo.toml --config core/deny.toml check
+      # Check every workspace even after a failure, so one run reports all the problems.
+      - name: Check every lockfile
+        run: |
+          status=0
+          for workspace in core app/src-tauri app/sandbox; do
+            echo "::group::$workspace"
+            cargo-deny --manifest-path "$workspace/Cargo.toml" --config core/deny.toml check || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
