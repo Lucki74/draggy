@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import CreatedFiles from "../CreatedFiles";
 import Canvas from "../canvas/Canvas";
@@ -65,20 +65,6 @@ function ProjectFiles({
   const [revision, setRevision] = useState(0);
   const { act, notice } = useFileAction(workspaceId, t);
 
-  useEffect(() => {
-    const api = window.draggy?.files;
-    if (!api) return;
-
-    const stop = api.onChanged?.((change: { workspaceId?: string }) => {
-      if (change.workspaceId && change.workspaceId !== workspaceId) return;
-      setRevision((count) => count + 1);
-    });
-
-    return () => {
-      stop?.();
-    };
-  }, [workspaceId]);
-
   /** Shows what became of a file, unless the user has opened another one meanwhile. */
   const follow = useCallback((from: string, now: DirectoryEntry | null) => {
     setRevision((count) => count + 1);
@@ -116,6 +102,7 @@ function ProjectFiles({
       {notice}
       <div className="w-64 flex-shrink-0 overflow-y-auto border-e border-rule bg-surface-canvas">
         <FileTree
+          key={root}
           workspaceId={workspaceId}
           root={root}
           selected={selected?.path ?? null}

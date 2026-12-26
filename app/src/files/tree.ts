@@ -51,6 +51,37 @@ export function relativePath(root: string, target: string): string {
   return to.toLowerCase().startsWith(`${from.toLowerCase()}/`) ? to.slice(from.length + 1) : to;
 }
 
+/** Where `target` is below the project folder, for comparing. The folder may go by several names, since a
+ * listing answers with its real path and the watcher with the path as written. Null when outside. */
+function keyBelow(roots: readonly string[], target: string): string | null {
+  const plainKey = (path: string) => plainPath(path).replace(/\/+$/, "").toLowerCase();
+  const key = plainKey(target);
+  for (const root of roots.map(plainKey)) {
+    if (key === root) return "";
+    if (key.startsWith(`${root}/`)) return key.slice(root.length + 1);
+  }
+  return null;
+}
+
+/** The open folders a change on disk can alter: the one it is in, itself and those below it. All of
+ * them when the change names no path, or one outside the project folder. */
+export function foldersToReload(
+  open: Iterable<string>,
+  roots: readonly string[],
+  change: { path?: string; from?: string },
+): string[] {
+  const folders = [...open];
+  const named = [change.path, change.from].filter((path) => !!path) as string[];
+  const changed = named.map((path) => keyBelow(roots, path)).filter((key) => key !== null);
+  if (changed.length === 0 || changed.length < named.length) return folders;
+
+  return folders.filter((folder) => {
+    const key = keyBelow(roots, folder);
+    if (key === null) return true;
+    return changed.some((item) => item === "" || key === item || key === parentOf(item) || key.startsWith(`${item}/`));
+  });
+}
+
 export interface Crumb {
   name: string;
   path: string;
