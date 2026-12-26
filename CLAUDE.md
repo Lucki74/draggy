@@ -10,7 +10,8 @@ The TypeScript agent loop runs in the renderer webview (`app/src/agent/`), calli
 
 ## Development and test workflow
 
-- The parent workspace directory `../temp` (at the root of `draggy`) is reserved for running tests with cargo and scratch test outputs. Keep it clean after tests.
+- The parent workspace directory `../temp` (at the root of `draggy`) is for scratch test output only. Keep it clean after tests. Never share a `CARGO_TARGET_DIR` between worktrees, `../temp` included: cargo can run another worktree's stale test binary and report passes for code that never ran. See "Two kinds of tests" in AGENTS.md.
+- While iterating in `app/src-tauri/`, run `cargo test --lib`, then the full `cargo test -q` before finishing.
 - When the owner sends an issue, restate roughly what they asked, then fix it, test it, open a PR that names the issue and merge only after the tests pass (Commits, branches and pull requests in AGENTS.md).
 - Vague requests: follow AGENTS.md and ask with `AskUserQuestion` when it's available. If the answer is "decide for me" or anything like it, stop and say what's missing.
 - Run `npm run check` (typecheck, lint and tests) before finishing a task.

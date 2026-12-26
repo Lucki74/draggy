@@ -90,13 +90,15 @@ The local voice (`core/crates/voice`, feature `native`) builds transcribe.cpp fr
 
 ## Two kinds of tests
 
-The parent workspace directory `../temp` (at the root of `draggy`) is reserved for running tests with cargo and scratch test outputs. Keep it clean after tests.
+The parent workspace directory `../temp` (at the root of `draggy`) is for scratch test output only. Keep it clean after tests.
+
+Never share a `CARGO_TARGET_DIR` between worktrees, and never point it at `../temp`. Cargo names build artifacts after the crate, not the checkout path, and decides what to rebuild from file mtimes. A second worktree can silently run the first one's stale test binary and report passes for code that never ran. Concurrent builds also wait on the same target lock and keep rebuilding each other's crates. Keep one target directory per worktree, which is what cargo does when the variable is unset.
 
 Most tests are pure logic running in Node. Component tests use a `// @vitest-environment jsdom` docblock, render via `@testing-library/react`, and mock the bridge through `src/__tests__/helpers/draggyApi.ts`. Use component tests whenever verifying wiring or lifecycle interactions.
 
 Mocked event subscriptions must return a cleanup function. Returning a promise or boolean causes React to throw `destroy is not a function`.
 
-Rust tests run in `app/src-tauri/tests/` and in the crates under `core/crates/`. `app/sandbox/` is a separate crate with its own `cargo test`.
+Rust tests run in `app/src-tauri/tests/` and in the crates under `core/crates/`. `app/sandbox/` is a separate crate with its own `cargo test`. While iterating in `app/src-tauri/`, run `cargo test --lib`: it uses about a third of the CPU because it skips building the integration test binaries. Run the full `cargo test -q` before you finish.
 
 ## Security boundaries
 
