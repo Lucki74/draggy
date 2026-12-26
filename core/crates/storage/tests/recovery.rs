@@ -968,3 +968,166 @@ fn a_value_of_another_type_or_a_damaged_project_hides_nothing_else() {
         .expect("the chat");
     assert!(exported.contains(r#""id":"broken""#), "{exported}");
 }
+
+/// The chats whose message a search for its text finds.
+fn found(store: &Storage) -> Vec<String> {
+    store
+        .search_chats("important")
+        .into_iter()
+        .map(|hit| hit.chat_id)
+        .collect()
+}
+
+#[test]
+fn a_healthy_database_is_never_set_aside() {
+    // An index without a single term, and table names that need quoting or look like a number.
+    let states = [
+        ("nothing saved yet", ""),
+        (
+            "a message without a word",
+            "INSERT INTO message_search VALUES ('keep', 'm9', '!!! ...')",
+        ),
+        (
+            "everything deleted",
+            "DELETE FROM message_search; DELETE FROM messages; DELETE FROM chats",
+        ),
+        (
+            "odd table names",
+            "CREATE TABLE \"odd \"\"name'); --\" (value TEXT); CREATE TABLE \"12\" (value TEXT)",
+        ),
+    ];
+    for (state, sql) in states {
+        let dir = tempfile::tempdir().expect("temp dir");
+        if state == "nothing saved yet" || state == "a message without a word" {
+            drop(Storage::open(dir.path()).expect("open"));
+        } else {
+            drop(filled(dir.path()));
+        }
+        damage(dir.path(), sql);
+
+        let store = Storage::open(dir.path()).expect("reopen");
+
+        assert_eq!(store.set_aside(), None, "{state}");
+        store.save_chat(&chat("later")).expect("a later save");
+        assert!(found(&store).contains(&"later".to_owned()), "{state}");
+    }
+}
+
+#[test]
+fn an_unreadable_page_of_any_table_is_found() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for table in [
+        "chats",
+        "messages",
+        "workspaces",
+        "checkpoints",
+        "metrics",
+        "message_search_data",
+        "message_search_idx",
+        "message_search_content",
+        "message_search_docsize",
+    ] {
+        let folder = dir.path().join(table);
+        drop(filled(&folder));
+        make_unreadable(&folder, table);
+
+        let store = Storage::open(&folder).expect("open rebuilds");
+
+        assert_eq!(quarantined(&folder).len(), 1, "{table}");
+        store.save_chat(&chat("later")).expect("a later save");
+    }
+}
+
+#[test]
+fn a_search_index_that_would_fail_later_saves_is_rebuilt() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    // Every page here is sound, so only reading the index itself shows the damage.
+    let broken = [
+        ("no entries", "DROP TABLE message_search_data"),
+        ("no term lookup", "DROP TABLE message_search_idx"),
+        ("no text", "DROP TABLE message_search_content"),
+        ("no lengths", "DROP TABLE message_search_docsize"),
+        ("no totals", "DELETE FROM message_search_data WHERE id = 1"),
+        (
+            "no structure",
+            "DELETE FROM message_search_data WHERE id = 10",
+        ),
+        (
+            "scrambled entries",
+            "UPDATE message_search_data SET block = zeroblob(length(block)) WHERE id > 10",
+        ),
+    ];
+    for (state, sql) in broken {
+        let folder = dir.path().join(state);
+        drop(filled(&folder));
+        damage(&folder, sql);
+
+        let store = Storage::open(&folder).expect("open rebuilds");
+
+        assert_eq!(quarantined(&folder).len(), 1, "{state}");
+        assert_eq!(found(&store), ["keep"], "{state}");
+        store.save_chat(&chat("later")).expect("a later save");
+    }
+}
+
+#[test]
+fn damaged_free_pages_are_found() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    drop(filled(dir.path()));
+    damage(
+        dir.path(),
+        "CREATE TABLE gone (value BLOB); INSERT INTO gone VALUES (zeroblob(100000));
+         DROP TABLE gone; PRAGMA wal_checkpoint(TRUNCATE)",
+    );
+    let file = dir.path().join("draggy.db");
+    let mut bytes = fs::read(&file).expect("read file");
+    // The header names the first free page at byte 32. No table has that page, so none of their checks read it.
+    let first_free = u32::from_be_bytes(bytes[32..36].try_into().expect("four bytes"));
+    assert!(first_free > 0, "the file has free pages");
+    let page = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let start = (first_free as usize - 1) * page;
+    bytes[start..start + 100].fill(0xEE);
+    fs::write(&file, bytes).expect("scribble the free page");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    assert_eq!(quarantined(dir.path()).len(), 1);
+    assert_eq!(store.load_chats().expect("chats load").len(), 1);
+}
+
+#[test]
+fn a_cut_or_overwritten_file_is_set_aside() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for state in ["header", "cut in half", "cut inside the header"] {
+        let folder = dir.path().join(state);
+        drop(filled(&folder));
+        let file = folder.join("draggy.db");
+        let mut bytes = fs::read(&file).expect("read file");
+        match state {
+            "header" => bytes[..100].fill(0xEE),
+            "cut in half" => bytes.truncate(bytes.len() / 2),
+            _ => bytes.truncate(60),
+        }
+        fs::write(&file, bytes).expect("spoil the file");
+
+        let store = Storage::open(&folder).expect("open rebuilds");
+
+        assert_eq!(quarantined(&folder).len(), 1, "{state}");
+        store.save_chat(&chat("later")).expect("a later save");
+    }
+}
+
+#[test]
+fn a_missing_table_is_made_again_without_a_rebuild() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    for table in ["metrics", "message_search"] {
+        let folder = dir.path().join(table);
+        drop(filled(&folder));
+        damage(&folder, &format!("DROP TABLE {table}"));
+
+        let store = Storage::open(&folder).expect("reopen");
+
+        assert_eq!(store.set_aside(), None, "{table}");
+        store.save_chat(&chat("later")).expect("a later save");
+    }
+}
