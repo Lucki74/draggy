@@ -26,6 +26,7 @@ import type {
 } from "../types";
 import { generateId } from "../utils";
 import { permissionModeOf, resolveSettings, workspaceIdOf } from "../workspaces";
+import { deltaBetween, type Delta } from "./delta";
 import type {
   ChatStatus,
   RemoteApi,
@@ -88,9 +89,20 @@ interface Device {
   /** Terminals asked for whose shell has not started yet. */
   opening: number;
   /** The messages the device holds, by reference, so only the changed ones are sent. */
-  sent: Map<string, Message>;
+  sent: Map<string, SentMessage>;
   sentMeta: string;
+  sentOrder: string;
+  /** Whether the interface it runs takes deltas, which it says when it opens a chat. */
+  deltas: boolean;
+  /** The last patch it was sent of the open chat, or null before the first. */
+  revision: number | null;
   terminals: Set<string>;
+}
+
+interface SentMessage {
+  source: Message;
+  /** What the device was given of it, kept only to work out the next delta. */
+  shown?: Message;
 }
 
 type Arguments = Record<string, unknown>;
@@ -220,6 +232,8 @@ export function createRemoteHost(deps: () => HostDeps) {
   let sentState = "";
   let sentChats = "";
   let pairedNow: string[] | null = null;
+  /** Shared by every device and chat, so a number never names two patches. */
+  let lastRevision = 0;
 
   function push<Name extends keyof RemoteEvents>(deviceId: string, name: Name, value: RemoteEvents[Name]) {
     void api?.remote.push({ deviceId, name, value }).catch(swallowed("remote", "a device left while it was being told"));
@@ -261,6 +275,15 @@ export function createRemoteHost(deps: () => HostDeps) {
     device.release?.();
     device.release = chatId ? deps().store.holdChat?.(chatId) : undefined;
     device.chatId = chatId;
+    forgetSent(device);
+  }
+
+  /** The next patch holds the whole chat again. */
+  function forgetSent(device: Device) {
+    device.sent = new Map();
+    device.sentMeta = "";
+    device.sentOrder = "";
+    device.revision = null;
   }
 
   /** The pending step a device answers, looked for only in the chats it can see. */
@@ -323,12 +346,43 @@ export function createRemoteHost(deps: () => HostDeps) {
     };
     const shown = session.messages.filter((message) => message.role !== "system");
     const order = shown.map((message) => message.id);
-    const changed = shown.filter((message) => device.sent.get(message.id) !== message);
+    const changed = shown.filter((message) => device.sent.get(message.id)?.source !== message);
     const meta = JSON.stringify([chat, order]);
     if (!changed.length && meta === device.sentMeta) return null;
+    const metaChanged = meta !== device.sentMeta;
     device.sentMeta = meta;
-    device.sent = new Map(shown.map((message) => [message.id, message]));
-    return { chat, order, messages: changed.map(projectMessage) };
+    if (!device.deltas) {
+      device.sent = new Map(shown.map((message) => [message.id, { source: message }]));
+      return { chat, order, messages: changed.map(projectMessage) };
+    }
+
+    const messages: Message[] = [];
+    const deltas: [string, Delta][] = [];
+    const sent = new Map<string, SentMessage>();
+    for (const message of shown) {
+      const held = device.sent.get(message.id);
+      if (held?.source === message) {
+        sent.set(message.id, held);
+        continue;
+      }
+      const next = projectMessage(message);
+      sent.set(message.id, { source: message, shown: next });
+      const delta = held && deltaBetween(held.shown, next);
+      if (!held) messages.push(next);
+      else if (delta) deltas.push([message.id, delta]);
+    }
+    device.sent = sent;
+    // A change to what only this computer keeps, such as raw tool results, is nothing to the device.
+    if (!metaChanged && !messages.length && !deltas.length) return null;
+
+    const patch: RemoteChatPatch = { chat, messages, revision: ++lastRevision };
+    if (deltas.length) patch.deltas = deltas;
+    if (device.revision !== null) patch.base = device.revision;
+    const orderText = JSON.stringify(order);
+    if (orderText !== device.sentOrder) patch.order = order;
+    device.sentOrder = orderText;
+    device.revision = lastRevision;
+    return patch;
   }
 
   const liveQueues = (chatId: string) => (deps().runs.getQueues?.() ?? deps().runs.queues)[chatId] ?? [];
@@ -537,14 +591,14 @@ export function createRemoteHost(deps: () => HostDeps) {
     },
     "chats.open": async (device, args, deviceId) => {
       const { chatId } = chatNamed(args);
+      device.deltas = args.deltas === true;
       watch(device, chatId);
       await readChat(chatId, deviceId);
       const { session } = chatNamed(args);
       if (session.unread) deps().store.updateSession(chatId, (one) => ({ ...one, unread: false }));
       // Another chat may have been opened during the read, and what the device holds is then that one's.
       const holder = device.chatId === chatId ? device : { ...device };
-      holder.sent = new Map();
-      holder.sentMeta = "";
+      forgetSent(holder);
       return patchFor(holder, session)!;
     },
     "chats.close": async (device) => {
@@ -814,7 +868,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       if (!deps().workspaces.length) throw new RemoteRefusal("starting");
       let device = devices.get(deviceId);
       if (!device) {
-        device = { chatId: null, sent: new Map(), sentMeta: "", terminals: new Set(), opening: 0 };
+        device = { chatId: null, sent: new Map(), sentMeta: "", sentOrder: "", deltas: false, revision: null, terminals: new Set(), opening: 0 };
         devices.set(deviceId, device);
       }
       const fields = typeof args === "object" && args !== null ? (args as Arguments) : {};
@@ -850,7 +904,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       const patch = session && !session.unloaded && patchFor(device, session);
       if (!patch) continue;
       push(deviceId, "chat", patch);
-      if (JSON.stringify(patch.messages).length > HEAVY_PATCH) wait = HEAVY_WAIT_MS;
+      if (JSON.stringify([patch.messages, patch.deltas]).length > HEAVY_PATCH) wait = HEAVY_WAIT_MS;
     }
   }
 
