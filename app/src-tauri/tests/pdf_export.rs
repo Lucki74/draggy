@@ -234,6 +234,7 @@ mod export {
             Err("no PDF was written".to_owned())
         }
     }
+
     #[cfg(target_os = "linux")]
     mod linux {
         use draggy_documents::office_pdf::read_pdf;
@@ -258,6 +259,13 @@ mod export {
             ] {
                 if !text.contains(wanted) {
                     return Err(format!("{wanted:?} is missing from:\n{text}"));
+                }
+            }
+            let pages: Vec<&str> = text.split("--- Page ").skip(1).collect();
+            for (index, page) in pages.iter().enumerate() {
+                let number = format!("{} / {}", index + 1, pages.len());
+                if !page.contains(&number) {
+                    return Err(format!("{number:?} is missing from:\n{page}"));
                 }
             }
             Ok(())

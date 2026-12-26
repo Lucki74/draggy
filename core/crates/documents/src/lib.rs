@@ -16,5 +16,6 @@ pub mod office_read;
 pub mod office_xlsx;
 pub mod office_xml;
 pub mod office_zip;
+pub mod pdf_numbers;
 
 mod js;

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use draggy_documents::pdf_numbers::number_pages;
 use gtk::glib;
 use gtk::prelude::*;
 use tauri::{AppHandle, Webview};
@@ -103,7 +104,8 @@ pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec
         Ok(Err(_)) => return Err("the print window closed".to_owned()),
         Err(_) => return Err("The document took too long to print.".to_owned()),
     }
-    std::fs::read(&file).map_err(|error| error.to_string())
+    let printed = std::fs::read(&file).map_err(|error| error.to_string())?;
+    number_pages(&printed).map_err(|error| error.to_string())
 }
 
 /// Starts printing. `done` hears once the file is written or printing has failed.
