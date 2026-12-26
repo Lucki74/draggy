@@ -473,6 +473,7 @@ impl Clock for FixedClock {
 pub fn ports(provisioner: FakeProvisioner) -> Ports {
     Ports {
         vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(provisioner),
         clock: Arc::new(FixedClock(0.0)),
     }

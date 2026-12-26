@@ -5,7 +5,7 @@ mod client_support;
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc as std_mpsc};
 use std::time::Duration;
 
 use client_support::{
@@ -13,11 +13,13 @@ use client_support::{
     Stream, ports, reply,
 };
 use draggy_mcp::definition::ServerConfig;
-use draggy_mcp::ports::Ports;
+use draggy_mcp::log::{Level, Log};
+use draggy_mcp::net::{Http, NetError, Request, Response};
+use draggy_mcp::ports::{MemoryVault, Ports, Vault};
 use draggy_mcp::process::{Event, Launcher, Process};
 use draggy_mcp::server::{CALL_TIMEOUT, CallOptions, HANDSHAKE_TIMEOUT, Limits, Servers};
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 
 /// The argument value that must never reach the log, not even in a hashed form.
 const SECRET_ARGUMENT: &str = "sk-argument-value-never-logged";
@@ -621,6 +623,121 @@ fn a_sign_out_forgets_the_token_before_the_server_stops() {
         assert_eq!(ports.vault.get("oauth:docs"), None);
         assert!(servers.list().is_empty());
     });
+}
+
+/// A server's renewal held open at the token address, until the vault forgets the record it would replace.
+#[derive(Default)]
+struct HeldRenewal {
+    asked: Notify,
+    release: Notify,
+}
+
+#[derive(Clone)]
+struct RenewingHttp {
+    server: FakeHttp,
+    renewal: Arc<HeldRenewal>,
+}
+
+impl Http for RenewingHttp {
+    async fn send(&self, request: Request) -> Result<Response, NetError> {
+        if !request.url.ends_with("/token") {
+            return self.server.send(request).await;
+        }
+        self.renewal.asked.notify_one();
+        self.renewal.release.notified().await;
+        Ok(Response {
+            status: 200,
+            headers: Vec::new(),
+            body: json!({"access_token": "renewed"}).to_string(),
+        })
+    }
+}
+
+/// Lets the renewal end right after the record is removed, before the sign-out goes on to stop the server.
+struct OvertakenVault {
+    records: MemoryVault,
+    renewal: Arc<HeldRenewal>,
+    ended: Mutex<std_mpsc::Receiver<()>>,
+}
+
+impl Vault for OvertakenVault {
+    fn get(&self, key: &str) -> Option<Value> {
+        self.records.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) {
+        self.records.set(key, value);
+    }
+
+    fn remove(&self, key: &str) {
+        self.records.remove(key);
+        self.renewal.release.notify_one();
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        ended
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the renewal ends");
+    }
+}
+
+/// Tells when a renewal has ended, whichever way.
+struct RenewalLog(std_mpsc::Sender<()>);
+
+impl Log for RenewalLog {
+    fn line(&self, _level: Level, _scope: &str, message: &str, _data: Value) {
+        if ["refreshed sign-in", "could not refresh sign-in"].contains(&message) {
+            let _ = self.0.send(());
+        }
+    }
+}
+
+#[test]
+fn a_renewal_that_ends_during_a_sign_out_saves_nothing() {
+    let fake = Fake::new(vec![session(json!({"replies": [
+        init(),
+        list(&["read"]),
+        {"status": 401},
+    ]}))]);
+    let renewal = Arc::new(HeldRenewal::default());
+    let (ends, ended) = std_mpsc::channel();
+    let vault = Arc::new(OvertakenVault {
+        records: MemoryVault::default(),
+        renewal: Arc::clone(&renewal),
+        ended: Mutex::new(ended),
+    });
+    vault.set(
+        "oauth:docs",
+        json!({"access_token": "old", "refresh_token": "rt"}),
+    );
+    let servers = Servers::new(
+        RenewingHttp {
+            server: FakeHttp { fake: fake.clone() },
+            renewal: Arc::clone(&renewal),
+        },
+        FakeLauncher { fake: fake.clone() },
+        Arc::new(RenewalLog(ends)),
+        Ports {
+            vault: vault.clone(),
+            ..installed_ports()
+        },
+    );
+    fake.begin_session();
+    let config = ServerConfig {
+        url: Some("https://tools.example/mcp".to_owned()),
+        ..ServerConfig::default()
+    };
+    assert_eq!(run(servers.start("docs", &config)).status, "ready");
+
+    let options = CallOptions::default();
+    std::thread::scope(|scope| {
+        let call = scope.spawn(|| run(servers.call_tool("docs", "read", json!({}), &options)));
+        run(async {
+            renewal.asked.notified().await;
+            assert!(servers.sign_out("docs").await);
+        });
+        assert!(!call.join().expect("the call ends").success);
+    });
+
+    assert_eq!(vault.get("oauth:docs"), None);
 }
 
 #[test]

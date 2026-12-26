@@ -105,6 +105,8 @@ impl ReqwestHttp {
             if status == 303 || (matches!(status, 301 | 302) && request.method == Method::Post) {
                 request.method = Method::Get;
                 request.body = None;
+                let of_body = |name: &str| name.eq_ignore_ascii_case("content-type");
+                request.headers.retain(|(name, _)| !of_body(name));
             }
             if !keeps_headers(&from, &next) {
                 request.headers.retain(|(name, _)| {
@@ -545,6 +547,24 @@ mod tests {
         assert!(heard.starts_with("post /mcp"), "{heard}");
         assert!(heard.contains("the-call") && heard.contains("accept: application/json"));
         assert!(!heard.contains("secret"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_post_that_a_redirect_turns_into_a_get_leaves_its_body_behind() {
+        let (last, heard) = serve_and_hear(json_answer("{}")).await;
+        let reply = redirect_to(&format!("http://127.0.0.1:{last}/mcp"));
+        let port = serve_once(reply.replace("307 Temporary Redirect", "302 Found").leak()).await;
+        let mut request = tool_call(format!("http://127.0.0.1:{port}/mcp"));
+        let kind = ("Content-Type".to_owned(), "application/json".to_owned());
+        request.headers.push(kind);
+
+        let http = ReqwestHttp::new().expect("client");
+        http.send(request).await.expect("answer");
+
+        let heard = heard.await.expect("a request");
+        assert!(heard.starts_with("get /mcp"), "{heard}");
+        assert!(!heard.contains("content-type") && !heard.contains("the-call"));
+        assert!(heard.contains("accept: application/json"), "{heard}");
     }
 
     #[test]

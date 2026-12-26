@@ -13,7 +13,7 @@ use draggy_mcp::net::{Http, NetError, Request, Response};
 use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner, Vault};
 use draggy_mcp::provision::InstallCommand;
 use draggy_mcp::signin::{
-    Browser, Callback, Redirect, SignInRequest, refresh_tokens, sign_in, vault_key,
+    Browser, Callback, Redirect, SignInRequest, forget_sign_in, refresh_tokens, sign_in, vault_key,
 };
 use serde_json::{Value, json};
 use support::{FakeHttp, block_on, json_reply, reply};
@@ -157,6 +157,7 @@ fn ports(vault: &Arc<MemoryVault>) -> Ports {
     let vault: Arc<dyn Vault> = vault.clone();
     Ports {
         vault,
+        sign_outs: Arc::default(),
         provisioner: Arc::new(NoPackages),
         clock: Arc::new(FixedClock),
     }
@@ -537,6 +538,52 @@ fn a_sign_in_the_user_refuses_reports_the_refusal_and_closes_the_listener() {
     assert_eq!(outcome, Err("Sign-in was refused.".to_owned()));
     assert_eq!(stored(&vault, "docs"), Value::Null);
     assert_eq!(redirect.closes(), 1);
+}
+
+/// A browser whose user signs out while the sign-in page is open.
+struct SignsOut<'a>(&'a Ports);
+
+impl Browser for SignsOut<'_> {
+    fn open(&self, _url: &str) -> BoxFuture<'_, Result<(), String>> {
+        forget_sign_in(self.0, "docs");
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn a_sign_in_that_a_sign_out_overtook_saves_nothing_and_the_next_one_does() {
+    let vault = Arc::new(MemoryVault::default());
+    vault.set(
+        &vault_key("docs"),
+        json!({"access_token": "old", "client_id": "client-1", "redirect_uri": REDIRECT}),
+    );
+    let ports = ports(&vault);
+    let mut routes = discovery(true);
+    routes.push((
+        "https://auth.example/auth/register".to_owned(),
+        json_reply(&json!({"client_id": "client-2"})),
+    ));
+    routes.push((
+        "https://auth.example/auth/token".to_owned(),
+        json_reply(&json!({"access_token": "new"})),
+    ));
+    let http = FakeHttp::routes(routes);
+    let attempt = |browser: &dyn Browser| {
+        let redirect = FakeRedirect::answering("state-1");
+        let lines = Lines::default();
+        let request = sign_in_request("state-1");
+        block_on(sign_in(&http, &ports, &lines, &redirect, browser, request))
+    };
+
+    let overtaken = attempt(&SignsOut(&ports));
+    assert_eq!(
+        overtaken,
+        Err("The server was signed out before this was finished.".to_owned())
+    );
+    assert_eq!(stored(&vault, "docs"), Value::Null);
+
+    assert_eq!(attempt(&FakeBrowser::default()), Ok(()));
+    assert_eq!(stored(&vault, "docs")["access_token"], "new");
 }
 
 /// A client that only hands out the one meant for a sign-in.

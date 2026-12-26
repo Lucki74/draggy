@@ -83,6 +83,7 @@ impl Launcher for NoLauncher {
 async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
     let ports = Ports {
         vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(NoPackages),
         clock: Arc::new(Zero),
     };

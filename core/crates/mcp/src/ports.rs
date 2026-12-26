@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::provision::InstallCommand;
+use crate::signin::SignOuts;
 
 /// A future the trait methods can return without naming its type.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -42,6 +43,7 @@ pub trait Provisioner: Send + Sync {
 #[derive(Clone)]
 pub struct Ports {
     pub vault: Arc<dyn Vault>,
+    pub sign_outs: Arc<SignOuts>,
     pub provisioner: Arc<dyn Provisioner>,
     pub clock: Arc<dyn Clock>,
 }

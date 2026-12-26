@@ -29,7 +29,7 @@ use crate::ports::Ports;
 use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
 use crate::result::{render_tool_result, widget_uri};
-use crate::signin::vault_key;
+use crate::signin::forget_sign_in;
 use crate::stdio::{Conn, Health};
 
 /// How long a server may take to answer `initialize` and `tools/list`.
@@ -855,7 +855,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
 
     /// Forgets a remote server's sign-in and stops it. The record goes first, so a stop never leaves a token behind.
     pub async fn sign_out(&self, id: &str) -> bool {
-        self.ports.vault.remove(&vault_key(id));
+        forget_sign_in(&self.ports, id);
         self.stop(id).await
     }
 
