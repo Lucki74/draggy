@@ -1,21 +1,36 @@
-//! One command as administrator, behind the Windows UAC prompt. Its output comes back through a named pipe, since an
-//! elevated process cannot inherit this one's handles.
+//! One command as administrator. Draggy shows the whole command first, and then the system asks in its own way: UAC on
+//! Windows, polkit on Linux, the password window on macOS.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use draggy_tools::elevated::{OutputPipe, cmd_args, cmd_path};
+use draggy_tools::elevated_dialog::{Shown, shown};
+#[cfg(unix)]
+use draggy_tools::elevated_unix::{RootEnded, RootPrompt, run_as_root};
 use draggy_tools::shell::{Clipped, timeout_for};
+use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tauri::AppHandle;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tokio::sync::oneshot;
 
 use super::diag;
 
 const SCOPE: &str = "proc.elevate";
+const NOT_STARTED: &str = "The administrator run could not start.";
+#[cfg(unix)]
+const UNAVAILABLE: &str = "This computer has no way to ask for administrator rights.";
 
 /// The exit code Windows gives when the UAC prompt is declined.
 pub const DECLINED: i64 = 1223;
+
+/// The runs a stop can reach, by the id of their row.
+static RUNNING: LazyLock<Mutex<HashMap<String, CancelToken>>> = LazyLock::new(Mutex::default);
 
 /// How the elevated run ended.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -23,7 +38,106 @@ enum Ended {
     Exit(i64),
     Declined,
     TimedOut,
+    Stopped,
     Failed(String),
+}
+
+/// Whether this computer has a way to ask for administrator rights.
+pub fn available() -> bool {
+    #[cfg(unix)]
+    return RootPrompt::find().is_some();
+    #[cfg(windows)]
+    return true;
+}
+
+/// Stops the run with this id. False when there is none that can be stopped.
+pub fn cancel(run_id: &str) -> bool {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    running.get(run_id).map(CancelToken::cancel).is_some()
+}
+
+/// Takes a run off the list however it ends.
+struct Listed(String);
+
+impl Listed {
+    fn new(run_id: &str, cancel: &CancelToken) -> Self {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.insert(run_id.to_owned(), cancel.clone());
+        Self(run_id.to_owned())
+    }
+}
+
+/// The run's place on the list once the user has agreed. On Windows nothing here can end it any more, so it has none.
+fn stoppable(listed: Listed) -> Option<Listed> {
+    cfg!(unix).then_some(listed)
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.remove(&self.0);
+    }
+}
+
+/// The dialog's question, its label for the folder, and its two buttons.
+fn confirm_text(language: &str) -> [&'static str; 4] {
+    match language {
+        "fr" => [
+            "Exécuter cette commande en tant qu'administrateur ? Le système vous demandera ensuite de confirmer.",
+            "Dossier :",
+            "Exécuter",
+            "Annuler",
+        ],
+        "es" => [
+            "¿Ejecutar este comando como administrador? Después el sistema te pedirá que lo confirmes.",
+            "Carpeta:",
+            "Ejecutar",
+            "Cancelar",
+        ],
+        "ru" => [
+            "Выполнить эту команду от имени администратора? Затем система попросит вас подтвердить это.",
+            "Папка:",
+            "Выполнить",
+            "Отмена",
+        ],
+        _ => [
+            "Run this command as administrator? The system will then ask you to confirm.",
+            "Folder:",
+            "Run",
+            "Cancel",
+        ],
+    }
+}
+
+/// Opens the dialog, which hands its answer to the receiver. The page has no part in it, so nothing drawn there can
+/// change what is shown. The folder comes first, where no line of the command can pass for it.
+fn ask(app: &AppHandle, shown: &Shown) -> oneshot::Receiver<bool> {
+    let [question, folder, run, stop] = confirm_text(&crate::page_crash::language(app));
+    let (answer, answered) = oneshot::channel();
+    app.dialog()
+        .message(format!(
+            "{question}\n\n{folder} {}\n\n{}",
+            shown.folder, shown.command
+        ))
+        .title("Draggy")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            run.to_owned(),
+            stop.to_owned(),
+        ))
+        .show(move |yes| {
+            let _ = answer.send(yes);
+        });
+    answered
+}
+
+/// The answer, or no once the run is stopped: a later Run then has nobody to tell. No answer at all is a no.
+async fn agreed(answered: oneshot::Receiver<bool>, cancel: &CancelToken) -> bool {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => false,
+        answer = answered => answer.unwrap_or(false),
+    }
 }
 
 /// Starts `program` hidden through the UAC prompt with ShellExecuteEx and waits for it. No PowerShell in between,
@@ -90,11 +204,9 @@ async fn run_command(
     command: &str,
     cwd: &Path,
     limit: Duration,
+    _cancel: &CancelToken,
 ) -> Result<(Ended, Clipped), String> {
-    let not_started = || "The administrator run could not start.".to_owned();
-    let mut token = [0u8; 16];
-    getrandom::fill(&mut token).map_err(|_| not_started())?;
-    let pipe = OutputPipe::open(&hex(&token)).map_err(|_| not_started())?;
+    let pipe = OutputPipe::open(&token()?).map_err(|_| NOT_STARTED.to_owned())?;
     let cmd = cmd_path();
     let args = cmd_args(&cmd, cwd, command, pipe.name()).map_err(|error| error.to_string())?;
     let program = cmd.display().to_string();
@@ -104,13 +216,31 @@ async fn run_command(
     Ok((ended, output))
 }
 
-#[cfg(not(windows))]
+/// Runs `command` as root through the system's password prompt.
+#[cfg(unix)]
 async fn run_command(
-    _command: &str,
-    _cwd: &Path,
-    _limit: Duration,
+    command: &str,
+    cwd: &Path,
+    limit: Duration,
+    cancel: &CancelToken,
 ) -> Result<(Ended, Clipped), String> {
-    Err("Administrator rights are only available on Windows.".into())
+    let prompt = RootPrompt::find().ok_or_else(|| UNAVAILABLE.to_owned())?;
+    let (ended, output) = run_as_root(prompt, &token()?, cwd, command, limit, cancel).await;
+    let ended = match ended {
+        RootEnded::Exit(code) => Ended::Exit(i64::from(code)),
+        RootEnded::Declined => Ended::Declined,
+        RootEnded::TimedOut => Ended::TimedOut,
+        RootEnded::Stopped => Ended::Stopped,
+        RootEnded::Failed(why) => Ended::Failed(format!("{NOT_STARTED} {why}").trim().to_owned()),
+    };
+    Ok((ended, output))
+}
+
+/// A name nothing else can guess.
+fn token() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| NOT_STARTED.to_owned())?;
+    Ok(hex(&bytes))
 }
 
 /// Runs `program` with `args` as administrator, as the installer's `ExecShellWait "runas"` does: its exit code, with
@@ -128,6 +258,7 @@ pub async fn run_program(
     match ended {
         Ended::Exit(code) => Ok((i32::try_from(code).ok(), format!("exit code {code:#x}"))),
         Ended::Declined => Ok((i32::try_from(DECLINED).ok(), String::new())),
+        Ended::Stopped => Err("The command was cancelled.".into()),
         Ended::TimedOut => Err(format!(
             "{} {args} did not finish in {} min.",
             program.display(),
@@ -151,14 +282,22 @@ fn fingerprint(text: &str) -> Value {
     json!({ "cmdLen": text.chars().count(), "cmdHash": hex(&digest[..4]) })
 }
 
-/// Runs `command` in `cwd` as administrator. Resolves with the same shape the renderer reads for a foreground run.
-pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) -> Value {
+/// Runs `command` in `cwd` as administrator, once the user has seen it and agreed. Resolves with the same shape the
+/// renderer reads for a foreground run. `run_id` names it for `cancel`.
+pub async fn run_elevated(
+    app: &AppHandle,
+    run_id: &str,
+    command: &str,
+    cwd: &Path,
+    timeout_ms: Option<f64>,
+) -> Value {
     let text = command.trim();
-    if !cfg!(windows) {
+    #[cfg(unix)]
+    if !available() {
         if let Some(diag) = diag() {
-            diag.debug(SCOPE, "refused", Some(json!({ "reason": "not-windows" })));
+            diag.debug(SCOPE, "refused", Some(json!({ "reason": "no-prompt" })));
         }
-        return refused("Administrator rights are only available on Windows.");
+        return refused(UNAVAILABLE);
     }
     if text.is_empty() {
         if let Some(diag) = diag() {
@@ -182,8 +321,23 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
     if let Some(diag) = diag() {
         diag.debug(SCOPE, "request", Some(data.clone()));
     }
+    let shown = match shown(cwd, text) {
+        Ok(shown) => shown,
+        Err(error) => return refused(&error.to_string()),
+    };
+    let cancel = CancelToken::new();
+    let listed = Listed::new(run_id, &cancel);
+    let agreed = agreed(ask(app, &shown), &cancel).await;
+    let _listed = stoppable(listed);
     let started = Instant::now();
-    let (ended, clipped) = match run_command(text, cwd, limit).await {
+    let ran = if cancel.is_cancelled() {
+        Ok((Ended::Stopped, Clipped::default()))
+    } else if agreed {
+        run_command(text, cwd, limit, &cancel).await
+    } else {
+        Ok((Ended::Declined, Clipped::default()))
+    };
+    let (ended, clipped) = match ran {
         Ok(ran) => ran,
         Err(error) => return refused(&error),
     };
@@ -191,6 +345,12 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
         Ended::Exit(code) => (Some(code), false, false),
         Ended::Declined => (Some(DECLINED), false, true),
         Ended::TimedOut => (None, true, false),
+        Ended::Stopped => {
+            if let Some(diag) = diag() {
+                diag.info(SCOPE, "stopped", Some(data));
+            }
+            return json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
+        }
         Ended::Failed(error) => {
             if let Some(diag) = diag() {
                 diag.error(
@@ -203,14 +363,15 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
         }
     };
 
-    let declined = declined_prompt || (code == Some(DECLINED) && clipped.text.is_empty());
+    let refused_by_exit = cfg!(windows) && code == Some(DECLINED) && clipped.text.is_empty();
+    let declined = declined_prompt || refused_by_exit;
     let dur_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if let Some(diag) = diag() {
         let mut logged = data.clone();
         logged["durMs"] = json!(dur_ms);
         logged["exitCode"] = json!(code);
         if declined {
-            diag.warn(SCOPE, "UAC prompt declined", Some(logged));
+            diag.warn(SCOPE, "declined", Some(logged));
         } else if timed_out {
             diag.warn(SCOPE, "timed out", Some(logged));
         } else if code == Some(0) {
@@ -230,11 +391,59 @@ pub async fn run_elevated(command: &str, cwd: &Path, timeout_ms: Option<f64>) ->
         "elevated": true,
         "output": if declined { String::new() } else { clipped.text },
         "truncated": clipped.truncated,
-        "shell": "cmd",
+        "shell": if cfg!(windows) { "cmd" } else { "sh" },
         "durationMs": dur_ms,
     });
     if declined {
         result["error"] = json!("The user declined the administrator prompt.");
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stop_does_not_wait_for_the_dialog_and_a_late_run_starts_nothing() {
+        let cancel = CancelToken::new();
+        let (dialog, answered) = oneshot::channel();
+        cancel.cancel();
+        assert!(!agreed(answered, &cancel).await);
+        assert_eq!(dialog.send(true), Err(true));
+    }
+
+    #[tokio::test]
+    async fn only_a_yes_in_the_dialog_is_a_yes() {
+        let cancel = CancelToken::new();
+        for (answer, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
+            let (dialog, answered) = oneshot::channel();
+            if let Some(answer) = answer {
+                dialog.send(answer).expect("still asked");
+            } else {
+                drop(dialog);
+            }
+            assert_eq!(agreed(answered, &cancel).await, expected);
+        }
+    }
+
+    #[test]
+    fn a_stop_says_yes_only_where_it_can_end_the_run() {
+        let token = CancelToken::new();
+        let _listed = stoppable(Listed::new("chat-admin-3", &token));
+        assert_eq!(cancel("chat-admin-3"), cfg!(unix));
+        assert_eq!(token.is_cancelled(), cfg!(unix));
+    }
+
+    #[test]
+    fn a_stop_reaches_only_a_run_that_is_listed() {
+        let token = CancelToken::new();
+        let listed = Listed::new("chat-admin-1", &token);
+        assert!(!cancel("chat-admin-2"));
+        assert!(!token.is_cancelled());
+        assert!(cancel("chat-admin-1"));
+        assert!(token.is_cancelled());
+        drop(listed);
+        assert!(!cancel("chat-admin-1"));
+    }
 }

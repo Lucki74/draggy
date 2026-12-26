@@ -3709,13 +3709,12 @@ impl<'a> Turn<'a> {
         } else {
             target_from_args(&declared)
         };
-        // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox unless the call names one.
+        // The line is read in the shell that runs it: bash in the sandbox unless the call names one. run_as_admin has the
+        // system's own, which is not known here.
         let named = args.get("shell").and_then(|value| value.as_str());
         let sandboxed = !annotations.outside_sandbox && self.mode != PermissionMode::Auto;
-        let shell = if typing {
+        let shell = if typing || name == RUN_AS_ADMIN {
             None
-        } else if name == RUN_AS_ADMIN {
-            Some("cmd")
         } else {
             named.or(sandboxed.then_some("bash"))
         };

@@ -1445,11 +1445,11 @@ async function runTurn(
       ({ named: inCommand, removed, unanswered } = reached);
       if (signal.aborted) return CANCELLED_RESULT;
     }
-    // The line is read in the shell that runs it: cmd for run_as_admin, bash in the sandbox VM unless the call names
-    // one. On the computer a missing shell is its default, which cannot be known here.
+    // The line is read in the shell that runs it: bash in the sandbox VM unless the call names one. On the computer a
+    // missing shell is its default, and run_as_admin has the system's own. Neither is known here.
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
-    const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
+    const shell = typing ? null : name === "run_as_admin" ? null : (named ?? (sandboxed ? "bash" : null));
     let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback, smartApprovals: !!host.rateCommand });
     // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
     if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };

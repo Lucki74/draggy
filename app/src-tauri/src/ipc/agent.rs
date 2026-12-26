@@ -176,7 +176,7 @@ struct EnvironmentPayload {
     has_skills: bool,
     command_sandbox: Option<CommandSandbox>,
     sandbox_network: bool,
-    /// YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself.
+    /// YOLO: a command may ask for administrator rights, which the user confirms in a dialog and then to the system.
     can_elevate: bool,
     sandbox_tools: Vec<String>,
     chat_folder: bool,

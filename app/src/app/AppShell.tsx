@@ -413,6 +413,14 @@ export default function AppShell({
     void refreshSandbox();
   }, []);
 
+  const [canElevate, setCanElevate] = useState(false);
+  useEffect(() => {
+    window.draggy
+      ?.appInfo?.()
+      .then((info) => setCanElevate(info.canElevate))
+      .catch(swallowed("app", "the administrator tool is not offered"));
+  }, []);
+
   const permissionMode = permissionModeOf(active);
   const environment: ToolEnvironment = {
     webMode: effectiveSettings.webMode,
@@ -425,7 +433,7 @@ export default function AppShell({
     sandboxNetwork: effectiveSettings.sandboxNetwork === true,
     sandboxTools: sandboxTools(sandbox.status),
     canElevate:
-      mode === "code" && permissionMode === "auto" && Boolean(window.draggy?.commands) && /Windows/i.test(navigator.userAgent),
+      mode === "code" && permissionMode === "auto" && Boolean(window.draggy?.commands) && canElevate,
     libraryReady: indexedWorkspaces.includes(active.id) && effectiveSettings.libraryEnabled,
     chatFolder: mode === "chat" && !active.rootPath && Boolean(window.draggy?.commands),
     hasFolder: Boolean(active.rootPath),

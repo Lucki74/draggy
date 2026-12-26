@@ -88,14 +88,14 @@ const runAsAdmin: ToolSpec = {
   name: "run_as_admin",
   group: "shell",
   description:
-    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. It runs in cmd: one line of at most about 1,500 characters, with & between steps. Use run_command for everything else.",
+    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user sees the command first and can decline, and then the system asks. On Windows it runs in cmd: one line of at most about 1,500 characters, with & between steps. On macOS and Linux it runs in sh as root, so files it makes belong to root. Use run_command for everything else.",
   parameters: {
-    command: { type: "string", description: "The command line to run, as it would be typed in cmd." },
+    command: { type: "string", description: "The command line to run, as it would be typed in cmd on Windows or in sh elsewhere." },
     reason: { type: "string", description: "One line telling the user why administrator rights are needed." },
     timeout_seconds: runCommand.parameters.timeout_seconds,
   },
   required: ["command", "reason"],
-  usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → Windows asks, then it runs as administrator',
+  usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → the user agrees, then it runs as administrator',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
   available: (environment) => canRunCommands(environment) && Boolean(environment.hasFolder && environment.canElevate),
   run: (args, ctx) => runInBox({ ...args, background: false }, ctx, true, true),

@@ -445,6 +445,8 @@ export interface AppInfo {
   platform: string;
   arch: string;
   packaged: boolean;
+  /** Whether the system has a way to ask for administrator rights. */
+  canElevate: boolean;
 }
 
 /** Why the key to the saved keys could not be had. `missing` is a keyring that answers and has no such key. */

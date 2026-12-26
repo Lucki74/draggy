@@ -61,7 +61,7 @@ export interface ToolEnvironment {
   chatFolder?: boolean;
   /** Whether commands can run in that folder. Code only. */
   canRunCommands?: boolean;
-  /** YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself. */
+  /** YOLO: a command may ask for administrator rights, which the user confirms in a dialog and then to the system. */
   canElevate?: boolean;
   /** Where commands run. Without it no command tools are offered. */
   commandSandbox?: CommandSandbox;
