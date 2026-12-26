@@ -24,6 +24,10 @@ const MAX_PDF_STREAM_BYTES: usize = 1024 * 1024;
 #[cfg(test)]
 const MAX_PDF_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
 
+/// How many bytes of a string are decoded at a time. One code may stand for many letters, so the text is measured in
+/// between. A code has one to four bytes, and this is a multiple of each.
+const DECODED_AT_ONCE: usize = 48 * 1024;
+
 static SPACES: Pattern = LazyLock::new(|| compile(r"[ \t]+"));
 static BLANK_LINES: Pattern = LazyLock::new(|| compile(r"\n{3,}"));
 
@@ -110,7 +114,8 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
 
 /// The text shown on one page, in content order. A text line that moves to a new height starts a new line. A page
 /// whose content cannot be decoded, or inflates past the limit, has no text here, as pdf.js reads on past such damage.
-/// What the content inflates to comes out of `budget`; a page that hits its limit spends all of it.
+/// What the content inflates to comes out of `budget`; a page that hits its limit spends all of it. The text may grow to
+/// the same limit, and the part of it that is longer than the content comes out of `budget` too.
 fn page_content_text<'a>(
     document: &'a Document,
     page_id: ObjectId,
@@ -123,9 +128,10 @@ fn page_content_text<'a>(
         encodings.read(document, font);
     }
     let inflated = document.get_page_content_with_limit(page_id, limit).ok();
-    *budget -= inflated
+    let size = inflated
         .as_ref()
         .map_or(limit, |content| content.len().min(limit));
+    *budget -= size;
     let decoded = inflated.and_then(|content| Content::decode(&content).ok());
     let Some(content) = decoded else {
         tracing::debug!(target: "files.documents", "pdf page content skipped");
@@ -170,12 +176,13 @@ fn page_content_text<'a>(
                 }
                 shown_at = Some(line_y);
                 if let Some(encoding) = encoding {
-                    show(&mut text, encoding, operands);
+                    show(&mut text, limit, encoding, operands);
                 }
             }
             _ => {}
         }
     }
+    *budget = budget.saturating_sub(text.len().saturating_sub(size));
     text
 }
 
@@ -195,14 +202,14 @@ fn end_line(text: &mut String) {
 }
 
 /// The decoded strings of a text-showing operation. A large negative kern inside an array reads as a space.
-fn show(text: &mut String, encoding: &Encoding<'_>, operands: &[Object]) {
+fn show(text: &mut String, limit: usize, encoding: &Encoding<'_>, operands: &[Object]) {
     for operand in operands {
         match operand {
-            Object::String(bytes, _) => push_decoded(text, encoding, bytes),
+            Object::String(bytes, _) => push_decoded(text, limit, encoding, bytes),
             Object::Array(items) => {
                 for item in items {
                     match item {
-                        Object::String(bytes, _) => push_decoded(text, encoding, bytes),
+                        Object::String(bytes, _) => push_decoded(text, limit, encoding, bytes),
                         Object::Integer(kern) if *kern < -100 => text.push(' '),
                         Object::Real(kern) if *kern < -100.0 => text.push(' '),
                         _ => {}
@@ -214,11 +221,18 @@ fn show(text: &mut String, encoding: &Encoding<'_>, operands: &[Object]) {
     }
 }
 
-fn push_decoded(text: &mut String, encoding: &Encoding<'_>, bytes: &[u8]) {
-    match Document::decode_text(encoding, bytes) {
-        Ok(decoded) => text.push_str(&decoded),
-        Err(error) => {
-            tracing::debug!(target: "files.documents", error = %error, "pdf text not decoded")
+/// Adds the text of `bytes`, up to the part in which `text` passes `limit`.
+fn push_decoded(text: &mut String, limit: usize, encoding: &Encoding<'_>, bytes: &[u8]) {
+    for part in bytes.chunks(DECODED_AT_ONCE) {
+        if text.len() >= limit {
+            tracing::debug!(target: "files.documents", "pdf page text limit reached");
+            return;
+        }
+        match Document::decode_text(encoding, part) {
+            Ok(decoded) => text.push_str(&decoded),
+            Err(error) => {
+                tracing::debug!(target: "files.documents", error = %error, "pdf text not decoded")
+            }
         }
     }
 }
@@ -382,6 +396,78 @@ mod tests {
     fn a_first_page_past_the_document_limit_reads_the_fonts_that_fit() {
         let bytes = pdf_with_letter_tables(&[FULL_TABLE; 5], 5);
         assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nX\nX\nX");
+    }
+
+    /// `count` pages with the same content, in a font whose code 1 stands for `letters` and code 2 for an X.
+    fn pdf_with_long_letters(content: Vec<u8>, letters: &str, count: usize) -> Vec<u8> {
+        use lopdf::{Stream, dictionary};
+        let letters: String = letters
+            .encode_utf16()
+            .map(|unit| format!("{unit:04X}"))
+            .collect();
+        let table = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n\
+             2 beginbfchar\n<01> <{letters}>\n<02> <0058>\nendbfchar\n\
+             endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+        );
+        let bytes = pdf_with_pages(content, 0, count);
+        let mut document = Document::load_mem(&bytes).expect("loads");
+        let table = document.add_object(Stream::new(dictionary! {}, table.into()));
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Sample", "ToUnicode" => table,
+        });
+        let pages: Vec<ObjectId> = document.page_iter().collect();
+        for page in pages {
+            document
+                .get_object_mut(page)
+                .and_then(Object::as_dict_mut)
+                .expect("a page")
+                .set(
+                    "Resources",
+                    dictionary! { "Font" => dictionary! { "F1" => font } },
+                );
+        }
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("saves");
+        bytes
+    }
+
+    /// Shows `codes` as one string.
+    fn show_codes(codes: &[u8]) -> Vec<u8> {
+        [b"BT /F1 12 Tf (".as_slice(), codes, b") Tj ET\n"].concat()
+    }
+
+    #[test]
+    fn a_code_may_stand_for_several_letters() {
+        let bytes = pdf_with_long_letters(show_codes(&[1, 2, 1]), "ffi", 1);
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nffiXffi");
+        let codes = [1, 2].repeat(DECODED_AT_ONCE);
+        let bytes = pdf_with_long_letters(show_codes(&codes), "fi", 1);
+        let expected = "fiX".repeat(DECODED_AT_ONCE);
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            format!("--- Page 1 ---\n{expected}")
+        );
+    }
+
+    #[test]
+    fn a_page_stops_at_the_text_limit() {
+        let bytes =
+            pdf_with_long_letters(show_codes(&[1; 4 * DECODED_AT_ONCE]), &"f".repeat(100), 1);
+        let text = read_pdf(&bytes).expect("reads");
+        assert!(text.len() > MAX_PDF_STREAM_BYTES);
+        assert!(text.len() < 2 * 100 * DECODED_AT_ONCE);
+    }
+
+    #[test]
+    fn text_longer_than_its_content_counts_towards_the_document_limit() {
+        // The spaces fall away afterwards, so the limit on the text returned does not end the reading.
+        let codes = [&[2][..], &[1; DECODED_AT_ONCE]].concat();
+        let bytes = pdf_with_long_letters(show_codes(&codes), &" ".repeat(100), 3);
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            "--- Page 1 ---\nX\n\n--- 2 further pages were not read ---"
+        );
     }
 
     #[test]
