@@ -17,7 +17,7 @@ all = { level = "warn", priority = -1 }
 [dependencies]
 draggy-js = { path = "../js" }
 aes = "0.8"
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 cbc = { version = "0.1", features = ["alloc"] }
 getrandom = "0.4"
 hex = "0.4"
