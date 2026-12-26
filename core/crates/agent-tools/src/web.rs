@@ -629,7 +629,7 @@ fn now_ms() -> u64 {
 }
 
 /// Waits for `future` on `runtime`, also from inside one of its tasks.
-pub(crate) fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
+pub fn block_on<F: Future>(runtime: &Handle, future: F) -> F::Output {
     if Handle::try_current().is_ok() {
         tokio::task::block_in_place(|| runtime.block_on(future))
     } else {

@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+draggy-js = { path = "../js" }
 draggy-providers = { path = "../providers" }
 draggy-risk = { path = "../risk" }
 fancy-regex = "0.19"

@@ -12,6 +12,7 @@ use crate::adapters::common::Connection;
 use crate::catalog::{Catalog, CatalogEntry};
 use crate::js::{slice_units, to_string};
 use crate::models::ConnectionSource;
+use crate::remote_catalog::InstanceUse;
 use crate::routing::{self, RoutingRules};
 
 const KEY: &str = "providers";
@@ -232,6 +233,24 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             .collect()
     }
 
+    /// What the catalog needs to know of each provider. No key is read, so this never waits for the keystore.
+    pub fn uses(&self) -> Vec<InstanceUse> {
+        self.load()
+            .into_iter()
+            .map(|instance| InstanceUse {
+                kind: self.kind_of(&instance),
+                provider_type: instance.provider_type,
+                enabled: instance.enabled,
+            })
+            .collect()
+    }
+
+    fn kind_of(&self, instance: &Instance) -> String {
+        self.catalog
+            .find(&instance.provider_type)
+            .map_or_else(|| "cloud".to_owned(), |entry| entry.kind.clone())
+    }
+
     pub fn get(&self, id: &str) -> Option<Instance> {
         self.load().into_iter().find(|instance| instance.id == id)
     }
@@ -370,7 +389,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
                 return Err(err(if self.secrets.available() {
                     "Add a key first."
                 } else {
-                    "No keystore on this system."
+                    "Draggy could not open the keystore."
                 }
                 .to_owned()));
             }
@@ -402,7 +421,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             return Err(err(format!("No provider {id}")));
         }
         if !self.secrets.available() {
-            return Err(err("No keystore on this system.".to_owned()));
+            return Err(err("Draggy could not open the keystore.".to_owned()));
         }
         let key = key.trim();
         let owner = self
@@ -440,7 +459,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             .position(|instance| instance.id == id)
             .ok_or_else(|| err(format!("No provider {id}")))?;
         if !self.secrets.available() {
-            return Err(err("No keystore on this system.".to_owned()));
+            return Err(err("Draggy could not open the keystore.".to_owned()));
         }
         let key = key.trim();
         if key.is_empty() {
@@ -704,7 +723,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             model_overrides: instance.model_overrides.clone(),
             headers: instance.headers.clone(),
             name: entry.map_or_else(|| instance.provider_type.clone(), |e| e.name.clone()),
-            kind: entry.map_or_else(|| "cloud".to_owned(), |e| e.kind.clone()),
+            kind: self.kind_of(instance),
             protocol: entry.map_or_else(|| "openai".to_owned(), |e| e.protocol.clone()),
             base_url: self.base_url_of(instance),
             has_key: !key.is_empty(),

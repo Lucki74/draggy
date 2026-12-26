@@ -1,45 +1,14 @@
 //! JavaScript string rules the TypeScript reference relies on: `\s` and `trim`, UTF-16 lengths, and regular
 //! expressions with JavaScript's flags, translated to `fancy-regex` so lookaround and backreferences work.
 
+pub use draggy_js::{
+    is_space as is_js_space, trim as trim_js, trim_end as trim_end_js, trim_start as trim_start_js,
+    utf16_len,
+};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use crate::AgentError;
-
-/// JavaScript's `\s` set: WhiteSpace and LineTerminator. Rust's `char::is_whitespace` differs (it has U+0085, not U+FEFF).
-pub fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-/// `String.prototype.trim`.
-pub fn trim_js(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
-
-/// `String.prototype.trimStart`.
-pub fn trim_start_js(text: &str) -> &str {
-    text.trim_start_matches(is_js_space)
-}
-
-/// `String.prototype.trimEnd`.
-pub fn trim_end_js(text: &str) -> &str {
-    text.trim_end_matches(is_js_space)
-}
-
-/// The length JavaScript reports for a string: UTF-16 code units.
-pub fn utf16_len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
-}
 
 /// The last `units` UTF-16 code units of `text`. A surrogate pair cut by the window is left out, which is
 /// safe for ASCII matching: the JavaScript slice keeps only a lone low surrogate there, and no ASCII match includes it.

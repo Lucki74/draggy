@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
+use draggy_agent::context_fit::shrink_text;
 use draggy_agent::permissions::{Grant, PermissionMode};
 use draggy_agent::task_manager::{CancelSignal, Message};
 use draggy_agent_tools::{EditorFiles, EditorTerminal, ToolSpec};
@@ -467,9 +468,16 @@ impl Server<'_> {
         };
         let history = lock(&slot).history.clone();
         for message in &history {
+            for call in saved_calls(message) {
+                let _ = self.peer.notify(
+                    "session/update",
+                    json!({"sessionId": slot.id, "update": call}),
+                );
+            }
             let kind = match message.role.as_str() {
                 "user" => "user_message_chunk",
-                "assistant" => "agent_message_chunk",
+                // A reply that was only tool calls has no text to show.
+                "assistant" if !message.content.is_empty() => "agent_message_chunk",
                 _ => continue,
             };
             let _ = self.peer.notify(
@@ -499,11 +507,25 @@ impl Server<'_> {
     }
 
     fn add(&mut self, id: String, session: Session, state: State) -> Arc<Slot> {
+        let last_call = state
+            .history
+            .iter()
+            .flat_map(saved_calls)
+            .filter_map(|call| {
+                call["toolCallId"]
+                    .as_str()?
+                    .strip_prefix("call_")?
+                    .parse()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
         let slot = Arc::new(Slot {
             id: id.clone(),
             session,
             state: Mutex::new(state),
-            calls: AtomicU64::new(0),
+            // Past the ids a loaded session shows again, so a new call never updates an old one.
+            calls: AtomicU64::new(last_call),
         });
         self.sessions.insert(id, Arc::clone(&slot));
         slot
@@ -709,6 +731,7 @@ fn run_prompt(
         let mut prompt = session::message("user", &asked.text, state.history.len());
         prompt.attachments = Some(asked.attachments).filter(|attached| !attached.is_empty());
         Turn {
+            session_id: slot.id.clone(),
             history: state.history.clone(),
             prompt,
             model: state.model.clone(),
@@ -740,7 +763,7 @@ fn run_prompt(
         terminal: caps.terminal.then(|| {
             Box::new(Terminal {
                 editor: editor.clone(),
-                current,
+                current: Arc::clone(&current),
             }) as Box<dyn EditorTerminal>
         }),
         editor: (caps.read_file || caps.write_file)
@@ -756,11 +779,20 @@ fn run_prompt(
         if kept {
             let at = state.history.len();
             state.history.push(turn.prompt);
-            state
-                .history
-                .push(session::message("assistant", &summary.text, at + 1));
+            let mut reply = session::message("assistant", &summary.text, at + 1);
+            reply.start_context = summary.start_context;
+            reply.stopped = (summary.stop_reason == Outcome::Cancelled).then_some(true);
+            reply.steps = Some(summary.steps).filter(|steps| !steps.is_empty());
+            reply.tool_results = Some(summary.tool_results).filter(|results| !results.is_empty());
+            let calls = std::mem::take(&mut *lock_calls(&current.calls));
+            if !calls.is_empty() {
+                reply.extra.insert(CALLS.to_owned(), Value::Array(calls));
+            }
+            state.history.push(reply);
         }
     }
+    // A hook that ran as the turn ended may have left a line.
+    let _ = send_notices(peer, slot);
     if kept {
         persist(store, slot);
     }
@@ -798,6 +830,40 @@ struct Current {
     denied: AtomicBool,
     /// The editor terminal the call ran in, which its updates keep showing after it is released.
     terminal: Mutex<Option<String>>,
+    /// Every call of the turn as `session/load` shows it again, with its long texts cut.
+    calls: Mutex<Vec<Value>>,
+}
+
+/// Where a saved reply keeps its tool calls.
+const CALLS: &str = "toolCalls";
+/// Characters kept of each text in a saved call.
+const SAVED_TEXT: usize = 4_000;
+
+fn saved_calls(message: &Message) -> &[Value] {
+    message
+        .extra
+        .get(CALLS)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn lock_calls(calls: &Mutex<Vec<Value>>) -> std::sync::MutexGuard<'_, Vec<Value>> {
+    calls.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The value with each long text in it cut in the middle.
+fn shortened(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(shrink_text(text, SAVED_TEXT)),
+        Value::Array(items) => Value::Array(items.iter().map(shortened).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(name, value)| (name.clone(), shortened(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 impl Current {
@@ -823,6 +889,17 @@ impl Current {
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
             .unwrap_or_default()
+    }
+
+    /// Keeps how a call ended. A terminal is gone once its session is, so its output is kept as text.
+    fn end_call(&self, id: &str, status: &str, output: &str) {
+        let mut calls = lock_calls(&self.calls);
+        if let Some(call) = calls.iter_mut().find(|call| call["toolCallId"] == id) {
+            call["status"] = json!(status);
+            let text = shrink_text(output, SAVED_TEXT);
+            call["content"] =
+                json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+        }
     }
 
     fn set_terminal(&self, id: Option<String>) {
@@ -894,7 +971,7 @@ impl Updates {
             .map(|path| json!({"path": self.slot.session.cwd.join(path).to_string_lossy()}))
             .into_iter()
             .collect();
-        json!({
+        let call = json!({
             "sessionUpdate": "tool_call",
             "toolCallId": id,
             "title": title,
@@ -902,7 +979,9 @@ impl Updates {
             "status": "pending",
             "rawInput": arguments,
             "locations": locations,
-        })
+        });
+        lock_calls(&self.current.calls).push(shortened(&call));
+        call
     }
 }
 
@@ -935,10 +1014,18 @@ impl Report for Updates {
                         json!([{"type": "content", "content": {"type": "text", "text": output}}])
                     }
                 };
+                let id = self.current.pop_id();
+                let denied = self.current.denied.load(Ordering::Relaxed);
+                let status = if *failed || denied {
+                    "failed"
+                } else {
+                    "completed"
+                };
+                self.current.end_call(&id, status, output);
                 json!({
                     "sessionUpdate": "tool_call_update",
-                    "toolCallId": self.current.pop_id(),
-                    "status": if *failed || self.current.denied.load(Ordering::Relaxed) { "failed" } else { "completed" },
+                    "toolCallId": id,
+                    "status": status,
                     "content": content,
                 })
             }

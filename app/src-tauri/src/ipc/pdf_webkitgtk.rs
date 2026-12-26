@@ -1,6 +1,6 @@
 //! Prints a page to PDF with WebKitGTK, through the "Print to File" printer that comes with GTK. No dialog opens.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -8,14 +8,59 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 use gtk::prelude::*;
-use tauri::Webview;
-use tokio::sync::oneshot;
-use webkit2gtk::{PrintOperation, PrintOperationExt, SettingsExt, WebView, WebViewExt};
+use tauri::{AppHandle, Webview};
+use tokio::sync::{Mutex, oneshot};
+use webkit2gtk::{PrintOperation, PrintOperationExt, WebView, WebViewExt};
 
 use super::pdf_writer::PRINT_TIMEOUT;
 
 /// Millimetres: top, right, bottom, left. The same as the page margins in the document's styles.
 const MARGINS: [f64; 4] = [18.0, 16.0, 16.0, 16.0];
+
+/// GTK's list of print backends is one setting for the whole app, so one document prints at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+
+thread_local! {
+    /// The print under way. It lives on the main thread, and dropping it gives GTK its print backends back.
+    static UNDER_WAY: RefCell<Option<Rc<Print>>> = const { RefCell::new(None) };
+}
+
+struct Print {
+    _operation: PrintOperation,
+    _backends: FileBackendOnly,
+    failure: RefCell<Option<String>>,
+    done: Cell<Option<oneshot::Sender<Result<(), String>>>>,
+}
+
+/// GTK's own file printer and no other, or GTK first searches the network for printers.
+struct FileBackendOnly(Option<(gtk::Settings, Option<glib::GString>)>);
+
+impl FileBackendOnly {
+    fn new() -> Self {
+        Self(gtk::Settings::default().map(|settings| {
+            let before = settings.gtk_print_backends();
+            settings.set_gtk_print_backends(Some("file"));
+            (settings, before)
+        }))
+    }
+}
+
+impl Drop for FileBackendOnly {
+    fn drop(&mut self) {
+        if let Some((settings, before)) = &self.0 {
+            settings.set_gtk_print_backends(before.as_deref());
+        }
+    }
+}
+
+/// Ends the print under way when dropped, so a timeout or a cancelled export leaves nothing behind either.
+struct EndPrint(AppHandle);
+
+impl Drop for EndPrint {
+    fn drop(&mut self) {
+        let _ = self.0.run_on_main_thread(|| drop(UNDER_WAY.take()));
+    }
+}
 
 /// Runs `job` on the main thread against the window's page and waits for its answer.
 async fn on_view<T: Send + 'static>(
@@ -31,15 +76,9 @@ async fn on_view<T: Send + 'static>(
     rx.await.map_err(|_| "the print window closed".to_owned())
 }
 
-pub async fn print(webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
+pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
     let html = html.to_owned();
-    on_view(webview, move |view| {
-        if let Some(settings) = WebViewExt::settings(view) {
-            settings.set_enable_javascript(false);
-        }
-        view.load_html(&html, None);
-    })
-    .await?;
+    on_view(webview, move |view| view.load_html(&html, None)).await?;
 
     let deadline = Instant::now() + PRINT_TIMEOUT;
     loop {
@@ -54,14 +93,11 @@ pub async fn print(webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
 
     let folder = PrintFolder::new()?;
     let file = folder.0.join("document.pdf");
-    let (tx, rx) = oneshot::channel();
     let target = file.clone();
-    on_view(webview, move |view| {
-        print_to_file(view, &target, move |result| {
-            let _ = tx.send(result);
-        });
-    })
-    .await?;
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let _end = EndPrint(app.clone());
+    let (tx, rx) = oneshot::channel();
+    on_view(webview, move |view| print_to_file(view, &target, tx)).await??;
     match tokio::time::timeout(PRINT_TIMEOUT, rx).await {
         Ok(Ok(result)) => result?,
         Ok(Err(_)) => return Err("the print window closed".to_owned()),
@@ -70,12 +106,13 @@ pub async fn print(webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&file).map_err(|error| error.to_string())
 }
 
-/// Starts printing and calls `done` once the file is written or printing has failed.
-fn print_to_file(view: &WebView, target: &Path, done: impl FnOnce(Result<(), String>) + 'static) {
-    let uri = match glib::filename_to_uri(target, None) {
-        Ok(uri) => uri,
-        Err(error) => return done(Err(error.to_string())),
-    };
+/// Starts printing. `done` hears once the file is written or printing has failed.
+fn print_to_file(
+    view: &WebView,
+    target: &Path,
+    done: oneshot::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    let uri = glib::filename_to_uri(target, None).map_err(|error| error.to_string())?;
 
     // GTK finds a printer by the name it shows, which is translated.
     let printer = glib::dgettext(Some("gtk30"), "Print to File");
@@ -92,33 +129,35 @@ fn print_to_file(view: &WebView, target: &Path, done: impl FnOnce(Result<(), Str
     page.set_bottom_margin(bottom, gtk::Unit::Mm);
     page.set_left_margin(left, gtk::Unit::Mm);
 
-    // Only GTK's own file printer, or it first searches the network for printers.
-    let backends = gtk::Settings::default().map(|gtk| {
-        let before = gtk.gtk_print_backends();
-        gtk.set_gtk_print_backends(Some("file"));
-        (gtk, before)
-    });
-
     let operation = PrintOperation::new(view);
     operation.set_print_settings(&settings);
     operation.set_page_setup(&page);
 
-    let failure = Rc::new(Cell::new(None));
-    let failed = Rc::clone(&failure);
-    operation.connect_failed(move |_, error| failed.set(Some(error.to_string())));
-
-    // `finished` also follows a failure. The closure keeps the operation alive until then.
-    let last = Cell::new(Some((done, backends, operation.clone())));
+    let print = Rc::new(Print {
+        _operation: operation.clone(),
+        _backends: FileBackendOnly::new(),
+        failure: RefCell::new(None),
+        done: Cell::new(Some(done)),
+    });
+    let failed = Rc::downgrade(&print);
+    operation.connect_failed(move |_, error| {
+        if let Some(print) = failed.upgrade() {
+            print.failure.replace(Some(error.to_string()));
+        }
+    });
+    // It also follows a failure. A print that has already been ended is gone and says nothing.
+    let finished = Rc::downgrade(&print);
     operation.connect_finished(move |_| {
-        let Some((done, backends, _operation)) = last.take() else {
+        let Some(print) = finished.upgrade() else {
             return;
         };
-        if let Some((gtk, before)) = backends {
-            gtk.set_gtk_print_backends(before.as_deref());
+        if let Some(done) = print.done.take() {
+            let _ = done.send(print.failure.take().map_or(Ok(()), Err));
         }
-        done(failure.take().map_or(Ok(()), Err));
     });
+    UNDER_WAY.replace(Some(print));
     operation.print();
+    Ok(())
 }
 
 /// A folder only this user can open, removed when dropped.

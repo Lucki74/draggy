@@ -1,6 +1,7 @@
 //! The local API server: an OpenAI-style endpoint on 127.0.0.1 that answers with the local engine. The renderer does
 //! the generating, so each request goes to it as an event and its text comes back on the `api-server:*` channels.
 
+use draggy_api::limits::Finish;
 use draggy_api::log::{LogEntry, Ring};
 use draggy_api::settings::ApiSettings;
 use std::collections::HashMap;
@@ -68,6 +69,8 @@ pub fn register_all(registry: &mut Registry) {
 
 /// Starts the server if the saved settings turn it on. Called once at launch.
 pub fn apply_saved(app: &AppHandle) {
+    // A key made while the saved one was locked gives way to it.
+    KEY.lock().unwrap_or_else(|p| p.into_inner()).clear();
     apply(app);
 }
 
@@ -177,6 +180,11 @@ async fn done(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             prompt_tokens: result["usage"]["promptTokens"].as_u64().unwrap_or(0),
             response_tokens: result["usage"]["responseTokens"].as_u64().unwrap_or(0),
         },
+        finish: if result["finishReason"] == "length" {
+            Finish::Length
+        } else {
+            Finish::Stop
+        },
     };
     if let Some(finish) = take_pending(&id).and_then(|pending| pending.finish) {
         let _ = finish.send(Ok(reply));
@@ -262,6 +270,9 @@ fn status_value(app: &AppHandle) -> Value {
 
 /// Brings the server in line with the saved settings: stops it, then starts it when enabled.
 fn apply(app: &AppHandle) {
+    // The start and a click on the settings page may both be here, and only one server can have the port.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((_, task)) = SERVER.lock().unwrap_or_else(|p| p.into_inner()).take() {
         task.abort();
     }

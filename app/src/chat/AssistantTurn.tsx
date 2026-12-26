@@ -22,7 +22,7 @@ import TurnActions from "./TurnActions";
 import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
-import { normalizeMath, sanitizeContent } from "../utils";
+import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
 import { logSwallow } from "../logger";
 import {
@@ -36,6 +36,7 @@ import type {
   FoldMarker,
   Message,
   MessageVersion,
+  ReplyEnding,
   SearchStep,
   TurnErrorKind,
 } from "../types";
@@ -43,6 +44,12 @@ import type {
 // Friendly line per failure kind; unknown failures show only the raw error.
 /** Tools a research run reports in its own row; their live calls would only repeat it. */
 const RUN_TOOLS = new Set(["add_note", "search_web", "read_url"]);
+
+const ENDING_KEYS: Record<ReplyEnding, string> = {
+  outputLimit: "replyOutputLimit",
+  contextFull: "replyContextFull",
+  nothing: "replyNothing",
+};
 
 const ERROR_KIND_KEYS: Record<Exclude<TurnErrorKind, "unknown">, string> = {
   engine: "errorKindEngine",
@@ -199,13 +206,13 @@ export function AssistantTurn({
         <div key={`prose-${step.id}`} className="mb-4">
           {live ? (
             <StreamingMarkdown
-              source={withImageTokens(normalizeMath(sanitizeContent(step.content)), isGenerating && !step.isComplete)}
+              source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
               streaming={isGenerating && !step.isComplete}
               animateOnMount={isGenerating && !step.isComplete}
               components={MARKDOWN_COMPONENTS}
             />
           ) : (
-            <SettledMarkdown source={withImageTokens(normalizeMath(sanitizeContent(step.content)))} components={MARKDOWN_COMPONENTS} />
+            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={MARKDOWN_COMPONENTS} />
           )}
         </div>
       );
@@ -443,13 +450,13 @@ export function AssistantTurn({
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
                 <StreamingMarkdown
-                  source={withImageTokens(normalizeMath(text), isGenerating)}
+                  source={withImageTokens(withoutControlChars(text), isGenerating)}
                   streaming={isGenerating}
                   animateOnMount={false}
                   components={MARKDOWN_COMPONENTS}
                 />
               ) : (
-                <SettledMarkdown source={withImageTokens(normalizeMath(text))} components={MARKDOWN_COMPONENTS} />
+                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={MARKDOWN_COMPONENTS} />
               )}
             </div>
           ) : null,
@@ -515,10 +522,10 @@ export function AssistantTurn({
 
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
 
-      {!isFailed && (displayMsg.stopped || msg.interrupted || displayMsg.cut) && (
+      {!isFailed && (displayMsg.stopped || msg.interrupted || displayMsg.cut || displayMsg.ending) && (
         <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-[0.75rem] text-text-secondary">
-          <span>{msg.interrupted ? t("replyInterrupted") : displayMsg.cut ? t("replyCutOff") : t("replyStopped")}</span>
-          {isLast && !isGenerating && onResume && (
+          <span>{t(msg.interrupted ? "replyInterrupted" : displayMsg.ending ? ENDING_KEYS[displayMsg.ending] : displayMsg.cut ? "replyCutOff" : "replyStopped")}</span>
+          {isLast && !isGenerating && onResume && displayMsg.ending !== "nothing" && (
             <Button variant="ghost" size="dense" onClick={onResume}>
               {msg.interrupted ? t("resumeReply") : t("continueGenerating")}
             </Button>

@@ -378,6 +378,20 @@ La conexión también puede cortarse mientras se escribe la respuesta. El texto 
 - Con un servidor personalizado, revisa su **Dirección** en **Avanzado**, en la fila del proveedor.
 - Una VPN, un proxy o un cortafuegos puede bloquear un proveedor y no otros. Prueba sin él.
 
+### El proveedor no envió nada durante mucho tiempo {#provider-silent}
+
+Por qué Draggy dejó de esperar una respuesta, y qué hacer.
+
+#### Qué significa
+
+La conexión con el proveedor estaba abierta, pero no llegaba nada. Draggy espera diez minutos a un proveedor en la nube y una hora a un servidor en una dirección tuya, como Ollama o LM Studio. Cualquier señal de vida reinicia la espera, así que un modelo que piensa mucho tiempo no se corta mientras su proveedor dé señales. El texto que ya llegó se queda en el chat.
+
+#### Qué hacer
+
+- Envía el mensaje de nuevo. Si sigue pasando, puede que el proveedor tenga problemas: prueba con otro modelo.
+- Con un servidor tuyo, busca un error en su ventana o en su registro, y reinícialo si está bloqueado.
+- Un ordenador lento tarda más en leer una conversación larga. Un chat nuevo o un modelo más pequeño responde antes.
+
 ### El proveedor no aceptó la clave de API {#provider-invalid-key}
 
 Por qué un proveedor rechaza la clave que envía Draggy, y cómo poner una que funcione.

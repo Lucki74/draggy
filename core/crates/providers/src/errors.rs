@@ -64,7 +64,7 @@ fn build(
     }
 }
 
-/// A request that never got an answer: refused, unreachable or cut off.
+/// A request that never got an answer: refused, unreachable, cut off, or given up on a server that stayed silent.
 pub fn from_network(error: &TransportError) -> ProviderError {
     let text = error
         .cause_message
@@ -73,9 +73,14 @@ pub fn from_network(error: &TransportError) -> ProviderError {
         .or(Some(error.message.as_str()).filter(|text| !text.is_empty()))
         .unwrap_or(NETWORK_FALLBACK);
     let provider_message = slice_units(text, MAX_MESSAGE);
-    debug!(target: "providers.errors", status = 0, kind = "provider-unreachable", "provider error mapped");
+    let kind = if error.is_silent() {
+        ErrorKind::Silent
+    } else {
+        ErrorKind::Unreachable
+    };
+    debug!(target: "providers.errors", status = 0, kind = ?kind, "provider error mapped");
     ProviderError {
-        kind: ErrorKind::Unreachable,
+        kind,
         status: Some(0),
         message: Some(provider_message.clone()),
         provider_message: Some(provider_message),
@@ -159,7 +164,7 @@ fn message_of(body: &Value) -> String {
     let message = ["message", "msg", "detail"]
         .iter()
         .filter_map(|key| error.get(*key))
-        .find(|value| truthy(Some(value)))
+        .find(|value| truthy(*value))
         .map(to_string)
         .unwrap_or_else(|| json_text(error));
     slice_units(&message, MAX_MESSAGE)
@@ -171,7 +176,7 @@ fn code_of(body: &Value) -> String {
     ["code", "type", "status"]
         .iter()
         .filter_map(|key| error.get(*key))
-        .find(|value| truthy(Some(value)))
+        .find(|value| truthy(*value))
         .map(to_string)
         .unwrap_or_default()
 }

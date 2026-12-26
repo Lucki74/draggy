@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { sanitizeContent } from "../utils";
+import { withoutControlChars } from "../utils";
 import { Button, Icon, IconButton, Lightbox } from "../ui";
 import { looksLikeImage } from "./attachments";
 import { VideoTurnCard } from "./VideoAttachment";
@@ -132,7 +132,7 @@ export function UserTurn({
           {/* Typed text is shown as written, so markdown characters and line breaks survive. */}
           <div className="whitespace-pre-wrap">
             {typed.trim()
-              ? sanitizeContent(typed)
+              ? withoutControlChars(typed)
               : attachments.length > 0
                 ? `[${t("attachedFiles")}]`
                 : ""}

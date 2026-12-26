@@ -14,6 +14,7 @@ import {
   renderCompactionBlock,
   renderTranscript,
   runCompaction,
+  summaryRoomChars,
   trimSummary,
 } from "../agent/compaction";
 import type { CompactionState, Message } from "../types";
@@ -176,7 +177,8 @@ describe("renderTranscript", () => {
       },
     ]);
     expect(text).toContain("budget.xlsx");
-    expect(text).not.toContain("SECRET");
+    expect(text).toContain("SECRET");
+    expect(text.length).toBeLessThan(4000);
   });
 
   it("caps a very long message so one turn cannot fill the summariser", () => {
@@ -206,6 +208,12 @@ describe("buildSummaryMessages", () => {
     const [system] = buildSummaryMessages(null, [say("user", "x")]);
     expect(system.content).toMatch(/facts, not narration/i);
   });
+
+  // A small local model writes the facts of an example into its notes as if the user had said them.
+  it("shows the model no example facts", () => {
+    const [system] = buildSummaryMessages(null, [say("user", "x")]);
+    expect(system.content).not.toMatch(/\d/);
+  });
 });
 
 describe("appendSummary", () => {
@@ -230,15 +238,16 @@ describe("trimSummary", () => {
   });
 
   it("drops the oldest sections first", () => {
-    const summary = ["oldest", "middle", "newest"].join("\n\n");
-    const trimmed = trimSummary(summary, 15);
+    const summary = ["oldest", "middle", "newest"].map((word) => `${word} `.repeat(5).trim()).join("\n\n");
+    const trimmed = trimSummary(summary, 100);
     expect(trimmed).toContain("newest");
-    expect(trimmed).not.toContain("oldest");
+    expect(trimmed).not.toMatch(/^oldest/m);
+    expect(trimmed).toContain("were left out");
   });
 
   it("never returns more than the budget", () => {
     const summary = "q".repeat(SUMMARY_CHAR_BUDGET * 3);
-    expect(trimSummary(summary).length).toBeLessThanOrEqual(SUMMARY_CHAR_BUDGET);
+    expect(trimSummary(summary, SUMMARY_CHAR_BUDGET).length).toBeLessThanOrEqual(SUMMARY_CHAR_BUDGET);
   });
 });
 
@@ -423,22 +432,127 @@ describe("compaction on native thinking models", () => {
     expect(folded?.summary).toBe("Extracted notes.");
   });
 
-  it("falls back to reasoning_content if content is empty", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            choices: [{ message: { content: "", reasoning_content: "Notes from reasoning." } }],
-          }),
-          { status: 200 },
-        ),
-      ),
-    );
+  it("asks again with more room when the model only reasoned, and never keeps the reasoning", async () => {
+    const asked = answers([{ content: "", reasoning_content: "I should list the facts." }, { content: "Budget is 4200 GBP." }]);
+    const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+
+    expect(folded?.summary).toBe("Budget is 4200 GBP.");
+    expect(asked.map((body) => body.max_tokens)).toEqual([1024, 4096]);
+  });
+
+  it("gives up when the model reasons again, and the conversation stays as it was", async () => {
+    const thought = { content: "<think>Still thinking" };
+    const asked = answers([thought, thought, thought]);
     const messages = [say("user", "one"), say("assistant", "two"), say("user", "three")];
     const folded = await runCompaction({ model: "qwen-model", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
 
-    expect(folded?.summary).toBe("Notes from reasoning.");
+    expect(folded).toBeNull();
+    expect(asked).toHaveLength(2);
   });
 });
 
+type Asked = { max_tokens: number; messages: { content: string }[] };
+
+/** Answers each summary request with the next reply, the last one again and again, and keeps what was asked. */
+function answers(replies: ({ content: string; reasoning_content?: string } | null)[]): Asked[] {
+  const asked: Asked[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const message = replies[Math.min(asked.length, replies.length - 1)];
+      asked.push(JSON.parse(String(init?.body)) as Asked);
+      return message ? new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 }) : new Response("{}", { status: 500 });
+    }),
+  );
+  return asked;
+}
+
+describe("a fold of a chat that worked with files", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lets the summariser read the file and the tool output", async () => {
+    const asked = answers([{ content: "notes" }]);
+    const messages: Message[] = [
+      { ...say("user", "What is the deadline?"), attachments: [{ name: "plan.txt", type: "text/plain", content: "Deadline: 14 March" }] },
+      { ...say("assistant", "It is in the plan."), toolResults: ["TOOL RESULT (run_command): 3 tests failed"] },
+      say("user", "Thanks"),
+    ];
+    await runCompaction({ model: "qwen-model", windowTokens: 8192, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+
+    expect(asked[0].messages[1].content).toContain("Deadline: 14 March");
+    expect(asked[0].messages[1].content).toContain("3 tests failed");
+  });
+
+  it("fits a message with large files into a small window", async () => {
+    const asked = answers([{ content: "notes" }]);
+    const files = ["a.txt", "b.txt"].map((name) => ({ name, type: "text/plain", content: "word ".repeat(20_000) }));
+    const messages = [{ ...say("user", "z".repeat(50_000)), attachments: files }, say("assistant", "ok"), say("user", "next")];
+    const folded = await runCompaction({ model: "qwen-model", windowTokens: 4096, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+
+    expect(folded?.throughIndex).toBe(2);
+    for (const body of asked) {
+      const chars = body.messages.reduce((total, message) => total + message.content.length, 0);
+      expect(chars / 2).toBeLessThan(4096 - 1024 + 300);
+    }
+  });
+
+  it("tries a single long message again in smaller pieces when the provider refuses it", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sent.push(String(init?.body).length);
+        if (sent.at(-1)! > 5000) return new Response("{}", { status: 400 });
+        return new Response(JSON.stringify({ choices: [{ message: { content: "notes" } }] }), { status: 200 });
+      }),
+    );
+    const messages = [say("user", "z".repeat(50_000)), say("assistant", "ok"), say("user", "next")];
+    const folded = await runCompaction({ model: "@ollama/x", windowTokens: null, messages, plan: { foldFrom: 0, foldThrough: 2 } });
+
+    expect(sent.length).toBeGreaterThan(1);
+    expect(folded?.throughIndex).toBe(2);
+  });
+});
+
+describe("notes that grew too long", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const messages = [say("user", "one"), say("assistant", "two"), say("user", "three"), say("assistant", "four"), say("user", "five")];
+  const oldest = "User rejected Postgres and chose SQLite. ".repeat(40).trim();
+  const long = [oldest, "b".repeat(1200), "c".repeat(300)].join("\n\n");
+  const existing: CompactionState = { throughIndex: 2, summary: long, updatedAt: 0 };
+  const fold = (windowTokens: number | null = 8192) =>
+    runCompaction({ model: "qwen-model", windowTokens, messages, plan: { foldFrom: 2, foldThrough: 4 }, existing });
+
+  it("has the older ones summarised again and keeps the newest word for word", async () => {
+    const asked = answers([{ content: "Newest fact." }, { content: "SQLite, not Postgres." }]);
+    const folded = await fold();
+
+    expect(asked).toHaveLength(2);
+    expect(asked[1].messages[1].content).toContain(oldest);
+    expect(asked[1].messages[1].content).not.toContain("Newest fact.");
+    expect(folded?.summary).toBe(`SQLite, not Postgres.\n\n${"c".repeat(300)}\n\nNewest fact.`);
+    expect(folded?.throughIndex).toBe(4);
+  });
+
+  it("stay whole for the next fold when they cannot be summarised again", async () => {
+    answers([{ content: "Newest fact." }, null]);
+    expect((await fold())?.summary).toBe(`${long}\n\nNewest fact.`);
+  });
+
+  it("are taken as they were when the second summary is no shorter", async () => {
+    answers([{ content: "Newest fact." }, { content: "x".repeat(5000) }]);
+    expect((await fold())?.summary).toBe(`${long}\n\nNewest fact.`);
+  });
+
+  it("lose the oldest only when a small window leaves no room, and say so", async () => {
+    answers([{ content: "Newest fact." }, null]);
+    const folded = await fold(4096);
+
+    expect(folded!.summary.length).toBeLessThanOrEqual(SUMMARY_CHAR_BUDGET);
+    expect(folded!.summary).toMatch(/^\[The oldest notes no longer fit/);
+    expect(folded!.summary.endsWith("Newest fact.")).toBe(true);
+    expect(summaryRoomChars(4096, folded!.summary)).toBeGreaterThan(1000);
+  });
+});

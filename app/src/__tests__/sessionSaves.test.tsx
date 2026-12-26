@@ -165,9 +165,21 @@ describe("saving while a reply streams", () => {
     expect(bridge.saved.length).toBeLessThanOrEqual(8);
   });
 
-  it("waits two seconds when a reply only gains text, and less once something else changes", async () => {
+  it("saves a reply that only gains text every half second", async () => {
     vi.useFakeTimers();
-    queueSessionSave(chat("w1", "word"), undefined, true);
+    let content = "";
+    for (let elapsed = 0; elapsed < 5000; elapsed += 50) {
+      content += "word ";
+      queueSessionSave(chat("t1", content), undefined, true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(content.length - (lastWords(bridge.saved.at(-1)) ?? "").length).toBeLessThanOrEqual(50);
+    }
+    expect(bridge.saved.length).toBeLessThanOrEqual(10);
+  });
+
+  it("waits two seconds when a long reply only gains text, and less once something else changes", async () => {
+    vi.useFakeTimers();
+    queueSessionSave(chat("w1", "word ".repeat(14_000)), undefined, true);
     await vi.advanceTimersByTimeAsync(1900);
     expect(bridge.saved).toEqual([]);
     await vi.advanceTimersByTimeAsync(100);

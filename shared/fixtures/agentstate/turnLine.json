@@ -7002,6 +7002,519 @@
         "recorded": [],
         "seen": []
       }
+    },
+    {
+      "name": "a routine's cut reply goes on under the routine's own context and ends once",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "endings": true,
+        "ops": [
+          {
+            "op": "context",
+            "chatId": "routine",
+            "context": {
+              "model": "local-c",
+              "permissionMode": "plan",
+              "unattended": true,
+              "endsWithTurn": true,
+              "workspaceId": "other"
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "routine",
+            "content": "daily report"
+          },
+          {
+            "op": "patch",
+            "chatId": "routine",
+            "kind": "outOfContext",
+            "value": true,
+            "info": {
+              "loaded": 4096,
+              "modelMax": 32768,
+              "used": 4096,
+              "canGrow": true
+            }
+          },
+          {
+            "op": "finish",
+            "chatId": "routine",
+            "result": {
+              "textContent": "Half a",
+              "steps": [],
+              "outOfContext": true,
+              "ending": "contextFull"
+            },
+            "nextWindow": 8192
+          },
+          {
+            "op": "finish",
+            "chatId": "routine",
+            "result": {
+              "textContent": "Half a report.",
+              "steps": []
+            }
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "routine",
+            "model": "local-c",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "routine",
+            "model": "local-c",
+            "agent": null,
+            "growFrom": {
+              "modelMax": 32768,
+              "loaded": 4096
+            }
+          }
+        ],
+        "finished": [
+          "routine"
+        ],
+        "endings": [
+          {
+            "chatId": "routine",
+            "aborted": false,
+            "failed": false,
+            "continuing": true
+          },
+          {
+            "chatId": "routine",
+            "aborted": false,
+            "failed": false,
+            "continuing": false
+          }
+        ],
+        "folds": [
+          {
+            "chatId": "routine",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "routine",
+            "workspaceId": "other",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "daily report",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "Half a report.",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a routine's reply cut at the model's output limit ends the routine",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "endings": true,
+        "ops": [
+          {
+            "op": "context",
+            "chatId": "routine",
+            "context": {
+              "model": "local-c",
+              "permissionMode": "plan",
+              "unattended": true,
+              "endsWithTurn": true
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "routine",
+            "content": "daily report"
+          },
+          {
+            "op": "finish",
+            "chatId": "routine",
+            "result": {
+              "textContent": "Half a",
+              "steps": [],
+              "ending": "outputLimit"
+            },
+            "nextWindow": 8192
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "routine",
+            "model": "local-c",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "routine"
+        ],
+        "endings": [
+          {
+            "chatId": "routine",
+            "aborted": false,
+            "failed": false,
+            "continuing": false
+          }
+        ],
+        "folds": [
+          {
+            "chatId": "routine",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "routine",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "daily report",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "Half a",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": true,
+                "ending": "outputLimit",
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "a routine with no model ends as failed",
+      "input": {
+        "model": null,
+        "detail": true,
+        "endings": true,
+        "ops": [
+          {
+            "op": "context",
+            "chatId": "routine",
+            "context": {
+              "permissionMode": "plan",
+              "unattended": true,
+              "endsWithTurn": true
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "routine",
+            "content": "daily report"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [],
+        "finished": [
+          "routine"
+        ],
+        "endings": [
+          {
+            "chatId": "routine",
+            "aborted": false,
+            "failed": true,
+            "continuing": false
+          }
+        ],
+        "folds": [],
+        "sessions": [
+          {
+            "id": "routine",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": []
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "what a session-start hook said is kept with the reply",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "hello"
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "startContext",
+            "context": "The project's codename is Heron."
+          },
+          {
+            "op": "finish",
+            "chatId": "a",
+            "result": {
+              "textContent": "Hi.",
+              "steps": []
+            }
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "and now?"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [
+          "a"
+        ],
+        "folds": [
+          {
+            "chatId": "a",
+            "manual": false
+          }
+        ],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "hello",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "Hi.",
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "startContext": "The project's codename is Heron.",
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "and now?",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
     }
   ]
 }

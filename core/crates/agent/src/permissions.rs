@@ -46,7 +46,9 @@ pub struct ToolAnnotations {
 }
 
 /// The modes a conversation can be in, as the settings name them, the strictest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     Plan,
@@ -935,7 +937,7 @@ const SECRET_FILES: [&str; 5] = [
     ".git-credentials",
 ];
 const KEY_FILES: [&str; 4] = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
-const KEY_EXTENSIONS: [&str; 4] = [".pem", ".pfx", ".p12", ".keystore"];
+const KEY_EXTENSIONS: [&str; 5] = [".pem", ".pfx", ".p12", ".key", ".keystore"];
 
 /// Commands that print what a file holds, where a wildcard could pick up a credential file.
 const CONTENT_READERS: [&str; 6] = ["cat", "type", "head", "tail", "more", "get-content"];
@@ -1074,7 +1076,7 @@ fn globs_secret(word: &str) -> bool {
             .and_then(|groups| groups.get(1).copied().flatten());
         kinds.is_none_or(|kinds| {
             kinds.trim_matches(['{', '}']).split(',').any(|kind| {
-                ["pem", "pfx", "p12", "keystore", "env", "local"]
+                ["pem", "pfx", "p12", "key", "keystore", "env", "local"]
                     .iter()
                     .any(|secret| kind.eq_ignore_ascii_case(secret))
             })

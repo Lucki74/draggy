@@ -5,6 +5,7 @@ import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
 import type { AppSettings } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 type Translate = (key: string) => string;
 type Status = Awaited<ReturnType<NonNullable<NonNullable<Window["draggy"]>["risk"]>["status"]>>;
@@ -47,9 +48,9 @@ export default function SmartApprovalsGroup({
     try {
       const result = await risk.install();
       if (result.success) onUpdate({ smartApprovals: true });
-      else setFailure(result.error ?? "");
+      else setFailure(backendError(result.error));
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      setFailure(backendError(error));
     } finally {
       stop();
       setPercent(null);
@@ -60,7 +61,7 @@ export default function SmartApprovalsGroup({
   const remove = async () => {
     onUpdate({ smartApprovals: false });
     const result = await risk.remove().catch(swallowed("settings", "the removal shows as failed", { success: false, error: "" }));
-    if (!result.success) setFailure(result.error ?? "");
+    if (!result.success) setFailure(backendError(result.error));
     setStatus(await risk.status().catch(swallowed("settings", "the last status stays shown", status)));
   };
 

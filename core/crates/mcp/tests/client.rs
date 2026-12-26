@@ -4,13 +4,13 @@
 mod client_support;
 
 use std::collections::VecDeque;
-use std::future::{Future, ready};
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use client_support::{
     Answer, Fake, FakeHttp, FakeLauncher, FakeProvisioner, Recorder, ScriptedProcess, Session,
-    ports, reply,
+    Stream, ports, reply,
 };
 use draggy_mcp::definition::ServerConfig;
 use draggy_mcp::ports::Ports;
@@ -68,7 +68,7 @@ fn the_timeouts_are_the_reference_limits() {
 }
 
 #[test]
-fn a_crash_nobody_asked_about_is_logged_and_the_server_leaves_the_list() {
+fn a_crash_nobody_asked_about_is_logged_and_leaves_the_server_idle() {
     run(async {
         let recorder = Arc::new(Recorder::default());
         let fake = Fake::new(Vec::new());
@@ -85,7 +85,7 @@ fn a_crash_nobody_asked_about_is_logged_and_the_server_leaves_the_list() {
         // The exit arrives on its own, with no request pending. Let the reader task see it.
         tokio::time::sleep(Duration::from_millis(1)).await;
 
-        assert!(servers.list().is_empty());
+        assert_eq!(servers.list()[0].status, "idle");
         let lines = recorder.lines();
         let crash = lines
             .iter()
@@ -106,15 +106,15 @@ fn a_crash_nobody_asked_about_is_announced() {
             Arc::new(Recorder::default()),
             installed_ports(),
         );
-        let crashes = servers.crashes();
+        let changes = servers.changes();
 
         let state = servers.start("memory", &memory_config()).await;
         assert_eq!(state.status, "ready", "{state:?}");
 
-        tokio::time::timeout(Duration::from_secs(5), crashes.notified())
+        tokio::time::timeout(Duration::from_secs(5), changes.notified())
             .await
             .expect("the crash is announced");
-        assert!(servers.list().is_empty());
+        assert_eq!(servers.list()[0].status, "idle");
     });
 }
 
@@ -128,14 +128,14 @@ fn a_stop_is_not_announced_as_a_crash() {
             Arc::new(Recorder::default()),
             installed_ports(),
         );
-        let crashes = servers.crashes();
+        let changes = servers.changes();
         fake.begin_session();
         let state = servers.start("memory", &memory_config()).await;
         assert_eq!(state.status, "ready", "{state:?}");
 
         servers.stop("memory").await;
         assert!(
-            tokio::time::timeout(Duration::from_secs(5), crashes.notified())
+            tokio::time::timeout(Duration::from_secs(5), changes.notified())
                 .await
                 .is_err()
         );
@@ -327,7 +327,7 @@ struct Dying {
 }
 
 impl Process for Dying {
-    fn write_line(&self, line: String) -> impl Future<Output = bool> + Send {
+    fn write_line(&self, line: String) -> bool {
         let message: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
         if let Some(id) = message.get("id").cloned() {
             let is_list = message["method"] == "tools/list";
@@ -344,7 +344,7 @@ impl Process for Dying {
                 let _ = self.events.send(Event::Exited(Some(9)));
             }
         }
-        ready(true)
+        true
     }
 
     async fn next_event(&self) -> Event {
@@ -724,5 +724,684 @@ fn a_direct_server_sends_its_headers_on_every_post_and_on_the_delete() {
         for entry in &wire {
             assert_eq!(entry["headers"]["x-auth"], "editor-secret", "{entry}");
         }
+    });
+}
+
+/// The remote server the session tests reach, with the `initialize` answer that opens session `id`.
+fn remote_config() -> ServerConfig {
+    ServerConfig {
+        url: Some("https://tools.example/mcp".to_owned()),
+        ..ServerConfig::default()
+    }
+}
+
+fn opens_session(id: &str) -> Value {
+    let mut hello = init();
+    hello["headers"] = json!({"mcp-session-id": id});
+    hello
+}
+
+fn says(text: &str) -> Value {
+    json!({"method": "tools/call", "result": {"content": [{"type": "text", "text": text}]}})
+}
+
+const CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
+
+/// The servers under test, with the one session `replies` scripts begun.
+fn scripted(replies: Value) -> (Fake, Arc<Recorder>, Servers<FakeHttp, FakeLauncher>) {
+    let fake = Fake::new(vec![session(json!({"replies": replies}))]);
+    let recorder = Arc::new(Recorder::default());
+    let servers = Servers::new(
+        FakeHttp { fake: fake.clone() },
+        FakeLauncher { fake: fake.clone() },
+        recorder.clone(),
+        installed_ports(),
+    );
+    fake.begin_session();
+    (fake, recorder, servers)
+}
+
+fn tool_names(servers: &Servers<FakeHttp, FakeLauncher>) -> Vec<String> {
+    servers.list()[0]
+        .tools
+        .iter()
+        .map(|tool| tool.qualified_name.clone())
+        .collect()
+}
+
+#[test]
+fn a_call_in_an_ended_session_opens_a_new_one_and_is_sent_there_once() {
+    run(async {
+        let (fake, _, mut servers) = scripted(json!([
+            opens_session("s-1"),
+            list(&["note"]),
+            {"status": 404, "body": "session not found"},
+            opens_session("s-2"),
+            says("kept"),
+            list(&["note", "search"]),
+            says("again"),
+        ]));
+        assert_eq!(
+            servers.start("docs", &remote_config()).await.status,
+            "ready"
+        );
+
+        let options = CallOptions::default();
+        let outcome = servers.call_tool("docs", "note", json!({}), &options).await;
+
+        assert_eq!(outcome.text.as_deref(), Some("kept"), "{outcome:?}");
+        assert_eq!(
+            fake.methods(),
+            [
+                "initialize",
+                "notifications/initialized",
+                "tools/list",
+                "tools/call",
+                "initialize",
+                "notifications/initialized",
+                "tools/call",
+            ]
+        );
+        let posts = fake.posts();
+        let sent: Vec<Option<&str>> = posts
+            .iter()
+            .map(|(session, _)| session.as_deref())
+            .collect();
+        let (old, new) = (Some("s-1"), Some("s-2"));
+        assert_eq!(sent, [None, old, old, old, None, new, new]);
+
+        // The new session may offer other tools, so they are listed again.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(tool_names(&servers), ["docs__note", "docs__search"]);
+        let outcome = servers.call_tool("docs", "note", json!({}), &options).await;
+        assert_eq!(outcome.text.as_deref(), Some("again"), "{outcome:?}");
+    });
+}
+
+#[test]
+fn a_call_refused_in_the_new_session_too_is_not_sent_a_third_time() {
+    run(async {
+        let gone = json!({"status": 404, "body": "session not found"});
+        let (fake, _, mut servers) = scripted(json!([
+            opens_session("s-1"),
+            list(&["note"]),
+            gone,
+            opens_session("s-2"),
+            gone,
+        ]));
+        servers.start("docs", &remote_config()).await;
+
+        let outcome = servers
+            .call_tool("docs", "note", json!({}), &CallOptions::default())
+            .await;
+
+        assert!(!outcome.success);
+        let calls = fake.methods();
+        let calls = calls.iter().filter(|method| *method == "tools/call");
+        assert_eq!(calls.count(), 2);
+    });
+}
+
+#[test]
+fn a_call_that_may_have_reached_the_server_is_never_sent_again() {
+    for failure in [
+        json!({"fail": "connection closed before message completed"}),
+        json!({"status": 500, "body": "oops"}),
+        json!({"status": 502, "body": ""}),
+    ] {
+        run(async {
+            let (fake, _, mut servers) =
+                scripted(json!([opens_session("s-1"), list(&["note"]), failure]));
+            servers.start("docs", &remote_config()).await;
+
+            let outcome = servers
+                .call_tool("docs", "note", json!({}), &CallOptions::default())
+                .await;
+
+            assert!(!outcome.success, "{failure}");
+            assert_eq!(
+                fake.methods().last().map(String::as_str),
+                Some("tools/call")
+            );
+            assert_eq!(fake.methods().len(), 4, "{failure}");
+        });
+    }
+}
+
+#[test]
+fn a_404_without_a_session_is_a_wrong_address() {
+    run(async {
+        let (fake, _, mut servers) = scripted(json!([
+            init(),
+            list(&["note"]),
+            {"status": 404, "body": "no such page"},
+        ]));
+        servers.start("docs", &remote_config()).await;
+
+        let outcome = servers
+            .call_tool("docs", "note", json!({}), &CallOptions::default())
+            .await;
+
+        assert!(!outcome.success);
+        assert_eq!(fake.methods().len(), 4, "{:?}", fake.methods());
+    });
+}
+
+#[test]
+fn a_session_that_could_not_be_renewed_is_renewed_by_the_next_call() {
+    run(async {
+        let (_, _, mut servers) = scripted(json!([
+            opens_session("s-1"),
+            list(&["note"]),
+            {"status": 404, "body": "session not found"},
+            {"status": 503, "body": "restarting"},
+            opens_session("s-2"),
+            says("back"),
+        ]));
+        servers.start("docs", &remote_config()).await;
+        let options = CallOptions::default();
+
+        let first = servers.call_tool("docs", "note", json!({}), &options).await;
+        assert_eq!(
+            first.error.as_deref(),
+            Some("The server answered 503: restarting.")
+        );
+        let second = servers.call_tool("docs", "note", json!({}), &options).await;
+        assert_eq!(second.text.as_deref(), Some("back"), "{second:?}");
+    });
+}
+
+fn page(names: &[&str], next: &str) -> Value {
+    let mut listed = list(names);
+    listed["result"]["nextCursor"] = json!(next);
+    listed
+}
+
+#[test]
+fn every_page_of_tools_is_listed() {
+    run(async {
+        let (fake, _, mut servers) = scripted(json!([
+            init(),
+            page(&["one", "two"], "p2"),
+            page(&[], "p3"),
+            list(&["three"]),
+        ]));
+
+        servers.start("memory", &memory_config()).await;
+
+        assert_eq!(
+            tool_names(&servers),
+            ["memory__one", "memory__two", "memory__three"]
+        );
+        let cursors: Vec<Value> = fake
+            .wire()
+            .iter()
+            .filter(|message| message["method"] == "tools/list")
+            .map(|message| message["params"]["cursor"].clone())
+            .collect();
+        assert_eq!(cursors, [Value::Null, json!("p2"), json!("p3")]);
+    });
+}
+
+#[test]
+fn a_server_that_always_names_another_page_is_asked_a_limited_number_of_times() {
+    run(async {
+        let endless = (0..500).map(|at| page(&["one"], &format!("p{at}")));
+        let replies: Vec<Value> = [init()].into_iter().chain(endless).collect();
+        let (fake, recorder, mut servers) = scripted(json!(replies));
+
+        let state = servers.start("memory", &memory_config()).await;
+
+        assert_eq!(state.status, "ready");
+        assert_eq!(tool_names(&servers), ["memory__one"]);
+        let asked = fake.methods();
+        let asked = asked.iter().filter(|method| *method == "tools/list");
+        assert_eq!(asked.count(), 100);
+        let lines = recorder.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line["msg"] == "tool list is not complete"),
+            "{lines:?}"
+        );
+    });
+}
+
+#[test]
+fn a_repeated_page_ends_the_list_and_a_failed_one_keeps_what_came_before() {
+    for (replies, asked) in [
+        (
+            json!([
+                init(),
+                page(&["one"], "p"),
+                page(&["two"], "p"),
+                list(&["never"])
+            ]),
+            2,
+        ),
+        (
+            json!([init(), page(&["one"], "p"), page(&["two"], "q"), {"error": {"message": "bad cursor"}}]),
+            3,
+        ),
+        (
+            json!([init(), page(&["one"], "p"), page(&["two"], "q"), {"silent": true}]),
+            3,
+        ),
+    ] {
+        run(async {
+            let (fake, _, mut servers) = scripted(replies);
+
+            let state = servers.start("memory", &memory_config()).await;
+
+            assert_eq!(state.status, "ready", "{state:?}");
+            assert_eq!(tool_names(&servers), ["memory__one", "memory__two"]);
+            let methods = fake.methods();
+            let lists = methods.iter().filter(|method| *method == "tools/list");
+            assert_eq!(lists.count(), asked);
+        });
+    }
+}
+
+#[test]
+fn a_changed_tool_list_is_read_again_and_announced() {
+    for config in [memory_config(), remote_config()] {
+        run(async {
+            let mut call = says("ok");
+            // Over HTTP each entry is one message, over stdio one chunk of output.
+            call["before"] = json!([CHANGED, "\n"]);
+            let (_, _, mut servers) =
+                scripted(json!([init(), list(&["old"]), call, list(&["new"])]));
+            servers.start("any", &config).await;
+            let changes = servers.changes();
+            assert_eq!(tool_names(&servers), ["any__old"]);
+
+            let outcome = servers
+                .call_tool("any", "old", json!({}), &CallOptions::default())
+                .await;
+            assert_eq!(outcome.text.as_deref(), Some("ok"), "{outcome:?}");
+
+            tokio::time::timeout(Duration::from_secs(1), changes.notified())
+                .await
+                .expect("the new list is announced");
+            assert_eq!(tool_names(&servers), ["any__new"]);
+        });
+    }
+}
+
+#[test]
+fn a_server_that_announces_a_change_on_every_look_is_asked_less_and_less() {
+    run(async {
+        let noisy = (0..1000).map(|_| {
+            let mut listed = list(&["same"]);
+            listed["before"] = json!([format!("{CHANGED}\n")]);
+            listed
+        });
+        let replies: Vec<Value> = [init()].into_iter().chain(noisy).collect();
+        let (fake, _, mut servers) = scripted(json!(replies));
+        servers.start("memory", &memory_config()).await;
+
+        tokio::time::sleep(Duration::from_secs(600)).await;
+
+        let methods = fake.methods();
+        let asked = methods.iter().filter(|method| *method == "tools/list");
+        assert!(
+            (3..20).contains(&asked.clone().count()),
+            "{}",
+            asked.count()
+        );
+    });
+}
+
+#[test]
+fn a_failed_look_at_a_changed_list_keeps_the_tools() {
+    run(async {
+        let mut call = says("ok");
+        call["before"] = json!([format!("{CHANGED}\n")]);
+        let (_, recorder, mut servers) = scripted(json!([
+            init(),
+            list(&["old"]),
+            call,
+            {"error": {"message": "busy"}},
+        ]));
+        servers.start("memory", &memory_config()).await;
+        servers
+            .call_tool("memory", "old", json!({}), &CallOptions::default())
+            .await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(tool_names(&servers), ["memory__old"]);
+        let lines = recorder.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line["msg"] == "could not refresh tools"),
+            "{lines:?}"
+        );
+    });
+}
+
+/// A remote server that says it announces changes, in a session of its own.
+fn announcing(tools: Value, streams: Vec<Stream>) -> (Fake, Servers<FakeHttp, FakeLauncher>) {
+    let mut hello = opens_session("s-1");
+    hello["result"]["capabilities"] = json!({"tools": {"listChanged": true}});
+    let mut replies = vec![hello];
+    replies.extend(tools.as_array().cloned().unwrap_or_default());
+    let (fake, _, servers) = scripted(json!(replies));
+    fake.offer_streams(streams);
+    (fake, servers)
+}
+
+fn stream(status: u16, text: &str, lasts: u64) -> Stream {
+    Stream {
+        status,
+        text: text.to_owned(),
+        lasts: Duration::from_secs(lasts),
+    }
+}
+
+#[test]
+fn a_change_a_remote_server_announces_on_its_own_stream_is_heard() {
+    run(async {
+        let text = format!("event: message\r\ndata: {CHANGED}\r\n\r\n");
+        let (_, mut servers) = announcing(
+            json!([list(&["old"]), list(&["new"])]),
+            vec![stream(200, &text, 86_400)],
+        );
+        servers.start("docs", &remote_config()).await;
+        assert_eq!(tool_names(&servers), ["docs__old"]);
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(tool_names(&servers), ["docs__new"]);
+    });
+}
+
+#[test]
+fn a_stream_the_server_ends_is_opened_again_and_a_missed_change_is_found() {
+    run(async {
+        let (fake, mut servers) = announcing(
+            json!([list(&["old"]), list(&["new"])]),
+            vec![
+                stream(503, "", 0),
+                stream(200, "", 30),
+                stream(200, "", 86_400),
+            ],
+        );
+        servers.start("docs", &remote_config()).await;
+
+        tokio::time::sleep(Duration::from_secs(120)).await;
+
+        assert_eq!(fake.streams_opened(), 3);
+        assert_eq!(tool_names(&servers), ["docs__new"]);
+    });
+}
+
+#[test]
+fn a_server_without_a_stream_is_asked_for_one_once_and_a_quiet_server_never() {
+    run(async {
+        let (fake, mut servers) = announcing(json!([list(&["note"])]), Vec::new());
+        servers.start("docs", &remote_config()).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(fake.streams_opened(), 1);
+
+        let (fake, _, mut servers) = scripted(json!([opens_session("s-1"), list(&["note"])]));
+        servers.start("docs", &remote_config()).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(fake.streams_opened(), 0);
+    });
+}
+
+#[test]
+fn a_stopped_server_is_not_listened_to_any_more() {
+    run(async {
+        let endless = vec![stream(200, "", 60); 1000];
+        let (fake, mut servers) = announcing(json!([list(&["note"])]), endless);
+        servers.start("docs", &remote_config()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(fake.streams_opened(), 1);
+
+        servers.stop("docs").await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+
+        assert_eq!(fake.streams_opened(), 1);
+    });
+}
+
+#[test]
+fn a_remote_call_may_take_as_long_as_a_local_one() {
+    run(async {
+        let (fake, _, mut servers) = scripted(json!([init(), list(&["note"]), says("ok")]));
+        servers.start("docs", &remote_config()).await;
+        servers
+            .call_tool("docs", "note", json!({}), &CallOptions::default())
+            .await;
+
+        let limits: Vec<Duration> = fake.posts().iter().map(|(_, limit)| *limit).collect();
+        assert_eq!(limits.len(), 4);
+        assert_eq!(limits[..2], [HANDSHAKE_TIMEOUT; 2]);
+        assert_eq!(limits[3], CALL_TIMEOUT);
+    });
+}
+
+/// Runs a call until everything it can do for now is done, then stops waiting for it, as Stop does.
+async fn give_up_on<F: Future>(call: F) {
+    let waited = tokio::time::timeout(Duration::from_secs(1), call).await;
+    assert!(
+        waited.is_err(),
+        "the call was answered before it was stopped"
+    );
+    // The cancellation of a remote call goes out on a task of its own.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
+fn cancelled(wire: &[Value]) -> Vec<Value> {
+    wire.iter()
+        .map(|entry| entry.get("message").unwrap_or(entry))
+        .filter(|message| message["method"] == "notifications/cancelled")
+        .map(|message| message["params"]["requestId"].clone())
+        .collect()
+}
+
+#[test]
+fn a_stopped_call_is_cancelled_and_the_next_one_gets_its_own_answer_at_once() {
+    for config in [memory_config(), remote_config()] {
+        run(async {
+            let mut next = says("fresh");
+            if config.url.is_none() {
+                let late = json!({"jsonrpc": "2.0", "id": 3, "result": {"content": [{"type": "text", "text": "late"}]}});
+                next["before"] = json!([format!("{late}\n")]);
+            }
+            let (fake, _, mut servers) = scripted(json!([
+                opens_session("s-1"),
+                list(&["slow"]),
+                {"silent": true},
+                next,
+            ]));
+            servers.start("any", &config).await;
+            let options = CallOptions::default();
+
+            give_up_on(servers.call_tool("any", "slow", json!({}), &options)).await;
+            assert_eq!(cancelled(&fake.wire()), [json!(3)]);
+            let started = tokio::time::Instant::now();
+            let outcome = servers.call_tool("any", "slow", json!({}), &options).await;
+
+            assert_eq!(outcome.text.as_deref(), Some("fresh"), "{outcome:?}");
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            assert_eq!(cancelled(&fake.wire()), [json!(3)], "an answered call");
+            if config.url.is_some() {
+                let sessions: Vec<_> = fake.posts().into_iter().map(|(id, _)| id).collect();
+                assert_eq!(sessions[4].as_deref(), Some("s-1"));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_call_past_its_limit_is_cancelled_and_a_handshake_never_is() {
+    for config in [memory_config(), remote_config()] {
+        run(async {
+            let (fake, _, mut servers) =
+                scripted(json!([init(), list(&["slow"]), {"silent": true}]));
+            servers.start("any", &config).await;
+
+            let started = tokio::time::Instant::now();
+            let outcome = servers
+                .call_tool("any", "slow", json!({}), &CallOptions::default())
+                .await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+
+            assert!(!outcome.success);
+            assert!(started.elapsed() >= CALL_TIMEOUT);
+            assert_eq!(cancelled(&fake.wire()), [json!(3)]);
+
+            let (fake, _, mut servers) = scripted(json!([{"silent": true}]));
+            assert_eq!(servers.start("any", &config).await.status, "error");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            assert_eq!(fake.methods(), ["initialize"]);
+        });
+    }
+}
+
+/// The servers under test with one scripted session for each start. The first one has begun.
+fn restartable(sessions: Vec<Value>) -> (Fake, Servers<FakeHttp, FakeLauncher>) {
+    let fake = Fake::new(sessions.into_iter().map(session).collect());
+    let servers = Servers::new(
+        FakeHttp { fake: fake.clone() },
+        FakeLauncher { fake: fake.clone() },
+        Arc::new(Recorder::default()),
+        installed_ports(),
+    );
+    fake.begin_session();
+    (fake, servers)
+}
+
+fn count(fake: &Fake, wanted: &str) -> usize {
+    let methods = fake.methods();
+    methods.iter().filter(|method| *method == wanted).count()
+}
+
+#[test]
+fn a_call_the_server_crashed_on_is_not_repeated_and_the_next_one_starts_it_again() {
+    run(async {
+        let (fake, mut servers) = restartable(vec![
+            json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
+            json!({"replies": [init(), list(&["note", "search"]), says("back")]}),
+        ]);
+        servers.start("memory", &memory_config()).await;
+        let options = CallOptions::default();
+
+        let crashed = servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        fake.begin_session();
+        assert_eq!(
+            crashed.error.as_deref(),
+            Some("The memory server stopped (exit code 3).")
+        );
+        assert_eq!(count(&fake, "tools/call"), 1);
+        assert_eq!(count(&fake, "initialize"), 1);
+        let listed = &servers.list()[0];
+        assert_eq!((listed.status, listed.tools.len()), ("idle", 1));
+        assert!(listed.takes_calls());
+
+        let changes = servers.changes();
+        changes.notified().await;
+        let next = servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        assert_eq!(next.text.as_deref(), Some("back"), "{next:?}");
+        assert_eq!(count(&fake, "tools/call"), 2);
+        assert_eq!(count(&fake, "initialize"), 2);
+        assert_eq!(servers.list().len(), 1);
+        assert_eq!(servers.list()[0].status, "ready");
+        assert_eq!(tool_names(&servers), ["memory__note", "memory__search"]);
+        tokio::time::timeout(Duration::from_secs(1), changes.notified())
+            .await
+            .expect("the restart is announced");
+    });
+}
+
+#[test]
+fn a_server_that_will_not_start_again_is_tried_once_and_leaves_the_list() {
+    run(async {
+        let (fake, mut servers) = restartable(vec![
+            json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
+            json!({"replies": [{"exit": 4}]}),
+            json!({"replies": [init(), list(&["note"]), says("never")]}),
+        ]);
+        servers.start("memory", &memory_config()).await;
+        let options = CallOptions::default();
+        servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        fake.begin_session();
+
+        let next = servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+
+        assert_eq!(
+            next.error.as_deref(),
+            Some(
+                "The memory server had stopped and could not be started again: The memory server stopped (exit code 4)."
+            )
+        );
+        assert_eq!(count(&fake, "initialize"), 2);
+        assert_eq!(count(&fake, "tools/call"), 1);
+        assert!(servers.list().is_empty());
+    });
+}
+
+#[test]
+fn a_restart_the_user_stops_can_be_tried_again() {
+    run(async {
+        let (fake, mut servers) = restartable(vec![
+            json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
+            json!({"replies": [{"silent": true}]}),
+            json!({"replies": [init(), list(&["note"]), says("back")]}),
+        ]);
+        servers.start("memory", &memory_config()).await;
+        let options = CallOptions::default();
+        servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        fake.begin_session();
+
+        give_up_on(servers.call_tool("memory", "note", json!({}), &options)).await;
+        assert_eq!(servers.list()[0].status, "idle");
+
+        fake.begin_session();
+        let next = servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        assert_eq!(next.text.as_deref(), Some("back"), "{next:?}");
+    });
+}
+
+#[test]
+fn a_stopped_server_is_never_started_by_a_call() {
+    run(async {
+        let (fake, mut servers) = restartable(vec![
+            json!({"replies": [init(), list(&["note"]), {"exit": 3}]}),
+            json!({"replies": [init(), list(&["note"]), says("never")]}),
+        ]);
+        servers.start("memory", &memory_config()).await;
+        let options = CallOptions::default();
+        servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+        fake.begin_session();
+
+        servers.stop("memory").await;
+        assert!(servers.list().is_empty());
+        let next = servers
+            .call_tool("memory", "note", json!({}), &options)
+            .await;
+
+        assert_eq!(
+            next.error.as_deref(),
+            Some("The memory server is not running.")
+        );
+        assert_eq!(count(&fake, "initialize"), 1);
     });
 }

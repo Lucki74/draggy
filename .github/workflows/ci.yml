@@ -11,16 +11,19 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same ref makes the older run pointless.
+# A newer push to a pull request makes the older run pointless. Each commit on main keeps its own run, since
+# the release workflow publishes only a commit that passed.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Whether the change touches what the jobs below check. A skipped job still counts as passed for the ruleset.
+  # Whether a pull request touches what the jobs below check. Main always runs them, so a release never
+  # rests on a run that skipped the tests. A skipped job still counts as passed for the ruleset.
   changes:
     name: Detect code changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
@@ -29,17 +32,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+          if [ "$EVENT" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
           # The compare API lists at most 300 files, so a longer list runs everything.
           if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           code=false
-          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^\.github/workflows/ci\.yml$' | grep -qvE '\.md$'; then code=true; fi
+          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   check:
@@ -48,6 +51,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -65,7 +69,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - name: Install Rust with rustfmt and clippy
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -129,12 +133,27 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test -q
 
+      # The smoke test drives the built app over WebView2's debugging port, against a mock provider.
+      - name: Build the debug app
+        run: npx tauri build --debug --no-bundle
+
+      # Runner steps are elevated, and an elevated WebView2 app ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
+      # The machine policy still applies, so the debugging port is set there.
+      - name: End-to-end test
+        timeout-minutes: 10
+        run: |
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
+          npm run e2e
+
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
     name: Rust checks (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
@@ -167,7 +186,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install Rust with rustfmt and clippy
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -211,6 +230,11 @@ jobs:
       # Tauri's frontendDist must exist before cargo builds the crate.
       - run: npm run build
 
+      # The UI tests also run on Windows, in the job above.
+      - name: UI tests
+        if: runner.os == 'Linux'
+        run: npx vitest run --reporter=dot
+
       - name: Rust format
         working-directory: app/src-tauri
         run: cargo fmt --check
@@ -223,14 +247,14 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test -q
 
-      # It prints in a real window, so it needs a display. The time limit is for a window that never answers.
+      # It prints in real windows, so it needs a display. The time limit is for a window that never answers.
       - name: PDF export on Linux
         if: runner.os == 'Linux'
-        timeout-minutes: 5
+        timeout-minutes: 8
         working-directory: app/src-tauri
         env:
           DRAGGY_PDF_TEST: "1"
-        run: xvfb-run -a cargo test -q --test pdf_linux
+        run: xvfb-run -a cargo test -q --test pdf_export
 
   smoothness:
     name: UI benchmark against the base branch
@@ -269,5 +293,6 @@ jobs:
       - name: Measure the base branch
         run: npm run bench:ui -- --app ../../base/app --speeds 50,200 --out "$RUNNER_TEMP/base.json"
 
+      # A slowdown only counts when it comes back after both were measured again.
       - name: Compare this branch with it
-        run: npm run bench:ui -- --speeds 50,200 --compare "$RUNNER_TEMP/base.json"
+        run: npm run bench:ui -- --speeds 50,200 --compare "$RUNNER_TEMP/base.json" --base-app ../../base/app

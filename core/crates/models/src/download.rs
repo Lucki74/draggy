@@ -10,12 +10,12 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_web::policy::UrlPolicy;
-use draggy_web::public_net::{PublicNet, leads_to_local_network};
+use draggy_web::public_net::PublicNet;
 use tokio::sync::{broadcast, watch};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
-use crate::js::{round, string_to_number, to_fixed_number};
+use crate::js::{round, to_fixed_number};
 use crate::shards::basename;
 
 /// A connection that sends nothing for this long counts as stalled; the partial is kept to continue from.
@@ -142,7 +142,7 @@ impl Env for SystemEnv {
 pub struct ReqwestClient {
     client: reqwest::Client,
     /// Set for addresses a page or a public name gave, which may not lead to this machine or its network.
-    public_only: bool,
+    public_only: Option<PublicNet>,
 }
 
 impl ReqwestClient {
@@ -152,7 +152,7 @@ impl ReqwestClient {
             .build()?;
         Ok(Self {
             client,
-            public_only: false,
+            public_only: None,
         })
     }
 
@@ -160,13 +160,14 @@ impl ReqwestClient {
     /// local network.
     pub fn public() -> Result<Self, reqwest::Error> {
         let builder = draggy_web::tls::platform_roots(reqwest::Client::builder());
-        let client = PublicNet::system()
+        let net = PublicNet::system();
+        let client = net
             .guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             client,
-            public_only: true,
+            public_only: Some(net),
         })
     }
 }
@@ -187,7 +188,9 @@ impl HttpClient for ReqwestClient {
         headers: &[(String, String)],
         stall: Option<Duration>,
     ) -> Result<Reply<ReqwestBody>, TransportError> {
-        if self.public_only && leads_to_local_network(url).await {
+        if let Some(net) = &self.public_only
+            && net.leads_to_local_network(url).await
+        {
             return Err(TransportError {
                 message: "the address leads to this machine or its local network".to_owned(),
                 timed_out: false,
@@ -464,7 +467,7 @@ fn content_range_total(value: Option<&str>) -> Option<u64> {
 
 /// `Number(header) || 0` for a Content-Length value.
 fn content_length(value: Option<&str>) -> u64 {
-    let number = value.map_or(0.0, string_to_number);
+    let number = value.map_or(0.0, draggy_js::string_to_number);
     if number.is_finite() && number > 0.0 {
         number.min(u64::MAX as f64) as u64
     } else {
@@ -1137,95 +1140,4 @@ fn partial_to_continue(temp: &Path, now: u64) -> io::Result<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// On APFS the block size is 1 MiB beside 4 KiB fragments, which inflated the figure 256 times.
-    #[cfg(unix)]
-    #[test]
-    fn free_space_fits_inside_the_volume() {
-        let dir = std::env::temp_dir();
-        let stats = nix::sys::statvfs::statvfs(&dir).expect("statvfs");
-        let blocks = widen(stats.blocks()).expect("blocks");
-        let total = blocks.saturating_mul(widen(stats.fragment_size()).expect("fragment size"));
-
-        let free = SystemEnv.free_bytes(&dir).expect("free bytes");
-
-        assert!(free <= total, "{free} bytes free on a {total} byte volume");
-    }
-
-    #[test]
-    fn a_name_without_the_suffix_gets_it() {
-        assert_eq!(safe_gguf_name("model", false), "model.gguf");
-        assert_eq!(safe_gguf_name("dir/model.gguf", false), "model.gguf");
-        assert_eq!(
-            safe_gguf_name("model.safetensors", true),
-            "model.safetensors"
-        );
-        assert_eq!(safe_gguf_name("MODEL.GGUF", false), "MODEL.GGUF.gguf");
-    }
-
-    #[test]
-    fn the_partial_sits_beside_the_final_name() {
-        assert_eq!(
-            temp_path(Path::new("/m/a.gguf")),
-            PathBuf::from("/m/a.gguf.download")
-        );
-    }
-
-    #[test]
-    fn content_range_totals_are_read_after_the_slash() {
-        assert_eq!(
-            content_range_total(Some("bytes 4000-9999/10000")),
-            Some(10000)
-        );
-        assert_eq!(content_range_total(Some("bytes */10000")), None);
-        assert_eq!(content_range_total(None), None);
-    }
-
-    #[test]
-    fn content_range_needs_no_anchor_and_no_space_after_bytes_is_refused() {
-        assert_eq!(content_range_total(Some("foo bytes 1-2/30")), Some(30));
-        assert_eq!(content_range_total(Some("bytes1-2/30")), None);
-    }
-
-    #[test]
-    fn progress_rounds_to_one_decimal_like_to_fixed() {
-        assert_eq!(progress_percent(1, 3), 33.3);
-        assert_eq!(progress_percent(0, 0), 0.0);
-    }
-
-    #[test]
-    fn a_repo_is_read_from_a_resolve_url_only() {
-        assert_eq!(
-            repo_of("https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf"),
-            Some("acme/Model-GGUF".to_owned())
-        );
-        assert_eq!(repo_of("https://huggingface.co/acme/Model-GGUF"), None);
-    }
-
-    #[tokio::test]
-    async fn only_the_public_client_refuses_a_name_that_leads_to_this_machine() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("address").port();
-        let url = format!("http://localhost:{port}/favicon.ico");
-
-        // The server never answers, so a client that connects runs into its limit instead.
-        let limit = Some(Duration::from_millis(500));
-
-        let refused = ReqwestClient::public()
-            .expect("client")
-            .get(&url, &[], limit)
-            .await;
-        assert!(matches!(refused, Err(error) if !error.timed_out));
-
-        let client = ReqwestClient::new().expect("client");
-        let (_, visitor) = tokio::join!(
-            client.get(&url, &[], limit),
-            tokio::time::timeout(Duration::from_secs(5), listener.accept())
-        );
-        assert!(visitor.is_ok());
-    }
-}
+mod tests;

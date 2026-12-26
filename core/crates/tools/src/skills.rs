@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use crate::files::locale_cmp;
 use crate::fs_guard::{is_denied_name, is_inside, lexical, relative_text};
-use crate::js;
 
 pub const SKILL_FILE: &str = "SKILL.md";
 pub const CATALOGUE_FILE: &str = "library.json";
@@ -168,8 +167,8 @@ pub fn parse_skill(text: &str) -> Option<Frontmatter> {
         .filter(|value| !value.is_empty())?;
     Some(Frontmatter {
         name: name.clone(),
-        description: js::take_units(description, MAX_DESCRIPTION_CHARS),
-        body: js::trim(body).to_owned(),
+        description: draggy_js::utf16_prefix(description, MAX_DESCRIPTION_CHARS),
+        body: draggy_js::trim(body).to_owned(),
         disable_model_invocation: fields
             .get("disable-model-invocation")
             .is_some_and(|value| value == "true"),
@@ -212,13 +211,13 @@ fn read_fields(block: &str) -> HashMap<String, String> {
             index += 1;
             continue;
         };
-        if line.starts_with(js::is_space) {
+        if line.starts_with(draggy_js::is_space) {
             index += 1;
             continue;
         }
 
-        let key = js::trim(&line[..at]).to_lowercase();
-        let raw = js::trim(&line[at + 1..]);
+        let key = draggy_js::trim(&line[..at]).to_lowercase();
+        let raw = draggy_js::trim(&line[at + 1..]);
         if matches!(raw, ">" | "|" | ">-" | ">+" | "|-" | "|+") {
             let (value, next) = read_block(&lines, index + 1, raw);
             if !key.is_empty() {
@@ -241,10 +240,10 @@ fn read_block(lines: &[&str], start: usize, style: &str) -> (String, usize) {
     let mut taken: Vec<&str> = Vec::new();
     let mut index = start;
     while let Some(line) = lines.get(index) {
-        if !(js::trim(line).is_empty() || line.starts_with(js::is_space)) {
+        if !(draggy_js::trim(line).is_empty() || line.starts_with(draggy_js::is_space)) {
             break;
         }
-        taken.push(js::trim(line));
+        taken.push(draggy_js::trim(line));
         index += 1;
     }
 
@@ -253,7 +252,7 @@ fn read_block(lines: &[&str], start: usize, style: &str) -> (String, usize) {
     } else {
         taken.join("\n")
     };
-    (js::trim(&value).to_owned(), index)
+    (draggy_js::trim(&value).to_owned(), index)
 }
 
 /// `replace(/\s+/g, " ")`: every run of JavaScript whitespace becomes one space.
@@ -261,7 +260,7 @@ fn collapse_spaces(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_run = false;
     for c in text.chars() {
-        if js::is_space(c) {
+        if draggy_js::is_space(c) {
             if !in_run {
                 out.push(' ');
             }
@@ -284,20 +283,20 @@ fn strip_quotes(raw: &str) -> &str {
 /// A few words for a skill written without a summary: the first phrase of its description, cut at a word.
 pub fn summarize(description: &str) -> String {
     let phrase = first_phrase(description);
-    let phrase = js::trim(phrase.strip_suffix('.').unwrap_or(phrase));
-    if js::utf16_len(phrase) <= MAX_SUMMARY_CHARS {
+    let phrase = draggy_js::trim(phrase.strip_suffix('.').unwrap_or(phrase));
+    if draggy_js::utf16_len(phrase) <= MAX_SUMMARY_CHARS {
         return phrase.to_owned();
     }
 
-    let cut = js::take_units(phrase, MAX_SUMMARY_CHARS - 1);
+    let cut = draggy_js::utf16_prefix(phrase, MAX_SUMMARY_CHARS - 1);
     // A cut inside the first twenty units would leave too little, so it keeps the hard cut instead.
     let kept = match cut.rfind(' ') {
-        Some(space) if js::utf16_len(&cut[..space]) > 20 => &cut[..space],
+        Some(space) if draggy_js::utf16_len(&cut[..space]) > 20 => &cut[..space],
         _ => cut.as_str(),
     };
     format!(
         "{}…",
-        kept.trim_end_matches(|c: char| c == ',' || js::is_space(c))
+        kept.trim_end_matches(|c: char| c == ',' || draggy_js::is_space(c))
     )
 }
 
@@ -307,8 +306,8 @@ fn first_phrase(text: &str) -> &str {
     let mut previous: Option<char> = None;
     for (position, &(byte, c)) in chars.iter().enumerate() {
         let next = chars.get(position + 1).map(|&(_, next)| next);
-        let breaks = (js::is_space(c) && (previous == Some('.') || next == Some('(')))
-            || ((c == ':' || c == ';') && next.is_some_and(js::is_space));
+        let breaks = (draggy_js::is_space(c) && (previous == Some('.') || next == Some('(')))
+            || ((c == ':' || c == ';') && next.is_some_and(draggy_js::is_space));
         if breaks {
             return &text[..byte];
         }
@@ -324,17 +323,6 @@ struct CatalogueEntry {
     surface: Surface,
     on: bool,
     locked: bool,
-}
-
-/// `Boolean(value)` for a JSON value: null, false, zero and empty text are false; everything else is true.
-fn js_truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
-    }
 }
 
 /// The library's catalogue by skill id. Unreadable or malformed catalogues give an empty map, with a WARN.
@@ -387,7 +375,7 @@ fn read_catalogue(library: Option<&Path>) -> HashMap<String, CatalogueEntry> {
                 surface: text("surface")
                     .and_then(Surface::parse)
                     .unwrap_or(Surface::Both),
-                on: js_truthy(entry.get("on")),
+                on: draggy_js::truthy(entry.get("on")),
                 locked: entry.get("locked").and_then(Value::as_bool) == Some(true),
             },
         );
@@ -613,7 +601,7 @@ fn read_skill_file(skill: &Skill, name: &str) -> Result<SkillFile, SkillError> {
 
     Ok(SkillFile {
         name: relative,
-        content: js::take_units(&String::from_utf8_lossy(&bytes), MAX_FILE_CHARS),
+        content: draggy_js::utf16_prefix(&String::from_utf8_lossy(&bytes), MAX_FILE_CHARS),
     })
 }
 
@@ -699,7 +687,7 @@ impl Skills {
         let parsed = parse_skill(&String::from_utf8_lossy(&bytes)).ok_or(SkillError::Unparsed)?;
         Ok(SkillRead {
             skill: SkillBody {
-                body: js::take_units(&parsed.body, MAX_BODY_CHARS),
+                body: draggy_js::utf16_prefix(&parsed.body, MAX_BODY_CHARS),
                 skill,
                 files,
             },
@@ -875,11 +863,11 @@ mod tests {
 
     #[test]
     fn js_truthiness_matches_the_values_a_catalogue_can_hold() {
-        assert!(!js_truthy(None));
-        assert!(!js_truthy(Some(&Value::Null)));
-        assert!(!js_truthy(Some(&Value::String(String::new()))));
-        assert!(js_truthy(Some(&Value::String("no".into()))));
-        assert!(js_truthy(Some(&serde_json::json!(1))));
-        assert!(!js_truthy(Some(&serde_json::json!(0))));
+        assert!(!draggy_js::truthy(None));
+        assert!(!draggy_js::truthy(Some(&Value::Null)));
+        assert!(!draggy_js::truthy(Some(&Value::String(String::new()))));
+        assert!(draggy_js::truthy(Some(&Value::String("no".into()))));
+        assert!(draggy_js::truthy(Some(&serde_json::json!(1))));
+        assert!(!draggy_js::truthy(Some(&serde_json::json!(0))));
     }
 }

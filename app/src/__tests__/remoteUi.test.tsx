@@ -5,6 +5,8 @@ import type { RemoteChatPatch, RemoteGitStatus } from "../remote/protocol";
 import type { ConnectionStatus, RemoteConnection } from "../remote/ui/connection";
 import { plainFile } from "../remote/ui/plainFile";
 import { Changes } from "../remote/ui/Changes";
+import type { Draft } from "../remote/ui/draft";
+import { photoAttachment } from "../remote/ui/photo";
 import { RemoteApp } from "../remote/ui/RemoteApp";
 import { RemoteApproval } from "../remote/ui/RemoteApproval";
 import { RemoteComposer } from "../remote/ui/RemoteComposer";
@@ -14,6 +16,8 @@ import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
 import type { SearchStep } from "../types";
+
+vi.mock("../remote/ui/photo", () => ({ photoAttachment: vi.fn() }));
 
 afterEach(cleanup);
 
@@ -281,5 +285,57 @@ describe("RemoteComposer with a model detected without tools", () => {
     fireEvent.click(screen.getByText("answerNo"));
     expect(connection.call).not.toHaveBeenCalled();
     expect(screen.queryByText("forceToolsTitle")).toBeNull();
+  });
+});
+
+describe("RemoteComposer with photos", () => {
+  const photo = (name: string) => ({ name, type: "image/jpeg", content: "data:image/jpeg;base64,AA==" });
+
+  /** Adds photos to a draft that already holds some, and gives back the draft and what was said. */
+  async function add(before: number, names: string[]) {
+    vi.mocked(photoAttachment).mockImplementation(async (file) => {
+      if (file.name.startsWith("broken")) throw new Error("not a picture");
+      return photo(file.name);
+    });
+    const fail = vi.fn();
+    const tools = {
+      connection: link({}).connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail,
+    } as unknown as RemoteTools;
+    let draft: Draft = { text: "typed", photos: Array.from({ length: before }, (_, index) => photo(`old${index}`)) };
+    const onDraft = (next: Draft | ((current: Draft) => Draft)) => {
+      draft = typeof next === "function" ? next(draft) : next;
+    };
+    const { container } = render(
+      <RemoteContext.Provider value={tools}>
+        <RemoteComposer mode="chat" workspaceId="default" draft={draft} running={false} queue={[]} wide onDraft={onDraft} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
+      </RemoteContext.Provider>,
+    );
+    const picker = container.querySelector("input[type=file]") as HTMLInputElement;
+    const files = names.map((name) => new File(["x"], name, { type: "image/jpeg" }));
+    await act(async () => fireEvent.change(picker, { target: { files } }));
+    return { draft, said: fail.mock.calls.map(([error]) => (error as Error).message) };
+  }
+
+  it("says that not all of them fit", async () => {
+    const { draft, said } = await add(8, ["a", "b", "c"]);
+    expect(draft.photos.slice(8).map((one) => one.name)).toEqual(["a", "b"]);
+    expect(said).toEqual(["remotePhotoLimit"]);
+  });
+
+  it("says nothing when they fit exactly", async () => {
+    const { draft, said } = await add(8, ["a", "b"]);
+    expect(draft.photos).toHaveLength(10);
+    expect(said).toEqual([]);
+  });
+
+  it("keeps the readable ones when one cannot be read", async () => {
+    const { draft, said } = await add(0, ["a", "broken", "c"]);
+    expect(draft).toMatchObject({ text: "typed", photos: [{ name: "a" }, { name: "c" }] });
+    expect(said).toEqual(["unreadableImage"]);
   });
 });

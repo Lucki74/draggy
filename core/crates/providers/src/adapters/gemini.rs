@@ -190,6 +190,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -459,19 +460,16 @@ fn read_chunk(
     }
     if let Some(reason) = json
         .pointer("/promptFeedback/blockReason")
-        .filter(|reason| truthy(Some(reason)))
+        .filter(|reason| truthy(*reason))
     {
         return Err(refusal_of(&to_string(reason)));
     }
-    if let Some(usage) = json
-        .get("usageMetadata")
-        .filter(|usage| truthy(Some(usage)))
-    {
+    if let Some(usage) = json.get("usageMetadata").filter(|usage| truthy(*usage)) {
         turn.usage = from_gemini(Some(usage));
     }
     let Some(candidate) = json
         .pointer("/candidates/0")
-        .filter(|candidate| truthy(Some(candidate)))
+        .filter(|candidate| truthy(*candidate))
     else {
         return Ok(());
     };
@@ -487,10 +485,10 @@ fn read_chunk(
         if truthy(part.get("codeExecutionResult")) {
             return Err(hosted("code_execution_result"));
         }
-        if let Some(call) = part.get("functionCall").filter(|call| truthy(Some(call))) {
+        if let Some(call) = part.get("functionCall").filter(|call| truthy(*call)) {
             let index = turn.calls.len();
             turn.calls.push(text_or_empty(part.get("thoughtSignature")));
-            let id = match call.get("id").filter(|id| truthy(Some(id))) {
+            let id = match call.get("id").filter(|id| truthy(*id)) {
                 Some(id) => to_string(id),
                 None => format!("call_{index}"),
             };
@@ -649,6 +647,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers,
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 

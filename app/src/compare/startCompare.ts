@@ -43,7 +43,9 @@ export function startCompare(input: {
       permission: { mode: "plan", grants: [], rules: input.rules },
       unattended: true,
       endsWithTurn: true,
-      onEnded: () => input.runs.setChatContext(chatId, null),
+      onEnded: (_chat, outcome) => {
+        if (!outcome.continuing) input.runs.setChatContext(chatId, null);
+      },
     });
     input.runs.send(chatId, input.prompt);
     return { chatId, model };

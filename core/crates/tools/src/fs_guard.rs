@@ -7,8 +7,6 @@ use std::path::{Component, Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::js;
-
 /// How much of a file is worth handing to a model in one go.
 pub const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
 /// The leading bytes searched for a NUL, the way editors guess whether a file is text.
@@ -35,7 +33,7 @@ fn is_denied_file(lower: &str) -> bool {
             .iter()
             .any(|kind| rest.starts_with(kind))
     });
-    let secret_extension = [".pem", ".pfx", ".p12", ".keystore"]
+    let secret_extension = [".pem", ".pfx", ".p12", ".key", ".keystore"]
         .iter()
         .any(|ext| lower.ends_with(ext));
     let exact = [
@@ -303,7 +301,7 @@ impl Guard {
         options: ResolveOptions,
     ) -> Result<PathBuf, Refusal> {
         let op = op_or_default(options.op);
-        let asked = js::trim(requested);
+        let asked = draggy_js::trim(requested);
         if asked.is_empty() {
             return Err(refuse(op, "empty", "No file was named."));
         }
@@ -532,6 +530,8 @@ mod tests {
         assert!(is_denied_name(".env.production"));
         assert!(is_denied_name("id_ed25519"));
         assert!(is_denied_name("server.PEM"));
+        assert!(is_denied_name("server.key"));
+        assert!(!is_denied_name("keyboard.keys"));
         assert!(is_denied_name("credentials"));
         assert!(!is_denied_name(".envrc"));
         assert!(!is_denied_name("App.tsx"));

@@ -1,6 +1,7 @@
 //! The JavaScript string and number rules the reference relies on: what `trim` and `\s` match, `Math.round`,
 //! `parseFloat`, and the regex helpers that treat a missing pattern as no match.
 
+pub use draggy_js::trim;
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};
@@ -65,26 +66,6 @@ pub fn ci(word: &str) -> String {
             }
         })
         .collect()
-}
-
-/// Whether a character is in JavaScript's whitespace set, which `trim` also strips.
-pub fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-/// `String.prototype.trim`.
-pub fn trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
 }
 
 /// `Math.round`, which rounds a half toward positive infinity.

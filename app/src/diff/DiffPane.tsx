@@ -10,6 +10,7 @@ import { TaskBar } from "./TaskBar";
 import { PrCard } from "./PrCard";
 import type { GitBranch, GitCommit, GitDiff, GitStatus, TaskWorktree } from "../types";
 import { logRendererError, logRendererEvent, logSwallow } from "../logger";
+import { backendError } from "../backendErrors";
 
 export interface DiffPaneProps {
   workspaceId: string;
@@ -158,12 +159,12 @@ export function DiffPane({
         if (res?.success) {
           setRawDiff(res.diff || "");
           setError(null);
-        } else setError(res?.error || t("gitNoDiff"));
+        } else setError(backendError(res?.error) || t("gitNoDiff"));
         setLoading(false);
       },
       (err) => {
         if (!live) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(backendError(err));
         setLoading(false);
       },
     );
@@ -231,14 +232,14 @@ export function DiffPane({
       const res = await window.draggy?.git.checkout(workspaceId, name);
       if (!res?.success) {
         logRendererEvent("diff", "WARN", "branch switch refused");
-        setError(res?.error || t("gitSwitchFailed"));
+        setError(backendError(res?.error) || t("gitSwitchFailed"));
         return;
       }
       showCommit(null);
       refresh();
     } catch (err) {
       logRendererError("diff", "branch switch failed", err);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(backendError(err));
     }
   };
 
@@ -338,6 +339,7 @@ export function DiffPane({
 
       {task && (
         <TaskBar
+          key={workspaceId}
           workspaceId={workspaceId}
           task={task}
           t={t}

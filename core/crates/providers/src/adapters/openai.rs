@@ -130,6 +130,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -233,19 +234,16 @@ impl Decoder for OpenAiDecoder {
             };
             return Err(from_response_value(status, &json, &BTreeMap::new(), 0));
         }
-        if let Some(usage) = json.get("usage").filter(|usage| truthy(Some(usage))) {
+        if let Some(usage) = json.get("usage").filter(|usage| truthy(*usage)) {
             self.usage = from_openai(Some(usage));
         }
-        let Some(choice) = json
-            .pointer("/choices/0")
-            .filter(|choice| truthy(Some(choice)))
-        else {
+        let Some(choice) = json.pointer("/choices/0").filter(|choice| truthy(*choice)) else {
             return Ok(Flow::Continue);
         };
         let empty = Value::Object(Map::new());
         let delta = choice
             .get("delta")
-            .filter(|delta| truthy(Some(delta)))
+            .filter(|delta| truthy(*delta))
             .unwrap_or(&empty);
 
         let mut calls = Vec::new();
@@ -255,7 +253,7 @@ impl Decoder for OpenAiDecoder {
             .into_iter()
             .flatten()
         {
-            if let Some(kind) = call.get("type").filter(|kind| truthy(Some(kind)))
+            if let Some(kind) = call.get("type").filter(|kind| truthy(*kind))
                 && kind.as_str() != Some("function")
             {
                 return Err(hosted(&to_string(kind)));
@@ -280,10 +278,7 @@ impl Decoder for OpenAiDecoder {
             out.push(StreamEvent::ReasoningDelta { text: reasoning });
         }
         out.extend(calls);
-        if let Some(reason) = choice
-            .get("finish_reason")
-            .filter(|reason| truthy(Some(reason)))
-        {
+        if let Some(reason) = choice.get("finish_reason").filter(|reason| truthy(*reason)) {
             self.finish = Some(to_string(reason));
         }
         Ok(Flow::Continue)
@@ -314,11 +309,11 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
     let empty = Value::Object(Map::new());
     let choice = json
         .pointer("/choices/0")
-        .filter(|choice| truthy(Some(choice)))
+        .filter(|choice| truthy(*choice))
         .unwrap_or(&empty);
     let message = choice
         .get("message")
-        .filter(|message| truthy(Some(message)))
+        .filter(|message| truthy(*message))
         .unwrap_or(&empty);
     let calls = message
         .get("tool_calls")
@@ -327,7 +322,7 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
         .unwrap_or_default();
     if let Some(kind) = calls
         .iter()
-        .filter_map(|call| call.get("type").filter(|kind| truthy(Some(kind))))
+        .filter_map(|call| call.get("type").filter(|kind| truthy(*kind)))
         .find(|kind| kind.as_str() != Some("function"))
     {
         return Err(hosted(&to_string(kind)));
@@ -389,6 +384,7 @@ fn listing_request(conn: &Connection, path: &str) -> HttpRequest {
         headers,
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -396,7 +392,7 @@ fn listing_request(conn: &Connection, path: &str) -> HttpRequest {
 pub fn parse_models(json: &Value) -> Vec<ListedModel> {
     let list = json
         .get("data")
-        .filter(|data| truthy(Some(data)))
+        .filter(|data| truthy(*data))
         .or_else(|| json.get("models"))
         .and_then(Value::as_array);
     list.into_iter()
@@ -419,7 +415,7 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             ]
             .into_iter()
             .flatten()
-            .find(|value| truthy(Some(value)))
+            .find(|value| truthy(*value))
             .and_then(|value| crate::js::count_or_none(Some(value)));
             Some(ListedModel {
                 id,

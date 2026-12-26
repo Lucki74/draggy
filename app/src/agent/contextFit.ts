@@ -177,3 +177,9 @@ export function fitWire(wire: FitMessage[], budget: number, toolChars: number, t
   result.fits = !over();
   return result;
 }
+
+/** Whether a provider's reply that stopped at a length limit filled the window, `used` being its prompt and what it
+ * wrote. Short of the window, or with either unknown, the most the model may write at once ended it. */
+export function windowFilled(used: number, window: number | null): boolean {
+  return window ? used >= window * 0.95 : false;
+}

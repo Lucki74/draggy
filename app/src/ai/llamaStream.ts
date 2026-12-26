@@ -130,10 +130,13 @@ export interface ToolCallDelta {
   };
 }
 
+/** A call's arguments: the object the model wrote, or its text when that is no JSON object. */
+export type ToolArguments = Record<string, unknown> | string;
+
 export interface ParsedToolCall {
   id?: string;
   name: string;
-  args: Record<string, unknown>;
+  args: ToolArguments;
 }
 
 export interface StreamChunk {
@@ -151,7 +154,7 @@ export interface AdaptedLlamaChunk {
   message?: {
     content?: string;
     thinking?: string;
-    tool_calls?: { id?: string; function: { name: string; arguments: Record<string, unknown> } }[];
+    tool_calls?: { id?: string; function: { name: string; arguments: ToolArguments } }[];
     streaming_tool_calls?: { id?: string; name: string; argsString: string }[];
     tool_call_deltas?: ToolCallDelta[];
   };
@@ -197,7 +200,16 @@ export function accumulateToolCalls(
   return pending;
 }
 
-/** Converts completed streaming tool calls into parsed objects with fallback on malformed JSON. */
+/** Reads a call's arguments. Text that is no JSON object stays text, so the turn can say what is wrong with it and run
+ * nothing on a guess. */
+export function readArguments(text: string): ToolArguments {
+  const written = text.trim();
+  if (!written || written === "null") return {};
+  const parsed = safeJsonParse(text);
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : text;
+}
+
+/** Converts completed streaming tool calls into calls with their arguments read. */
 export function finalizeToolCalls(
   pending: Map<number, PartialToolCall>,
 ): ParsedToolCall[] {
@@ -205,8 +217,7 @@ export function finalizeToolCalls(
 
   for (const call of pending.values()) {
     if (!call.name) continue;
-    const parsedArgs = safeJsonParse<Record<string, unknown>>(call.argsString) ?? {};
-    result.push({ id: call.id || undefined, name: call.name, args: parsedArgs });
+    result.push({ id: call.id || undefined, name: call.name, args: readArguments(call.argsString) });
   }
 
   return result;

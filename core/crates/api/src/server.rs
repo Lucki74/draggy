@@ -27,6 +27,11 @@
 //! client wrote it, apart from `model`. `draggy-agent` always gets agent mode, and the rest follow `Env::default_mode`.
 //! A request waits up to `Env::queue_wait` for a slot, then gets 429 with `Retry-After`.
 //!
+//! Agent mode applies `stop` and the token limit to the reply's text, at four characters a token. The agent picks its
+//! own sampling, so `temperature` and the like only count in model mode.
+//!
+//! A model that is not installed is a 404, except for the names clients send by default, which mean the model in use.
+//!
 //! Token counts come from the model's tokenizer through `Backend::count_tokens`, and are estimated when it cannot.
 
 use std::collections::VecDeque;
@@ -57,6 +62,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::dialect::{self, Dialect, Done, Keep, Opts};
+use crate::limits::{Finish, Limits, estimate_tokens};
 use crate::log::{Counter, LogEntry, Note, Tokens, client_of};
 use crate::messages;
 use crate::ollama;
@@ -102,7 +108,7 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Reply, BackendError>> + Send;
 
     /// Maps the model a client named to one that can answer, and gets it ready. A default such as "gpt-4o" maps to
-    /// the model in use.
+    /// the model in use. A name that is neither listed nor a client's default never gets here.
     fn prepare_model(
         &self,
         requested: &str,
@@ -270,6 +276,7 @@ pub struct Reply {
     pub model: String,
     pub content: String,
     pub usage: Usage,
+    pub finish: Finish,
 }
 
 /// Token counts reported with a reply. Missing counts read as zero.
@@ -449,7 +456,7 @@ pub fn check_access(
         .get("x-api-key")
         .map(header_text)
         .unwrap_or_default();
-    if same_key(api_key.trim_matches(is_js_space), key) {
+    if same_key(api_key.trim_matches(draggy_js::is_space), key) {
         return None;
     }
     Some(Refusal {
@@ -475,7 +482,9 @@ fn bearer_token(header: &str) -> Option<&str> {
         return None;
     }
     // `\s+` takes the white space in front, but the token keeps at least one character of its own.
-    let lead = rest.find(|c: char| !is_js_space(c)).unwrap_or(rest.len());
+    let lead = rest
+        .find(|c: char| !draggy_js::is_space(c))
+        .unwrap_or(rest.len());
     let split = if lead == rest.len() {
         rest.char_indices()
             .next_back()
@@ -491,22 +500,7 @@ fn bearer_token(header: &str) -> Option<&str> {
     if token.contains(is_line_terminator) {
         return None;
     }
-    Some(token.trim_matches(is_js_space))
-}
-
-/// The characters that JavaScript's `\s` and `trim` remove: white space and line terminators.
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
+    Some(token.trim_matches(draggy_js::is_space))
 }
 
 /// The characters that `.` does not match in a regular expression.
@@ -606,22 +600,11 @@ pub fn read_completion_request(body: &Value) -> Result<CompletionRequest, Comple
     })
 }
 
-/// A part is refused when it names a type that is truthy and is not "text". A missing or falsy type passes.
+/// A part is refused when it names a type that is draggy_js::truthy and is not "text". A missing or falsy type passes.
 fn is_non_text_part(part: &Value) -> bool {
     match part.get("type") {
-        Some(kind) => truthy(kind) && kind.as_str() != Some("text"),
+        Some(kind) => draggy_js::truthy(kind) && kind.as_str() != Some("text"),
         None => false,
-    }
-}
-
-/// JavaScript truthiness for a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -629,75 +612,8 @@ fn truthy(value: &Value) -> bool {
 fn part_text(part: &Value) -> String {
     match part.get("text") {
         None | Some(Value::Null) => String::new(),
-        Some(text) => js_string(text),
+        Some(text) => draggy_js::to_string(text),
     }
-}
-
-/// `String(value)` for a JSON value, as a text part is converted.
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => js_number(number.as_f64().unwrap_or(f64::NAN)),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    js_string(item)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// `Number.prototype.toString` for a double: shortest digits, in fixed or exponent form as JavaScript picks.
-fn js_number(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-
-    let sign = if value < 0.0 { "-" } else { "" };
-    // `{:e}` gives the shortest digits that round-trip, such as `1.5e-7`.
-    let scientific = format!("{:e}", value.abs());
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .unwrap_or((scientific.as_str(), "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let point = exponent + 1;
-    let count = digits.len() as i32;
-
-    let body = if count <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - count) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat((-point) as usize))
-    } else {
-        let e = point - 1;
-        let e_sign = if e < 0 { "-" } else { "+" };
-        if digits.len() == 1 {
-            format!("{digits}e{e_sign}{}", e.abs())
-        } else {
-            format!("{}.{}e{e_sign}{}", &digits[..1], &digits[1..], e.abs())
-        }
-    };
-    format!("{sign}{body}")
 }
 
 /// An error body in the shape OpenAI clients know how to show.
@@ -759,7 +675,8 @@ pub fn chunk_line(
 }
 
 /// A whole reply in one piece, with its token usage.
-pub fn completion_body(id: &str, model: &str, created: i64, content: &str, usage: Usage) -> String {
+pub fn completion_body(id: &str, created: i64, reply: &Reply) -> String {
+    let usage = reply.usage;
     #[derive(Serialize)]
     struct Completion<'a> {
         id: &'a str,
@@ -790,14 +707,14 @@ pub fn completion_body(id: &str, model: &str, created: i64, content: &str, usage
         id,
         object: "chat.completion",
         created,
-        model,
+        model: &reply.model,
         choices: [Choice {
             index: 0,
             message: Message {
                 role: "assistant",
-                content,
+                content: &reply.content,
             },
-            finish_reason: "stop",
+            finish_reason: reply.finish.as_str(),
         }],
         usage: Counts {
             prompt_tokens: usage.prompt_tokens,
@@ -992,6 +909,7 @@ struct Frames {
     id: String,
     created: i64,
     model: String,
+    limits: Limits,
     finished: bool,
     cancel: Option<DropGuard>,
 }
@@ -1001,35 +919,50 @@ impl Frames {
         match update {
             Some(Update::Model(name)) => self.model = name,
             Some(Update::Text(text)) => {
-                if !text.is_empty() {
-                    self.pending.push_back(chunk_line(
-                        &self.id,
-                        &self.model,
-                        self.created,
-                        Some(&text),
-                        None,
-                    ));
+                let ready = self.limits.push(&text);
+                self.say(&ready);
+                if let Some(finish) = self.limits.cut() {
+                    self.close(finish);
+                    // The agent has no more to say to this client, so its turn ends here.
+                    self.cancel = None;
+                    self.finished = true;
                 }
             }
             Some(Update::Finished(Ok(reply))) => {
-                let model = if reply.model.is_empty() {
-                    self.model.clone()
-                } else {
-                    reply.model
-                };
-                self.pending.push_back(chunk_line(
-                    &self.id,
-                    &model,
-                    self.created,
-                    None,
-                    Some("stop"),
-                ));
-                self.pending.push_back(DONE_FRAME.to_owned());
+                let rest = self.limits.rest();
+                self.say(&rest);
+                if !reply.model.is_empty() {
+                    self.model = reply.model;
+                }
+                self.close(self.limits.cut().unwrap_or(reply.finish));
                 self.end();
             }
             Some(Update::Finished(Err(error))) => self.fail(&failure_message(&error)),
             None => self.fail(REPLY_FAILED),
         }
+    }
+
+    fn say(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.pending.push_back(chunk_line(
+                &self.id,
+                &self.model,
+                self.created,
+                Some(text),
+                None,
+            ));
+        }
+    }
+
+    fn close(&mut self, finish: Finish) {
+        self.pending.push_back(chunk_line(
+            &self.id,
+            &self.model,
+            self.created,
+            None,
+            Some(finish.as_str()),
+        ));
+        self.pending.push_back(DONE_FRAME.to_owned());
     }
 
     fn fail(&mut self, message: &str) {
@@ -1292,6 +1225,15 @@ async fn handle_request<B: Backend, E: Env>(
         }
     };
 
+    // An alias is looked up before an Ollama body is converted, which drops the tag the alias may be saved with.
+    let renamed = parsed.get("model").and_then(Value::as_str);
+    let renamed = if path.starts_with("/api/") {
+        renamed.map(|name| ollama::wanted_model(name, &settings.aliases))
+    } else {
+        renamed.and_then(|name| settings::resolve_alias(name, &settings.aliases))
+    }
+    .map(str::to_owned);
+
     // Responses and Messages bodies become chat bodies and always go to the model.
     let mut opts = Opts::default();
     if let Some(dialect) = dialect {
@@ -1303,7 +1245,11 @@ async fn handle_request<B: Backend, E: Env>(
                 shared.env.now_unix(),
             )
         {
-            return json_response(StatusCode::OK, reply.to_string());
+            let name = renamed.as_deref().unwrap_or("");
+            return match routes::unknown_model(&shared, name, Some(dialect)).await {
+                Some(refusal) => refusal,
+                None => json_response(StatusCode::OK, reply.to_string()),
+            };
         }
         opts.web_search = search::requested(dialect, &parsed);
         if dialect == Dialect::Messages {
@@ -1337,11 +1283,6 @@ async fn handle_request<B: Backend, E: Env>(
         }
     }
 
-    let renamed = parsed
-        .get("model")
-        .and_then(Value::as_str)
-        .and_then(|name| settings::resolve_alias(name, &settings.aliases))
-        .map(str::to_owned);
     if let Some(name) = renamed {
         parsed["model"] = Value::String(name);
     }
@@ -1368,6 +1309,17 @@ async fn handle_request<B: Backend, E: Env>(
             TOO_LARGE,
             "invalid_request_error",
         );
+    }
+
+    let looks_up_its_own = matches!(
+        path.as_str(),
+        "/v1/embeddings" | "/api/show" | "/api/embed" | "/api/embeddings"
+    );
+    if !looks_up_its_own {
+        let name = parsed.get("model").and_then(Value::as_str).unwrap_or("");
+        if let Some(refusal) = routes::unknown_model(&shared, name, dialect).await {
+            return refusal;
+        }
     }
 
     match path.as_str() {
@@ -1403,7 +1355,7 @@ async fn handle_request<B: Backend, E: Env>(
                 Ok(permit) => permit,
                 Err(busy) => return busy,
             };
-            complete(&shared, request, permit).await
+            complete(&shared, request, Limits::of(&parsed), permit).await
         }
         Err(error) => error_response(
             StatusCode::BAD_REQUEST,
@@ -1605,6 +1557,7 @@ async fn model_response<B: Backend, E: Env>(
 async fn complete<B: Backend, E: Env>(
     shared: &Shared<B, E>,
     request: CompletionRequest,
+    limits: Limits,
     permit: Permit,
 ) -> Response {
     let stream = request.stream;
@@ -1634,13 +1587,8 @@ async fn complete<B: Backend, E: Env>(
     });
 
     if !stream {
-        let outcome = next_outcome(&mut rx).await;
-        let _ = cancel_on_drop.disarm();
-        return match outcome {
-            Some(Ok(reply)) => json_response(
-                StatusCode::OK,
-                completion_body(&id, &reply.model, created, &reply.content, reply.usage),
-            ),
+        return match next_outcome(&mut rx, limits, model, chars, cancel_on_drop).await {
+            Some(Ok(reply)) => json_response(StatusCode::OK, completion_body(&id, created, &reply)),
             Some(Err(error)) => {
                 tracing::warn!(target: "net.api", streamed = false, "chat completion failed");
                 error_response(
@@ -1666,6 +1614,7 @@ async fn complete<B: Backend, E: Env>(
         id,
         created,
         model,
+        limits,
         finished: false,
         cancel: Some(cancel_on_drop),
     };
@@ -1683,15 +1632,50 @@ async fn complete<B: Backend, E: Env>(
         .into_response()
 }
 
+/// The reply once it is finished, or as soon as it reaches one of the client's limits, which ends the agent's turn.
 async fn next_outcome(
     rx: &mut mpsc::UnboundedReceiver<Update>,
+    limits: Limits,
+    mut model: String,
+    prompt_chars: usize,
+    cancel: DropGuard,
 ) -> Option<Result<Reply, BackendError>> {
+    let mut streamed = limits.clone();
+    let mut content = String::new();
     while let Some(update) = rx.recv().await {
-        if let Update::Finished(outcome) = update {
-            return Some(outcome);
+        match update {
+            Update::Model(name) => model = name,
+            Update::Text(text) => {
+                content.push_str(&streamed.push(&text));
+                if let Some(finish) = streamed.cut() {
+                    let usage = Usage {
+                        prompt_tokens: estimate_tokens(prompt_chars),
+                        response_tokens: estimate_tokens(content.chars().count()),
+                    };
+                    return Some(Ok(Reply {
+                        model,
+                        content,
+                        usage,
+                        finish,
+                    }));
+                }
+            }
+            Update::Finished(outcome) => {
+                let _ = cancel.disarm();
+                return Some(outcome.map(|reply| within(limits, reply)));
+            }
         }
     }
     None
+}
+
+/// The finished reply cut to the client's limits, for text that did not arrive piece by piece.
+fn within(mut limits: Limits, mut reply: Reply) -> Reply {
+    let mut content = limits.push(&reply.content);
+    content.push_str(&limits.rest());
+    reply.content = content;
+    reply.finish = limits.cut().unwrap_or(reply.finish);
+    reply
 }
 
 async fn next_frame(mut frames: Frames) -> Option<(Result<Bytes, Infallible>, Frames)> {

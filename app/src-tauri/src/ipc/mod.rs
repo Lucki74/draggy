@@ -44,6 +44,7 @@ mod heretic;
 pub(crate) mod hooks;
 mod images;
 mod import;
+pub(crate) mod keyring;
 pub(crate) mod library;
 mod logs;
 pub(crate) mod lsp;
@@ -124,6 +125,7 @@ impl Registry {
         github::register_all(&mut registry);
         worktree::register_all(&mut registry);
         web::register_all(&mut registry);
+        keyring::register_all(&mut registry);
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
         storage::register_all(&mut registry);

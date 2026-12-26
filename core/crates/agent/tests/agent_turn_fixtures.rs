@@ -12,7 +12,7 @@ use draggy_agent::agent_loop::{
     GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission,
     PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta,
     ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unanswered, WireMessage, run_turn,
+    Unanswered, WireMessage, is_remote, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
@@ -29,7 +29,7 @@ use draggy_agent::subagent::{
     SubagentInbox, SubagentUpdate, run_child_loop,
 };
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
-use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
+use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition, read_arguments};
 use serde_json::{Map, Value, json};
 
 const AREA: &str = "agentturn";
@@ -176,7 +176,11 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
                 .map(|call| ToolCall {
                     id: call["id"].as_str().map(str::to_string),
                     name: text(call, "name"),
-                    arguments: call["arguments"].clone(),
+                    // Arguments given as text arrive as they are, which is how a case sends broken ones.
+                    arguments: match call["arguments"].as_str() {
+                        Some(text) => read_arguments(text),
+                        None => call["arguments"].clone(),
+                    },
                 })
                 .collect()
         })
@@ -485,12 +489,13 @@ impl Engine for FakeEngine {
 
     fn peek_context_size(
         &mut self,
-        _model: &str,
+        model: &str,
         prompt_tokens: i64,
         max_context: Option<i64>,
         fixed: Option<FixedContext>,
     ) -> i64 {
         match fixed {
+            _ if is_remote(model) => max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH),
             Some(FixedContext::Max) => max_context.unwrap_or(FALLBACK_CONTEXT_LENGTH),
             Some(FixedContext::Tokens(tokens)) => tokens,
             None => self.under_ceiling(self.tally.max(Self::pick(prompt_tokens, max_context))),
@@ -502,7 +507,10 @@ impl Engine for FakeEngine {
         self.tally = size;
     }
 
-    fn next_context_size(&mut self, _model: &str, max_context: Option<i64>) -> Option<i64> {
+    fn next_context_size(&mut self, model: &str, max_context: Option<i64>) -> Option<i64> {
+        if is_remote(model) {
+            return None;
+        }
         self.next_from(max_context, 0)
     }
 
@@ -716,6 +724,8 @@ struct HostState {
     tool_hooks: Option<Value>,
     /// The case logs each SessionStart and Stop hook.
     lifecycle_hooks: bool,
+    /// What the SessionStart hook prints, which joins the model's context.
+    start_hook_says: Option<String>,
 }
 
 #[derive(Clone)]
@@ -812,7 +822,10 @@ impl TurnHost for FakeHost {
                 .events
                 .push(json!({"type": "hook", "event": event.name()}));
         }
-        HookDecision::Continue { context: None }
+        let context = (event == HookEvent::SessionStart)
+            .then(|| self.state.borrow().start_hook_says.clone())
+            .flatten();
+        HookDecision::Continue { context }
     }
 
     fn command_places(&mut self) -> Option<&mut dyn CommandPlaces> {
@@ -924,6 +937,9 @@ impl TurnObserver for FakeObserver {
                     log.events
                         .push(json!({"type": "outOfContext", "value": value}));
                 }
+                TurnEvent::StartContext(context) => log
+                    .events
+                    .push(json!({"type": "startContext", "context": context})),
                 TurnEvent::Metrics(metrics) => log.events.push(json!({
                     "type": "metrics",
                     "promptTokens": count(metrics.prompt_tokens),
@@ -1431,8 +1447,9 @@ fn turn_request(input: &Value) -> TurnRequest {
             content: seed["content"].as_str().unwrap_or_default().to_string(),
             text_content: seed["textContent"].as_str().unwrap_or_default().to_string(),
             steps: serde_json::from_value(seed["steps"].clone()).unwrap_or_default(),
+            tool_results: seed.get("toolResults").map(strings).unwrap_or_default(),
         }),
-        compaction: None,
+        compaction: serde_json::from_value(input["compaction"].clone()).expect("a fold's notes"),
         permission: permission_of(&input["permission"]),
         context_base: None,
         subagent: subagent_config(input),
@@ -1464,6 +1481,9 @@ fn result_shape(result: &AgentResult, log: &EventLog, input: &Value) -> Value {
         "approvals": log.approvals,
         "grants": log.grants,
     });
+    if let Some(ending) = result.ending {
+        shape["ending"] = json!(ending);
+    }
     if flag(input, "windowDetails") {
         shape["toolResults"] = json!(result.tool_results);
         shape["outOfContextInfo"] = json!(result.out_of_context_info);
@@ -1551,6 +1571,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
             pass_budget: budget("passBudget"),
             tool_hooks: input.get("toolHooks").cloned(),
             lifecycle_hooks: flag(input, "lifecycleHooks"),
+            start_hook_says: input["startHookSays"].as_str().map(str::to_string),
             places: input["commandPlaces"].as_array().map(|places| {
                 places
                     .iter()
@@ -1649,6 +1670,23 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     (shape, error)
 }
 
+/// Each language's JSON parser words an error its own way, so the cases only pin that its words are there.
+fn without_parser_words(outcome: &Value) -> Value {
+    const MARK: &str = "Parse error: ";
+    let shape = outcome.to_string();
+    let mut parts = shape.split(MARK);
+    let mut kept = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let end = part
+            .find("\\n")
+            .expect("the line of the parser's words ends");
+        kept.push_str(MARK);
+        kept.push_str("(parser)");
+        kept.push_str(&part[end..]);
+    }
+    serde_json::from_str(&kept).expect("the outcome still reads as JSON")
+}
+
 #[test]
 fn whole_turns_match_the_typescript_loop() {
     let files = draggy_testkit::files(AREA);
@@ -1670,6 +1708,7 @@ fn whole_turns_match_the_typescript_loop() {
                     failures.push(format!("{name}: error {message:?} lacks {contains:?}"));
                 }
             }
+            let actual = without_parser_words(&actual);
             if actual != expected {
                 failures.push(format!(
                     "{name}\n  expected: {}\n  actual:   {}",

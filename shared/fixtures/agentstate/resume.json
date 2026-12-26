@@ -1294,6 +1294,38 @@
       "expected": {
         "RESUME_BUDGET": 2000
       }
+    },
+    {
+      "name": "a copied recap heading goes with the bullets under it, however often it repeats",
+      "input": {
+        "op": "stripWorkRecap",
+        "text": "[Work done in this reply]\n- Search results already gathered:\n\n[Work done in this reply]\n- Search results already gathered:"
+      },
+      "expected": ""
+    },
+    {
+      "name": "the answer around a copied recap stays",
+      "input": {
+        "op": "stripWorkRecap",
+        "text": "Let me search.\n\n[Work done in this reply]\n- Search results already gathered:\n\n\n\nDeepSeek is the latest.\n\n\n\nIt came out in May."
+      },
+      "expected": "Let me search.\n\nDeepSeek is the latest.\n\nIt came out in May."
+    },
+    {
+      "name": "ordinary text and lists are left alone",
+      "input": {
+        "op": "stripWorkRecap",
+        "text": "  Steps:\n- one\n- two\n\n\n\nDone "
+      },
+      "expected": "  Steps:\n- one\n- two\n\n\n\nDone "
+    },
+    {
+      "name": "indented and starred bullets under the heading go too",
+      "input": {
+        "op": "stripWorkRecap",
+        "text": "  [Work done in this reply]  \n  * one\n\t• two\n-three stays\n- four stays"
+      },
+      "expected": "-three stays\n- four stays"
     }
   ]
 }

@@ -6,13 +6,13 @@ pub mod launch;
 pub mod pipe;
 pub mod pty;
 pub mod sanitize;
-pub mod shells;
 pub mod tasks;
 pub mod vm;
 
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use draggy_diagnostics::Diagnostics;
+pub use draggy_tools::shells;
 
 pub static TERMINALS: LazyLock<pty::Host> = LazyLock::new(pty::Host::default);
 static DIAG: OnceLock<Arc<Diagnostics>> = OnceLock::new();

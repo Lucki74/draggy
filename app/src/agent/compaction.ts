@@ -1,10 +1,10 @@
 import { beginLlamaWork } from "../llama";
 import { ggufModelName } from "../ai/engineAdapter";
-import { safeJsonParse } from "../utils";
-import type { CompactionState, Message } from "../types";
+import { isBinary, safeJsonParse } from "../utils";
+import type { Attachment, CompactionState, Message } from "../types";
 import { chatEndpoint } from "../ai/providers";
 import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
-import { FALLBACK_CHARS_PER_TOKEN } from "./contextFit";
+import { FALLBACK_CHARS_PER_TOKEN, shrinkText } from "./contextFit";
 
 /** Folds the older part of a chat into notes, so it never hits the context wall. Appends rather
  * than rewrites, triggers off the model's maximum, and runs after a turn. */
@@ -26,12 +26,19 @@ export const MIN_FOLD_MESSAGES = 4;
 /** How long a summary may run, so folding cannot itself fill the window. */
 export const SUMMARY_CHAR_BUDGET = 3000;
 
-/** Per message, in the transcript handed to the summariser. */
+/** Per message, in the transcript handed to the summariser: its words, its files together, its tool output together. */
 const TRANSCRIPT_MESSAGE_LIMIT = 4000;
+const TRANSCRIPT_FILES_LIMIT = 3000;
+const TRANSCRIPT_RESULTS_LIMIT = 3000;
 
 /** Tokens the summariser may produce. Bounded so a fold cannot run away. */
-const SUMMARY_NUM_PREDICT = 1024;
+export const SUMMARY_NUM_PREDICT = 1024;
 
+/** The same for a model that reasons although it was asked not to, so it gets past its thoughts to the notes. */
+const SUMMARY_THINKING_PREDICT = 4096;
+
+/** The least transcript a request carries, however small the window. */
+const SMALLEST_PIECE_CHARS = 1000;
 
 export interface CompactionPlan {
   /** Where this fold starts: the end of whatever was already folded. */
@@ -55,6 +62,8 @@ export function messageTexts(message: Message): string[] {
   for (const attachment of message.attachments || []) {
     texts.push(attachment.name, attachment.content || "");
   }
+
+  if (message.startContext) texts.push(message.startContext);
 
   // A reply goes back with its reasoning and a recap of its tool work, which the fold has to count.
   if (message.role === "assistant") {
@@ -113,6 +122,8 @@ export function conversationTexts(
   existing?: CompactionState | null,
 ): string[] {
   const texts = existing ? [existing.summary] : [];
+  // What a session-start hook said is sent beside the notes, so a fold does not take it out of the count.
+  for (const message of messages.slice(0, existing?.throughIndex ?? 0)) texts.push(message.startContext ?? "");
   for (const message of messages.slice(existing?.throughIndex ?? 0)) texts.push(...messageTexts(message));
   return texts;
 }
@@ -164,28 +175,43 @@ export function planCompaction(
   return { foldFrom, foldThrough };
 }
 
-/** The messages of a fold, for the summariser. Attachments are named but not included: 50 KB of
- * spreadsheet would consume the whole summary. */
-export function renderTranscript(messages: Message[]): string {
+/** Whether an attachment's content is words the summariser can read, not a picture, a video or bytes. */
+function isTextFile(file: Attachment): boolean {
+  if (/^(image|video)\//.test(file.type) || !file.content?.trim()) return false;
+  return !file.content.startsWith("data:") && !isBinary(file.content);
+}
+
+/** One message for the summariser, at most about `roomChars` long. Files and tool output come as excerpts, since the
+ * notes replace them and nothing else would remember what was in them. */
+function renderMessage(message: Message, roomChars: number): string {
+  const who = message.role === "user" ? "User" : "Assistant";
+  const body = shrinkText((message.content || "").trim(), TRANSCRIPT_MESSAGE_LIMIT);
+  const files = message.attachments || [];
+  const texts = files.filter(isTextFile);
+  const results = (message.toolResults || []).filter((result) => result.trim());
+
+  const parts = [`${who}: ${body || "(no text)"}`];
+  if (files.length > 0) parts.push(`[attached: ${files.map((file) => file.name).join(", ")}]`);
+  for (const file of texts) {
+    parts.push(`[from ${file.name}]\n${shrinkText(file.content.trim(), Math.floor(TRANSCRIPT_FILES_LIMIT / texts.length))}`);
+  }
+  for (const result of results) {
+    parts.push(`[tool output]\n${shrinkText(result.trim(), Math.floor(TRANSCRIPT_RESULTS_LIMIT / results.length))}`);
+  }
+  return shrinkText(parts.join("\n"), roomChars);
+}
+
+/** The messages of a fold, for the summariser, none longer than about `roomChars`. */
+export function renderTranscript(messages: Message[], roomChars = Infinity): string {
   return messages
     .filter((message) => message.notice !== "skill_draft")
-    .map((message) => {
-      const who = message.role === "user" ? "User" : "Assistant";
-      const body = (message.content || "").slice(0, TRANSCRIPT_MESSAGE_LIMIT).trim();
-
-      const files = (message.attachments || [])
-        .map((attachment) => attachment.name)
-        .join(", ");
-
-      const noted = files ? `\n[attached: ${files}]` : "";
-      return `${who}: ${body || "(no text)"}${noted}`;
-    })
+    .map((message) => renderMessage(message, roomChars))
     .join("\n\n");
 }
 
 const SUMMARY_SYSTEM = `You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
 
-Write facts, not narration. "The user is working on a project and asked several questions" is worthless. "Budget is 4200 GBP; deadline 14 March; user rejected Postgres and chose SQLite" is what this is for.
+Write facts, not narration. That something was discussed or asked is worthless.
 
 Keep, in this order of priority: decisions reached and the reasons for them; names, numbers, dates, versions, paths, identifiers and exact quotes that matter; what the user is trying to achieve; anything the user asked for that has not been delivered yet; corrections the user made.
 
@@ -193,13 +219,19 @@ Drop: pleasantries, restatements, your own reasoning, anything already supersede
 
 Write plain prose or short dashed lines. No headings, no preamble, no closing remark. Do not address the user. Do not say "the conversation" or "in summary". Start with the first fact.`;
 
+export interface SummaryMessage {
+  role: "system" | "user";
+  content: string;
+}
+
 /** Extends a summary rather than rewriting it. A rewrite changes the front of the wire, throwing
  * away the cached prefix on every fold. */
 export function buildSummaryMessages(
   previous: string | null,
   slice: Message[],
-): { role: "system" | "user"; content: string }[] {
-  const transcript = renderTranscript(slice);
+  roomChars = Infinity,
+): SummaryMessage[] {
+  const transcript = renderTranscript(slice, roomChars);
 
   const instruction = previous
     ? `Here are notes already written about the earlier part of this conversation:
@@ -237,17 +269,48 @@ export function appendSummary(previous: string | null, addition: string): string
   return `${previous}\n\n${next}`;
 }
 
-/** Trims an oversized summary, oldest first. The one operation that disturbs the prefix, and only
- * when the notes themselves have become the problem. */
-export function trimSummary(summary: string, budget = SUMMARY_CHAR_BUDGET): string {
+/** Newest notes kept word for word when the older ones are summarised again. */
+const RECENT_NOTES_CHARS = 1000;
+
+/** What the older notes are asked to fit in, which leaves room for a few more folds. */
+const CONDENSED_NOTES_CHARS = 1200;
+
+/** Splits notes that grew too long into the older ones, to be summarised again, and the newest, kept as they are. */
+export function splitNotes(summary: string): { older: string; recent: string } {
+  const sections = summary.split("\n\n");
+  let from = sections.length;
+  while (from > 1 && sections.slice(from - 1).join("\n\n").length <= RECENT_NOTES_CHARS) from--;
+  return { older: sections.slice(0, from).join("\n\n"), recent: sections.slice(from).join("\n\n") };
+}
+
+/** Asks for the older notes again in less space. This changes the front of the wire, so it waits until the notes
+ * themselves have become the problem. */
+export function buildCondenseMessages(older: string, roomChars = Infinity): SummaryMessage[] {
+  return [
+    { role: "system", content: SUMMARY_SYSTEM },
+    {
+      role: "user",
+      content: `These are your notes so far. They have grown too long. Write them again in at most ${CONDENSED_NOTES_CHARS} characters. Merge what repeats, shorten what can be said in fewer words, and leave out only what a later note replaced. Keep every decision, name, number, path and open request that still matters.
+
+${shrinkText(older, roomChars)}`,
+    },
+  ];
+}
+
+/** Heads notes that lost their oldest part, so the model does not take them for the whole record. */
+const NOTES_LEFT_OUT = "[The oldest notes no longer fit and were left out.]";
+
+/** The last resort for notes that could not be summarised again: drops the oldest and says so. */
+export function trimSummary(summary: string, budget: number): string {
   if (summary.length <= budget) return summary;
 
-  const sections = summary.split("\n\n");
-  while (sections.length > 1 && sections.join("\n\n").length > budget) {
+  const room = Math.max(1, budget - NOTES_LEFT_OUT.length - 2);
+  const sections = summary.split("\n\n").filter((section) => section !== NOTES_LEFT_OUT);
+  while (sections.length > 1 && sections.join("\n\n").length > room) {
     sections.shift();
   }
 
-  return sections.join("\n\n").slice(-budget);
+  return `${NOTES_LEFT_OUT}\n\n${sections.join("\n\n").slice(-room)}`;
 }
 
 export interface CompactionRequest {
@@ -260,18 +323,31 @@ export interface CompactionRequest {
   signal?: AbortSignal;
 }
 
+/** Tokens a summary request asks for. A model that thinks first gets more, but never over half its window. */
+function summaryTokens(windowTokens: number | null, thinks: boolean): number {
+  if (!thinks) return SUMMARY_NUM_PREDICT;
+  return Math.max(SUMMARY_NUM_PREDICT, Math.min(SUMMARY_THINKING_PREDICT, Math.floor((windowTokens ?? Infinity) / 2)));
+}
+
 /** Transcript characters one summary request can carry. Counted at two characters a token, as code and
  * Cyrillic run, with the instructions, the notes so far and the reply taken out. */
-export function summaryRoomChars(windowTokens: number | null, previous: string | null): number {
+export function summaryRoomChars(windowTokens: number | null, previous: string | null, replyTokens = SUMMARY_NUM_PREDICT): number {
   if (windowTokens === null) return Infinity;
-  return (windowTokens - SUMMARY_NUM_PREDICT) * 2 - SUMMARY_SYSTEM.length - (previous?.length ?? 0);
+  const room = (windowTokens - replyTokens) * 2 - SUMMARY_SYSTEM.length - (previous?.length ?? 0);
+  return Math.max(SMALLEST_PIECE_CHARS, room);
+}
+
+/** The longest the notes may get when they cannot be summarised again: the next fold still has to fit beside them. */
+function notesLimit(windowTokens: number | null): number {
+  const room = summaryRoomChars(windowTokens, null) - TRANSCRIPT_MESSAGE_LIMIT;
+  return Math.min(2 * SUMMARY_CHAR_BUDGET, Math.max(SUMMARY_CHAR_BUDGET, room));
 }
 
 /** The longest run from the start of `plan` whose transcript fits `roomChars`, never less than one message. */
 export function firstChunk(messages: Message[], plan: CompactionPlan, roomChars: number): CompactionPlan {
   let chars = 0;
   for (let index = plan.foldFrom; index < plan.foldThrough; index++) {
-    chars += renderTranscript([messages[index]]).length + 2;
+    chars += renderTranscript([messages[index]], roomChars).length + 2;
     if (chars > roomChars && index > plan.foldFrom) return { foldFrom: plan.foldFrom, foldThrough: index };
   }
   return plan;
@@ -292,25 +368,35 @@ export async function runCompaction(
     let from = request.plan.foldFrom;
     let cap = Infinity;
     let halvings = 0;
+    let thinks = false;
     while (from < request.plan.foldThrough) {
-      const room = Math.min(cap, summaryRoomChars(request.windowTokens, state?.summary ?? null));
+      const replyTokens = summaryTokens(request.windowTokens, thinks);
+      const room = Math.min(cap, summaryRoomChars(request.windowTokens, state?.summary ?? null, replyTokens));
       const chunk = firstChunk(request.messages, { foldFrom: from, foldThrough: request.plan.foldThrough }, room);
-      let next: CompactionState | null;
+      const slice = request.messages.slice(chunk.foldFrom, chunk.foldThrough);
+      let reply: SummaryReply;
       try {
-        next = await fold({ ...request, plan: chunk, existing: state });
+        reply = await askForNotes(request, buildSummaryMessages(state?.summary ?? null, slice, room), replyTokens);
       } catch (error) {
         if (!progressed || request.signal?.aborted) throw error;
         logSwallow("agent.compaction", error, "summary request threw, the pieces already folded are kept");
         break;
       }
-      if (!next) {
+      if ("refused" in reply) {
+        if (reply.refused === "onlyThoughts") {
+          if (thinks) break;
+          thinks = true;
+          continue;
+        }
         // A window the provider does not state can still refuse the piece, so a smaller one is tried.
-        if (chunk.foldThrough - chunk.foldFrom < 2 || halvings >= PIECE_HALVINGS) break;
-        cap = renderTranscript(request.messages.slice(chunk.foldFrom, chunk.foldThrough)).length / 2;
+        const size = renderTranscript(slice, room).length;
+        if (size <= SMALLEST_PIECE_CHARS || halvings >= PIECE_HALVINGS) break;
+        cap = size / 2;
         halvings++;
         continue;
       }
-      state = next;
+      const summary = await keepShort(request, appendSummary(state?.summary ?? null, reply.notes), replyTokens);
+      state = { throughIndex: chunk.foldThrough, summary, updatedAt: Date.now() };
       progressed = true;
       from = chunk.foldThrough;
     }
@@ -320,57 +406,64 @@ export async function runCompaction(
   }
 }
 
-async function fold(request: CompactionRequest): Promise<CompactionState | null> {
-  const { model, messages, plan, existing = null, signal } = request;
+/** Notes over their budget have their older part summarised again. When that fails they stay as they are for the next
+ * fold to try, up to the limit where the oldest have to go. */
+async function keepShort(request: CompactionRequest, summary: string, replyTokens: number): Promise<string> {
+  if (summary.length <= SUMMARY_CHAR_BUDGET) return summary;
+  const limit = notesLimit(request.windowTokens);
+  const { older, recent } = splitNotes(summary);
+  try {
+    const messages = buildCondenseMessages(older, summaryRoomChars(request.windowTokens, null, replyTokens));
+    const reply = await askForNotes(request, messages, replyTokens);
+    if ("notes" in reply && reply.notes.length < older.length) return trimSummary(appendSummary(reply.notes, recent), limit);
+  } catch (error) {
+    if (request.signal?.aborted) throw error;
+    logSwallow("agent.compaction", error, "long notes could not be summarised again, kept as they are");
+  }
+  return trimSummary(summary, limit);
+}
 
-  const slice = messages.slice(plan.foldFrom, plan.foldThrough);
-  if (slice.length === 0) return null;
+/** What a summary request brought: notes, or why there are none. */
+export type SummaryReply = { notes: string } | { refused: "failed" | "onlyThoughts" };
 
-  const summaryMessages = buildSummaryMessages(existing?.summary ?? null, slice);
+/** Reads the notes out of a reply. Reasoning is never taken for them: it is about writing notes, not the notes. */
+export function readSummaryReply(ok: boolean, body: string): SummaryReply {
+  if (!ok) return { refused: "failed" };
+  const message = safeJsonParse<{
+    choices?: [{ message?: { content?: string; reasoning_content?: string } }];
+  }>(body)?.choices?.[0]?.message;
+  const content = message?.content?.trim() ?? "";
+  const notes = content
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/gi, "")
+    // Some templates open the reasoning in the prompt, so only its end shows.
+    .replace(/^[\s\S]*<\/think>/gi, "")
+    .trim();
+  if (notes) return { notes };
+  return { refused: content || message?.reasoning_content?.trim() ? "onlyThoughts" : "failed" };
+}
 
-  const response = await loggedFetch(chatEndpoint(model), {
+async function askForNotes(request: CompactionRequest, messages: SummaryMessage[], replyTokens: number): Promise<SummaryReply> {
+  const response = await loggedFetch(chatEndpoint(request.model), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: ggufModelName(model),
+      model: ggufModelName(request.model),
       stream: false,
       temperature: 0.2,
-      max_tokens: SUMMARY_NUM_PREDICT,
-      messages: summaryMessages,
+      max_tokens: replyTokens,
+      messages,
       chat_template_kwargs: { enable_thinking: false },
       think: false,
     }),
-    signal,
+    signal: request.signal,
   });
 
-  if (!response.ok) {
-    logRendererEvent("agent.compaction", "WARN", "summary request failed", { status: response.status });
-    return null;
+  const reply = readSummaryReply(response.ok, response.ok ? await response.text() : "");
+  if ("refused" in reply) {
+    logRendererEvent("agent.compaction", "WARN", "summary request brought no notes", { status: response.status, reason: reply.refused });
   }
-
-  const rawText = await response.text();
-  const parsed = safeJsonParse<{
-    choices?: [{ message?: { content?: string; reasoning_content?: string } }];
-  }>(rawText);
-  const choice = parsed?.choices?.[0]?.message;
-  const rawWritten = choice?.content?.trim() || choice?.reasoning_content?.trim() || "";
-  const written = rawWritten
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*$/gi, "")
-    .replace(/<\/think>/gi, "")
-    .trim();
-
-  // A model that returns nothing has not compacted anything, and recording an
-  // empty summary would throw the folded messages away for good.
-  if (!written) return null;
-
-  const summary = trimSummary(appendSummary(existing?.summary ?? null, written));
-
-  return {
-    throughIndex: plan.foldThrough,
-    summary,
-    updatedAt: Date.now(),
-  };
+  return reply;
 }
 
 /** Whether a summary still describes this conversation. Editing inside the folded range rewrites

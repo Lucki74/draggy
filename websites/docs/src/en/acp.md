@@ -112,6 +112,8 @@ The modes match the app's [permissions](doc:permissions), except that `yolo` sti
 
 A question offers **Allow once** and **Reject**. For a file inside the project folder it also offers **Always allow this path in this session**. The **Never allow** rules you saved in the app for every project hold here too.
 
+Your [hooks](doc:permissions) run here as well: the ones you added in the app, and the ones in the project's `.draggy/hooks.json` while it is the text you trusted in the app. Draggy skips a file you have not trusted and says so.
+
 > [!IMPORTANT]
 > In every mode, `yolo` included, commands run in the sandbox VM when it is set up. Without the sandbox, every command asks you first, one by one, in every mode but `plan`.
 
@@ -149,7 +151,7 @@ Memory, the interactive browser and image generation are the app's alone, and `d
 ## Sessions and prompts
 
 - The editor's model menu lists the chosen model and the others Draggy knows for that provider. A model you pick (`session/set_model`) applies from the next prompt.
-- After each prompt Draggy saves the session in the `acp-sessions` folder of its data folder, a database apart from the app's chats. The editor can open it again later (`session/load`), with its conversation and mode.
+- After each prompt Draggy saves the session in the `acp-sessions` folder of its data folder, a database apart from the app's chats. The editor can open it again later (`session/load`), with its conversation, its tool calls and its mode.
 - Images go to the model with the prompt: PNG, JPEG, WebP and GIF, up to 20 MiB each and 10 per prompt.
 - Up to 64 files mentioned with `@` go along too. A text file longer than 256 KiB is cut, and the model is told to read the rest.
 - Stopping the reply in the editor (`session/cancel`) cancels the turn, including a permission question that is still open.
@@ -169,5 +171,4 @@ When the editor offers terminals (`clientCapabilities.terminal`), a command that
 
 - Audio in prompts.
 - MCP servers over SSE.
-- The tool calls of earlier prompts in a session the editor opens again. It sees the earlier prompts and answers only, so the model reads a file again when it needs it.
 - Signing in to ChatGPT or Claude directly. Use them through the running Draggy app instead.

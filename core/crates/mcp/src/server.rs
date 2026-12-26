@@ -1,21 +1,27 @@
 //! The servers Draggy runs: starting each one, calling its tools and stopping it. Processes and HTTP come in through
 //! traits, so tests answer with scripts. A call runs on a `LinkHandle`, outside the lock on `Servers`.
 
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::Notify;
 
 use crate::catalogue::{Config as CatalogueConfig, Entry, command_for, missing_requirements};
 use crate::definition::{
     Definition, LocalDefinition, RemoteCredentials, ServerConfig, api_key_headers, definition_for,
     direct_definition,
 };
-use crate::http::{PROTOCOL_VERSION, Transport, TransportError};
+use crate::http::{
+    PROTOCOL_VERSION, Transport, TransportError, announces_tools, is_event_stream, loggable,
+    message_of_line,
+};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
+use crate::lines::LineBuffer;
 use crate::log::{Level, Log};
 use crate::names::{qualified_name, scope_for};
 use crate::net::Http;
@@ -24,13 +30,25 @@ use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
 use crate::result::{render_tool_result, widget_uri};
 use crate::signin::vault_key;
-use crate::stdio::Conn;
+use crate::stdio::{Conn, Health};
 
 /// How long a server may take to answer `initialize` and `tools/list`.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(60_000);
 
 /// How long any single tool call, or widget read, may take.
 pub const CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
+
+/// How many pages of tools one server may list, since a server can always name another page.
+const MAX_TOOL_PAGES: usize = 100;
+
+/// The pause between two looks at a changed tool list. It doubles up to the second value while nothing is new.
+const REFRESH_PAUSE: Duration = Duration::from_secs(1);
+const MAX_REFRESH_PAUSE: Duration = Duration::from_secs(60);
+
+/// The pause before a remote server's own stream is opened again. It doubles up to the second value, and starts over
+/// after a stream that lasted that long.
+const LISTEN_PAUSE: Duration = Duration::from_secs(5);
+const MAX_LISTEN_PAUSE: Duration = Duration::from_secs(300);
 
 /// How much markup a widget may be before it is treated as a mistake.
 const MAX_WIDGET_CHARS: usize = 256 * 1024;
@@ -58,13 +76,20 @@ impl Default for Limits {
     }
 }
 
-/// One server as the interface sees it.
+/// One server as the interface sees it. `ready` runs, `idle` starts again on its next call, and `error` does not work.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ServerState {
     pub id: String,
     pub status: &'static str,
     pub error: Option<String>,
     pub tools: Vec<ToolState>,
+}
+
+impl ServerState {
+    /// Whether the model may be offered its tools.
+    pub fn takes_calls(&self) -> bool {
+        matches!(self.status, "ready" | "idle")
+    }
 }
 
 /// One tool, with the name the model sees it by. A tool with no name leaves the key out, as the reference's JSON does.
@@ -172,14 +197,14 @@ impl LinkError {
 
 /// The way a running server is talked to.
 enum Link<H: Http, P: Process> {
-    Http(Transport<H, RemoteCredentials<H>>),
+    Http(Box<Transport<H, RemoteCredentials<H>>>),
     Stdio(Conn<P>),
     /// A link whose answers the test controls: a request waits until the gate is opened.
     #[cfg(test)]
-    Gate(Arc<tokio::sync::Notify>),
+    Gate(Arc<Notify>),
 }
 
-impl<H: Http, P: Process> Link<H, P> {
+impl<H: Http + Clone + 'static, P: Process> Link<H, P> {
     fn transport(&self) -> &'static str {
         match self {
             Self::Http(_) => "http",
@@ -189,16 +214,6 @@ impl<H: Http, P: Process> Link<H, P> {
         }
     }
 
-    fn alive(&self) -> bool {
-        match self {
-            Self::Http(_) => true,
-            Self::Stdio(conn) => conn.is_live(),
-            #[cfg(test)]
-            Self::Gate(_) => true,
-        }
-    }
-
-    /// HTTP uses its own per-request limit, so `limit` only applies to stdio.
     async fn request(
         &mut self,
         method: &str,
@@ -207,7 +222,7 @@ impl<H: Http, P: Process> Link<H, P> {
     ) -> Result<Value, LinkError> {
         match self {
             Self::Http(transport) => transport
-                .send(method, Some(params))
+                .send(method, Some(params), limit)
                 .await
                 .map_err(LinkError::from_transport),
             Self::Stdio(conn) => conn
@@ -222,14 +237,19 @@ impl<H: Http, P: Process> Link<H, P> {
         }
     }
 
-    async fn notify(&mut self, method: &str, params: Value) -> Result<(), LinkError> {
+    async fn notify(
+        &mut self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<(), LinkError> {
         match self {
             Self::Http(transport) => transport
-                .notify(method, Some(params))
+                .notify(method, Some(params), limit)
                 .await
                 .map_err(LinkError::from_transport),
             Self::Stdio(conn) => {
-                conn.notify(method, params).await;
+                conn.notify(method, params);
                 Ok(())
             }
             #[cfg(test)]
@@ -247,32 +267,154 @@ impl<H: Http, P: Process> Link<H, P> {
     }
 }
 
-/// One server in the table. A stdio server that has exited stays here until the next call tidies it away.
+/// What a server was started from, kept to start it again after a crash.
+struct Launch {
+    definition: Definition,
+    config: ServerConfig,
+}
+
+/// One server in the table. A stdio server that has exited stays here, and the next call to it starts it again.
 struct Live<H: Http, P: Process> {
     id: String,
-    status: &'static str,
-    error: Option<String>,
-    tools: Vec<Value>,
-    declares_env: bool,
+    launch: Arc<Launch>,
+    tools: Arc<Mutex<Vec<Value>>>,
     link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    /// The process behind a stdio server. A remote server has none and counts as alive.
+    health: Option<Health>,
+    /// Told when the listed tools may be out of date.
+    tools_changed: Arc<Notify>,
     stopped: tokio::sync::watch::Sender<bool>,
 }
 
 impl<H: Http, P: Process> Live<H, P> {
-    /// Reads liveness without waiting: a link held by a call counts as alive.
     fn alive(&self) -> bool {
-        match self.link.try_lock() {
-            Ok(link) => link.alive(),
-            Err(_) => true,
+        self.health.as_ref().is_none_or(Health::is_live)
+    }
+
+    /// The process error that left the server unusable, if there was one.
+    fn failure(&self) -> Option<String> {
+        self.health.as_ref()?.failure()
+    }
+}
+
+fn lock_tools(tools: &Mutex<Vec<Value>>) -> MutexGuard<'_, Vec<Value>> {
+    tools.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps one server's listed tools as the server has them now, until it stops.
+struct ToolWatch<H: Http, P: Process> {
+    id: String,
+    link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    tools: Arc<Mutex<Vec<Value>>>,
+    /// Told when the listed tools may be out of date.
+    stale: Arc<Notify>,
+    stopped: tokio::sync::watch::Receiver<bool>,
+    log: Arc<dyn Log>,
+    limit: Duration,
+    /// Told when the list is a new one, so the owner can report it.
+    changed: Arc<Notify>,
+    /// Set for a remote server that says it announces changes.
+    announcer: Option<H>,
+}
+
+impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
+    async fn run(self) {
+        let mut stopped = self.stopped.clone();
+        tokio::select! {
+            // An error means the server table is gone, which ends the watch as a stop does.
+            _ = stopped.wait_for(|stop| *stop) => {}
+            _ = async { tokio::join!(self.follow(), self.listen()) } => {}
         }
     }
 
-    /// A process error, when the link can be read without waiting.
-    fn failure(&self) -> Option<String> {
-        match &*self.link.try_lock().ok()? {
-            Link::Stdio(conn) => conn.failure(),
-            _ => None,
+    /// Hears a remote server that announces a change on its own, for as long as it offers a stream for that.
+    async fn listen(&self) {
+        let Some(http) = &self.announcer else {
+            return;
+        };
+        let mut pause = LISTEN_PAUSE;
+        loop {
+            let request = match &*self.link.lock().await {
+                Link::Http(transport) => transport.listen_request(self.limit).await,
+                _ => return,
+            };
+            let lines = Mutex::new(LineBuffer::default());
+            let hear = |text: &str| {
+                let complete = lines
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(text);
+                let mut messages = complete.iter().filter_map(|line| message_of_line(line));
+                if messages.any(|message| announces_tools(&message)) {
+                    self.stale.notify_one();
+                }
+            };
+            let opened = tokio::time::Instant::now();
+            match http.listen(request, &hear).await {
+                Ok(answer) if answer.ok() => {
+                    if !is_event_stream(answer.header("content-type")) {
+                        return;
+                    }
+                    // Whatever changed until the next stream is open goes unheard, so the list is read again.
+                    self.stale.notify_one();
+                }
+                // The session or the token can be a new one next time, and a busy server can recover.
+                Ok(answer) if !matches!(answer.status, 401 | 404 | 408 | 429 | 500..) => return,
+                Ok(_) | Err(_) => {}
+            }
+            if opened.elapsed() >= MAX_LISTEN_PAUSE {
+                pause = LISTEN_PAUSE;
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(MAX_LISTEN_PAUSE);
         }
+    }
+
+    async fn follow(&self) {
+        let mut pause = REFRESH_PAUSE;
+        loop {
+            self.stale.notified().await;
+            let listed = list_tools(&mut *self.link.lock().await, self.limit).await;
+            pause = if self.adopt(listed) {
+                REFRESH_PAUSE
+            } else {
+                (pause * 2).min(MAX_REFRESH_PAUSE)
+            };
+            // A server that announces a change on every look would otherwise be asked without end.
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    /// Takes over a complete list that differs from the one held. An incomplete one never replaces it.
+    fn adopt(&self, listed: Result<Listed, LinkError>) -> bool {
+        let reason = match listed {
+            Ok(Listed { tools, cut: None }) => {
+                let mut held = lock_tools(&self.tools);
+                if *held == tools {
+                    return false;
+                }
+                *held = tools;
+                self.log.line(
+                    Level::Info,
+                    &scope_for(&self.id),
+                    "tools changed",
+                    json!({"server": self.id, "tools": held.len()}),
+                );
+                self.changed.notify_one();
+                return true;
+            }
+            Ok(Listed {
+                cut: Some(reason), ..
+            }) => reason,
+            Err(error) => error.message,
+        };
+        self.log.line(
+            Level::Warn,
+            &scope_for(&self.id),
+            "could not refresh tools",
+            json!({"server": self.id, "reason": loggable(&reason)}),
+        );
+        false
     }
 }
 
@@ -297,7 +439,7 @@ impl<H: Http, P: Process> Clone for LinkHandle<H, P> {
     }
 }
 
-impl<H: Http, P: Process> LinkHandle<H, P> {
+impl<H: Http + Clone + 'static, P: Process> LinkHandle<H, P> {
     /// Calls a tool and turns its answer into text. A server stopped mid-call answers with an error.
     pub async fn call_tool(&self, tool: &str, args: Value, options: &CallOptions) -> CallOutcome {
         let scope = scope_for(&self.id);
@@ -481,10 +623,10 @@ pub struct Servers<H: Http, L: Launcher> {
     ports: Ports,
     limits: Limits,
     live: Vec<Live<H, L::Process>>,
-    crashed: Arc<tokio::sync::Notify>,
+    changed: Arc<Notify>,
 }
 
-impl<H: Http + Clone, L: Launcher> Servers<H, L> {
+impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
     /// The vault, the provisioner and the clock come in through `ports`, so the host decides where secrets and packages live.
     pub fn new(http: H, launcher: L, log: Arc<dyn Log>, ports: Ports) -> Self {
         Self {
@@ -494,7 +636,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             ports,
             limits: Limits::default(),
             live: Vec::new(),
-            crashed: Arc::new(tokio::sync::Notify::new()),
+            changed: Arc::new(Notify::new()),
         }
     }
 
@@ -504,18 +646,15 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         self
     }
 
-    /// Every server that is up, with its tools.
+    /// Every server that takes calls or failed while running, with its tools.
     pub fn list(&self) -> Vec<ServerState> {
-        self.live
-            .iter()
-            .filter(|live| live.alive())
-            .map(state_of)
-            .collect()
+        self.live.iter().map(state_of).collect()
     }
 
-    /// Notified when a stdio server ends without a stop, so the owner can report the shorter list.
-    pub fn crashes(&self) -> Arc<tokio::sync::Notify> {
-        Arc::clone(&self.crashed)
+    /// Notified when the list changes without the owner asking: a server ended, was started again by a call, or offers
+    /// other tools.
+    pub fn changes(&self) -> Arc<Notify> {
+        Arc::clone(&self.changed)
     }
 
     pub fn is_running(&self, id: &str) -> bool {
@@ -525,58 +664,80 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
     /// Starts a server and completes its handshake. Never fails: a server that will not run is a message in the interface.
     /// A server already running is returned as it is.
     pub async fn start(&mut self, id: &str, config: &ServerConfig) -> ServerState {
-        self.purge();
         if let Some(index) = self.position(id) {
-            return self.state_at(index);
+            return state_of(&self.live[index]);
         }
 
         let Some(definition) = definition_for(id, config) else {
             return failed(id, format!("There is no server called \"{id}\"."));
         };
-        self.launch(id, &definition, config).await
+        self.launch(id, definition, config.clone()).await
     }
 
     /// Starts a server an editor defined, by its program or URL alone, so an id such as `github` never picks up the
     /// catalogue's server of that name.
     pub async fn start_direct(&mut self, id: &str, config: &ServerConfig) -> ServerState {
-        self.purge();
         if let Some(index) = self.position(id) {
-            return self.state_at(index);
+            return state_of(&self.live[index]);
         }
         let Some(definition) = direct_definition(id, config) else {
             return failed(id, "The server names no program and no URL.".to_owned());
         };
-        self.launch(id, &definition, config).await
+        self.launch(id, definition, config.clone()).await
     }
 
+    /// Starts a server and lists it once it is ready, in place of a crashed one of the same id. A start that is given up
+    /// on leaves the list as it was.
     async fn launch(
         &mut self,
         id: &str,
-        definition: &Definition,
-        config: &ServerConfig,
+        definition: Definition,
+        config: ServerConfig,
     ) -> ServerState {
-        let requirements = definition.requirements();
-        let catalogue_config = config.catalogue_config();
+        let launch = Arc::new(Launch { definition, config });
+        let started = self.bring_up(id, &launch).await;
+        self.live.retain(|live| live.id != id);
+        match started {
+            Ok(live) => {
+                let mut state = state_of(&live);
+                // One that ended right after its start did start. The crash is announced like any other.
+                if state.status == "idle" {
+                    state.status = "ready";
+                }
+                self.live.push(live);
+                state
+            }
+            Err(error) => failed(id, error),
+        }
+    }
+
+    async fn bring_up(
+        &self,
+        id: &str,
+        launch: &Arc<Launch>,
+    ) -> Result<Live<H, L::Process>, String> {
+        let requirements = launch.definition.requirements();
+        let catalogue_config = launch.config.catalogue_config();
         let missing = missing_requirements(Some(&requirements), &catalogue_config);
         if !missing.is_empty() {
-            return failed(id, format!("Not configured yet: {}.", missing.join(", ")));
+            return Err(format!("Not configured yet: {}.", missing.join(", ")));
         }
 
         if requirements.transport.as_deref() == Some("http") {
-            return self.start_remote(id, definition, config).await;
+            return self.start_remote(id, launch).await;
         }
 
-        if let Definition::Local(local) = definition {
-            return self.start_local(id, local, &catalogue_config).await;
+        if let Definition::Local(local) = &launch.definition {
+            return self.start_local(id, launch, local, &catalogue_config).await;
         }
 
-        self.start_stdio(id, &requirements, &catalogue_config).await
+        self.start_stdio(id, launch, &requirements, &catalogue_config)
+            .await
     }
 
-    /// Stops a server, if it is running. Its exit is logged as a stop by the time this returns.
+    /// Stops a server, if it is listed. Its exit is logged as a stop by the time this returns.
     pub async fn stop(&mut self, id: &str) -> bool {
-        self.purge();
-        if let Some(index) = self.position(id) {
+        if let Some(index) = self.live.iter().position(|live| live.id == id) {
             let live = self.live.remove(index);
             live.stopped.send_replace(true);
             live.link.lock().await.close().await;
@@ -605,7 +766,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         }
     }
 
-    /// Calls a tool on a running server and turns its answer into text.
+    /// Calls a tool on a server and turns its answer into text.
     pub async fn call_tool(
         &mut self,
         server: &str,
@@ -613,10 +774,48 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         args: Value,
         options: &CallOptions,
     ) -> CallOutcome {
-        self.purge();
-        if let Some(handle) = self.link(server) {
-            return handle.call_tool(tool, args, options).await;
+        match self.call_path(server, tool, options).await {
+            Ok(link) => link.call_tool(tool, args, options).await,
+            Err(refused) => refused,
         }
+    }
+
+    /// Where a call to `tool` goes. A server that has crashed is started again first, once. The call itself is never
+    /// repeated: one the server crashed on may have done its work. Calls run on the handle, so the owner can list and
+    /// stop while one is in flight.
+    pub async fn call_path(
+        &mut self,
+        server: &str,
+        tool: &str,
+        options: &CallOptions,
+    ) -> Result<LinkHandle<H, L::Process>, CallOutcome> {
+        let crashed = self
+            .live
+            .iter()
+            .find(|live| live.id == server && !live.alive())
+            .map(|live| Arc::clone(&live.launch));
+        let mut reason = format!("The {server} server is not running.");
+        if let Some(launch) = crashed {
+            self.log.line(
+                Level::Info,
+                &scope_for(server),
+                "starting a crashed server again",
+                with_cid(json!({"server": server, "toolName": tool}), &options.cid),
+            );
+            let state = self
+                .launch(server, launch.definition.clone(), launch.config.clone())
+                .await;
+            self.changed.notify_one();
+            if let Some(error) = state.error {
+                reason = format!(
+                    "The {server} server had stopped and could not be started again: {error}"
+                );
+            }
+        }
+        if let Some(link) = self.link(server) {
+            return Ok(link);
+        }
+
         self.log.line(
             Level::Warn,
             &scope_for(server),
@@ -626,11 +825,10 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
                 &options.cid,
             ),
         );
-        CallOutcome::failed(format!("The {server} server is not running."))
+        Err(CallOutcome::failed(reason))
     }
 
-    /// The call path of a running server. Calls run on the handle, so the owner can list and stop while one is in flight.
-    pub fn link(&self, id: &str) -> Option<LinkHandle<H, L::Process>> {
+    fn link(&self, id: &str) -> Option<LinkHandle<H, L::Process>> {
         let live = &self.live[self.position(id)?];
         Some(LinkHandle {
             id: live.id.clone(),
@@ -642,11 +840,11 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
     }
 
     async fn start_remote(
-        &mut self,
+        &self,
         id: &str,
-        definition: &Definition,
-        config: &ServerConfig,
-    ) -> ServerState {
+        launch: &Arc<Launch>,
+    ) -> Result<Live<H, L::Process>, String> {
+        let Launch { definition, config } = &**launch;
         let url = definition.url().unwrap_or_default();
         let mut headers = api_key_headers(&config.env);
         headers.extend(config.headers.iter().cloned());
@@ -660,33 +858,30 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         );
         let transport = Transport::new(self.http.clone(), url, credentials);
 
-        self.live.push(Live {
+        let live = Live {
             id: id.to_owned(),
-            status: "starting",
-            error: None,
-            tools: Vec::new(),
-            declares_env: definition.declares_env(),
-            link: Arc::new(tokio::sync::Mutex::new(Link::Http(transport))),
+            launch: Arc::clone(launch),
+            tools: Arc::default(),
+            health: None,
+            tools_changed: transport.tools_changed(),
+            link: Arc::new(tokio::sync::Mutex::new(Link::Http(Box::new(transport)))),
             stopped: tokio::sync::watch::channel(false).0,
-        });
-        let index = self.live.len() - 1;
+        };
         let started = Instant::now();
 
         let outcome = {
-            let mut link = self.live[index].link.clone().lock_owned().await;
-            handshake(&mut *link, HTTP_CLIENT_VERSION, self.limits.handshake).await
+            let mut link = live.link.lock().await;
+            self.handshake(id, &mut link, HTTP_CLIENT_VERSION).await
         };
         match outcome {
             Ok((hello, tools)) => {
-                self.mark_ready(index, tools);
-                let summary =
-                    handshake_summary("http", id, &hello, self.live[index].tools.len(), started);
+                let summary = handshake_summary("http", id, &hello, tools.len(), started);
+                self.watch_tools(&live, &hello, tools);
                 self.log
                     .line(Level::Info, &scope_for(id), "connected", summary);
-                self.state_at(index)
+                Ok(live)
             }
             Err(error) => {
-                let live = self.live.remove(index);
                 let reason = if error.status.is_some() {
                     Value::Null
                 } else {
@@ -701,31 +896,28 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
 
                 // A refusal on a server with no key of its own is most likely a missing sign-in.
                 let refused = error.message.contains("401") || error.message.contains("403");
-                let message = if refused && !live.declares_env {
+                Err(if refused && !definition.declares_env() {
                     "That server wants you to sign in first.".to_owned()
                 } else {
                     error.message
-                };
-                failed(id, message)
+                })
             }
         }
     }
 
     async fn start_stdio(
-        &mut self,
+        &self,
         id: &str,
+        launch: &Arc<Launch>,
         requirements: &Entry,
         config: &CatalogueConfig,
-    ) -> ServerState {
+    ) -> Result<Live<H, L::Process>, String> {
         let Some(spec) = command_for(Some(requirements), config) else {
-            return failed(id, "Draggy has no command for that server.".to_owned());
+            return Err("Draggy has no command for that server.".to_owned());
         };
 
         let package = requirements.package.clone().unwrap_or_default();
-        let entry = match self.provide(id, &package).await {
-            Ok(entry) => entry,
-            Err(message) => return failed(id, message),
-        };
+        let entry = self.provide(id, &package).await?;
 
         // Only the program's name and the number of arguments: paths and env values stay out of the log.
         self.log.line(
@@ -743,21 +935,18 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         let mut args = Vec::with_capacity(spec.args.len() + 1);
         args.push(entry);
         args.extend(spec.args.iter().cloned());
-        let process = match self.launcher.spawn(&args, &spec.env) {
-            Ok(process) => process,
-            Err(message) => return failed(id, message),
-        };
-        let declares_env = requirements.env.as_ref().is_some_and(|env| !env.is_empty());
-        self.attach_stdio(id, process, declares_env).await
+        let process = self.launcher.spawn(&args, &spec.env)?;
+        self.attach_stdio(id, launch, process).await
     }
 
     /// Starts a program the user named. Only its file name reaches the log, never its path or env.
     async fn start_local(
-        &mut self,
+        &self,
         id: &str,
+        launch: &Arc<Launch>,
         local: &LocalDefinition,
         config: &CatalogueConfig,
-    ) -> ServerState {
+    ) -> Result<Live<H, L::Process>, String> {
         let program = Path::new(&local.command)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -773,56 +962,47 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
                 "argCount": local.args.len(),
             }),
         );
-        let process = match self.launcher.spawn_program(
+        let process = self.launcher.spawn_program(
             &local.command,
             &local.args,
             &config.env,
             local.cwd.as_deref(),
-        ) {
-            Ok(process) => process,
-            Err(message) => return failed(id, message),
-        };
-        self.attach_stdio(id, process, !config.env.is_empty()).await
+        )?;
+        self.attach_stdio(id, launch, process).await
     }
 
-    /// Lists a started process and runs its handshake.
+    /// Runs the handshake of a started process.
     async fn attach_stdio(
-        &mut self,
+        &self,
         id: &str,
+        launch: &Arc<Launch>,
         process: L::Process,
-        declares_env: bool,
-    ) -> ServerState {
-        self.live.push(Live {
+    ) -> Result<Live<H, L::Process>, String> {
+        let conn = Conn::spawn(id, process, self.log.clone(), Arc::clone(&self.changed));
+        let live = Live {
             id: id.to_owned(),
-            status: "starting",
-            error: None,
-            tools: Vec::new(),
-            declares_env,
-            link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(Conn::spawn(
-                id,
-                process,
-                self.log.clone(),
-                Arc::clone(&self.crashed),
-            )))),
+            launch: Arc::clone(launch),
+            tools: Arc::default(),
+            health: Some(conn.health()),
+            tools_changed: conn.tools_changed(),
+            link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(conn))),
             stopped: tokio::sync::watch::channel(false).0,
-        });
-        let index = self.live.len() - 1;
+        };
         let started = Instant::now();
 
         let outcome = {
-            let mut link = self.live[index].link.clone().lock_owned().await;
-            handshake(&mut *link, STDIO_CLIENT_VERSION, self.limits.handshake).await
+            let mut link = live.link.lock().await;
+            self.handshake(id, &mut link, STDIO_CLIENT_VERSION).await
         };
         match outcome {
             Ok((hello, tools)) => {
-                self.mark_ready(index, tools);
-                let summary =
-                    handshake_summary("stdio", id, &hello, self.live[index].tools.len(), started);
+                let summary = handshake_summary("stdio", id, &hello, tools.len(), started);
+                self.watch_tools(&live, &hello, tools);
                 self.log
                     .line(Level::Info, &scope_for(id), "started", summary);
-                self.state_at(index)
+                Ok(live)
             }
-            Err(error) => self.fail_handshake(index, id, error).await,
+            Err(error) => Err(self.fail_handshake(&live, error).await),
         }
     }
 
@@ -892,8 +1072,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
     }
 
     /// The stdio handshake failed: stderr is usually the only account of why, so its tail goes into the error.
-    async fn fail_handshake(&mut self, index: usize, id: &str, error: LinkError) -> ServerState {
-        let live = self.live.remove(index);
+    async fn fail_handshake(&self, live: &Live<H, L::Process>, error: LinkError) -> String {
         let mut detail = String::new();
         let mut link = live.link.lock().await;
 
@@ -906,7 +1085,7 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
                     "proc.mcp",
                     "server failed the handshake",
                     json!({
-                        "server": id,
+                        "server": live.id,
                         "transport": "stdio",
                         "reason": error.message,
                         "stderr": conn.stderr_dump(),
@@ -918,25 +1097,66 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
         if let Link::Stdio(conn) = &mut *link {
             conn.join().await;
         }
-        drop(link);
 
-        let message = if detail.is_empty() {
+        if detail.is_empty() {
             error.message
         } else {
             format!("{}: {detail}", error.message)
+        }
+    }
+
+    /// Fills in the listed tools and keeps them current for as long as the server runs.
+    fn watch_tools(&self, live: &Live<H, L::Process>, hello: &Value, tools: Vec<Value>) {
+        *lock_tools(&live.tools) = tools;
+        let watch = ToolWatch {
+            id: live.id.clone(),
+            link: Arc::clone(&live.link),
+            tools: Arc::clone(&live.tools),
+            stale: Arc::clone(&live.tools_changed),
+            stopped: live.stopped.subscribe(),
+            log: Arc::clone(&self.log),
+            limit: self.limits.handshake,
+            changed: Arc::clone(&self.changed),
+            announcer: (live.health.is_none()
+                && field(hello, &["capabilities", "tools", "listChanged"]) == Value::Bool(true))
+            .then(|| self.http.clone()),
         };
-        failed(id, message)
+        tokio::spawn(watch.run());
     }
 
-    fn mark_ready(&mut self, index: usize, tools: Vec<Value>) {
-        let live = &mut self.live[index];
-        live.status = "ready";
-        live.tools = tools;
-    }
+    /// `initialize`, then the `initialized` notification, then `tools/list`. Any failure ends the handshake.
+    async fn handshake(
+        &self,
+        id: &str,
+        link: &mut Link<H, L::Process>,
+        client_version: &str,
+    ) -> Result<(Value, Vec<Value>), LinkError> {
+        let limit = self.limits.handshake;
+        let hello = link
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "Draggy", "version": client_version},
+                }),
+                limit,
+            )
+            .await?;
 
-    /// Drops servers whose process has exited, so the next start of the same id is not refused.
-    fn purge(&mut self) {
-        self.live.retain(|live| live.alive());
+        link.notify("notifications/initialized", json!({}), limit)
+            .await?;
+
+        let listed = list_tools(link, limit).await?;
+        if let Some(reason) = listed.cut {
+            self.log.line(
+                Level::Warn,
+                &scope_for(id),
+                "tool list is not complete",
+                json!({"server": id, "tools": listed.tools.len(), "reason": loggable(&reason)}),
+            );
+        }
+        Ok((hello, listed.tools))
     }
 
     fn position(&self, id: &str) -> Option<usize> {
@@ -944,40 +1164,69 @@ impl<H: Http + Clone, L: Launcher> Servers<H, L> {
             .iter()
             .position(|live| live.id == id && live.alive())
     }
+}
 
-    fn state_at(&self, index: usize) -> ServerState {
-        state_of(&self.live[index])
+/// The tools a server listed. `cut` says why the list ends before the server's last page.
+struct Listed {
+    tools: Vec<Value>,
+    cut: Option<String>,
+}
+
+/// Every page of `tools/list`, all within one `limit`. Trouble after the first page keeps what was listed, since a
+/// server that lists some of its tools is worth more than none.
+async fn list_tools<H: Http + Clone + 'static, P: Process>(
+    link: &mut Link<H, P>,
+    limit: Duration,
+) -> Result<Listed, LinkError> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut page = link.request("tools/list", json!({}), limit).await?;
+    let mut tools = Vec::new();
+    let mut names: HashSet<String> = HashSet::new();
+    let mut cursors: HashSet<String> = HashSet::new();
+
+    loop {
+        // A page that repeats an earlier one adds nothing. Two tools of one page stay, as the server sent them.
+        let fresh: Vec<Value> = page
+            .get("tools")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|tool| !tool_name(tool).is_some_and(|name| names.contains(name)))
+            .cloned()
+            .collect();
+        names.extend(fresh.iter().filter_map(tool_name).map(str::to_owned));
+        tools.extend(fresh);
+
+        let Some(cursor) = page.get("nextCursor").and_then(Value::as_str) else {
+            return Ok(Listed { tools, cut: None });
+        };
+        let cursor = cursor.to_owned();
+        let cut = if !cursors.insert(cursor.clone()) {
+            "the server named the same page twice".to_owned()
+        } else if cursors.len() >= MAX_TOOL_PAGES {
+            format!("the server lists more than {MAX_TOOL_PAGES} pages")
+        } else {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match link
+                .request("tools/list", json!({"cursor": cursor}), left)
+                .await
+            {
+                Ok(next) => {
+                    page = next;
+                    continue;
+                }
+                Err(error) => error.message,
+            }
+        };
+        return Ok(Listed {
+            tools,
+            cut: Some(cut),
+        });
     }
 }
 
-/// `initialize`, then the `initialized` notification, then `tools/list`. Any failure ends the handshake.
-async fn handshake<H: Http, P: Process>(
-    link: &mut Link<H, P>,
-    client_version: &str,
-    limit: Duration,
-) -> Result<(Value, Vec<Value>), LinkError> {
-    let hello = link
-        .request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "Draggy", "version": client_version},
-            }),
-            limit,
-        )
-        .await?;
-
-    link.notify("notifications/initialized", json!({})).await?;
-
-    let listed = link.request("tools/list", json!({}), limit).await?;
-    let tools = listed
-        .get("tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-
-    Ok((hello, tools))
+fn tool_name(tool: &Value) -> Option<&str> {
+    tool.get("name").and_then(Value::as_str)
 }
 
 fn handshake_summary(
@@ -1013,19 +1262,21 @@ fn stderr_tail(text: &str) -> String {
 }
 
 fn state_of<H: Http, P: Process>(live: &Live<H, P>) -> ServerState {
-    // A process error leaves the server in the list, marked as failed, as the reference does.
-    let failure = live.failure();
-    let (status, error) = match failure {
-        Some(reason) => ("error", Some(reason)),
-        None => (live.status, live.error.clone()),
+    // A process error leaves the server in the list, marked as failed. One that ended starts again when it is called.
+    let (status, error) = if !live.alive() {
+        ("idle", None)
+    } else {
+        match live.failure() {
+            Some(reason) => ("error", Some(reason)),
+            None => ("ready", None),
+        }
     };
 
     ServerState {
         id: live.id.clone(),
         status,
         error,
-        tools: live
-            .tools
+        tools: lock_tools(&live.tools)
             .iter()
             .map(|tool| tool_state(&live.id, tool))
             .collect(),
@@ -1047,11 +1298,11 @@ fn tool_state(server_id: &str, tool: &Value) -> ToolState {
         },
         annotations: tool
             .get("annotations")
-            .filter(|value| truthy(Some(value)))
+            .filter(|value| truthy(*value))
             .cloned(),
         input_schema: tool
             .get("inputSchema")
-            .filter(|value| truthy(Some(value)))
+            .filter(|value| truthy(*value))
             .cloned()
             .unwrap_or_else(|| json!({"type": "object", "properties": {}})),
     }
@@ -1123,125 +1374,4 @@ fn elapsed_ms(started: Instant) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::net::{NetError, Request, Response};
-    use crate::ports::{BoxFuture, Clock, MemoryVault, Provisioner};
-    use crate::provision::InstallCommand;
-    use std::future::{Future, ready};
-
-    #[derive(Clone)]
-    struct Offline;
-
-    impl Http for Offline {
-        fn send(
-            &self,
-            _request: Request,
-        ) -> impl Future<Output = Result<Response, NetError>> + Send {
-            ready(Err(NetError::Failed("offline".to_owned())))
-        }
-    }
-
-    struct Nothing;
-
-    impl Log for Nothing {
-        fn line(&self, _level: Level, _scope: &str, _message: &str, _data: Value) {}
-    }
-
-    struct NoPackages;
-
-    impl Provisioner for NoPackages {
-        fn ready(&self) -> bool {
-            false
-        }
-
-        fn install_command(&self, _package: &str) -> Option<InstallCommand> {
-            None
-        }
-
-        fn entry_point(&self, _package: &str) -> Option<String> {
-            None
-        }
-
-        fn install(&self, _command: &InstallCommand) -> BoxFuture<'_, Result<(), String>> {
-            Box::pin(ready(Err(String::new())))
-        }
-    }
-
-    struct Zero;
-
-    impl Clock for Zero {
-        fn now_ms(&self) -> f64 {
-            0.0
-        }
-    }
-
-    struct NoProcess;
-
-    impl Process for NoProcess {
-        fn write_line(&self, _line: String) -> impl Future<Output = bool> + Send {
-            ready(false)
-        }
-
-        fn next_event(&self) -> impl Future<Output = crate::process::Event> + Send {
-            std::future::pending()
-        }
-
-        fn stop(&self) {}
-    }
-
-    struct NoLauncher;
-
-    impl Launcher for NoLauncher {
-        type Process = NoProcess;
-
-        fn program_name(&self) -> String {
-            "none".to_owned()
-        }
-
-        fn spawn(
-            &self,
-            _args: &[String],
-            _env: &serde_json::Map<String, Value>,
-        ) -> Result<NoProcess, String> {
-            Err("no processes in tests".to_owned())
-        }
-    }
-
-    #[tokio::test]
-    async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
-        let ports = Ports {
-            vault: Arc::new(MemoryVault::default()),
-            provisioner: Arc::new(NoPackages),
-            clock: Arc::new(Zero),
-        };
-        let mut servers = Servers::new(Offline, NoLauncher, Arc::new(Nothing), ports);
-        servers.live.push(Live {
-            id: "fake".to_owned(),
-            status: "ready",
-            error: None,
-            tools: vec![json!({"name": "slow"})],
-            declares_env: false,
-            link: Arc::new(tokio::sync::Mutex::new(Link::Gate(Arc::new(
-                tokio::sync::Notify::new(),
-            )))),
-            stopped: tokio::sync::watch::channel(false).0,
-        });
-
-        let handle = servers.link("fake").expect("the fake server is running");
-        let options = CallOptions::default();
-        let call = handle.call_tool("slow", json!({}), &options);
-        let meanwhile = async {
-            tokio::task::yield_now().await;
-            assert_eq!(servers.list().len(), 1);
-            assert!(servers.stop("fake").await);
-        };
-
-        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(call, meanwhile)
-        })
-        .await
-        .expect("listing and stopping must not wait for the call");
-        assert!(!outcome.success);
-    }
-}
+mod tests;

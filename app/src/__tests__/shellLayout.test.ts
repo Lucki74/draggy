@@ -34,7 +34,7 @@ describe("dragging the side pane", () => {
 
     const target = document.createElement("div");
     act(() => {
-      result.current.startResizeRightPane({
+      result.current.paneResize.onStart({
         clientX: 1000,
         pointerId: 1,
         preventDefault() {},
@@ -49,6 +49,13 @@ describe("dragging the side pane", () => {
     // 1000 of work area less the 420 the chat keeps.
     expect(result.current.rightPaneWidth).toBe(580);
     expect(result.current.dockOverlay).toBe(false);
+  });
+
+  it("moves from the keyboard too, up to the same limit", () => {
+    const result = layoutIn(1000, 400);
+    expect(result.current.paneResize.max).toBe(580);
+    act(() => result.current.paneResize.onResize(416));
+    expect(result.current.rightPaneWidth).toBe(416);
   });
 
   it("gives way to the chat when the work area shrinks under a wide pane", () => {

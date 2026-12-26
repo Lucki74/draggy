@@ -3,9 +3,11 @@ import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Toggle } from "../settings/Controls";
+import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
 import type { McpServerConfig } from "../types";
+import { backendError } from "../backendErrors";
 
 interface RemoteServersProps {
   /** Every saved server, of which the ones with a url are shown here. */
@@ -41,6 +43,8 @@ export default function RemoteServers({
   const [busy, setBusy] = useState<string | null>(null);
   const [signInProblem, setSignInProblem] = useState<string | null>(null);
 
+  const { ask, dialog } = useConfirm(t);
+
   const api = window.draggy?.mcp;
 
   const remotes = Object.entries(config).filter(([, entry]) => Boolean(entry.url));
@@ -65,7 +69,7 @@ export default function RemoteServers({
     });
 
     if (!saved?.success) {
-      setProblem(saved?.error ?? null);
+      setProblem(backendError(saved?.error) || null);
       return;
     }
 
@@ -88,7 +92,7 @@ export default function RemoteServers({
     act(id, async () => {
       const answer = await api?.signIn(id);
       if (answer && !answer.success) {
-        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), answer.error].filter(Boolean).join(" "));
+        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), backendError(answer.error)].filter(Boolean).join(" "));
       }
     });
 
@@ -128,7 +132,19 @@ export default function RemoteServers({
                   { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void signIn(id, label) },
                   { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void act(id, () => api.signOut(id)) },
                   { type: "separator", id: "sep" },
-                  { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => void act(id, () => api.forget(id)) },
+                  {
+                    id: "delete",
+                    label: t("delete"),
+                    icon: <Icon name="trash" size={16} />,
+                    danger: true,
+                    onSelect: () =>
+                      ask({
+                        title: fill(t("deleteServerTitle"), { name: label }),
+                        body: t("deleteServerBody"),
+                        confirmLabel: t("delete"),
+                        onConfirm: () => void act(id, () => api.forget(id)),
+                      }),
+                  },
                 ]}
                 menuLabel={fill(t("extensionActions"), { name: label })}
               />
@@ -142,6 +158,8 @@ export default function RemoteServers({
           {signInProblem}
         </p>
       )}
+
+      {dialog}
 
       <Dialog
         open={adding}

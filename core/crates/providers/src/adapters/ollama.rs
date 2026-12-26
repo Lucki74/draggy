@@ -56,7 +56,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         .response_format
         .as_ref()
         .and_then(|format| format.pointer("/json_schema/schema"))
-        .filter(|s| truthy(Some(s)))
+        .filter(|s| truthy(*s))
     {
         payload.insert("format".to_owned(), schema.clone());
     }
@@ -69,6 +69,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -203,7 +204,7 @@ impl Decoder for OllamaDecoder {
         }
         let message = json
             .get("message")
-            .filter(|message| truthy(Some(message)))
+            .filter(|message| truthy(*message))
             .cloned()
             .unwrap_or_else(|| json!({}));
         let content = text_or_empty(message.get("content"));
@@ -269,7 +270,7 @@ impl Decoder for OllamaDecoder {
 pub fn translate_json(json: &Value) -> Completion {
     let message = json
         .get("message")
-        .filter(|m| truthy(Some(m)))
+        .filter(|m| truthy(*m))
         .cloned()
         .unwrap_or_else(|| json!({}));
     let tool_calls: Vec<CompletedToolCall> = message
@@ -322,6 +323,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers: conn.headers.clone(),
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -330,7 +332,7 @@ fn is_cloud(model: &Value) -> bool {
     let name = text_or_empty(
         model
             .get("name")
-            .filter(|n| truthy(Some(n)))
+            .filter(|n| truthy(*n))
             .or_else(|| model.get("model")),
     );
     name.ends_with(":cloud") || name.ends_with("-cloud") || truthy(model.get("remote_host"))
@@ -345,7 +347,7 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             let id = text_or_empty(
                 model
                     .get("name")
-                    .filter(|n| truthy(Some(n)))
+                    .filter(|n| truthy(*n))
                     .or_else(|| model.get("model")),
             );
             (!id.is_empty()).then(|| ListedModel {
@@ -374,6 +376,7 @@ pub fn show_request(conn: &Connection, model_id: &str) -> HttpRequest {
         headers,
         body: Some(json_text(&json!({ "model": model_id }))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 

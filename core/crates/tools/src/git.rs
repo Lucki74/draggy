@@ -11,7 +11,6 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 
 use crate::fs_guard::relative_text;
-use crate::js;
 use crate::spawn::{self, CancelToken, CaptureLimits, SpawnError, SpawnOptions};
 use crate::vm::git_guard::{GitGuard, GitPlan};
 
@@ -54,6 +53,12 @@ pub struct GitRun {
 /// Runs git. The real one starts a hidden process through `spawn`; tests answer from a script.
 pub trait GitRunner {
     fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send;
+}
+
+impl<R: GitRunner + Sync> GitRunner for &R {
+    fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send {
+        (**self).run(args, cwd)
+    }
 }
 
 /// Runs the git on the PATH, hidden, with a timeout and output cut-off, and with the prompts and locks switched off.
@@ -256,7 +261,7 @@ impl<R: GitRunner> Git<R> {
     /// Where the project folder sits inside its repository, as git writes paths. None when it is not a repository.
     async fn prefix_of(&self, root: &Path) -> Option<String> {
         let result = self.git(root, &args(&["rev-parse", "--show-prefix"])).await;
-        (result.code == 0).then(|| js::trim(&result.stdout).to_owned())
+        (result.code == 0).then(|| draggy_js::trim(&result.stdout).to_owned())
     }
 
     /// The overrides that blank every filter driver the repository defines. None when one cannot be overridden safely.
@@ -380,10 +385,10 @@ impl<R: GitRunner> Git<R> {
             return Err(GitError::Failed(first_line(&result.stderr)));
         }
 
-        let too_long = js::utf16_len(&result.stdout) > MAX_DIFF_CHARS;
+        let too_long = draggy_js::utf16_len(&result.stdout) > MAX_DIFF_CHARS;
         let truncated = too_long || named.len() < allowed.len();
         let diff = if too_long {
-            js::take_units(&result.stdout, MAX_DIFF_CHARS)
+            draggy_js::utf16_prefix(&result.stdout, MAX_DIFF_CHARS)
         } else {
             result.stdout
         };
@@ -403,7 +408,7 @@ fn args(parts: &[&str]) -> Vec<String> {
 
 /// The first line of git's complaint, or a fixed sentence when it said nothing.
 fn first_line(text: &str) -> String {
-    js_lines(js::trim(text))
+    js_lines(draggy_js::trim(text))
         .first()
         .copied()
         .filter(|line| !line.is_empty())
@@ -449,7 +454,7 @@ fn filter_name(line: &str) -> Option<&str> {
 pub fn filter_overrides(listing: &str) -> Option<Vec<String>> {
     let mut names: Vec<&str> = Vec::new();
     for line in listing.split('\n') {
-        if let Some(name) = filter_name(js::trim(line))
+        if let Some(name) = filter_name(draggy_js::trim(line))
             && !names.contains(&name)
         {
             names.push(name);
@@ -485,7 +490,7 @@ pub fn listed_names(run: &GitRun) -> Option<&str> {
 /// call they were for.
 pub fn hooks_off(listed: GitRun) -> Result<Vec<String>, GitRun> {
     let Some(names) = listed_names(&listed) else {
-        let stderr = match js::trim(&listed.stderr) {
+        let stderr = match draggy_js::trim(&listed.stderr) {
             "" => "Git did not answer.".to_owned(),
             said => said.to_owned(),
         };
@@ -516,10 +521,12 @@ pub const LIST_CONFIG_HOOKS: [&str; 4] = [
 pub fn hook_overrides(listing: &str) -> Option<Vec<String>> {
     let mut flags = Vec::new();
     for line in listing.lines() {
-        let named = js::trim(line).strip_prefix("hook.").and_then(|rest| {
-            rest.strip_suffix(".command")
-                .or_else(|| rest.strip_suffix(".event"))
-        });
+        let named = draggy_js::trim(line)
+            .strip_prefix("hook.")
+            .and_then(|rest| {
+                rest.strip_suffix(".command")
+                    .or_else(|| rest.strip_suffix(".event"))
+            });
         let Some(name) = named else { continue };
         if name.contains('=') {
             tracing::warn!(target: "files.git", "hook name refused");

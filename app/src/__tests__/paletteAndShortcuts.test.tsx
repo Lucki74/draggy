@@ -40,7 +40,7 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Files")).toBeTruthy();
     expect(screen.getByText("Diff")).toBeTruthy();
 
-    const input = screen.getByRole("textbox", { name: t("commandPalettePlaceholder") });
+    const input = screen.getByRole("combobox", { name: t("commandPalettePlaceholder") });
     fireEvent.change(input, { target: { value: "files" } });
 
     expect(screen.getByText("Files")).toBeTruthy();
@@ -68,6 +68,62 @@ describe("CommandPalette", () => {
   it("shows empty state when no commands match", () => {
     render(<CommandPalette open onClose={vi.fn()} items={items} initialQuery="xyznotfound" t={t} />);
     expect(screen.getByText(t("noCommandsFound"))).toBeTruthy();
+  });
+});
+
+describe("the palette with the keyboard and a screen reader", () => {
+  const items: PaletteItem[] = ["Files", "Diff"].map((label) => ({ id: label, label, category: "Panes", onSelect: vi.fn() }));
+
+  it("names the highlighted command as the arrow keys move", () => {
+    render(<CommandPalette open onClose={vi.fn()} items={items} t={t} />);
+    const field = screen.getByRole("combobox");
+    const highlighted = () => document.getElementById(field.getAttribute("aria-activedescendant")!)!;
+    expect(highlighted()).toBe(screen.getByRole("option", { name: "Files" }));
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(highlighted()).toBe(screen.getByRole("option", { name: "Diff" }));
+    expect(highlighted().getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById(field.getAttribute("aria-controls")!)).toBe(screen.getByRole("listbox"));
+
+    fireEvent.change(field, { target: { value: "nothing like it" } });
+    expect(field.getAttribute("aria-activedescendant")).toBeNull();
+    expect(field.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps Tab inside, and gives the focus back when it closes", () => {
+    const page = (open: boolean) => (
+      <>
+        <button>Behind</button>
+        <CommandPalette open={open} onClose={vi.fn()} items={items} t={t} />
+      </>
+    );
+    const { rerender } = render(page(false));
+    const behind = screen.getByRole("button", { name: "Behind" });
+    behind.focus();
+    rerender(page(true));
+    const field = screen.getByRole("combobox");
+    expect(document.activeElement).toBe(field);
+    for (const shiftKey of [false, true]) {
+      // Nothing moves the focus in jsdom, so a Tab that isn't taken is one that would leave.
+      expect(fireEvent.keyDown(field, { key: "Tab", shiftKey })).toBe(false);
+      expect(document.activeElement).toBe(field);
+    }
+    rerender(page(false));
+    expect(document.activeElement).toBe(behind);
+  });
+
+  it("closes only the dialog on top with Escape", () => {
+    const [below, above] = [vi.fn(), vi.fn()];
+    const page = (open: boolean) => (
+      <>
+        <ShortcutsSheet open onClose={below} t={t} />
+        <CommandPalette open={open} onClose={above} items={items} t={t} />
+      </>
+    );
+    const { rerender } = render(page(false));
+    rerender(page(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(above).toHaveBeenCalledTimes(1);
+    expect(below).not.toHaveBeenCalled();
   });
 });
 

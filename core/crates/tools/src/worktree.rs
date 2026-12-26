@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::git::{GitRun, GitRunner, LIST_CONFIG_HOOKS, SAFE_FLAGS, hooks_off};
+use crate::git::{Git, GitRun, GitRunner, LIST_CONFIG_HOOKS, RepoState, SAFE_FLAGS, hooks_off};
 
 /// Where task worktrees live, relative to the repository's top folder.
 pub const WORKTREES_DIR: &str = ".draggy/worktrees";
@@ -77,6 +77,15 @@ pub enum MergeOutcome {
     Conflicts { files: Vec<String> },
 }
 
+/// What a task holds that is nowhere else, so removing it would lose that work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PendingWork {
+    /// Changed or new files no commit holds.
+    pub uncommitted: bool,
+    /// Commits the base branch does not have.
+    pub unmerged: bool,
+}
+
 /// A worktree call that failed, with git's own words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeError(pub String);
@@ -122,12 +131,37 @@ pub fn install_command(root: &Path) -> Option<String> {
     Some(command.to_string())
 }
 
+/// Paths of a `-z` listing.
+fn listed_paths(listing: &str) -> impl Iterator<Item = &str> {
+    listing.split('\0').filter(|path| !path.is_empty())
+}
+
+/// Whether two paths cannot both change apart: the same file, or one a folder of the other.
+fn overlaps(one: &str, other: &str) -> bool {
+    let inside = |path: &str, folder: &str| {
+        path.strip_prefix(folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    inside(one, other) || inside(other, one)
+}
+
+/// A path as a disk that ignores case sees it. Through upper case first, as letters such as ς and ſ only meet there.
+fn without_case(path: &str) -> String {
+    path.chars()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// `merge.autoStash` would put staged changes back unstaged.
+const NO_AUTOSTASH: [&str; 2] = ["-c", "merge.autoStash=false"];
+
 /// Runs git commands for task worktrees.
 pub struct Worktrees<R: GitRunner> {
     runner: R,
 }
 
-impl<R: GitRunner> Worktrees<R> {
+impl<R: GitRunner + Sync> Worktrees<R> {
     pub fn new(runner: R) -> Self {
         Self { runner }
     }
@@ -170,9 +204,11 @@ impl<R: GitRunner> Worktrees<R> {
             } else {
                 &run.stderr
             };
+            // The command comes after any `-c` pairs.
+            let command = args.chunks(2).find(|pair| pair[0] != "-c");
             return Err(WorktreeError(format!(
                 "git {} failed: {}",
-                args.first().copied().unwrap_or_default(),
+                command.map_or("", |pair| pair[0]),
                 said.trim()
             )));
         }
@@ -264,8 +300,107 @@ impl<R: GitRunner> Worktrees<R> {
         Ok(run.stdout)
     }
 
+    /// Whether removing the task would lose work. An error means nobody knows, which is not the same as no.
+    pub async fn pending(&self, repo: &Path, task: &TaskWorktree) -> Result<PendingWork> {
+        let top = self.top(repo).await?;
+        let not_base = format!("^{}", task.base_branch);
+        let mut tips = vec!["rev-list", "--max-count=1", &task.branch, &not_base];
+        let here = task.path.exists();
+        let uncommitted = if here {
+            // The task may have moved off its own branch, and its commits then hang on HEAD alone.
+            tips.push("HEAD");
+            match Git::with_runner(&self.runner).status(&task.path).await {
+                Ok(RepoState::Repo { status, .. }) => !status.files.is_empty(),
+                Ok(_) => {
+                    return Err(WorktreeError(
+                        "The task's folder is not a repository.".into(),
+                    ));
+                }
+                Err(error) => return Err(WorktreeError(error.to_string())),
+            }
+        } else {
+            false
+        };
+        let ahead = self.ok(if here { &task.path } else { &top }, &tips).await?;
+        Ok(PendingWork {
+            uncommitted,
+            unmerged: !ahead.is_empty(),
+        })
+    }
+
+    /// Refuses when the project holds changes to a file the task changed too, before anything is touched.
+    async fn refuse_overlap(&self, top: &Path, task: &TaskWorktree) -> Result<()> {
+        const CHANGED: [&str; 4] = ["diff", "--name-only", "--no-renames", "-z"];
+        const NEW: [&str; 4] = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let changed = |rest: &'static str| [CHANGED.as_slice(), &[rest]].concat();
+        let start = self.ok(top, &["merge-base", "HEAD", &task.branch]).await?;
+        let theirs = [
+            self.ok(&task.path, &[CHANGED.as_slice(), &[&start]].concat())
+                .await?,
+            self.ok(&task.path, &NEW).await?,
+        ]
+        .join("\0");
+        // A file staged and then put back differs from HEAD only in the index.
+        let mine = [
+            self.ok(top, &changed("HEAD")).await?,
+            self.ok(top, &changed("--cached")).await?,
+            self.ok(top, &NEW).await?,
+        ]
+        .join("\0");
+        // Git sets this where the disk ignores case, and then lets one name through as the other.
+        let ignores_case = self
+            .git(top, &["config", "--type=bool", "core.ignoreCase"])
+            .await;
+        let ignores_case = ignores_case.stdout.trim() == "true";
+        let seen = |path: &str| {
+            if ignores_case {
+                without_case(path)
+            } else {
+                path.to_string()
+            }
+        };
+        let theirs: Vec<String> = listed_paths(&theirs).map(seen).collect();
+        let mut both: Vec<&str> = listed_paths(&mine)
+            .filter(|path| {
+                let path = seen(path);
+                theirs.iter().any(|other| overlaps(&path, other))
+            })
+            .collect();
+        both.sort_unstable();
+        both.dedup();
+        if both.is_empty() {
+            return Ok(());
+        }
+        Err(WorktreeError(format!(
+            "The project has uncommitted changes to files this task changed too: {}. Commit or stash them, then merge again.",
+            both.join(", ")
+        )))
+    }
+
+    /// `head` with the task's work merged in, as a tree made without touching the project's files or index. None when
+    /// that conflicts, or when git is older than 2.38 and has no `merge-tree --write-tree`.
+    async fn merged_tree(
+        &self,
+        top: &Path,
+        head: &str,
+        task: &TaskWorktree,
+    ) -> Result<Option<String>> {
+        let contained = self
+            .git(top, &["merge-base", "--is-ancestor", head, &task.branch])
+            .await;
+        if contained.code == 0 {
+            let tree = format!("{}^{{tree}}", task.branch);
+            return self.ok(top, &["rev-parse", &tree]).await.map(Some);
+        }
+        let merged = self
+            .git(top, &["merge-tree", "--write-tree", head, &task.branch])
+            .await;
+        Ok((merged.code == 0).then(|| merged.stdout.trim().to_string()))
+    }
+
     /// Commits what the task left uncommitted, then lands its branch on the base branch: a fast-forward when the
-    /// base has not moved, else a squash. Conflicts stay in the repository's working tree.
+    /// base has not moved, else a squash. What the project has staged or changed stays as it is and out of the
+    /// commit. Conflicts stay in the repository's working tree.
     pub async fn merge_back(
         &self,
         repo: &Path,
@@ -283,6 +418,7 @@ impl<R: GitRunner> Worktrees<R> {
                 task.base_branch, task.base_branch
             )));
         }
+        self.refuse_overlap(&top, task).await?;
         self.write(&task.path, &["add", "--all"]).await?;
         let staged = self.git(&task.path, &["diff", "--cached", "--quiet"]).await;
         if staged.code == 1 {
@@ -304,13 +440,35 @@ impl<R: GitRunner> Worktrees<R> {
         let head = self.ok(&top, &["rev-parse", "HEAD"]).await?;
         let moved = head != task.base_commit;
         if mode == MergeMode::FastForward && !moved {
-            self.write(&top, &["merge", "--ff-only", &task.branch])
+            return self.forward(&top, &task.branch).await;
+        }
+        if let Some(tree) = self.merged_tree(&top, &head, task).await? {
+            let before = self
+                .ok(&top, &["rev-parse", &format!("{head}^{{tree}}")])
                 .await?;
-            let commit = self.ok(&top, &["rev-parse", "HEAD"]).await?;
-            return Ok(MergeOutcome::Merged { commit });
+            if tree == before {
+                return Ok(MergeOutcome::Nothing);
+            }
+            let commit = self.commit_tree(&top, &tree, &head, message).await?;
+            return self.forward(&top, &commit).await;
+        }
+        // What is left goes through the project's index, where staged changes would end up in the merge.
+        let index = self.git(&top, &["diff", "--cached", "--quiet"]).await;
+        if index.code != 0 {
+            return Err(WorktreeError(
+                "This merge needs a project with nothing staged. Commit or unstage the staged changes, then merge again."
+                    .into(),
+            ));
         }
         let squash = self
-            .git_without_hooks(&top, &["merge", "--squash", &task.branch])
+            .git_without_hooks(
+                &top,
+                &[
+                    NO_AUTOSTASH.as_slice(),
+                    &["merge", "--squash", &task.branch],
+                ]
+                .concat(),
+            )
             .await;
         let conflicted = self
             .ok(&top, &["diff", "--name-only", "--diff-filter=U"])
@@ -328,34 +486,63 @@ impl<R: GitRunner> Worktrees<R> {
         Ok(MergeOutcome::Merged { commit })
     }
 
+    /// Moves the project's branch forward to `target`, which leaves staged and unstaged changes to other files alone.
+    async fn forward(&self, top: &Path, target: &str) -> Result<MergeOutcome> {
+        self.write(
+            top,
+            &[NO_AUTOSTASH.as_slice(), &["merge", "--ff-only", target]].concat(),
+        )
+        .await?;
+        let commit = self.ok(top, &["rev-parse", "HEAD"]).await?;
+        Ok(MergeOutcome::Merged { commit })
+    }
+
     /// Commits the index, as the configured author, or as Draggy when the repository names none.
     async fn commit(&self, cwd: &Path, message: &str) -> Result<()> {
-        let named = self.git(cwd, &["config", "user.email"]).await;
-        let message = if message.trim().is_empty() {
-            "Task work"
-        } else {
-            message
-        };
-        if named.code == 0 && !named.stdout.trim().is_empty() {
-            self.write(cwd, &["commit", "--no-verify", "-m", message])
-                .await?;
-        } else {
-            self.write(
-                cwd,
-                &[
-                    "-c",
-                    "user.name=Draggy",
-                    "-c",
-                    "user.email=draggy@localhost",
-                    "commit",
-                    "--no-verify",
-                    "-m",
-                    message,
-                ],
-            )
+        let args = ["commit", "--no-verify", "-m", titled(message)];
+        self.write(cwd, &[self.author(cwd).await, &args].concat())
             .await?;
-        }
         Ok(())
+    }
+
+    /// Commits `tree` on top of `parent` and returns the commit, leaving the index and the branch alone.
+    async fn commit_tree(
+        &self,
+        cwd: &Path,
+        tree: &str,
+        parent: &str,
+        message: &str,
+    ) -> Result<String> {
+        // Unlike `commit`, `commit-tree` does not read this setting itself.
+        let signs = self
+            .git(cwd, &["config", "--type=bool", "commit.gpgSign"])
+            .await;
+        let sign: &[&str] = if signs.stdout.trim() == "true" {
+            &["-S"]
+        } else {
+            &[]
+        };
+        let args = [tree, "-p", parent, "-m", titled(message)];
+        self.ok(
+            cwd,
+            &[self.author(cwd).await, &["commit-tree"], sign, &args].concat(),
+        )
+        .await
+    }
+
+    /// The overrides that name Draggy as the author when the repository names none.
+    async fn author(&self, cwd: &Path) -> &'static [&'static str] {
+        let named = self.git(cwd, &["config", "user.email"]).await;
+        if named.code == 0 && !named.stdout.trim().is_empty() {
+            &[]
+        } else {
+            &[
+                "-c",
+                "user.name=Draggy",
+                "-c",
+                "user.email=draggy@localhost",
+            ]
+        }
     }
 
     /// Removes the task's folder, branch and lock, and prunes git's record of it.
@@ -372,6 +559,15 @@ impl<R: GitRunner> Worktrees<R> {
             .await;
         release_all(&top, &task.id);
         Ok(())
+    }
+}
+
+/// A commit needs a message, so an empty one gets a plain title.
+fn titled(message: &str) -> &str {
+    if message.trim().is_empty() {
+        "Task work"
+    } else {
+        message
     }
 }
 

@@ -22,6 +22,7 @@ impl Diagnostics for Fixed {
         Found {
             report: Some(self.0.clone()),
             covered: true,
+            answered: true,
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Handlers for the GGUF engine channels. Port of the `gguf:*` handlers in main.cjs and the glue around them.
 
+use draggy_js::truthy;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, LazyLock};
@@ -433,16 +434,6 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         None,
     );
     Ok(value)
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Null => false,
-        _ => true,
-    }
 }
 
 async fn stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

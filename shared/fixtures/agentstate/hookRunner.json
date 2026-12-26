@@ -966,6 +966,115 @@
       }
     },
     {
+      "name": "SessionStart runs once for a turn that is tried again",
+      "input": {
+        "chatId": "chat-11",
+        "set": {
+          "user": [
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./one.sh",
+              "timeout": 5,
+              "enabled": true
+            },
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./empty.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "project": [
+            {
+              "event": "SessionStart",
+              "matcher": "",
+              "command": "./two.sh",
+              "timeout": 5,
+              "enabled": true
+            }
+          ],
+          "untrusted": false,
+          "unreadable": null,
+          "loadError": null
+        },
+        "replies": {
+          "./one.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "  first\n",
+              "stderr": "",
+              "timedOut": false
+            }
+          ],
+          "./empty.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "",
+              "stderr": "",
+              "timedOut": false
+            }
+          ],
+          "./two.sh": [
+            {
+              "success": true,
+              "exitCode": 0,
+              "stdout": "second",
+              "stderr": "",
+              "timedOut": false
+            }
+          ]
+        },
+        "strings": {
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hookFailedNotice": "A hook failed and was skipped:",
+          "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
+          "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
+          "hookKilled": "The hook \"{command}\" was stopped before it finished.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
+          "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
+        },
+        "calls": [
+          {
+            "event": "SessionStart",
+            "aborted": false
+          },
+          {
+            "event": "SessionStart",
+            "aborted": false
+          }
+        ]
+      },
+      "expected": {
+        "calls": [
+          {
+            "decision": {
+              "action": "continue",
+              "context": "first\nsecond"
+            },
+            "ran": [
+              "./one.sh",
+              "./empty.sh",
+              "./two.sh"
+            ],
+            "notices": []
+          },
+          {
+            "decision": {
+              "action": "continue",
+              "context": "first\nsecond"
+            },
+            "ran": [],
+            "notices": []
+          }
+        ]
+      }
+    },
+    {
       "name": "user hooks run before project hooks",
       "input": {
         "chatId": "chat-12",

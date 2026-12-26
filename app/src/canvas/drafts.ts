@@ -45,14 +45,15 @@ export function afterSave(state: CanvasState, written: string): CanvasState {
   return { saved: written, draft: state.draft, conflict: null };
 }
 
+/** One spelling for every way Windows lets a path be written. */
+export function pathKey(path: string): string {
+  const forward = String(path || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(forward) ? forward.toLowerCase() : forward;
+}
+
 /** Whether two paths name the same file, allowing for Windows being Windows. */
 export function samePath(a: string, b: string): boolean {
-  const normalise = (value: string) => {
-    const forward = String(value || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    return /^[a-z]:\//i.test(forward) ? forward.toLowerCase() : forward;
-  };
-
-  return normalise(a) === normalise(b);
+  return pathKey(a) === pathKey(b);
 }
 
 export interface FileChange {

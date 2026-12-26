@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agent_loop::is_binary;
+use crate::context_fit::shrink_text;
 use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js, utf16_len, utf16_suffix};
 use crate::task_manager::{Attachment, Message};
 
@@ -29,12 +31,23 @@ pub const SUMMARY_CHAR_BUDGET: usize = 3000;
 /// Tokens the summariser may write. Bounded so a fold cannot run away.
 pub const SUMMARY_NUM_PREDICT: u64 = 1024;
 
-/// Per message, in the transcript handed to the summariser.
+/// Per message, in the transcript handed to the summariser: its words, its files together, its tool output together.
 const TRANSCRIPT_MESSAGE_LIMIT: usize = 4000;
+const TRANSCRIPT_FILES_LIMIT: usize = 3000;
+const TRANSCRIPT_RESULTS_LIMIT: usize = 3000;
+
+/// Newest notes kept word for word when the older ones are summarised again.
+const RECENT_NOTES_CHARS: usize = 1000;
+
+/// What the older notes are asked to fit in, which leaves room for a few more folds.
+const CONDENSED_NOTES_CHARS: usize = 1200;
+
+/// Heads notes that lost their oldest part, so the model does not take them for the whole record.
+const NOTES_LEFT_OUT: &str = "[The oldest notes no longer fit and were left out.]";
 
 const SUMMARY_SYSTEM: &str = "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
 
-Write facts, not narration. \"The user is working on a project and asked several questions\" is worthless. \"Budget is 4200 GBP; deadline 14 March; user rejected Postgres and chose SQLite\" is what this is for.
+Write facts, not narration. That something was discussed or asked is worthless.
 
 Keep, in this order of priority: decisions reached and the reasons for them; names, numbers, dates, versions, paths, identifiers and exact quotes that matter; what the user is trying to achieve; anything the user asked for that has not been delivered yet; corrections the user made.
 
@@ -106,7 +119,11 @@ pub fn message_chars(message: &Message) -> i64 {
     for attachment in message.attachments.iter().flatten() {
         total += attachment_chars(attachment);
     }
-    total
+    total + start_context_chars(message)
+}
+
+fn start_context_chars(message: &Message) -> i64 {
+    message.start_context.as_deref().map_or(0, utf16_len) as i64
 }
 
 fn attachment_chars(attachment: &Attachment) -> i64 {
@@ -144,6 +161,12 @@ pub fn plan_manual_compaction(
 pub fn conversation_chars(messages: &[Message], existing: Option<&CompactionState>) -> i64 {
     let from = existing.map_or(0, |state| state.through_index);
     let mut total = existing.map_or(0, |state| utf16_len(&state.summary) as i64);
+    // What a session-start hook said is sent beside the notes, so a fold does not take it out of the count.
+    total += messages
+        .iter()
+        .take(from)
+        .map(start_context_chars)
+        .sum::<i64>();
     for message in messages.iter().skip(from) {
         total += message_chars(message);
     }
@@ -200,44 +223,76 @@ pub fn plan_compaction(
     })
 }
 
-/// The messages of a fold, for the summariser. Attachments are named but not included.
-pub fn render_transcript(messages: &[Message]) -> String {
+/// Whether an attachment's content is words the summariser can read, not a picture, a video or bytes.
+fn is_text_file(file: &Attachment) -> bool {
+    let media = file.kind.starts_with("image/") || file.kind.starts_with("video/");
+    !media
+        && !trim_js(&file.content).is_empty()
+        && !file.content.starts_with("data:")
+        && !is_binary(&file.content)
+}
+
+/// One message for the summariser, at most about `room_chars` long. Files and tool output come as excerpts, since the
+/// notes replace them and nothing else would remember what was in them.
+fn render_message(message: &Message, room_chars: Option<usize>) -> String {
+    let who = if message.role == "user" {
+        "User"
+    } else {
+        "Assistant"
+    };
+    let body = shrink_text(trim_js(&message.content), TRANSCRIPT_MESSAGE_LIMIT);
+    let files: Vec<&Attachment> = message.attachments.iter().flatten().collect();
+    let texts: Vec<&&Attachment> = files.iter().filter(|file| is_text_file(file)).collect();
+    let results: Vec<&str> = message
+        .tool_results
+        .iter()
+        .flatten()
+        .map(|result| trim_js(result))
+        .filter(|result| !result.is_empty())
+        .collect();
+
+    let mut parts = vec![format!(
+        "{who}: {}",
+        if body.is_empty() { "(no text)" } else { &body }
+    )];
+    if !files.is_empty() {
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        parts.push(format!("[attached: {}]", names.join(", ")));
+    }
+    for file in &texts {
+        let excerpt = shrink_text(trim_js(&file.content), TRANSCRIPT_FILES_LIMIT / texts.len());
+        parts.push(format!("[from {}]\n{excerpt}", file.name));
+    }
+    for result in &results {
+        let excerpt = shrink_text(result, TRANSCRIPT_RESULTS_LIMIT / results.len());
+        parts.push(format!("[tool output]\n{excerpt}"));
+    }
+    let rendered = parts.join("\n");
+    match room_chars {
+        Some(room) => shrink_text(&rendered, room),
+        None => rendered,
+    }
+}
+
+/// The messages of a fold, for the summariser, none longer than about `room_chars`.
+pub fn render_transcript(messages: &[Message], room_chars: Option<usize>) -> String {
     messages
         .iter()
         .filter(|message| {
             message.extra.get("notice").and_then(Value::as_str) != Some("skill_draft")
         })
-        .map(|message| {
-            let who = if message.role == "user" {
-                "User"
-            } else {
-                "Assistant"
-            };
-            let body = trim_js(utf16_prefix(&message.content, TRANSCRIPT_MESSAGE_LIMIT));
-
-            let files = message
-                .attachments
-                .iter()
-                .flatten()
-                .map(|attachment| attachment.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            let noted = if files.is_empty() {
-                String::new()
-            } else {
-                format!("\n[attached: {files}]")
-            };
-            let body = if body.is_empty() { "(no text)" } else { body };
-            format!("{who}: {body}{noted}")
-        })
+        .map(|message| render_message(message, room_chars))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
 
 /// The request messages for a fold. A previous summary is extended, never rewritten.
-pub fn build_summary_messages(previous: Option<&str>, slice: &[Message]) -> Vec<SummaryMessage> {
-    let transcript = render_transcript(slice);
+pub fn build_summary_messages(
+    previous: Option<&str>,
+    slice: &[Message],
+    room_chars: Option<usize>,
+) -> Vec<SummaryMessage> {
+    let transcript = render_transcript(slice, room_chars);
 
     let instruction = match previous.filter(|text| !text.is_empty()) {
         Some(previous) => format!(
@@ -252,6 +307,10 @@ Below is what happened next. Write ONLY the notes for this new part. Do not repe
         None => format!("Write the notes for this conversation.\n\n{transcript}"),
     };
 
+    request_of(instruction)
+}
+
+fn request_of(instruction: String) -> Vec<SummaryMessage> {
     vec![
         SummaryMessage {
             role: "system",
@@ -264,13 +323,27 @@ Below is what happened next. Write ONLY the notes for this new part. Do not repe
     ]
 }
 
-/// The chat request that asks for notes. Thinking is off, so a reasoning model writes the notes directly.
-pub fn summary_request_body(model: &str, messages: &[SummaryMessage]) -> Value {
+/// Asks for the older notes again in less space, once the notes themselves have become the problem.
+pub fn build_condense_messages(older: &str, room_chars: Option<usize>) -> Vec<SummaryMessage> {
+    let notes = match room_chars {
+        Some(room) => shrink_text(older, room),
+        None => older.to_string(),
+    };
+    request_of(format!(
+        "These are your notes so far. They have grown too long. Write them again in at most {CONDENSED_NOTES_CHARS} characters. Merge what repeats, shorten what can be said in fewer words, and leave out only what a later note replaced. Keep every decision, name, number, path and open request that still matters.
+
+{notes}"
+    ))
+}
+
+/// The chat request that asks for notes, in at most `reply_tokens`. Thinking is off, so a reasoning model writes the
+/// notes directly.
+pub fn summary_request_body(model: &str, messages: &[SummaryMessage], reply_tokens: u64) -> Value {
     json!({
         "model": gguf_model_name(model),
         "stream": false,
         "temperature": 0.2,
-        "max_tokens": SUMMARY_NUM_PREDICT,
+        "max_tokens": reply_tokens,
         "messages": messages,
         "chat_template_kwargs": { "enable_thinking": false },
         "think": false,
@@ -307,19 +380,33 @@ pub fn append_summary(previous: Option<&str>, addition: &str) -> String {
     }
 }
 
-/// Trims an oversized summary, oldest section first.
+/// Splits notes that grew too long into the older ones, to be summarised again, and the newest, kept as they are.
+pub fn split_notes(summary: &str) -> (String, String) {
+    let sections: Vec<&str> = summary.split("\n\n").collect();
+    let mut from = sections.len();
+    while from > 1 && utf16_len(&sections[from - 1..].join("\n\n")) <= RECENT_NOTES_CHARS {
+        from -= 1;
+    }
+    (sections[..from].join("\n\n"), sections[from..].join("\n\n"))
+}
+
+/// The last resort for notes that could not be summarised again: drops the oldest and says so.
 pub fn trim_summary(summary: &str, budget: usize) -> String {
     if utf16_len(summary) <= budget {
         return summary.to_string();
     }
 
-    let mut sections: Vec<&str> = summary.split("\n\n").collect();
-    while sections.len() > 1 && utf16_len(&sections.join("\n\n")) > budget {
+    let room = budget.saturating_sub(NOTES_LEFT_OUT.len() + 2).max(1);
+    let mut sections: Vec<&str> = summary
+        .split("\n\n")
+        .filter(|section| *section != NOTES_LEFT_OUT)
+        .collect();
+    while sections.len() > 1 && utf16_len(&sections.join("\n\n")) > room {
         sections.remove(0);
     }
 
     let joined = sections.join("\n\n");
-    utf16_suffix(&joined, budget).to_string()
+    format!("{NOTES_LEFT_OUT}\n\n{}", utf16_suffix(&joined, room))
 }
 
 /// Whether a summary still describes this conversation. Editing inside the folded range rewrites what it claims.
@@ -338,7 +425,8 @@ pub fn compaction_survives<'a>(
     Some(state)
 }
 
-/// Removes `<think>...</think>` blocks the way the reference does: closed pairs, then an unclosed tail, then stray closers.
+/// Removes reasoning as the reference does: closed `<think>` pairs, then an unclosed tail, then all up to a lone closer,
+/// since some templates open the reasoning in the prompt.
 fn strip_thinking(text: &str) -> String {
     static PAIR: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
     static OPEN_TAIL: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
@@ -355,62 +443,43 @@ fn strip_thinking(text: &str) -> String {
     if let Some(tail) = cached(&OPEN_TAIL, "<think>[\\s\\S]*$", flags) {
         out = tail.replace_all(&out, "");
     }
-    if let Some(closer) = cached(&CLOSER, "</think>", flags) {
+    if let Some(closer) = cached(&CLOSER, "^[\\s\\S]*</think>", flags) {
         out = closer.replace_all(&out, "");
     }
     out
 }
 
-/// Reads a summariser reply and extends the notes with it. None when the provider refused, the reply has no
-/// text, or there was nothing to fold. A model that writes nothing must not erase the folded messages.
-pub fn summary_from_response(
-    messages: &[Message],
-    plan: CompactionPlan,
-    existing: Option<&CompactionState>,
-    status: u16,
-    body: &str,
-    now: f64,
-) -> Option<CompactionState> {
-    // The reference slices the conversation, so a plan past its end folds only what is there.
-    let end = plan.fold_through.min(messages.len());
-    if plan.fold_from >= end {
-        return None;
-    }
-    if !(200..300).contains(&status) {
-        return None;
-    }
+/// What a summary request brought: notes, or why there are none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SummaryReply {
+    Notes(String),
+    /// The model only reasoned, so it needs more room to get to the notes.
+    OnlyThoughts,
+    Failed,
+}
 
-    let parsed: Option<Value> = serde_json::from_str(body).ok();
-    let choice = parsed
-        .as_ref()
-        .and_then(|value| value.pointer("/choices/0/message"));
+/// Reads the notes out of a reply. Reasoning is never taken for them: it is about writing notes, not the notes.
+pub fn read_summary_reply(ok: bool, body: &str) -> SummaryReply {
+    let parsed: Option<Value> = ok.then(|| serde_json::from_str(body).ok()).flatten();
     let text_of = |key: &str| -> String {
-        choice
+        parsed
+            .as_ref()
+            .and_then(|value| value.pointer("/choices/0/message"))
             .and_then(|message| message.get(key))
             .and_then(Value::as_str)
             .map(|text| trim_js(text).to_string())
             .unwrap_or_default()
     };
     let content = text_of("content");
-    let raw_written = if content.is_empty() {
-        text_of("reasoning_content")
+    let notes = strip_thinking(&content);
+    let notes = trim_js(&notes);
+    if !notes.is_empty() {
+        SummaryReply::Notes(notes.to_string())
+    } else if content.is_empty() && text_of("reasoning_content").is_empty() {
+        SummaryReply::Failed
     } else {
-        content
-    };
-
-    let written = trim_js(&strip_thinking(&raw_written)).to_string();
-    if written.is_empty() {
-        return None;
+        SummaryReply::OnlyThoughts
     }
-
-    let previous = existing.map(|state| state.summary.as_str());
-    let summary = trim_summary(&append_summary(previous, &written), SUMMARY_CHAR_BUDGET);
-
-    Some(CompactionState {
-        through_index: plan.fold_through,
-        summary,
-        updated_at: now,
-    })
 }
 
 #[cfg(test)]
@@ -454,19 +523,6 @@ mod tests {
     fn thinking_tags_are_removed_before_the_notes_are_kept() {
         assert_eq!(strip_thinking("<think>x</think>kept"), "kept");
         assert_eq!(strip_thinking("kept<think>open"), "kept");
-        assert_eq!(strip_thinking("a</THINK>b"), "ab");
-    }
-
-    #[test]
-    fn a_summary_with_no_fold_to_write_yields_nothing() {
-        let messages = vec![say("user", "one")];
-        let plan = CompactionPlan {
-            fold_from: 0,
-            fold_through: 0,
-        };
-        assert_eq!(
-            summary_from_response(&messages, plan, None, 200, "{}", 0.0),
-            None
-        );
+        assert_eq!(strip_thinking("a</THINK>b"), "b");
     }
 }
