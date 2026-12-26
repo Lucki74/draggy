@@ -322,7 +322,9 @@ jobs:
 
       - run: npm run stage:sidecars
 
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
       - name: Typecheck, lint and test
+        if: ${{ inputs.dry_run }}
         run: npm run check
 
       # The notes reach the shell only through env, so their text never runs as code.
@@ -554,7 +556,9 @@ jobs:
       - name: Build the Tauri app
         run: npx tauri build --no-sign --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
 
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
       - name: Rust tests
+        if: ${{ inputs.dry_run }}
         working-directory: app/src-tauri
         run: cargo test -q
 
@@ -740,7 +744,9 @@ jobs:
             npx tauri signer sign --app-version "$VERSION" "$file"
           done
 
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
       - name: Rust tests
+        if: ${{ inputs.dry_run }}
         working-directory: app/src-tauri
         run: cargo test -q
 

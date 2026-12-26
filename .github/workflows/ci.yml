@@ -206,7 +206,11 @@ jobs:
       # The Linux and macOS bundles carry the VM sandbox launcher, and the macOS staging signs it, so it is built first.
       - name: Test and build the sandbox launcher
         working-directory: app/sandbox
-        run: cargo test -q && cargo build --release
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test -q
+          cargo build --release
 
       # vendor/ is git-ignored, so the pinned node is fetched and checked against the platform's node pin.
       # cargo only checks that ffmpeg and ffprobe exist, so empty files stand in for them.
