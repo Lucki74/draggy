@@ -55,12 +55,13 @@ import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
 import { effectiveEffort, isThinking, localBudget, type EffectiveEffort } from "../ai/effort";
 import type { PromptParts } from "./contextBreakdown";
 import {
+  FileStreamingArgsReader,
   MAX_TOOL_LOOPS,
   STREAM_UI_INTERVAL_MS,
+  TOOL_CLOSER_RE,
   TOOL_MARKER_OVERLAP,
   TOOL_MARKER_RE,
   detectToolCall,
-  extractFileStreamingArgs,
   extractThought,
   parseToolCall,
   stripToolSyntax,
@@ -2102,6 +2103,7 @@ async function runTurn(
       let toolMatch: string | null = null;
       let maybeToolCall = false;
       let writesFile = false;
+      const fileArgs = new FileStreamingArgsReader();
       fileStepId = null;
       // One live row and one scanner per call index, so each chunk scans only the new text.
       const liveCalls = new Map<number, { stepId: string; scanner: PartialArgsScanner }>();
@@ -2168,6 +2170,7 @@ async function runTurn(
           }
           doneLoading();
           const added = parsed.message?.content || "";
+          let checkForCall = false;
           const thinkingAdded = parsed.message?.thinking || "";
           const toolDeltas = parsed.message?.tool_call_deltas;
           const streamingCalls = parsed.message?.streaming_tool_calls;
@@ -2230,7 +2233,10 @@ async function runTurn(
               TOOL_MARKER_RE.test(scanned)
             ) {
               maybeToolCall = true;
+              // Not every tool name is a marker, so the call may have closed before the marker showed.
+              checkForCall = true;
             }
+            if (maybeToolCall && TOOL_CLOSER_RE.test(added)) checkForCall = true;
 
             // Break degenerate model repetition loops before runaway output.
             const loopCheck = detectRepetition(rawChunk, added);
@@ -2251,7 +2257,7 @@ async function runTurn(
           }
 
           if (streamingCallStr) {
-            const { filename: sFn, content: sContent } = extractFileStreamingArgs(streamingCallStr);
+            const { filename: sFn, content: sContent } = fileArgs.read(streamingCallStr);
             if (sFn || sContent !== undefined) {
               const displayFn = sFn || host.t("untitledFile");
               if (fileStepId === null) {
@@ -2289,7 +2295,7 @@ async function runTurn(
             showLive(0, undefined, "");
           }
 
-          if (!nativeTools && maybeToolCall) {
+          if (checkForCall) {
             toolMatch = detectToolCall(rawChunk);
             if (toolMatch) {
               loopController.abort();

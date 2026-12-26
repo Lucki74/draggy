@@ -277,11 +277,6 @@ export class PartialArgsScanner {
   }
 }
 
-/** One-shot parse of the text so far. */
-export function parsePartialArgs(text: string): PartialArgsResult {
-  return new PartialArgsScanner().update(text);
-}
-
 /** The first pair whose key is one of `keys`, in text order. */
 export function firstArg(result: PartialArgsResult, keys: readonly string[]): PartialArg | undefined {
   return result.entries.find((e) => keys.includes(e.key));

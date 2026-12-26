@@ -1,9 +1,13 @@
 import { safeJsonParse } from "./utils";
-import { firstArg, parsePartialArgs } from "./agent/partialArgs";
+import { PartialArgsScanner, firstArg } from "./agent/partialArgs";
 import { allToolNames, onRegistryChange } from "./tools/registry";
 
 export const TOOL_MARKER_RE = /<tool|<function|<invoke|<search_|<read_|<run_|<browser_|<create_|"name"/i;
 export const TOOL_MARKER_OVERLAP = 16;
+
+/** New text without one of these cannot finish a call, since every form ends in `>` or `}`.
+ * The backtick is a safety margin, because it moves the fences that hide a call. */
+export const TOOL_CLOSER_RE = /[>}`]/;
 
 export const MAX_TOOL_LOOPS = 75;
 export const STREAM_UI_INTERVAL_MS = 50;
@@ -239,20 +243,34 @@ export function parseToolCall(rawJson: string): {
   };
 }
 
+/** Reads a file call that is still streaming. Both scanners resume, so each chunk costs only its new text.
+ * Use one reader per model pass and give it the whole text so far. */
+export class FileStreamingArgsReader {
+  private readonly outer = new PartialArgsScanner();
+  private readonly inner = new PartialArgsScanner();
+
+  /** Characters scanned in all. Tests use it to prove the work stays linear. */
+  get scanned(): number {
+    return this.outer.scanned + this.inner.scanned;
+  }
+
+  read(argsOrJson: string): { filename?: string; content?: string } {
+    // Text-format calls arrive as `<tool>{"name": .., "args": {..}}`, so the arguments sit one object down.
+    const start = argsOrJson.indexOf("{");
+    let parsed = this.outer.update(start < 0 ? "" : argsOrJson.slice(start));
+    if (!firstArg(parsed, ["filename", "path", "content"])) {
+      const wrapped = firstArg(parsed, ["args", "arguments", "parameters"]);
+      if (wrapped?.kind === "json" && wrapped.value.startsWith("{")) parsed = this.inner.update(wrapped.value);
+    }
+    const pick = (keys: string[]) => {
+      const arg = firstArg(parsed, keys);
+      return arg?.kind === "string" ? arg.value : undefined;
+    };
+    return { filename: pick(["filename", "path"]), content: pick(["content"]) };
+  }
+}
 
 /** Reads unescaped partial content from an unfinished streaming file tool call. */
 export function extractFileStreamingArgs(argsOrJson: string): { filename?: string; content?: string } {
-  // Text-format calls arrive as `<tool>{"name": .., "args": {..}}`, so the arguments sit one object down.
-  const start = argsOrJson.indexOf("{");
-  let parsed = parsePartialArgs(start < 0 ? "" : argsOrJson.slice(start));
-  if (!firstArg(parsed, ["filename", "path", "content"])) {
-    const wrapped = firstArg(parsed, ["args", "arguments", "parameters"]);
-    if (wrapped?.kind === "json" && wrapped.value.startsWith("{")) parsed = parsePartialArgs(wrapped.value);
-  }
-  const pick = (keys: string[]) => {
-    const arg = firstArg(parsed, keys);
-    return arg?.kind === "string" ? arg.value : undefined;
-  };
-  return { filename: pick(["filename", "path"]), content: pick(["content"]) };
+  return new FileStreamingArgsReader().read(argsOrJson);
 }
-
