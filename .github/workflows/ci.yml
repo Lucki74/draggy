@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      ui: ${{ steps.diff.outputs.ui }}
+      rust: ${{ steps.diff.outputs.rust }}
     steps:
       - id: diff
         env:
@@ -35,15 +37,20 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          run_everything() { printf '%s\n' code=true ui=true rust=true >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" != pull_request ]; then run_everything; fi
+          # A move counts for the folder it left too, or taking a file out of core/ would look like a UI change.
+          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)') || run_everything
           # The compare API lists at most 300 files, so a longer list runs everything.
-          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          code=false
-          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then run_everything; fi
+          code=$(printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -vE '^(app|core|shared)/.*\.md$') || true
+          # Each side leaves out only what the other side owns, so a new or shared path counts for both.
+          ui=$(printf '%s\n' "$code" | grep -vE '^core/|^app/(src-tauri|sandbox)/|^rust-toolchain\.toml$') || true
+          rust=$(printf '%s\n' "$code" | grep -vE '^app/(src|e2e|public)/') || true
+          # The app crate's tests read these UI files, and the fetch-krun test skips Windows, so only the Linux job runs it.
+          rust+=$(printf '%s\n' "$code" | grep -E '^app/src/(platform/|splash/SplashScreen\.tsx$|app/(TitleBar\.tsx|windowChrome\.ts)$|__tests__/fetchKrun\.test\.ts$)') || true
+          emit() { if [ -n "$2" ]; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
+          emit code "$code"; emit ui "$ui"; emit rust "$rust"
 
   check:
     # No matrix, so a skipped run still reports the exact name the ruleset requires.
@@ -151,7 +158,7 @@ jobs:
   unix:
     name: Rust checks (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -250,7 +257,7 @@ jobs:
   smoothness:
     name: UI benchmark against the base branch
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    if: needs.changes.outputs.ui == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
