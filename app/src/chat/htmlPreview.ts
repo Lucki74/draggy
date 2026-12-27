@@ -6,6 +6,7 @@
  * what the document will look like rather than what a browser would draw.
  */
 
+import { loadsFiles, withoutLoading } from "./safeCss";
 import { attributesOf, bodyOf, childrenOf, drop, dropAttribute, headOf, lastChildOf, tagOf, unwrap } from "./domMembers";
 
 const ALLOWED_TAGS = new Set([
@@ -31,8 +32,10 @@ const SAFE_URL = /^(https?:|mailto:|data:image\/(png|jpe?g|gif|webp|bmp);base64,
 /** A src loads by itself, so only inline pictures: a web address could carry the page's text out. */
 const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 
-/** A style that fetches or scripts rather than styles. */
-const UNSAFE_STYLE = /url\s*\(|expression\s*\(|(?:javascript|data|vbscript):|@import/i;
+/** A style that scripts rather than styles. */
+const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
+/** Attributes whose value is CSS. */
+const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
 /** What the media list of a style may hold. It names a kind of screen, never a file. */
 const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
 
@@ -40,15 +43,12 @@ const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
 const SCOPE = "@scope (.chrome-html-canvas)";
 
 function scopeCss(css: string): string {
-  let cleanCss = css
-    .replace(/@import\b[^;]*;?/gi, "")
-    .replace(/url\s*\([^)]*\)/gi, "none")
-    .replace(/expression\s*\([^)]*\)/gi, "")
-    .replace(/(?:javascript|data|vbscript):/gi, "");
-
-  cleanCss = cleanCss.replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope");
-  // Last, whatever came before: no tag may start in here, or the style element could end early.
-  cleanCss = cleanCss.replace(/<(?=[a-z/!?])/gi, "< ");
+  // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
+  const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
+  const cleanCss = withoutLoading(plainCss)
+    .replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope")
+    // Last, whatever came before: no tag may start in here, or the style element could end early.
+    .replace(/<(?=[a-z/!?])/gi, "< ");
   return `${SCOPE} {\n${cleanCss}\n}`;
 }
 
@@ -67,7 +67,8 @@ function clean(node: Element, allowStyles: boolean) {
 
     if (tag === "style" && allowStyles) {
       for (const attribute of attributesOf(child)) {
-        if (attribute.name !== "media" || !PLAIN_MEDIA.test(attribute.value)) dropAttribute(child, attribute.name);
+        const media = attribute.name === "media" && PLAIN_MEDIA.test(attribute.value) && !loadsFiles(attribute.value);
+        if (!media) dropAttribute(child, attribute.name);
       }
       continue;
     }
@@ -95,7 +96,7 @@ function clean(node: Element, allowStyles: boolean) {
         dropAttribute(child, attribute.name);
         continue;
       }
-      if (name === "style" && UNSAFE_STYLE.test(attribute.value)) {
+      if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
         dropAttribute(child, attribute.name);
       }
     }
@@ -123,7 +124,8 @@ function settle(body: Element, allowStyles: boolean): string | null {
   for (let read = 0; read < MAX_READS; read++) {
     const again = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${page}`, "text/html"));
     for (const style of again.querySelectorAll("style")) {
-      if (style.matches(DRAWN_STYLES) || !style.textContent?.startsWith(SCOPE)) style.remove();
+      const css = style.textContent ?? "";
+      if (style.matches(DRAWN_STYLES) || !css.startsWith(SCOPE) || loadsFiles(css)) style.remove();
     }
     clean(again, allowStyles);
     const next = write(again);
