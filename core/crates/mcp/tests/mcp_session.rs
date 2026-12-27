@@ -182,7 +182,7 @@ fn run_session(raw: &Value) -> Value {
         let recorder = Arc::new(Recorder::default());
         let provisioner =
             FakeProvisioner::new(true, input["npm"] != Value::Bool(false), &[MEMORY_PACKAGE]);
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             FakeHttp { fake: fake.clone() },
             FakeLauncher { fake: fake.clone() },
             recorder.clone(),
@@ -191,7 +191,7 @@ fn run_session(raw: &Value) -> Value {
 
         let mut results = Vec::new();
         for op in input["ops"].as_array().into_iter().flatten() {
-            results.push(apply(&mut servers, &fake, op).await);
+            results.push(apply(&servers, &fake, op).await);
         }
 
         json!({
@@ -202,7 +202,7 @@ fn run_session(raw: &Value) -> Value {
     })
 }
 
-async fn apply(servers: &mut Servers<FakeHttp, FakeLauncher>, fake: &Fake, op: &Value) -> Value {
+async fn apply(servers: &Servers<FakeHttp, FakeLauncher>, fake: &Fake, op: &Value) -> Value {
     let id = op["id"].as_str().unwrap_or_default();
     let mut config = config_of(&op["config"]);
     if id == "memory" && config.package.is_none() {

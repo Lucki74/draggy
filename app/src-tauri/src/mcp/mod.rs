@@ -76,29 +76,14 @@ pub fn node_path(resource_dir: Option<&Path>) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The last known server states. Readers take this instead of the server lock, so a long call never blocks them.
-#[derive(Default)]
-pub struct Snapshot(std::sync::Mutex<Vec<ServerState>>);
-
-impl Snapshot {
-    pub fn read(&self) -> Vec<ServerState> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    pub fn replace(&self, states: Vec<ServerState>) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = states;
-    }
-}
-
-/// The server table and the sign-in flow. Mutations go through one lock; calls run on a link handle outside it.
+/// The server table and the sign-in flow. A server that is slow to start or to answer holds up only its own calls.
 pub struct Host {
     app: AppHandle,
     user_data: PathBuf,
     http: ReqwestHttp,
     ports: Ports,
     log: Arc<dyn Log>,
-    servers: Arc<tokio::sync::Mutex<Servers<ReqwestHttp, StdioLauncher>>>,
-    snapshot: Arc<Snapshot>,
+    servers: Arc<Servers<ReqwestHttp, StdioLauncher>>,
 }
 
 impl Host {
@@ -129,16 +114,13 @@ impl Host {
             ports.clone(),
         );
         let changes = servers.changes();
-        let servers = Arc::new(tokio::sync::Mutex::new(servers));
-        let snapshot = Arc::new(Snapshot::default());
+        let servers = Arc::new(servers);
         // A server can crash, start again or change its tools at any time. What is shown and offered follows.
-        let (table, shown, events) = (Arc::clone(&servers), Arc::clone(&snapshot), app.clone());
+        let (table, events) = (Arc::clone(&servers), app.clone());
         tauri::async_runtime::spawn(async move {
             loop {
                 changes.notified().await;
-                let states = table.lock().await.list();
-                shown.replace(states.clone());
-                crate::ipc::emit(&events, "mcp-state", json!({ "servers": states }));
+                crate::ipc::emit(&events, "mcp-state", json!({ "servers": table.list() }));
             }
         });
         Ok(Self {
@@ -148,44 +130,30 @@ impl Host {
             ports,
             log,
             servers,
-            snapshot,
         })
     }
 
-    /// The servers that are up, from the snapshot. Does not wait for a call in progress.
+    /// The servers that are up, and those that crashed while running.
     pub async fn list(&self) -> Vec<ServerState> {
-        self.snapshot.read()
+        self.servers.list()
     }
 
     pub async fn start(&self, id: &str, config: &ServerConfig) -> ServerState {
-        let mut servers = self.servers.lock().await;
-        let state = servers.start(id, config).await;
-        self.snapshot.replace(servers.list());
-        state
+        self.servers.start(id, config).await
     }
 
     pub async fn stop(&self, id: &str) -> bool {
-        let mut servers = self.servers.lock().await;
-        let stopped = servers.stop(id).await;
-        self.snapshot.replace(servers.list());
-        stopped
+        self.servers.stop(id).await
     }
 
     /// Stops a server and starts it again, so a new sign-in takes effect.
     pub async fn restart(&self, id: &str, config: &ServerConfig) -> ServerState {
-        let mut servers = self.servers.lock().await;
-        let state = servers.restart(id, config).await;
-        self.snapshot.replace(servers.list());
-        state
+        self.servers.restart(id, config).await
     }
 
-    /// Forgets the sign-in, stops the server, and reports whether it was running.
+    /// Forgets the sign-in and stops the server.
     pub async fn sign_out(&self, id: &str) -> bool {
-        self.ports.vault.remove(&signin::vault_key(id));
-        let mut servers = self.servers.lock().await;
-        let stopped = servers.sign_out(id).await;
-        self.snapshot.replace(servers.list());
-        stopped
+        self.servers.sign_out(id).await
     }
 
     pub async fn call_tool(
@@ -195,21 +163,11 @@ impl Host {
         args: Value,
         options: &CallOptions,
     ) -> CallOutcome {
-        let mut servers = self.servers.lock().await;
-        let path = servers.call_path(server, tool, options).await;
-        drop(servers);
-        let outcome = match path {
-            Ok(link) => link.call_tool(tool, args, options).await,
-            Err(refused) => refused,
-        };
-        self.snapshot.replace(self.servers.lock().await.list());
-        outcome
+        self.servers.call_tool(server, tool, args, options).await
     }
 
     pub async fn stop_all(&self) {
-        let mut servers = self.servers.lock().await;
-        servers.stop_all().await;
-        self.snapshot.replace(Vec::new());
+        self.servers.stop_all().await;
     }
 
     /// Runs one browser sign-in against a remote server, with its own redirect listener.
@@ -328,28 +286,10 @@ impl Browser for OpenBrowser {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn snapshot_returns_last_replaced_states() {
-        let snapshot = Snapshot::default();
-        assert!(snapshot.read().is_empty());
-        snapshot.replace(vec![ServerState {
-            id: "fs".to_owned(),
-            status: "running",
-            error: None,
-            tools: Vec::new(),
-        }]);
-        let read = snapshot.read();
-        assert_eq!(read.len(), 1);
-        assert_eq!(read[0].id, "fs");
-        snapshot.replace(Vec::new());
-        assert!(snapshot.read().is_empty());
-    }
-
-    #[cfg(target_os = "linux")]
     #[test]
     fn linux_runs_the_node_in_the_resource_folder() {
         let resources = tempfile::tempdir().expect("tempdir");

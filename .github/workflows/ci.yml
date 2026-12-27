@@ -17,6 +17,10 @@ concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
+env:
+  # No job reads debug info, and without it the Rust caches are much smaller and compile faster.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   # Whether a pull request touches what the jobs below check. Main always runs them, so a release never
   # rests on a run that skipped the tests. A skipped job still counts as passed for the ruleset.
@@ -26,6 +30,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      ui: ${{ steps.diff.outputs.ui }}
+      rust: ${{ steps.diff.outputs.rust }}
     steps:
       - id: diff
         env:
@@ -35,15 +41,20 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          run_everything() { printf '%s\n' code=true ui=true rust=true >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" != pull_request ]; then run_everything; fi
+          # A move counts for the folder it left too, or taking a file out of core/ would look like a UI change.
+          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)') || run_everything
           # The compare API lists at most 300 files, so a longer list runs everything.
-          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          code=false
-          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then run_everything; fi
+          code=$(printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -vE '^(app|core|shared)/.*\.md$') || true
+          # Each side leaves out only what the other side owns, so a new or shared path counts for both.
+          ui=$(printf '%s\n' "$code" | grep -vE '^core/|^app/(src-tauri|sandbox)/|^rust-toolchain\.toml$') || true
+          rust=$(printf '%s\n' "$code" | grep -vE '^app/(src|e2e|public)/') || true
+          # The app crate's tests read these UI files, and the fetch-krun test skips Windows, so only the Linux job runs it.
+          rust+=$(printf '%s\n' "$code" | grep -E '^app/src/(platform/|splash/SplashScreen\.tsx$|app/(TitleBar\.tsx|windowChrome\.ts)$|__tests__/fetchKrun\.test\.ts$)') || true
+          emit() { if [ -n "$2" ]; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
+          emit code "$code"; emit ui "$ui"; emit rust "$rust"
 
   check:
     # No matrix, so a skipped run still reports the exact name the ruleset requires.
@@ -74,6 +85,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -151,7 +164,7 @@ jobs:
   unix:
     name: Rust checks (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -191,6 +204,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -254,7 +269,7 @@ jobs:
   smoothness:
     name: UI benchmark against the base branch
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    if: needs.changes.outputs.ui == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -277,12 +292,18 @@ jobs:
         with:
           node-version-file: head/app/.nvmrc
           cache: npm
-          cache-dependency-path: "*/app/package-lock.json"
+          # The same key as main's npm cache. Hashing both lock files would save a separate one per pull request.
+          cache-dependency-path: head/app/package-lock.json
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       - run: npm ci
         working-directory: base/app
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       # Both run on this machine with this branch's benchmark, so only the app differs.
       - name: Measure the base branch
