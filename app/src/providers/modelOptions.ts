@@ -30,7 +30,7 @@ export function withProviderModels(engine: SelectOption[], groups: ModelGroup[],
   if (groups.length === 0) return engine;
   return [
     ...engine.map((option) => ({ ...option, group: engineLabel, groupType: "draggy" })),
-    ...groups.flatMap((group) => group.models.map((model) => ({ id: model.ref, label: model.name || model.id, group: group.label, groupType: group.type }))),
+    ...groups.flatMap((group) => group.models.map((model) => ({ id: model.ref, label: model.name || model.id, model: model.id, group: group.label, groupType: group.type }))),
   ];
 }
 

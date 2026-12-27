@@ -168,6 +168,7 @@ export function ChatPreferencesPage({
               selectableModels(manager.installed).map((entry) => ({
                 id: entry.name,
                 label: entry.name,
+                model: entry.name,
                 hint: entry.parameterSize,
               })),
               providerGroups,
@@ -437,6 +438,7 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
               ...selectableModels(manager.installed).map((entry) => ({
                 id: entry.name,
                 label: entry.name,
+                model: entry.name,
               })),
             ]}
             onChange={(voiceModel) => onUpdate({ voiceModel })}

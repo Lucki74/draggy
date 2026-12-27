@@ -387,7 +387,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
             onChange={(defaultModel) => configure({ defaultModel })}
             options={[
               { id: "", label: t("apiModelInUse") },
-              ...models_.map((model) => ({ id: model, label: model })),
+              ...models_.map((model) => ({ id: model, label: model, model })),
             ]}
           />
         </Row>

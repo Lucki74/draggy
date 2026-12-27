@@ -36,6 +36,18 @@ describe("the preferences' model options", () => {
     expect(onChange).toHaveBeenCalledWith("@openai/gpt-x");
   });
 
+  it("show each model's logo before its name, and keep a row without one in line", () => {
+    const options = [{ id: "", label: "Same as Chat" }, ...withProviderModels([{ id: "qwen4.gguf", label: "qwen4", model: "qwen4.gguf" }], [openai], "Draggy engine")];
+    render(<Select label="Model" value="@openai/gpt-x" options={options} onChange={() => {}} />);
+    const button = screen.getByRole("button", { name: "Model" });
+    expect(button.querySelector('[data-icon="openai"]')).not.toBeNull();
+    fireEvent.click(button);
+    const lead = (name: string) => screen.getByRole("option", { name }).firstElementChild!;
+    expect(lead("qwen4").getAttribute("data-icon")).toBe("qwen");
+    expect(lead("gpt-x").getAttribute("data-icon")).toBe("openai");
+    expect(lead("Same as Chat").textContent).toBe("");
+  });
+
   it("come from the enabled providers' ticked models", async () => {
     (window as unknown as { draggy: unknown }).draggy = {
       providers: {
