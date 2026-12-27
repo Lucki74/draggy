@@ -46,18 +46,19 @@ export function initialMode(stored: string | null, activeId: string | null): App
   return activeId && activeId !== DEFAULT_WORKSPACE_ID ? "code" : "chat";
 }
 
-/** Where switching to a mode lands: the chat workspace, or the last project (else the first). */
+/** Where switching to a mode lands: the chat workspace, or the last project (else the first). Until the projects are
+ * `listed`, the last one is taken at its word. */
 export function workspaceForMode(
   mode: AppMode,
   workspaces: Workspace[],
   lastProjectId: string | null,
+  listed: boolean,
 ): string | null {
   if (mode === "chat") return DEFAULT_WORKSPACE_ID;
+  if (!listed) return lastProjectId;
 
   const projects = projectsOf(workspaces);
-  if (projects.length === 0) return null;
-
-  return projects.find((one) => one.id === lastProjectId)?.id ?? projects[0].id;
+  return projects.find((one) => one.id === lastProjectId)?.id ?? projects[0]?.id ?? null;
 }
 
 /** The workspace a conversation lives in, for opening it from outside its own list. */
