@@ -164,7 +164,7 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
   const replace = String.prototype.replace;
   const ARMED = new RegExp(armed, "gi");
   freeze(RegExp.prototype);
-  const disarm = (text) => apply(replace, text, [ARMED, "<$1x-$2"]);
+  const disarm = (text) => apply(replace, text, [ARMED, "<$1$2x-$3"]);
   // Every string that becomes HTML passes here, where the engine has trusted types.
   window.trustedTypes?.createPolicy("default", { createHTML: disarm, createScript: (text) => text });
   if (!window.trustedTypes) {
@@ -193,8 +193,10 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
     return apply(parse, this, [disarm(`${text}`), "text/html"]);
   });
   fix(window, "XSLTProcessor", undefined);
+  // Only the ways above turn text into HTML. Newer ones clean it by rules a page can choose, so they go.
+  const known = ["innerHTML", "outerHTML", "insertAdjacentHTML", "getHTML"];
   for (const owner of [Element.prototype, ShadowRoot.prototype, Document.prototype, Document]) {
-    for (const name of getOwnPropertyNames(owner)) if (/HTMLUnsafe$|^stream/.test(name)) delete owner[name];
+    for (const name of getOwnPropertyNames(owner)) if (/HTML(?:Unsafe)?$|^stream/.test(name) && !known.includes(name)) delete owner[name];
   }
 
   // The frame has no storage. A page that keeps its state in it still works, for as long as it is shown.
