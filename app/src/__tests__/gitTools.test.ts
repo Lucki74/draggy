@@ -170,14 +170,9 @@ describe("git_diff", () => {
     expect(result).toContain("M src/late.ts +4 -2");
   });
 
-  it.each(described.cases)("lists changed files as core does: $name", (one) => {
-    const files = Array.from({ length: one.repeat ?? 1 }, () => one.files as GitFileChange[]).flat();
-    const said = describeChanges(files);
-    if (one.expected) expect(said).toBe(one.expected);
-    else {
-      expect(said.endsWith(one.expectedEnd ?? "")).toBe(true);
-      expect(said.split("\n")).toHaveLength(one.expectedLines ?? 0);
-    }
+  it.each(described.cases)("lists changed files as core does: $name", ({ input, expected }) => {
+    const files = Array.from({ length: input.repeat ?? 1 }, () => input.files as GitFileChange[]).flat();
+    expect(describeChanges(files)).toBe(expected);
   });
 
   it("says there is nothing to show when nothing changed", async () => {

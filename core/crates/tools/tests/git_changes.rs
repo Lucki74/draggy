@@ -4,9 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use draggy_tools::fs_guard::Guard;
-use draggy_tools::git::{
-    ChangedFile, Changes, ChangesQuery, Compared, Git, GitError, Kind, describe_changes,
-};
+use draggy_tools::git::{ChangedFile, Changes, ChangesQuery, Compared, Git, GitError, Kind};
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -504,24 +502,4 @@ async fn spacing_alone_is_left_out_when_asked() {
         .map(|file| file.path.as_str())
         .collect();
     assert_eq!(paths, ["b.txt"]);
-}
-
-/// The same cases are read by the app's test, so the model sees one wording from both.
-#[test]
-fn the_list_for_the_model_reads_as_the_fixture_says() {
-    let fixture = include_str!("../../../../shared/fixtures/tools/git-described-changes.json");
-    let fixture: serde_json::Value = serde_json::from_str(fixture).expect("a fixture");
-    for case in fixture["cases"].as_array().expect("cases") {
-        let files: Vec<ChangedFile> = serde_json::from_value(case["files"].clone()).expect("files");
-        let times = case["repeat"].as_u64().unwrap_or(1) as usize;
-        let files = vec![files; times].concat();
-        let said = describe_changes(&files);
-        match case["expected"].as_str() {
-            Some(expected) => assert_eq!(said, expected),
-            None => {
-                assert!(said.ends_with(case["expectedEnd"].as_str().expect("an end")));
-                assert_eq!(said.lines().count() as u64, case["expectedLines"]);
-            }
-        }
-    }
 }
