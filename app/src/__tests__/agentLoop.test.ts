@@ -4828,3 +4828,68 @@ describe("the skill offer built from a real turn", () => {
     );
   });
 });
+
+describe("a call written as text while it streams", () => {
+  const characters = (text: string) => Array.from(text);
+
+  it("reads each pass's file from its own text", async () => {
+    const files = [
+      { filename: "first.txt", content: 'say "hello"\nto C:\\temp\n\tand {} leave' },
+      { filename: "b.txt", content: "two" },
+    ];
+    installFetch(
+      [
+        ...files.map((file) => ({
+          content: characters(`<tool>${JSON.stringify({ name: "create_file", args: file })}</tool>`),
+        })),
+        { content: ["Both written."] },
+      ],
+      ["completion"],
+    );
+    const written: Record<string, unknown>[] = [];
+    registerTool({
+      ...BUILTIN_TOOLS.find((tool) => tool.name === "create_file")!,
+      run: async (args) => {
+        written.push(args);
+        return "TOOL RESULT (create_file): ok";
+      },
+    });
+    const { host, promise } = run([userMessage("write two files")]);
+    await promise;
+
+    expect(written).toEqual(files);
+    const live = host.recordedSteps.flat().filter((step) => step.type === "create_file" && step.filename);
+    for (const file of files) expect(live.some((step) => file.filename.startsWith(step.filename!))).toBe(true);
+    for (const step of live) {
+      const source = files.find((file) => file.filename.startsWith(step.filename!));
+      expect(source?.content.startsWith(step.fileContent ?? "")).toBe(true);
+    }
+  });
+
+  it.each([
+    ["a closing tag", '<search_web>{"query": "x"}</search_web>'],
+    ["a closing brace", '<search_web {"query": "x"}'],
+  ])("stops the reply as soon as %s finishes the call", async (_label, call) => {
+    const { requests } = installFetch(
+      [{ content: [...characters(call), " and", " an invented result"] }, { content: ["Done."] }],
+      ["completion"],
+    );
+    await run([userMessage("search")]).promise;
+    expect(toolCalls).toEqual([{ name: "search_web", args: { query: "x" } }]);
+    expect(JSON.stringify(requests[1])).not.toContain("invented result");
+  });
+
+  it("finds a call that closed before any marker showed", async () => {
+    registerTool({ ...fakeSearch, name: "weigh_item" });
+    const { requests } = installFetch(
+      [
+        { content: ['<weigh_item>{"query": "x"}</weigh_item>', ' the "name" is set', " an invented result"] },
+        { content: ["Done."] },
+      ],
+      ["completion"],
+    );
+    await run([userMessage("weigh it")]).promise;
+    expect(toolCalls).toHaveLength(1);
+    expect(JSON.stringify(requests[1])).not.toContain("invented result");
+  });
+});

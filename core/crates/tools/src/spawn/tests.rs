@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn a_held_back_variable_is_found_in_any_case_only_on_windows() {
+    let keys = ["DRAGGY_API_KEY".to_owned()];
+    for any_case in [true, false] {
+        assert!(is_named(OsStr::new("DRAGGY_API_KEY"), &keys, any_case));
+        assert!(!is_named(OsStr::new("DRAGGY_API_KEYS"), &keys, any_case));
+    }
+    assert!(is_named(OsStr::new("draggy_api_key"), &keys, true));
+    assert!(!is_named(OsStr::new("draggy_api_key"), &keys, false));
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_armed_server_starts_from_the_spawner_thread_with_the_app_hook_applied() {

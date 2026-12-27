@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   baseName,
   breadcrumbs,
+  foldersToReload,
   isInsideRoot,
   isNoise,
   joinPath,
@@ -144,5 +145,47 @@ describe("relativePath", () => {
   it("drops the verbatim prefix Windows adds to canonical paths", () => {
     expect(relativePath("C:\\work\\app", "\\\\?\\C:\\work\\app\\tests\\a.test.ts")).toBe("tests/a.test.ts");
     expect(relativePath("C:/work/app", "C:/elsewhere/b.ts")).toBe("C:/elsewhere/b.ts");
+  });
+});
+
+describe("foldersToReload", () => {
+  const roots = ["/p"];
+  const open = ["/p", "/p/src", "/p/src/ui", "/p/docs"];
+
+  it.each([
+    ["a file, its folder", { path: "/p/src/a.ts" }, ["/p/src"]],
+    ["a file in the project folder", { path: "/p/a.ts" }, ["/p"]],
+    ["a file in a closed folder, nothing", { path: "/p/target/debug/a.o" }, []],
+    ["a folder, its parent, itself and what is open below", { path: "/p/src" }, ["/p", "/p/src", "/p/src/ui"]],
+    ["a move, both ends", { path: "/p/docs/a.ts", from: "/p/src/ui/a.ts" }, ["/p/src/ui", "/p/docs"]],
+    ["the project folder, everything", { path: "/p/" }, open],
+    ["no path, everything", {}, open],
+    ["an empty path, everything", { path: "" }, open],
+    ["a path outside the project, everything", { path: "/elsewhere/a.ts" }, open],
+    ["a sibling whose name only starts the same, its parent", { path: "/p/src-old" }, ["/p"]],
+  ])("reloads for %s", (_what, change, expected) => {
+    expect(foldersToReload(open, roots, change)).toEqual(expected);
+  });
+
+  it.each([
+    ["\\\\?\\C:\\Work\\app\\src\\a.ts"],
+    ["C:\\Work\\app\\src\\a.ts"],
+    ["c:/work/APP/src/a.ts"],
+    ["C:/Work/app/src/newfolder/"],
+  ])("matches %s however the open folders are written", (path) => {
+    for (const src of ["C:\\Work\\app\\src", "\\\\?\\C:\\Work\\app\\src", "C:/Work/app/src/"]) {
+      expect(foldersToReload(["C:\\Work\\app", src], ["C:\\Work\\app\\"], { path })).toEqual([src]);
+    }
+  });
+
+  it("matches a network share with and without the verbatim prefix", () => {
+    const src = "\\\\?\\UNC\\server\\share\\src";
+    expect(foldersToReload(["\\\\server\\share", src], ["\\\\server\\share"], { path: "\\\\server\\share\\src\\a.ts" })).toEqual([src]);
+  });
+
+  it("matches the written and the real path of a linked project folder", () => {
+    const linked = ["/link", "/real/src"];
+    expect(foldersToReload(linked, ["/link", "/real"], { path: "/link/src/a.ts" })).toEqual(["/real/src"]);
+    expect(foldersToReload(linked, ["/link", "/real"], { path: "/real/a.ts" })).toEqual(["/link"]);
   });
 });

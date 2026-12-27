@@ -65,7 +65,7 @@ impl Running {
         let http = FakeHttp {
             fake: Fake::default(),
         };
-        let mut servers = Servers::new(
+        let servers = Servers::new(
             http,
             StdioLauncher::new(PathBuf::new()),
             Arc::new(Recorder::default()),

@@ -17,9 +17,9 @@ released.
 gh workflow run release.yml --ref main -f notes="$(cat notes.md)"
 ```
 
-A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The Windows job runs `npm run check` before it
-builds, and the macOS and Linux jobs run the Rust tests in `app/src-tauri`. The publish job waits for all
-three, so a failure on any system means nothing is published.
+A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The publish job waits for the
+Windows, macOS and Linux builds and for CI on the same commit, and for Core when it ran, so a failure in any of them
+means nothing is published. The builds do not repeat those tests.
 
 The release is created as a draft, the files are uploaded, and only then is it published and marked
 Latest. A failed upload therefore never leaves a half-empty release that installed apps would pick up.
@@ -42,7 +42,8 @@ gh workflow run release.yml --ref main -f dry_run=true -f notes="dry run"
 
 A dry run builds all three systems, takes the sandbox files as a release does and checks them against their pins, skips
 the publish job, and keeps everything as workflow artifacts (`dist-sandbox` holds the sandbox files). It creates no tag and no release, so it
-does not use up a build number.
+does not use up a build number. It can run on a branch CI has not tested, so the Windows job also runs `npm run check` and
+the macOS and Linux jobs run the Rust tests in `app/src-tauri`.
 
 ## The Windows build
 
@@ -50,7 +51,7 @@ The Windows job runs on `windows-latest` in `app/`. It:
 
 1. Fetches the pinned `node.exe` into `vendor/node/` and checks its SHA-256 against `scripts/node-pin.json`.
 2. Runs `npm run stage:sidecars`, which copies that `node.exe` into `src-tauri/binaries/`.
-3. Runs `npm run check`.
+3. On a dry run, runs `npm run check`.
 4. Runs `npm run tauri:build`, which builds the NSIS installer with `src-tauri/tauri.release.conf.json`. That file adds the bundled Python from `vendor/python/` and turns on `createUpdaterArtifacts`, so the build also writes a `.sig` next to the setup.
 5. Renames the setup to `draggy_3.0.N_setup.exe` and writes the Tauri updater feed, `latest-windows.json`.
 
@@ -103,7 +104,7 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
    file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
-3. A changed pin's files reach the dev release first. On a push to `main` the `sandbox-publish` job adds them to
+3. A changed pin's files reach the dev release first. In a dev build the `sandbox-publish` job adds them to
    `build-latest-dev` once they pass their pins, without waiting for the Windows, macOS and Linux jobs, so an app that
    carries the new pin finds them even when one of those jobs fails. The next stable build carries them too. To test a
    pin before it is merged, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or
@@ -142,10 +143,11 @@ Installs that predate Tauri read other files. Electron builds use electron-updat
 
 ## The dev channel
 
-A push to `main` that changes `app/`, `core/` or `shared/` runs the Release workflow on the dev channel. Markdown files,
-the vitest tests and the gallery do not count. A newer push cancels a dev build still running; a stable build is never
-cancelled. The dev build is version `3.0.N-dev.R`, where N is the next build number and R the workflow run, so it sorts
-after build N-1 and before build N. `draggy --version` prints `draggy build N-dev.R`.
+Every hour the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
+`main` since the commit `build-latest-dev` points at. Markdown files, tests, the gallery and the screenshot and debugging
+scripts do not count. A running build is never cancelled. The dev build is version `3.0.N-dev.R`, where N is the next
+build number and R the workflow run, so it sorts after build N-1 and before build N. `draggy --version` prints
+`draggy build N-dev.R`.
 
 It runs the same jobs and checks as a stable build, then replaces the files of one prerelease, `build-latest-dev`:
 the sandbox files as soon as they are checked, the installers once every system is built, the `latest-<os>.json` feeds
