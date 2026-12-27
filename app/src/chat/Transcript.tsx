@@ -174,6 +174,7 @@ export function Transcript({
       const { top, height } = row.getBoundingClientRect();
       // A row that is not drawn yet is only a stand-in. Going past its end would leave it out of view, never drawn.
       box.scrollTop += top - box.getBoundingClientRect().top + Math.min(reading.offset, height);
+      if (height < reading.offset) return;
       arrived ??= setTimeout(arrive, RETURN_MS);
     };
     if (returning) goBack();
@@ -303,7 +304,7 @@ export function Transcript({
           key={msg.id}
           estimatedHeight={100}
           forceRender={idx === messages.length - 1 && isGenerating}
-          startsInView={idx >= messages.length - ROWS_AT_THE_END}
+          startsInView={idx >= messages.length - ROWS_AT_THE_END || idx === readingIn(chatId)?.row}
           anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
           className="scroll-mt-4"
         >
