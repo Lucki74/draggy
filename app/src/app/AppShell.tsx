@@ -702,6 +702,7 @@ export default function AppShell({
         next,
         workspaces.workspaces,
         localStorage.getItem(LAST_PROJECT_KEY),
+        workspaces.listed,
       );
       if (target) workspaces.select(target);
       setSelectedChatId(null);
@@ -1221,7 +1222,9 @@ export default function AppShell({
     [currentDockLayout, pickPane, updateDockLayout],
   );
 
+  const [filesAsked, setFilesAsked] = useState(false);
   const handleOpenFiles = useCallback(async () => {
+    if (!workspaces.listed) return setFilesAsked(true);
     if (active.rootPath) {
       pickPane("files");
       return;
@@ -1235,7 +1238,7 @@ export default function AppShell({
       }
     }
     setViewMode("files");
-  }, [active.rootPath, currentChatId, mode, pickPane]);
+  }, [active.rootPath, workspaces.listed, currentChatId, mode, pickPane]);
 
   // The remembered Files pane needs the folder of each chat that has no project.
   const wantsChatFiles = Boolean(openPanes?.includes("files")) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
@@ -1252,6 +1255,13 @@ export default function AppShell({
       live = false;
     };
   }, [wantsChatFiles, currentChatId]);
+
+  // Files asked for before the projects were listed open once they are.
+  useEffect(() => {
+    if (!filesAsked || !workspaces.listed) return;
+    setFilesAsked(false);
+    void handleOpenFiles();
+  }, [filesAsked, workspaces.listed, handleOpenFiles]);
 
   const handleOpenFile = useCallback(
     (path: string) => {
