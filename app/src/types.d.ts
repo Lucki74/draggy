@@ -2765,6 +2765,8 @@ declare global {
           truncated?: boolean;
           error?: string;
         }>;
+        /** Asks where to save and writes the text there. `saved` is false when the user cancelled. */
+        saveCopy: (name: string, text: string) => Promise<{ success: boolean; saved?: boolean; error?: string }>;
         /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
         blockedAliases?: (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
         /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
