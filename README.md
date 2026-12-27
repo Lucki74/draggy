@@ -157,7 +157,7 @@ You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) 
 
 To use Draggy's agent in Zed or another ACP editor, you need the `draggy` program, which runs `draggy acp`. Each release has it on its own as `draggy-acp-windows-x86_64.zip`, `draggy-acp-darwin-aarch64.tar.gz` and `draggy-acp-linux-x86_64.tar.gz`, with their hashes in `SHA256SUMS.txt`. The Linux `.deb` and `.rpm` also install `/usr/bin/draggy`, and on macOS and with the AppImage, Settings, General has a Command line tool row that links it. The Windows installer no longer ships `draggy.exe` or changes your `Path`. Setup and the Zed settings are in [Editor integration (ACP)](https://docs.draggy.org/acp).
 
-Packaged builds check for updates at launch and every six hours. Settings, Updates has a switch to stop installing at launch, and Updates from main for the latest dev build.
+Packaged builds check for updates at launch and every six hours. Settings, General, Updates has a switch to stop installing at launch, and Updates from main for the latest dev build.
 
 </details>
 

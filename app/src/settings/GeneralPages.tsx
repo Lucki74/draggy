@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
 import { KeyringGroup } from "./Keyring";
+import { UpdatesGroup } from "./UpdatesGroup";
 import { useConfirm } from "./useConfirm";
 import { LanguageFlag } from "../ui/LanguageFlag";
 import ExtensionsPanel from "../extensions/ExtensionsPanel";
@@ -73,6 +74,8 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
           <Button onClick={() => setConfirmSetup(true)}>{t("onbRunAgainButton")}</Button>
         </Row>
       </Group>
+
+      <UpdatesGroup settings={settings} onUpdate={onUpdate} t={t} />
 
       {confirmSetup && (
         <ConfirmDialog

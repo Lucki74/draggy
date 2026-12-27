@@ -142,14 +142,15 @@ describe("the settings menu", () => {
     expect(await screen.findByRole("heading", { name: "Diagnostics" })).toBeTruthy();
   });
 
-  it("shows the build number on the Updates page, not General", async () => {
-    renderSettings("updates");
+  it("ends General with Updates, which has no page of its own", async () => {
+    renderSettings("general");
 
     const menu = screen.getByRole("navigation", { name: "Settings" });
     const allButtons = [...menu.querySelectorAll("button")].map((b) => b.textContent);
-    expect(allButtons).toContain("Updates");
+    expect(allButtons).not.toContain("Updates");
 
-    expect(screen.getByText("Versions")).toBeTruthy();
+    const sections = [...document.querySelectorAll("main h3")].map((heading) => heading.textContent);
+    expect(sections.slice(-2)).toEqual(["Updates", "Versions"]);
     expect((await screen.findAllByText("v1.2.4")).length).toBeGreaterThan(0);
   });
 });

@@ -9,7 +9,6 @@ type Words = readonly [en: string, fr: string, es: string, ru: string];
 export const SEARCH_WORDS: Record<string, Words> = {
   // Pages
   settingsGeneral: ["interface", "interface", "interfaz", "интерфейс"],
-  settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   models: ["LLM, AI model, GGUF, local models", "LLM, modèle d'IA, GGUF, modèles locaux", "LLM, modelo de IA, GGUF, modelos locales", "LLM, модель ИИ, нейросеть, локальные модели"],
   providers: ["cloud models, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, LM Studio, account, subscription", "modèles cloud, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, compte, abonnement", "modelos en la nube, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, cuenta, suscripción", "облачные модели, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, аккаунт, подписка"],
   webSearchPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
@@ -28,6 +27,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   permissions: ["approvals, ask before running, allow list, block list, safety", "approbations, demander avant d'exécuter, liste blanche, liste noire, sécurité", "aprobaciones, preguntar antes de ejecutar, lista blanca, lista negra, seguridad", "подтверждения, спрашивать перед запуском, белый список, чёрный список, безопасность"],
 
   // Updates
+  settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   updateChannel: ["release channel, stable", "canal de publication, stable", "canal de publicación, estable", "канал выпусков, стабильная версия"],
   updateFromMain: ["beta channel, nightly, dev build, preview, early access", "bêta, version de développement, préversion, accès anticipé", "beta, versión de desarrollo, versión preliminar, acceso anticipado", "бета, сборка разработчиков, ранний доступ"],
   updateAutoAtStartup: ["automatic updates, update by itself, stop updating", "mises à jour automatiques, arrêter les mises à jour", "actualizaciones automáticas, dejar de actualizar", "автоматические обновления, автообновление, отключить обновления"],

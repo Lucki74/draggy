@@ -155,7 +155,7 @@ after them, then the previous dev build's files are deleted and the tag moves to
 sandbox fallback keep reading `b-N` releases. A dev install takes its sandbox files from the prerelease first, since a
 pin can change before the next build release.
 
-Installs read the dev feed when Settings, Updates, "Updates from main" is on (the `mainUpdates` setting, off by
+Installs read the dev feed when Settings, General, "Updates from main" is on (the `mainUpdates` setting, off by
 default). Turning it off keeps the dev build until a stable build with a higher number comes out. To build the dev
 channel by hand, run Release with `channel` set to `dev`.
 
