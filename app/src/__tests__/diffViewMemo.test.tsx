@@ -35,6 +35,13 @@ const TWO_FILES = `${diffTo("new")}diff --git a/other.txt b/other.txt
 +after
 `;
 
+/** The list the backend makes of a diff: each file with its own patch. */
+const changesIn = (diff: string) =>
+  diff.split(/^(?=diff --git )/m).map((patch) => {
+    const [{ newPath: path, added, removed }] = parseDiff(patch);
+    return { path, kind: "modified", added, removed, diff: patch };
+  });
+
 beforeEach(() => {
   viewRenders.mockClear();
 });
@@ -81,7 +88,7 @@ describe("DiffPane", () => {
   beforeEach(() => {
     diff = TWO_FILES;
     const git = {
-      diff: vi.fn(async () => ({ success: true, diff })),
+      changes: vi.fn(async () => ({ success: true, files: changesIn(diff) })),
       status: vi.fn().mockResolvedValue({ success: true, files: [] }),
       log: vi.fn().mockResolvedValue({ success: true, commits: [] }),
       branches: vi.fn().mockResolvedValue({ success: true, branches: [] }),
