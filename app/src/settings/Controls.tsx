@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import Logo from "../Logo";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { ModelIcon } from "../providers/ModelIcon";
@@ -233,6 +233,9 @@ export interface SelectOption {
  * The height is an option's own, less its padding. */
 const SKIP_UNSEEN = "[content-visibility:auto] [contain-intrinsic-block-size:auto_1.21875rem]";
 
+/** The gap between a select's button and its list, and the one the list keeps to the window's edge. */
+const LIST_MARGIN = 14;
+
 /** A choice of many, in a menu. A value missing from the options is still shown, or a removed
  * model would be swapped silently the moment this renders. */
 export function Select({
@@ -262,9 +265,26 @@ export function Select({
     setOpen(false);
     if (reason === "escape") buttonRef.current?.focus();
   });
-  useEffect(() => {
-    if (open) activeRef.current?.scrollIntoView?.({ block: "nearest" });
+  const listRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ above: boolean; maxHeight: number } | null>(null);
+
+  // Under the button, or above it where the window ends too soon, and never past the window's edge.
+  useLayoutEffect(() => {
+    const box = boxRef.current?.getBoundingClientRect();
+    if (!open || !box || !listRef.current) return;
+    const under = window.innerHeight - box.bottom - LIST_MARGIN;
+    const over = box.top - LIST_MARGIN;
+    const height = listRef.current.offsetHeight;
+    const above = height > under && over > under;
+    setPlace({ above, maxHeight: Math.min(height, above ? over : under) });
+    return () => setPlace(null);
   }, [open]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = activeRef.current;
+    if (place && list && active) list.scrollTop = active.offsetTop - (list.clientHeight - active.offsetHeight) / 2;
+  }, [place]);
 
   const listed =
     value && !options.some((option) => option.id === value)
@@ -344,12 +364,14 @@ export function Select({
 
       {open && (
         <div
+          ref={listRef}
           id={listId}
           role="listbox"
           aria-label={label}
           // A press in the list would take the focus from the button, and the arrow keys with it.
           onMouseDown={(event) => event.preventDefault()}
-          className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}
+          className={`${FLOAT_CLASSES} start-0 end-0 ${place?.above ? "bottom-full mb-1.5" : "top-full mt-1.5"} max-h-64 overflow-y-auto py-1`}
+          style={{ maxHeight: place?.maxHeight }}
         >
           {listed.length === 0 ? (
             <p className="px-3 py-1.5 text-text-tertiary">{placeholder}</p>

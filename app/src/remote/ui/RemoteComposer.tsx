@@ -394,7 +394,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
       {forceRequest && (
         <ConfirmDialog
           title={t(forceRequest.capability === "tools" ? "forceToolsTitle" : "forceThinkingTitle")}
-          body={t("forceCapabilityBody")}
+          body={t(forceRequest.capability === "tools" ? "forceToolsBody" : "forceThinkingBody")}
           confirmLabel={t("answerYes")}
           cancelLabel={t("answerNo")}
           tone="primary"
