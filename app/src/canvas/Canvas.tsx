@@ -205,15 +205,8 @@ export default function Canvas({
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      const textarea = event.currentTarget;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const current = textarea.value;
-      const next = current.substring(0, start) + "  " + current.substring(end);
-      setState((previous) => (previous ? { ...previous, draft: next } : previous));
-      requestAnimationFrame(() => {
-        textarea.selectionStart = textarea.selectionEnd = start + 2;
-      });
+      // Typed by the browser: a value set from code would empty its undo history.
+      document.execCommand("insertText", false, "  ");
     }
   };
 
