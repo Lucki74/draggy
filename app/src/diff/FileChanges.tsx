@@ -50,7 +50,7 @@ export function FileChanges({ change, load, children, t }: FileChangesProps) {
         <Note>
           {t("reviewLongFile").replace("{count}", inWords(changedLines(change)))}
           <button type="button" className={LINK} onClick={() => setAsked(true)}>
-            {t("reviewShowLines")}
+            {t("reviewShowLong")}
           </button>
         </Note>
       );

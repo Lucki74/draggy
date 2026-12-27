@@ -212,7 +212,7 @@ describe("DiffPane", () => {
     expect(fileRows()[0].textContent).toContain(t("reviewLongFile").replace("{count}", "5,000"));
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: t("reviewShowLines") }));
+      fireEvent.click(screen.getByRole("button", { name: t("reviewShowLong") }));
     });
     expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(5000);
   });
@@ -233,7 +233,7 @@ describe("DiffPane", () => {
     expect(screen.getByText(t("gitChangedFiles").replace("{count}", "3000"))).toBeTruthy();
     expect(fileRows()).toHaveLength(100);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: t("reviewShowLines") }));
+      fireEvent.click(screen.getByRole("button", { name: t("reviewShowLong") }));
     });
     expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(100);
     vi.unstubAllGlobals();
