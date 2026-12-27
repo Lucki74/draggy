@@ -167,8 +167,8 @@ export function denies(rule: PermissionRule, call: RuleCall): boolean {
   }
 }
 
-/** For each path, the blocked paths it reaches by another name, as the disk has them. */
-export type Aliases = (paths: string[], blocked: string[]) => Promise<string[][]>;
+/** For each path, the blocked paths it reaches by another name, as the disk has them. `root` is the project's folder. */
+export type Aliases = (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
 
 /** What a search of the project found, without the files a rule blocks: the person never named those, so the call itself
  * is allowed. A line starts with "path:line", or follows the "path:" it belongs to. */
@@ -181,7 +181,7 @@ export async function withoutBlockedFiles(output: string, rules: PermissionRule[
   const paths = [...new Set(lines.flatMap((line) => [headed(line) ?? [], listed(line) ?? []].flat()))];
   const full = paths.map((path) => inFolder(folder, path));
   // Without an answer nothing says a file is not a blocked one, so none is shown.
-  const others = (await aliases?.(full, blocked).catch(swallowed("agent", "every file is left out", full.map(() => blocked)))) ?? [];
+  const others = (await aliases?.(full, blocked, folder).catch(swallowed("agent", "every file is left out", full.map(() => blocked)))) ?? [];
   const covered = (path: string) => blocked.some((rule) => pathCovers(rule, path));
   const hidden = new Set(paths.filter((_, at) => [full[at], ...(others[at] ?? [])].some(covered)));
   let inside = false;

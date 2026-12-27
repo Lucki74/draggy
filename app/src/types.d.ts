@@ -2723,7 +2723,7 @@ declare global {
           error?: string;
         }>;
         /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
-        blockedAliases?: (paths: string[], blocked: string[]) => Promise<string[][]>;
+        blockedAliases?: (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
         /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
         blockedInCommand?: (paths: CommandPaths, blocked: string[], root?: string) => Promise<CommandPaths>;
         /** Where paths really are when a link takes them out of the allowed ones that cover them. */

@@ -1443,7 +1443,7 @@ async function runTurn(
     const aliasesOf = window.draggy?.files?.blockedAliases;
     if (blockedPaths.length > 0 && aliasesOf) {
       // Without an answer nothing says the call stays clear of them, so it is refused.
-      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
+      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths, environment.projectRoot).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
       if (signal.aborted) return CANCELLED_RESULT;
     }
     paths.push(...led);
