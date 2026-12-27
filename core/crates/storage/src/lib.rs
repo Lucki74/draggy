@@ -94,6 +94,9 @@ impl StorageError {
     }
 }
 
+/// How long an open waits for another writer to let go of the database, rusqlite's own default.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// An open database. Methods take `&self`; calls are serialised on one connection.
 pub struct Storage {
     // Before the connection, so a drop stops the check first and the last close still folds the journal in.
@@ -122,13 +125,26 @@ impl Storage {
     /// Opens after a check of the tables alone, then checks the whole file once `delay` has passed. The whole
     /// file is checked first instead when the last run did not end cleanly or had found damage.
     fn open_and_check_after(user_data: &Path, delay: Duration) -> Result<Self, StorageError> {
+        Self::open_waiting(user_data, delay, BUSY_TIMEOUT)
+    }
+
+    /// `open_and_check_after`, giving up on a database another writer holds after `busy_timeout`.
+    fn open_waiting(
+        user_data: &Path,
+        delay: Duration,
+        busy_timeout: Duration,
+    ) -> Result<Self, StorageError> {
         let db_path = user_data.join("draggy.db");
         let blob_dir = user_data.join("blobs");
         std::fs::create_dir_all(&blob_dir)?;
 
         let finished = recovery::finish(&db_path)?;
         let depth = background_check::depth_needed(&db_path);
-        let (mut conn, schema_before, set_aside) = match open_existing(&db_path, depth) {
+        let (mut conn, schema_before, set_aside) = match open_existing(
+            &db_path,
+            depth,
+            busy_timeout,
+        ) {
             Ok(Opened {
                 conn,
                 schema_before,
@@ -256,8 +272,13 @@ fn error_code(error: &StorageError) -> String {
     }
 }
 
-fn open_existing(db_path: &Path, depth: Depth) -> Result<Opened, StorageError> {
+fn open_existing(
+    db_path: &Path,
+    depth: Depth,
+    busy_timeout: Duration,
+) -> Result<Opened, StorageError> {
     let mut conn = Connection::open(db_path)?;
+    conn.busy_timeout(busy_timeout)?;
     // Read before the schema statements touch the file. An error here (no kv table yet) is met again below.
     if let Ok(Some(found)) = migrate::schema_version(&conn)
         && found > SCHEMA_VERSION as f64
@@ -277,4 +298,55 @@ fn open_existing(db_path: &Path, depth: Depth) -> Result<Opened, StorageError> {
         schema_before,
         usable,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_database_another_writer_holds_during_an_upgrade_is_left_in_place() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let chat: Chat = serde_json::from_value(json!({
+            "id": "keep",
+            "title": "Chat keep",
+            "updatedAt": 1000,
+            "messages": [{"id": "m1", "role": "user", "content": "important message"}]
+        }))
+        .expect("a chat deserialises");
+        let store = Storage::open(dir.path()).expect("open");
+        store.save_chat(&chat).expect("save");
+        drop(store);
+        let holder = Connection::open(dir.path().join("draggy.db")).expect("holder");
+        holder
+            .execute_batch("ALTER TABLE chats DROP COLUMN plan")
+            .expect("drop a column a later build added");
+        holder
+            .execute_batch(
+                "BEGIN IMMEDIATE; UPDATE kv SET value = value WHERE key = 'schema_version'",
+            )
+            .expect("hold the write lock");
+
+        let refused = Storage::open_waiting(
+            dir.path(),
+            background_check::DELAY,
+            Duration::from_millis(250),
+        )
+        .err()
+        .expect("the locked open is refused");
+
+        assert!(!refused.is_damage(), "a lock is not damage: {refused}");
+        let set_aside = std::fs::read_dir(dir.path())
+            .expect("read the folder")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .any(|name| name.contains(".corrupt-"));
+        assert!(!set_aside, "nothing set aside");
+        holder
+            .execute_batch("COMMIT")
+            .expect("the holder still commits");
+        let store = Storage::open(dir.path()).expect("opens once the lock is gone");
+        assert_eq!(store.load_chats().expect("chats load").len(), 1);
+    }
 }
