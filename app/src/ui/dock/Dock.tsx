@@ -167,8 +167,9 @@ export function Dock({
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
-                    const from = Number(e.dataTransfer.getData("text/plain"));
-                    if (!Number.isNaN(from)) onMovePane(from, index);
+                    // A dropped file carries no text, which would read as tab 0.
+                    const from = e.dataTransfer.getData("text/plain");
+                    if (from !== "" && !Number.isNaN(Number(from))) onMovePane(Number(from), index);
                   }}
                   onClick={() => onSelectPane(pane)}
                   onKeyDown={(e) => {

@@ -27,8 +27,17 @@ export function openFileProblem(t: (key: string) => string, path: string, answer
 }
 
 function shownName(path: string): string {
+  return shownText(path.split(/[\\/]/).pop() ?? "");
+}
+
+/** The notice for a link that names no file the chat can open. */
+export function fileLinkProblem(t: (key: string) => string, path: string): string {
+  return t("fileLinkLeadsNowhere").replace("{path}", () => shownText(path));
+}
+
+function shownText(text: string): string {
   // Control, direction and line-break marks could make a name read as another one.
-  const name = (path.split(/[\\/]/).pop() ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "");
+  const name = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "");
   const chars = Array.from(name);
   return chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : name;
 }
