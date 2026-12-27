@@ -10,7 +10,7 @@ import { useTextSize, useThemeKey } from "./useThemeKey";
 /** An ```html or ```svg block of a reply: the picture by default, the code on request. */
 
 const DRAWN = new Set(["html", "svg"]);
-/** Taller than this, a drawing scrolls inside its frame until the user asks for all of it. */
+/** Taller than this, a drawing scrolls in its box until the user asks for all of it. */
 const MAX_HEIGHT = 480;
 const MAX_FULL_HEIGHT = 6000;
 
@@ -42,7 +42,10 @@ function Drawing({ page, hasScripts, t }: DrawingProps) {
 
   const fit = useCallback(() => {
     if (!frame.current) return;
+    const box = frame.current.parentElement!;
+    const scrolled = box.scrollTop;
     const next = drawingHeight(frame.current);
+    box.scrollTop = scrolled;
     remember(page, next);
     setHeight(next);
   }, [page]);
@@ -64,13 +67,15 @@ function Drawing({ page, hasScripts, t }: DrawingProps) {
     return () => observer.disconnect();
   }, [loads, fit]);
 
-  const shown = Math.min(height, isWhole ? MAX_FULL_HEIGHT : MAX_HEIGHT);
+  // The frame is as tall as its page and the box around it scrolls: a page centred in a frame too short for it would lose its top.
+  const full = Math.min(height, MAX_FULL_HEIGHT);
   const isLong = height > MAX_HEIGHT;
+  const isCut = isLong && !isWhole;
 
   return (
     <>
       {/* The frame is measured without a height of its own, and the text below must not move with it. */}
-      <div className="relative" style={{ height: shown }}>
+      <div className={`relative ${isCut ? "overflow-y-scroll" : ""}`} style={{ height: isCut ? MAX_HEIGHT : full }}>
         <iframe
           ref={frame}
           // Never allow-scripts. The origin is only here for the app to read the height and set the colours.
@@ -79,7 +84,7 @@ function Drawing({ page, hasScripts, t }: DrawingProps) {
           title={t("preview")}
           onLoad={() => setLoads((count) => count + 1)}
           className={`absolute inset-x-0 top-0 w-full border-0 ${loads > 0 ? "" : "opacity-0"}`}
-          style={{ height: shown }}
+          style={{ height: full }}
         />
       </div>
       {hasScripts || isLong ? (
