@@ -580,7 +580,7 @@
               "completion"
             ],
             "cloud": true,
-            "pinned": true,
+            "pinned": false,
             "noise": false,
             "override": null
           }

@@ -65,10 +65,11 @@ describe("the bundled price table", () => {
   const bundled = JSON.parse(fs.readFileSync(file, "utf8")) as PriceTable;
 
   it("prices the models Draggy offers by default", () => {
-    expect(lookupPrice(bundled, "openai", "gpt-4o")).not.toBeNull();
-    expect(lookupPrice(bundled, "anthropic", "claude-sonnet-4-5")).not.toBeNull();
-    expect(lookupPrice(bundled, "gemini", "gemini-2.5-pro")).not.toBeNull();
-    expect(lookupPrice(bundled, "deepseek", "deepseek-chat")).not.toBeNull();
+    const catalogFile = path.resolve(import.meta.dirname, "../../../core/crates/providers/src/bundled_catalog.json");
+    const catalog = JSON.parse(fs.readFileSync(catalogFile, "utf8")) as { id: string; defaultModels: string[] }[];
+    const offered = catalog.flatMap((entry) => entry.defaultModels.map((model) => ({ provider: entry.id, model })));
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.filter(({ provider, model }) => lookupPrice(bundled, provider, model) === null)).toEqual([]);
   });
 
   it("holds only sane numbers", () => {
