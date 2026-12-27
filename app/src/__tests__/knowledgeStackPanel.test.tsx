@@ -52,4 +52,16 @@ describe("KnowledgeStackPanel", () => {
       expect.any(String),
     );
   });
+
+  it("names the model and the database that run on this computer", () => {
+    (window as unknown as { draggy: unknown }).draggy = {
+      library: { stack: async () => null, setStack: vi.fn(), onProgress: () => () => {} },
+    };
+    const { rerender } = render(<KnowledgeStackPanel manager={manager} embedModel="" t={t} />);
+    expect(screen.getByRole("button", { name: "Vector store" }).textContent).toBe("SQLite");
+    expect(screen.getByRole("button", { name: "Embedding model" }).textContent).toBe("Bekko Embedding A8M");
+
+    rerender(<KnowledgeStackPanel manager={manager} embedModel="nomic-embed-text" t={t} />);
+    expect(screen.getByRole("button", { name: "Embedding model" }).textContent).toBe("nomic-embed-text");
+  });
 });
