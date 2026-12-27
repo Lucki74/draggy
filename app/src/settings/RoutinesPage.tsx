@@ -12,6 +12,7 @@ import { workspaceLabel } from "../workspaces";
 import { generateId } from "../utils";
 import type { AppSettings, PermissionMode, Recipe, Workspace } from "../types";
 import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 type Translate = (key: string) => string;
 
@@ -77,6 +78,7 @@ function withoutRecipe(routine: Routine): Routine {
 export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow, onOpenChat, t }: RoutinesPageProps) {
   const routines = settings.routines;
   const [draft, setDraft] = useState<Draft | null>(null);
+  useUnfinished("text", Boolean(draft && (draft.name.trim() || draft.prompt.trim())));
   const [picking, setPicking] = useState(false);
   const [importing, setImporting] = useState<Recipe | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);

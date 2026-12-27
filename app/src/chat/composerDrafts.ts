@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type SetStateAction } from "react";
 import type { Attachment, ChatSession } from "../types";
-import { logSwallow } from "../logger";
+import { logRendererEvent, logSwallow } from "../logger";
 import { writeLocalStorage } from "../utils";
 import { isPasted } from "./pastedText";
 
 /** What the user has typed and attached but not sent. It belongs to a chat, not to the composer on screen,
- * so it stays put when another chat opens. Typed and pasted text survives a restart, other attachments do not. */
+ * so it stays put when another chat opens. Typed and pasted text survives a restart, other attachments only a reload. */
 
 export interface Draft {
   text: string;
@@ -128,6 +128,50 @@ export const draftForgotten = (chatId: string): boolean => deletedChats.has(chat
 /** Text that is safely stored need not stay in memory. Attachments have no other place. */
 function releaseDraft(key: string): void {
   if (saveText(key) && drafts.get(key)?.files.length === 0) drafts.delete(key);
+}
+
+/** Writes text typed in the last moment, which the pause in typing had not saved yet. */
+export function saveDraftTexts(): void {
+  for (const key of [...pendingSaves.keys()]) saveText(key);
+}
+
+/** Holds the attachments of every draft while the window reloads. Local storage is too small for pictures. */
+const FILES_KEY = "draggy_reload_draft_files";
+
+/** Puts attachments where the reloaded page finds them. False when they could not be kept. */
+export async function keepDraftFiles(): Promise<boolean> {
+  const files = Object.fromEntries([...drafts].filter(([, draft]) => draft.files.length > 0).map(([key, draft]) => [key, draft.files]));
+  if (Object.keys(files).length === 0) return true;
+  try {
+    const answer = await window.draggy?.db?.set(FILES_KEY, JSON.stringify(files));
+    if (!answer?.success) {
+      logRendererEvent("chat", "WARN", "attachments not kept for the reload", { reason: answer?.error ?? "" });
+      return false;
+    }
+    sessionStorage.setItem(FILES_KEY, "kept");
+    return true;
+  } catch (error) {
+    logSwallow("chat", error, "the user is asked before the attachments are lost");
+    return false;
+  }
+}
+
+/** Gives the drafts back the attachments they had before the reload, then drops the copy. */
+export async function restoreDraftFiles(): Promise<void> {
+  try {
+    if (sessionStorage.getItem(FILES_KEY) === null) return;
+    sessionStorage.removeItem(FILES_KEY);
+    const saved = await window.draggy?.db?.get(FILES_KEY);
+    const files = JSON.parse(saved?.value || "{}") as Record<string, Attachment[]>;
+    // Pasted text also survives by itself, so its card may be back already.
+    const same = (one: Attachment) => (other: Attachment) => one.type === other.type && one.name === other.name && one.content === other.content;
+    for (const [key, kept] of Object.entries(files)) {
+      updateDraft(key, (draft) => ({ files: [...kept, ...draft.files.filter((file) => !kept.some(same(file)))] }));
+    }
+    await window.draggy?.db?.set(FILES_KEY, "");
+  } catch (error) {
+    logSwallow("chat", error, "the draft comes back without its attachments");
+  }
 }
 
 const subscribe = (listener: () => void) => {

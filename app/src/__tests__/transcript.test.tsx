@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { keepPlace, providePlace, provideReading } from "../reload/place";
 import { Transcript } from "../chat/Transcript";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { defaultSettings } from "../app/settings";
@@ -297,6 +298,78 @@ describe("opening a saved chat", () => {
     expect(gap()).toBeLessThanOrEqual(1);
   });
 
+  it("goes back to the row a reload left, once its messages are loaded, and lets go when the user moves", () => {
+    withLayout();
+    // Every row is 100px tall, and the box starts at the top of the window.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement?.className === "space-y-6" ? [...this.parentElement.children].indexOf(this) : -1;
+      return new DOMRect(0, index < 0 ? 0 : index * 100 - top, 100, 100);
+    });
+    const stops = [
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      provideReading(() => ({ chatId: "c1", row: 12, offset: 30 })),
+    ];
+    keepPlace();
+    stops.forEach((stop) => stop());
+    const { rerender } = render(transcript({ ...savedChat("c1"), messages: [] }));
+    rerender(transcript(savedChat("c1")));
+    grow(2600);
+    expect(top).toBe(1230);
+    grow(4100);
+    expect(top).toBe(1230);
+
+    fireEvent.wheel(window, { deltaY: 100 });
+    top = 2000;
+    grow(4200);
+    expect(top).toBe(2000);
+    vi.restoreAllMocks();
+  });
+
+  it("goes back deep into a long reply, whose row is short until it is drawn", () => {
+    vi.useFakeTimers();
+    withLayout();
+    let long = 100;
+    const topOf = (index: number) => index * 100 + (index > 12 ? long - 100 : 0);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement?.className === "space-y-6" ? [...this.parentElement.children].indexOf(this) : -1;
+      return new DOMRect(0, index < 0 ? 0 : topOf(index) - top, 100, index === 12 ? long : 100);
+    });
+    const stops = [
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      provideReading(() => ({ chatId: "c1", row: 12, offset: 1880 })),
+    ];
+    keepPlace();
+    stops.forEach((stop) => stop());
+    height = 4000;
+    render(transcript(savedChat("c1")));
+    // Before any size is reported, so the start of the chat never shows. The end of the stand-in is at the top
+    // edge, so the row is near enough to be drawn, however long that takes.
+    expect(top).toBe(1300);
+    grow(4000);
+    expect(top).toBe(1300);
+    act(() => vi.advanceTimersByTime(10_000));
+    long = 2300;
+    grow(6200);
+    expect(top).toBe(1200 + 1880);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("draws the row a reload goes back to at once, and the ones far from it only when they come near", () => {
+    withLayout();
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const stops = [
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      provideReading(() => ({ chatId: "c1", row: 12, offset: 30 })),
+    ];
+    keepPlace();
+    stops.forEach((stop) => stop());
+    render(transcript(savedChat("c1")));
+    expect(screen.getByText("Turn 12")).toBeTruthy();
+    expect(screen.queryByText("Turn 20")).toBeNull();
+    act(() => void fireEvent.wheel(window));
+  });
+
   it("drops Jump to latest when a rewind cuts the transcript back to where the user is", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
@@ -440,7 +513,8 @@ describe("opening a saved chat", () => {
         const index = [...content.children].findIndex((row) => row.contains(this));
         if (index < 0) return { top: 0, bottom: 400, height: 400 } as DOMRect;
         const from = margin() - top + index * 100 + (index ? extra : 0);
-        return { top: from, bottom: from + 100 + (index ? 0 : extra) } as DOMRect;
+        const height = 100 + (index ? 0 : extra);
+        return { top: from, bottom: from + height, height } as DOMRect;
       });
       grow(4000);
       const rowAt = (index: number) => content.children[index].getBoundingClientRect().top;
@@ -451,7 +525,49 @@ describe("opening a saved chat", () => {
       return { scroller, rowAt, growFirst };
     };
 
-    afterEach(() => vi.restoreAllMocks());
+    /** The window reloads with the user this far into a row. */
+    const reloadAt = (row: number, offset: number) => {
+      const stops = [
+        providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+        provideReading(() => ({ chatId: "c1", row, offset })),
+      ];
+      keepPlace();
+      stops.forEach((stop) => stop());
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("goes back to where a reload left the user and holds that place from then on", () => {
+      vi.useFakeTimers();
+      reloadAt(12, 30);
+      const { scroller, rowAt, growFirst } = laidOut();
+      expect(rowAt(12)).toBe(-30);
+      growFirst(540);
+      fireEvent.scroll(scroller);
+      expect(rowAt(12)).toBe(-30);
+
+      // The return is over, and pictures above still load.
+      act(() => vi.advanceTimersByTime(3000));
+      growFirst(300);
+      expect(rowAt(12)).toBe(-30);
+      act(() => vi.advanceTimersByTime(3000));
+      expect((scroller.firstElementChild as HTMLElement).style.marginTop).toBe("");
+      expect(rowAt(12)).toBe(-30);
+    });
+
+    it("stays there when that place is close to the end", () => {
+      reloadAt(35, 30);
+      const { scroller, rowAt, growFirst } = laidOut();
+      growFirst(540);
+      fireEvent.scroll(scroller);
+      growFirst(300);
+      fireEvent.scroll(scroller);
+      expect(rowAt(35)).toBe(-30);
+      expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+    });
 
     it("keeps the turn being read still when one above it grows", () => {
       const { scroller, rowAt, growFirst } = laidOut();

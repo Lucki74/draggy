@@ -3178,6 +3178,8 @@ declare global {
         write: (id: string, data: string) => void;
         resize: (id: string, cols: number, rows: number) => Promise<{ success: boolean }>;
         close: (id: string) => Promise<{ success: boolean }>;
+        /** The terminals with a program running in them. */
+        busy?: () => Promise<string[]>;
         onData: (callback: (event: { id: string; data: string }) => void) => () => void;
         onExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
       };
@@ -3441,6 +3443,10 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** Runs what `onBeforeQuit` registered, for a reload, which loses the page as a quit does. */
+      saveAll?: () => Promise<void>;
+      /** The reload item of the macOS menu, pressed or clicked. */
+      onReloadKey?: (callback: () => void) => Unsubscribe;
       /** The main window was closed while the app runs on, as on a Mac. */
       onWindowClosed?: (callback: () => void) => Unsubscribe;
 

@@ -5,6 +5,7 @@ import { Menu, type MenuEntry } from "./ui/Menu";
 import { EMPTY_BROWSER_STATE, type BrowserState } from "./browser/browserState";
 import { splitAddress } from "./browser/browserAgent";
 import { fillComposer } from "./chat/mentions";
+import { isReloadKey } from "./reload/reload";
 import type { BrowserAgentState } from "./types";
 
 /** The chrome above an opened page. The page itself is a separate view in the web session, so the
@@ -54,6 +55,18 @@ export default function BrowserBar({ t, embedded = false, onState, agent, setup 
   }, []);
 
   const act = (name: Action, value?: string) => window.draggy?.browserBar.action(name, value);
+
+  // In its own window the bar is a page too, and the key would load the bar again instead of the page under it.
+  useEffect(() => {
+    if (embedded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isReloadKey(event)) return;
+      event.preventDefault();
+      if (!event.repeat) void window.draggy?.browserBar.action("reload");
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [embedded]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();

@@ -16,6 +16,7 @@ import { safeJsonParse } from "./utils";
 import { applyAccent } from "./app/accent";
 import { applyTheme, colorTheme } from "./app/themes";
 import { ReadySignal } from "./app/ReadySignal";
+import { ReloadGuard } from "./reload/ReloadGuard";
 import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
@@ -68,6 +69,7 @@ createRoot(document.getElementById("root")!).render(
     ) : (
       <MotionConfig reducedMotion="user">
         <ReadySignal />
+        <ReloadGuard />
         <ErrorBoundary scope="window">
           <App />
         </ErrorBoundary>

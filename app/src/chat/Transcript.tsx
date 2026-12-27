@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { shownQuestion } from "./shownQuestion";
 import { TranscriptViewContext, viewOf } from "./transcriptView";
@@ -16,6 +16,7 @@ import { trackImages } from "../images/imageTracker";
 import { shownMessage } from "../agent/turnHistory";
 import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
 import { allSteps } from "../agent/allSteps";
+import { provideReading, readingIn, readingRestored } from "../reload/place";
 
 export interface TranscriptProps {
   chat: ChatSession;
@@ -41,6 +42,9 @@ const KEEP_MOUNTED = 30;
 const ROWS_AT_THE_END = 2;
 
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home", " "]);
+/** After a reload, how long rows may still grow and move the place the user was reading. */
+const RETURN_MS = 2000;
+const USER_INPUT = ["wheel", "pointerdown", "keydown", "touchstart"];
 /** How long after one of those keys the browser may still be scrolling smoothly. */
 const SCROLL_KEY_MS = 400;
 
@@ -169,8 +173,9 @@ export function Transcript({
   };
 
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
-  // Scrolling up clears isAtBottom, which leaves the view where the user put it.
-  useEffect(() => {
+  // Scrolling up clears isAtBottom, which leaves the view where the user put it. Before the first paint, or the
+  // start of the chat would show for a moment.
+  useLayoutEffect(() => {
     isAtBottom.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets jump state on conversation switch
     setScrolledAway(false);
@@ -187,11 +192,43 @@ export function Transcript({
       isDragged: () => draggingScroll.current,
     });
     readingPlace.current = place;
-    if (typeof ResizeObserver === "undefined") return;
+
+    // After a reload the user reads on where they were. The messages load after the chat opens and grow as they are
+    // drawn, so the place waits for its row and is held until the user moves.
+    const reading = readingIn(chat.id);
+    let returning = reading !== null;
+    let arrived: ReturnType<typeof setTimeout> | undefined;
+    const arrive = () => {
+      if (returning) readingRestored();
+      returning = false;
+    };
+    const goBack = () => {
+      const row = reading && content.children[reading.row];
+      if (!row) return;
+      isAtBottom.current = false;
+      setScrolledAway(true);
+      const { top, height } = row.getBoundingClientRect();
+      // A row that is not drawn yet is only a stand-in. Going past its end would leave it out of view, never drawn.
+      box.scrollTop += top - box.getBoundingClientRect().top + Math.min(reading.offset, height);
+      // Not a scroll of the user's, and from here on the reading place holds what is in view.
+      lastScrollTop.current = box.scrollTop;
+      place.take();
+      if (height < reading.offset) return;
+      arrived ??= setTimeout(arrive, RETURN_MS);
+    };
+    if (returning) goBack();
+    for (const input of USER_INPUT) window.addEventListener(input, arrive, true);
+    const letGo = () => {
+      clearTimeout(arrived);
+      for (const input of USER_INPUT) window.removeEventListener(input, arrive, true);
+    };
+
+    if (typeof ResizeObserver === "undefined") return letGo;
     const observer = new ResizeObserver(() => {
       lastScrollHeight.current = box.scrollHeight;
       lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
-      if (isAtBottom.current) {
+      if (returning) goBack();
+      else if (isAtBottom.current) {
         box.scrollTop = box.scrollHeight;
         // Its scroll event comes later, and by then the user may have let go of the end.
         lastScrollTop.current = box.scrollTop;
@@ -205,10 +242,25 @@ export function Transcript({
     observer.observe(content);
     observer.observe(box);
     return () => {
+      letGo();
       observer.disconnect();
       place.drop();
     };
   }, [chat.id]);
+
+  // Where the user is reading, for a reload. At the end there is nothing to keep: a chat opens there.
+  useEffect(
+    () =>
+      provideReading(() => {
+        const box = scrollContainerRef.current;
+        if (!box || isAtBottom.current) return null;
+        const top = box.getBoundingClientRect().top;
+        const rows = [...(contentRef.current?.children ?? [])].map((row) => row.getBoundingClientRect());
+        const row = rows.findIndex((place) => place.bottom > top);
+        return row === -1 ? null : { chatId: chat.id, row, offset: top - rows[row].top };
+      }),
+    [chat.id],
+  );
 
   // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
   // that starts there can end anywhere.
@@ -305,7 +357,7 @@ export function Transcript({
           key={msg.id}
           estimatedHeight={100}
           forceRender={idx === messages.length - 1 && isGenerating}
-          startsInView={idx >= messages.length - ROWS_AT_THE_END}
+          startsInView={idx >= messages.length - ROWS_AT_THE_END || idx === readingIn(chatId)?.row}
           anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
           className="scroll-mt-4"
         >

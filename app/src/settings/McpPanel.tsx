@@ -21,6 +21,7 @@ import type {
   McpServerState,
 } from "./../types";
 import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 /** The extensions panel. Turning a server on runs someone else's program with the credentials typed
  * into it, so every entry names the package it fetches. */
@@ -609,6 +610,7 @@ function LocalServerDialog({
   const [env, setEnv] = useState("");
   const [cwd, setCwd] = useState("");
   const ready = name.trim() !== "" && command.trim() !== "";
+  useUnfinished("text", open && [name, command, args, env, cwd].some((text) => text.trim() !== ""));
 
   return (
     <Dialog open={open} onClose={onClose} title={t("addLocalServer")} description={t("localServerHint")} closeLabel={t("closeDialog")} width={520}>
