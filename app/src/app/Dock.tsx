@@ -7,6 +7,7 @@ import FilesPane from "../files/FilesPane";
 import BrowserPane from "../browser/BrowserPane";
 import { useBrowserAgent } from "../browser/browserAgent";
 import TerminalPane from "../terminal/TerminalPane";
+import { StartPage, type StartPageProps } from "./StartPage";
 import { baseName, isInsideRoot, relativePath } from "../files/tree";
 import { allSessions, closeSession, subscribeSessions } from "../terminal/terminalSessions";
 import { mentionFile } from "../chat/mentions";
@@ -15,10 +16,11 @@ import {
   movePane,
   filePathOf,
   terminalIdOf,
+  isDockOpen,
   isPaneMaximized,
   togglePaneMaximized,
-  openPane,
   renameFilePane,
+  selectPane,
   splitPane,
   unsplit,
   type DockLayout,
@@ -30,6 +32,9 @@ import type { GitStatus, TaskWorktree } from "../types";
 export interface DockProps {
   layout: DockLayout;
   onLayoutChange: (next: DockLayout) => void;
+  onNewPane: () => void;
+  /** What the start page can open. */
+  start: Omit<StartPageProps, "t">;
   canvasPath: string | null;
   hasPlan: boolean;
   planItems?: PlanItem[] | null;
@@ -60,6 +65,8 @@ export interface DockProps {
 export function Dock({
   layout,
   onLayoutChange,
+  onNewPane,
+  start,
   canvasPath,
   hasPlan: _hasPlan,
   planItems,
@@ -87,7 +94,7 @@ export function Dock({
     (pane: PaneId) => {
       const path = filePathOf(pane);
       if (path) onOpenFile?.(path);
-      onLayoutChange(openPane(layout, pane, path ? { file: path } : undefined));
+      onLayoutChange(selectPane(layout, pane));
     },
     [layout, onLayoutChange, onOpenFile],
   );
@@ -152,6 +159,7 @@ export function Dock({
 
   const paneTitles = useMemo(() => {
     const titles: Partial<Record<PaneId, string>> = {
+      start: t("browserNewTab"),
       plan: t("plan"),
       diff: t("diffPane"),
       files: t("projectFiles"),
@@ -173,6 +181,7 @@ export function Dock({
 
   const renderPane = useCallback(
     (pane: PaneId, isSplit = false) => {
+      if (pane === "start") return <StartPage t={t} {...start} />;
       if (pane === "plan" && planItems) {
         return (
           <PlanPanel
@@ -246,6 +255,7 @@ export function Dock({
       return null;
     },
     [
+      start,
       task,
       onTaskDone,
       onOpenParent,
@@ -270,6 +280,8 @@ export function Dock({
     ],
   );
 
+  if (!isDockOpen(layout)) return null;
+
   return (
     <UiDock
       layout={layout}
@@ -285,6 +297,7 @@ export function Dock({
       onUnsplit={handleUnsplit}
       isMaximized={isPaneMaximized(layout, layout.active ?? "plan")}
       onToggleMaximize={handleToggleMaximize}
+      onNewPane={onNewPane}
       resize={resize}
       isOverlay={isOverlay}
     />
