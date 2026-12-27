@@ -196,7 +196,7 @@ fn is_refusal(error: &reqwest::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{Shutdown, TcpListener};
 
     use draggy_providers::http::Method;
 
@@ -219,12 +219,13 @@ mod tests {
         let url = format!("http://{}/v1/models", listener.local_addr().expect("addr"));
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
-            let mut request = [0u8; 4096];
-            let _ = stream.read(&mut request);
-            match answer {
-                Some(answer) => stream.write_all(answer.as_bytes()).expect("write"),
-                None => assert!(matches!(stream.read(&mut request), Ok(0) | Err(_))),
+            let _ = stream.read(&mut [0u8; 4096]);
+            if let Some(answer) = answer {
+                stream.write_all(answer.as_bytes()).expect("write");
+                stream.shutdown(Shutdown::Write).expect("shutdown");
             }
+            // The rest of a request that came in pieces: closing with bytes unread could lose the answer.
+            let _ = stream.read_to_end(&mut Vec::new());
         });
         (url, server)
     }

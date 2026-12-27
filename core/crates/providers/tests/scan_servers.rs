@@ -33,12 +33,8 @@ impl HttpClient for Sockets {
             },
         };
         let mut stream = TcpStream::connect(address).map_err(failed)?;
-        write!(
-            stream,
-            "GET {} HTTP/1.0\r\nhost: localhost\r\n\r\n",
-            url.path()
-        )
-        .map_err(failed)?;
+        let question = format!("GET {} HTTP/1.0\r\nhost: localhost\r\n\r\n", url.path());
+        stream.write_all(question.as_bytes()).map_err(failed)?;
         let mut answer = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
@@ -90,12 +86,23 @@ fn serve(one_at_a_time: bool, reply: fn(&str) -> Reply) -> u16 {
     port
 }
 
+/// Reads a request to its blank line, however many pieces it arrives in. None when it ends before that.
+fn read_request(stream: &mut TcpStream) -> Option<String> {
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 2048];
+    while !request.ends_with(b"\r\n\r\n") {
+        match stream.read(&mut chunk) {
+            Ok(read @ 1..) => request.extend_from_slice(&chunk[..read]),
+            _ => return None,
+        }
+    }
+    String::from_utf8(request).ok()
+}
+
 fn answer(mut stream: TcpStream, reply: fn(&str) -> Reply) {
-    let mut request = [0u8; 2048];
-    let Ok(read) = stream.read(&mut request) else {
+    let Some(text) = read_request(&mut stream) else {
         return;
     };
-    let text = String::from_utf8_lossy(&request[..read]);
     if let Reply::After(wait, status, body) = reply(text.split(' ').nth(1).unwrap_or_default()) {
         thread::sleep(wait);
         let _ = write!(stream, "HTTP/1.0 {status} x\r\n\r\n{body}");
