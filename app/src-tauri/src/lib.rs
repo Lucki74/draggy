@@ -30,6 +30,8 @@ pub mod splash;
 pub mod storage;
 pub mod terminals;
 pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod top_row;
 pub mod tray;
 pub mod tts;
 #[cfg(windows)]
@@ -124,10 +126,6 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// Electron's MIN_WINDOW_WIDTH and MIN_WINDOW_HEIGHT; each is clamped to the work area.
 const MIN_WINDOW_WIDTH: f64 = 760.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
-/// The traffic lights' inset: their center lands at y - 2, the middle of the 40px title bar above its border.
-/// x leaves 12pt before the buttons and after them, up to the dragon mark at the title bar's 78px padding.
-#[cfg(any(target_os = "macos", test))]
-const TRAFFIC_LIGHTS: tauri::LogicalPosition<f64> = tauri::LogicalPosition { x: 12.0, y: 22.0 };
 
 /// The minimum size, clamped to the work area as Electron did with Math.min.
 fn window_minimum(area_width: f64, area_height: f64) -> (f64, f64) {
@@ -195,23 +193,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
         legacy_local_storage::import_script(state.storage.data_dir(), &db, &state.diag)
     });
     let url = tauri::WebviewUrl::App(page.into());
-    #[cfg(not(target_os = "macos"))]
-    let builder = tauri::webview::WebviewWindowBuilder::new(app, "main", url);
-    // The traffic lights' place has to come with a window config. Set on the builder it goes to the webview, which
-    // drops it where the webview is a child of the window, as with Tauri's `unstable` feature.
-    #[cfg(target_os = "macos")]
-    let config = tauri::utils::config::WindowConfig {
-        label: "main".into(),
-        url,
-        traffic_light_position: Some(tauri::utils::config::LogicalPosition {
-            x: TRAFFIC_LIGHTS.x,
-            y: TRAFFIC_LIGHTS.y,
-        }),
-        ..Default::default()
-    };
-    #[cfg(target_os = "macos")]
-    let builder = tauri::webview::WebviewWindowBuilder::from_config(app, &config)?;
-    let mut window = builder
+    let mut window = tauri::webview::WebviewWindowBuilder::new(app, "main", url)
         .title("Draggy")
         .inner_size(1200.0, 800.0)
         .min_inner_size(min_width, min_height)
@@ -245,7 +227,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             }
         });
     // On Windows and Linux the window is undecorated and the renderer's TitleBar draws the caption
-    // buttons. On macOS the system's traffic lights sit over that title bar, which keeps full screen working.
+    // buttons. On macOS the system's own buttons sit over that title bar, which keeps full screen working.
     #[cfg(target_os = "macos")]
     {
         window = window
@@ -268,6 +250,8 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
         window = window.initialization_script(script);
     }
     let _window = window.build()?;
+    #[cfg(target_os = "macos")]
+    top_row::center_window_buttons(&_window)?;
     #[cfg(any(target_os = "linux", windows))]
     page_crash::watch(&_window);
     #[cfg(windows)]
@@ -726,21 +710,6 @@ mod tests {
         ];
         let kept: Vec<(String, String)> = utf8_only(vars.into_iter()).collect();
         assert_eq!(kept, [("A".into(), "1".into()), ("B".into(), "2".into())]);
-    }
-
-    #[test]
-    fn traffic_lights_center_in_the_title_bar() {
-        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let read = |file: &str| std::fs::read_to_string(app.join(file)).expect(file);
-        assert!(read("src/app/TitleBar.tsx").contains(" h-10 "));
-        assert!(read("src/app/windowChrome.ts").contains("\"ps-[78px]\""));
-        // AppKit's buttons are 14pt wide and 20pt apart, and their center sits at y - 2 from the window's top.
-        let (button, spacing, content_center) = (14.0, 20.0, (40.0 - 1.0) / 2.0);
-        assert!((TRAFFIC_LIGHTS.y - 2.0 - content_center).abs() <= 0.5);
-        assert_eq!(
-            78.0 - (TRAFFIC_LIGHTS.x + 2.0 * spacing + button),
-            TRAFFIC_LIGHTS.x
-        );
     }
 
     #[test]

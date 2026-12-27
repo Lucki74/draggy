@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { StatusDot } from "../ui/StatusDot";
 import { Spark } from "../ui/signature/Spark";
@@ -25,6 +25,7 @@ import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } 
 import type { SettingsTab } from "../settings/pages";
 import { topModal } from "../ui/overlays";
 import { composing, keyLabel } from "../ui/shortcuts";
+import { SIDEBAR_EDGE, SIDEBAR_SURFACE } from "./windowChrome";
 
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
@@ -193,6 +194,11 @@ export function Sidebar({
     focusRow(nextRow.current);
     nextRow.current = null;
   });
+
+  // On the root, since the title bar above follows the sidebar's edge on macOS.
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-width", `${width}px`);
+  }, [width]);
 
   const resizeTo = useCallback((next: number) => {
     setWidth(next);
@@ -582,11 +588,11 @@ export function Sidebar({
         style={{ width: open ? `${width}px` : "0px" }}
         // Closed or under Settings, it leaves the tab order and the accessibility tree as well as the screen.
         inert={!open || covered}
-        className={`relative h-full flex flex-col flex-shrink-0 border-rule bg-surface-canvas transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
-          open ? "border-e" : "pointer-events-none"
+        className={`relative h-full flex flex-col flex-shrink-0 border-rule ${SIDEBAR_SURFACE} transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
+          open ? SIDEBAR_EDGE : "pointer-events-none"
         } ${className}`}
       >
-        <div style={{ width: `${width}px`, "--sidebar-width": `${width}px` } as React.CSSProperties} className="h-full flex flex-col min-w-0">
+        <div style={{ width: `${width}px` }} className="h-full flex flex-col min-w-0">
           {/* Mode switch, then flat navigation rows */}
           <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
             <SegmentedControl
@@ -803,7 +809,7 @@ export function Sidebar({
           </div>
 
           {/* Footer: Settings */}
-          <div className="p-2 border-t border-rule space-y-1 shrink-0 bg-surface-canvas">
+          <div className={`p-2 border-t border-rule space-y-1 shrink-0 ${SIDEBAR_SURFACE}`}>
             {/* Settings Row */}
             <button
               onClick={() => onOpenSettings("general")}

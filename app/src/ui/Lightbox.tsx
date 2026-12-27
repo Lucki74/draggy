@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BELOW_TITLE_BAR } from "../app/windowChrome";
 import { uiText } from "../i18n";
 import { Icon } from "./icons/Icon";
 import { useModal } from "./modal";
@@ -130,7 +131,7 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
       aria-modal="true"
       tabIndex={-1}
       aria-label={alt || uiText("lightboxTitle")}
-      className="fixed inset-x-0 bottom-0 top-10 z-[120] flex flex-col bg-black/85 backdrop-blur-xs fade-in select-none"
+      className={`fixed inset-x-0 bottom-0 ${BELOW_TITLE_BAR} z-[120] flex flex-col bg-black/85 backdrop-blur-xs fade-in select-none`}
     >
       <div
         ref={stage}

@@ -18,14 +18,17 @@ crate-type = ["rlib"]
 name = "draggy-win"
 path = "src/main.rs"
 
-# WebKit prints on the main thread only, so this test runs its own main.
+# WebKit and AppKit work on the main thread only, so these tests run their own main.
 [[test]]
 name = "pdf_export"
 harness = false
 
-# WebKit loads pages on the main thread only, so this test runs its own main.
 [[test]]
 name = "browser_loads"
+harness = false
+
+[[test]]
+name = "top_row"
 harness = false
 
 [lints.clippy]
@@ -104,8 +107,12 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSURL", "NSURLRequest", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSToolbar", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSURL", "NSURLRequest", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKBackForwardList", "WKBackForwardListItem", "WKContentRuleList", "WKContentRuleListStore", "WKNavigation", "WKNavigationDelegate", "WKPDFConfiguration", "WKUserContentController", "WKWebView"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSButton", "NSControl", "NSView"] }
 
 [dev-dependencies]
 tempfile = "3"
