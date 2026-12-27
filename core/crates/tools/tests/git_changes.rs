@@ -390,7 +390,7 @@ async fn a_guarded_file_is_neither_named_nor_shown() {
     write(&root, ".env", "KEY=second\n");
     write(&root, "new/.env", "KEY=third\n");
     let changes = read(UNCOMMITTED).await;
-    assert_eq!((changes.files, changes.skipped), (vec![], 1));
+    assert_eq!((changes.files, changes.skipped), (vec![], 2));
     let named = read(ChangesQuery {
         path: Some(".env"),
         ..UNCOMMITTED

@@ -289,6 +289,8 @@ export function DiffPane({
     },
   ];
 
+  // A file that is kept back has changed too.
+  const changed = files.length + left.skipped;
   const groups = useMemo(() => [shown], [shown]);
   const fileRow = (change: GitFileChange) => {
     const { path } = change;
@@ -336,7 +338,7 @@ export function DiffPane({
           </span>
         )}
         <span className="text-[0.6875rem] text-text-tertiary whitespace-nowrap">
-          {files.length === 0 ? t("gitClean") : t("gitChangedFiles").replace("{count}", String(files.length))}
+          {changed === 0 ? t("gitClean") : t("gitChangedFiles").replace("{count}", String(changed))}
         </span>
         <div className="ms-auto flex items-center gap-0.5 flex-shrink-0">
           <button
@@ -422,7 +424,7 @@ export function DiffPane({
         ) : error ? (
           <div className="p-6 text-center text-danger text-xs">{error}</div>
         ) : shown.length === 0 ? (
-          <div className="p-8 text-center text-text-tertiary text-xs">{t(files.length === 0 ? "gitClean" : "gitNoDiff")}</div>
+          <div className="p-8 text-center text-text-tertiary text-xs">{t(changed === 0 ? "gitClean" : "gitNoDiff")}</div>
         ) : (
           <ViewWatcherContext.Provider value={watcher}>
             <InBlocks groups={groups} {...FILES}>

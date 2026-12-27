@@ -261,6 +261,14 @@ describe("DiffPane", () => {
     expect(screen.getByText(t("reviewSkipped").replace("{count}", "2"))).toBeTruthy();
   });
 
+  it("does not call a project clean when its only change is kept back", async () => {
+    git.changes.mockResolvedValue({ success: true, files: [], skipped: 1, uncounted: 0 });
+    await renderPane();
+    expect(screen.queryByText(t("gitClean"))).toBeNull();
+    expect(screen.getByText(t("gitChangedFiles").replace("{count}", "1"))).toBeTruthy();
+    expect(screen.getByText(t("reviewSkipped").replace("{count}", "1"))).toBeTruthy();
+  });
+
   it("checks out a branch from the header menu", async () => {
     await renderPane();
     await act(async () => {

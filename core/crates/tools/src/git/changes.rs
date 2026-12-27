@@ -179,7 +179,7 @@ impl<R: GitRunner> Git<R> {
             .into_iter()
             .filter(|file| file.allowed(root, &allow))
             .collect();
-        let skipped = total - files.len();
+        let mut skipped = total - files.len();
 
         let mut room = Room::new(query.path.is_some());
         self.add_texts(root, &common, &revision, &mut files, &mut room)
@@ -187,11 +187,10 @@ impl<R: GitRunner> Git<R> {
 
         let mut uncounted = 0;
         if query.compared == Compared::LastCommit {
-            let names = self.new_files(root, &scope).await?;
-            let new = names
-                .into_iter()
-                .filter(|name| allow(&root.join(name)))
-                .collect();
+            let mut new = self.new_files(root, &scope).await?;
+            let total = new.len();
+            new.retain(|name| allow(&root.join(name)));
+            skipped += total - new.len();
             let (mut added, left) = read_new_files(root, new, &mut room).await;
             uncounted = left;
             files.append(&mut added);

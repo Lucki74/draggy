@@ -49,6 +49,8 @@ struct Added {
     more: bool,
     /// Every new file, also the ones without text.
     names: Vec<String>,
+    /// How many new files the guard keeps back.
+    skipped: usize,
 }
 
 impl Added {
@@ -349,12 +351,12 @@ impl<R: GitRunner> Git<R> {
             .copied()
             .filter(|name| allow(&root.join(name)))
             .collect();
-        let skipped = changed.len() - allowed.len();
         let added = if !opts.staged && opts.untracked {
             self.untracked_diff(diag, root, relative, allow).await
         } else {
             Added::default()
         };
+        let skipped = changed.len() - allowed.len() + added.skipped;
 
         if allowed.is_empty() {
             timer.end(Some(json!({ "files": added.files, "skipped": skipped })));
@@ -441,13 +443,17 @@ impl<R: GitRunner> Git<R> {
             return Added::default();
         }
 
-        let names: Vec<&str> = listed
+        let mut names: Vec<&str> = listed
             .stdout
             .split('\0')
             .filter(|name| !name.is_empty())
-            .filter(|name| allow(&root.join(name)))
             .collect();
-        let mut added = Added::default();
+        let total = names.len();
+        names.retain(|name| allow(&root.join(name)));
+        let mut added = Added {
+            skipped: total - names.len(),
+            ..Added::default()
+        };
         for name in names.iter().take(MAX_UNTRACKED_DIFFS) {
             let mut argv = words(&[
                 "diff",
@@ -1049,6 +1055,7 @@ mod tests {
         assert_eq!(changes.len(), 32);
         assert_eq!(changes[0]["added"], 20_000);
         assert_eq!(changes[1]["path"], "src/app.ts");
+        assert_eq!(out["skipped"], 1);
         assert!(!out.to_string().contains("secret"));
     }
 
