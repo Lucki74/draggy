@@ -9,7 +9,8 @@ AGENTS.md is the main file, and Gemini CLI loads it through the line above. This
 - The Tauri app lives in `app/`, so run every `npm` command there. `core/` is Rust: run `cargo test -p <crate> -q` from `core/` (cargo is at `~/.cargo/bin`).
 - Run `npm run check` (typecheck, lint and tests) before finishing a task.
 - During iteration run one file: `npx vitest run src/__tests__/<file>.test.ts` or `-t "test name"`. Vitest takes `--reporter=dot` for short output, not `-q`.
-- The parent workspace directory `../temp` (at the root of `draggy`) is reserved for cargo test runs and scratch test output. Keep it clean after tests.
+- The parent workspace directory `../temp` (at the root of `draggy`) is for scratch test output only. Keep it clean after tests. Never share a `CARGO_TARGET_DIR` between worktrees, `../temp` included: cargo can run another worktree's stale test binary and report passes for code that never ran. See "Two kinds of tests" in AGENTS.md.
+- While iterating in `app/src-tauri/`, run `cargo test --lib`, then the full `cargo test -q` before finishing.
 - An untracked `app/chat` file may be lying around; leave it out of commits.
 
 ## Editing
