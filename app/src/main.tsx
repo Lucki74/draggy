@@ -20,10 +20,12 @@ import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
 import { sendModifierClicksOut } from "./platform/externalLinks";
 import { stayInApp } from "./platform/stayInApp";
+import { undoByKey } from "./platform/undoKeys";
 
 installGlobalHandlers();
 stayInApp();
 sendModifierClicksOut();
+undoByKey();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */

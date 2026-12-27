@@ -413,13 +413,17 @@ describe("preview mode", () => {
   });
 
   it("indents with two spaces on Tab key", async () => {
+    document.execCommand = (_command, _showUi, text = "") => {
+      editor().setRangeText(text, editor().selectionStart, editor().selectionEnd, "end");
+      return fireEvent.input(editor());
+    };
     await open();
 
-    editor().selectionStart = 0;
-    editor().selectionEnd = 0;
-    fireEvent.keyDown(editor(), { key: "Tab" });
+    editor().setSelectionRange(0, 0);
+    expect(fireEvent.keyDown(editor(), { key: "Tab" })).toBe(false);
 
     expect(editor().value).toBe("  first\n");
+    delete (document as Partial<Document>).execCommand;
   });
 
   it("windows rendering for large files to keep UI responsive", async () => {
