@@ -19,6 +19,13 @@ const REACT_TOOL_RE = /<tool\s+([a-zA-Z0-9_]+)\s*=\s*(\{[\s\S]*?\})\s*\/?>?/i;
 
 const THINK_CLOSED_RE = /<think>([\s\S]*?)<\/think>/i;
 const THINK_OPEN_RE = /<think>([\s\S]*)$/i;
+/** Mistral's own pair, read only at the start of a reply, since a bracketed word can be prose. */
+const BRACKET_THINK_RE = /^\s*\[THINK\]([\s\S]*?)(?:\[\/THINK\]|$)/i;
+/** Many chat templates write the opening tag themselves, so only the closing one reaches the reply. */
+const UNOPENED_THINK_RE = /^([\s\S]*)(?:<\/think>|\[\/THINK\])/i;
+/** Any tag above: its first appearance starts the clock of the reasoning, and a closing one stops it. */
+export const THINK_TAG_RE = /<\/?think>|\[\/?THINK\]/i;
+export const THINK_CLOSER_RE = /<\/think>|\[\/THINK\]/i;
 
 const FENCED_BLOCK_RE = /```[\s\S]*?(?:```|$)/g;
 const INLINE_CODE_RE = /`[^`\n]*`/g;
@@ -101,7 +108,9 @@ export function createToolParser(names: string[]): ToolParser {
   const stripPatterns: RegExp[] = [
     /<think>[\s\S]*?<\/think>/gi,
     /<think>[\s\S]*$/gi,
-    /<\/think>/gi,
+    /\[THINK\][\s\S]*?\[\/THINK\]/gi,
+    /^\s*\[THINK\][\s\S]*$/gi,
+    /^[\s\S]*(?:<\/think>|\[\/THINK\])/gi,
     new RegExp(
       `<(?:tool|tool_call|function|invoke|${alternation})>[\\s\\S]*?(<\\/(?:tool|tool_call|function|invoke|${alternation})>|$)`,
       "gi",
@@ -209,11 +218,14 @@ export function stripToolSyntax(raw: string): string {
   return activeParser.strip(raw);
 }
 
+/** The reasoning a reply carries between tags, closed or still open while streaming. A tag inside code is text. */
 export function extractThought(raw: string): string | null {
-  const closed = raw.match(THINK_CLOSED_RE);
-  if (closed) return closed[1];
-  const open = raw.match(THINK_OPEN_RE);
-  return open ? open[1] : null;
+  if (!THINK_TAG_RE.test(raw)) return null;
+  const { masked, restore } = protectCode(raw);
+  const found = [THINK_CLOSED_RE, THINK_OPEN_RE, BRACKET_THINK_RE, UNOPENED_THINK_RE]
+    .map((form) => masked.match(form))
+    .find((match) => match !== null);
+  return found ? restore(found[1]) : null;
 }
 
 export function parseToolCall(rawJson: string): {

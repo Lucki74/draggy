@@ -33,10 +33,12 @@ const BARE_NAMED_JSON: &str = r#"\{\s*"name"\s*:\s*"(?:NAMES_HERE)"\s*,\s*"(?:ar
 const REACT_ATTRIBUTE: &str = r"<tool\s+([a-zA-Z0-9_]+)\s*=\s*(\{[\s\S]*?\})\s*\/?>?";
 
 /// The patterns `strip` removes, in the order the TypeScript applies them. Each one replaces every match.
-const STRIP_PATTERNS: [&str; 9] = [
+const STRIP_PATTERNS: [&str; 11] = [
     r"<think>[\s\S]*?<\/think>",
     r"<think>[\s\S]*$",
-    r"<\/think>",
+    r"\[THINK\][\s\S]*?\[\/THINK\]",
+    r"^\s*\[THINK\][\s\S]*$",
+    r"^[\s\S]*(?:<\/think>|\[\/THINK\])",
     r"<(?:tool|tool_call|function|invoke|NAMES_HERE)>[\s\S]*?(<\/(?:tool|tool_call|function|invoke|NAMES_HERE)>|$)",
     r"<(?:NAMES_HERE)\s*\{[\s\S]*?\}\}?>?",
     r#"\{\s*"name"\s*:\s*"(?:NAMES_HERE)"[\s\S]*?\}\s*\}"#,
@@ -369,16 +371,54 @@ fn restore_code(text: &str, stored: &[String]) -> String {
     out
 }
 
-/// `extractThought`: the text of the first `<think>` block, closed or still open while streaming.
-pub fn extract_thought(raw: &str) -> Option<&str> {
-    const OPEN: &str = "<think>";
-    const CLOSE: &str = "</think>";
-    let open = find_ascii_ci(raw, OPEN)?;
-    let body_start = open + OPEN.len();
-    match find_ascii_ci(&raw[body_start..], CLOSE) {
-        Some(close) => Some(&raw[body_start..body_start + close]),
-        None => Some(&raw[body_start..]),
+const THINK_PAIR: (&str, &str) = ("<think>", "</think>");
+/// Mistral's own pair, read only at the start of a reply, since a bracketed word can be prose.
+const BRACKET_PAIR: (&str, &str) = ("[THINK]", "[/THINK]");
+
+/// Whether the text carries a tag that opens or closes reasoning, in any letter case.
+pub fn has_think_tag(text: &str) -> bool {
+    has_think_closer(text)
+        || [THINK_PAIR.0, BRACKET_PAIR.0]
+            .iter()
+            .any(|tag| find_ascii_ci(text, tag).is_some())
+}
+
+/// Whether the text carries a tag that closes reasoning.
+pub fn has_think_closer(text: &str) -> bool {
+    [THINK_PAIR.1, BRACKET_PAIR.1]
+        .iter()
+        .any(|tag| find_ascii_ci(text, tag).is_some())
+}
+
+/// `extractThought`: the reasoning a reply carries between tags, closed or still open while streaming. A tag inside
+/// code is text.
+pub fn extract_thought(raw: &str) -> Option<String> {
+    if !has_think_tag(raw) {
+        return None;
     }
+    let (masked, stored) = protect_code(raw);
+    let after = |text: &str, (open, close): (&str, &str)| {
+        let body = &text[find_ascii_ci(text, open)? + open.len()..];
+        let end = find_ascii_ci(body, close).unwrap_or(body.len());
+        Some(body[..end].to_string())
+    };
+    let starts_in_brackets = trim_js(&masked)
+        .get(..BRACKET_PAIR.0.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(BRACKET_PAIR.0));
+    let thought = after(&masked, THINK_PAIR)
+        .or_else(|| starts_in_brackets.then(|| after(&masked, BRACKET_PAIR))?)
+        .or_else(|| unopened_thought(&masked).map(str::to_string))?;
+    Some(restore_code(&thought, &stored))
+}
+
+/// All up to the last closing tag. Many chat templates write the opening one themselves, so it never reaches the reply.
+fn unopened_thought(text: &str) -> Option<&str> {
+    let lower = text.to_ascii_lowercase();
+    let end = [THINK_PAIR.1, "[/think]"]
+        .iter()
+        .filter_map(|tag| lower.rfind(tag))
+        .max()?;
+    Some(&text[..end])
 }
 
 fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {

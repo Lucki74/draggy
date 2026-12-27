@@ -3896,15 +3896,15 @@
       "expected": "a"
     },
     {
-      "name": "think: a stray closing tag gives no thought",
+      "name": "think: text before a lone closing tag is the thought",
       "input": {
         "op": "thought",
         "raw": "plain</think>"
       },
-      "expected": null
+      "expected": "plain"
     },
     {
-      "name": "strip: a stray closing think tag is removed",
+      "name": "strip: a lone closing think tag goes with the thought before it",
       "input": {
         "op": "strip",
         "names": [
@@ -3923,7 +3923,7 @@
         ],
         "raw": "answer</think> more"
       },
-      "expected": "answer more"
+      "expected": "more"
     },
     {
       "name": "strip: a second think block is removed too",
@@ -4042,6 +4042,109 @@
         "raw": "<ärger {\"query\":\"x\"}>"
       },
       "expected": "{\"name\":\"ärger\",\"args\":{\"query\":\"x\"}}"
+    },
+    {
+      "name": "think: Mistral's brackets",
+      "input": {
+        "op": "thought",
+        "raw": "[THINK]Two and two.[/THINK]Four."
+      },
+      "expected": "Two and two."
+    },
+    {
+      "name": "think: Mistral's brackets, still open",
+      "input": {
+        "op": "thought",
+        "raw": "[THINK]Two and"
+      },
+      "expected": "Two and"
+    },
+    {
+      "name": "think: brackets inside prose are prose",
+      "input": {
+        "op": "thought",
+        "raw": "Write [THINK] first."
+      },
+      "expected": null
+    },
+    {
+      "name": "think: a tag inside code is text",
+      "input": {
+        "op": "thought",
+        "raw": "Use `<think>` to open and `</think>` to close."
+      },
+      "expected": null
+    },
+    {
+      "name": "think: code inside a thought is kept",
+      "input": {
+        "op": "thought",
+        "raw": "<think>try `a</think>b` and\n```\nx\n```\nyes</think>Done."
+      },
+      "expected": "try `a</think>b` and\n```\nx\n```\nyes"
+    },
+    {
+      "name": "think: a template that opens the brackets itself",
+      "input": {
+        "op": "thought",
+        "raw": "Two and two.[/THINK]Four."
+      },
+      "expected": "Two and two."
+    },
+    {
+      "name": "strip: Mistral's brackets",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "[THINK]Two and two.[/THINK]Four."
+      },
+      "expected": "Four."
+    },
+    {
+      "name": "strip: Mistral's brackets, still open",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "[THINK]Two and"
+      },
+      "expected": ""
+    },
+    {
+      "name": "strip: brackets inside prose stay",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Write [THINK] first."
+      },
+      "expected": "Write [THINK] first."
+    },
+    {
+      "name": "strip: text before a lone closing bracket",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Two and two.[/THINK]Four."
+      },
+      "expected": "Four."
+    },
+    {
+      "name": "strip: a closing tag inside code stays",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "The tag `</think>` closes it."
+      },
+      "expected": "The tag `</think>` closes it."
     }
   ]
 }
