@@ -170,8 +170,11 @@ export function Transcript({
     const observer = new ResizeObserver(() => {
       lastScrollHeight.current = box.scrollHeight;
       lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
-      if (isAtBottom.current) box.scrollTop = box.scrollHeight;
-      else place.hold();
+      if (isAtBottom.current) {
+        box.scrollTop = box.scrollHeight;
+        // Its scroll event comes later, and by then the user may have let go of the end.
+        lastScrollTop.current = box.scrollTop;
+      } else place.hold();
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       if (!isAtBottom.current && box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
         isAtBottom.current = true;

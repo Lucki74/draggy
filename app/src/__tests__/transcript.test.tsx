@@ -388,6 +388,20 @@ describe("opening a saved chat", () => {
     expect(top).toBe(560);
   });
 
+  it("lets go of the end when the scroll event of its last step down comes after the user's wheel", () => {
+    withLayout();
+    const { container } = render(transcript(savedChat("c1")));
+    const scroller = container.querySelector(".overflow-y-auto")!;
+    fireEvent.scroll(scroller);
+    grow(1060);
+    fireEvent.wheel(scroller, { deltaY: -40 });
+    fireEvent.scroll(scroller);
+    grow(1120);
+
+    expect(top).toBe(660);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+  });
+
   describe("where the browser does not hold the place being read", () => {
     /** How much higher the first turn is than the others, which are 100 px each. */
     let extra = 0;
