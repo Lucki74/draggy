@@ -27,5 +27,5 @@ url = "2"
 
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }
-tokio = { version = "1", features = ["io-util", "macros", "rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "rt-multi-thread", "test-util"] }
 tempfile = "3"
