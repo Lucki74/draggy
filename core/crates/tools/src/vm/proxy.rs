@@ -13,7 +13,8 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 /// The request line and headers, read whole before anything is forwarded.
 const MAX_HEAD: usize = 16 << 10;
@@ -23,6 +24,12 @@ static CONNECTIONS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(128));
 
 /// Open connections for one VM, so one VM cannot use up `CONNECTIONS` for the others.
 const VM_CONNECTIONS: usize = 32;
+
+/// How long one address may stall before the next is tried beside it, as RFC 8305 recommends.
+const CONNECT_STAGGER: Duration = Duration::from_millis(250);
+
+/// Extra sockets one VM may hold while racing addresses, so a name with many dead ones cannot use up file descriptors.
+const VM_RACERS: usize = 16;
 
 /// Dropped from a forwarded request: they describe the guest's hop, and the proxy sets its own Host and Connection.
 const HOP_HEADERS: [&str; 5] = [
@@ -64,6 +71,8 @@ pub struct Policy {
     pub idle_timeout: Duration,
     /// This VM's permits, one per open connection; a connection over the limit waits for one.
     pub connections: Arc<Semaphore>,
+    /// This VM's permits for connection attempts beside a connection's first; without one, the next address waits.
+    pub racers: Arc<Semaphore>,
 }
 
 impl Default for Policy {
@@ -75,6 +84,7 @@ impl Default for Policy {
             connect_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(5 * 60),
             connections: Arc::new(Semaphore::new(VM_CONNECTIONS)),
+            racers: Arc::new(Semaphore::new(VM_RACERS)),
         }
     }
 }
@@ -208,7 +218,7 @@ async fn open<S: AsyncRead + AsyncWrite + Unpin>(
     Ok((upstream, first))
 }
 
-/// Resolves once, refuses unless every address is permitted, then connects to a vetted address.
+/// Resolves once, refuses unless every address is permitted, then races the vetted addresses.
 async fn reach(
     host: &Host,
     port: u16,
@@ -242,14 +252,63 @@ async fn reach(
             format!("{host} is {ip}, this computer's own address or network"),
         ));
     }
+    race(host, alternate_families(ips), port, policy).await
+}
+
+/// Connects to the first address that answers, starting the next when one fails or stalls. Every address must be vetted.
+async fn race(
+    host: &Host,
+    ips: Vec<IpAddr>,
+    port: u16,
+    policy: &Policy,
+) -> Result<TcpStream, Reject> {
     let mut failure = format!("{host} has no address");
-    for ip in &ips {
-        match TcpStream::connect((ip.to_canonical(), port)).await {
-            Ok(stream) => return refuse_own_address(stream, host),
-            Err(error) => failure = format!("could not connect to {host} at {ip}: {error}"),
+    let mut waiting = ips.into_iter();
+    // Dropping the set, on a win or on the caller's timeout, cancels the attempts still in it.
+    let mut attempts = JoinSet::new();
+    loop {
+        // A lone attempt is covered by the connection's own permit.
+        let alone = attempts.is_empty();
+        let racer = (!alone)
+            .then(|| policy.racers.clone().try_acquire_owned().ok())
+            .flatten();
+        if (alone || racer.is_some())
+            && let Some(ip) = waiting.next()
+        {
+            attempts.spawn(async move {
+                let _racer = racer;
+                (ip, TcpStream::connect((ip.to_canonical(), port)).await)
+            });
+        }
+        tokio::select! {
+            biased;
+            Some(attempt) = attempts.join_next() => match attempt {
+                Ok((_, Ok(stream))) => return refuse_own_address(stream, host),
+                Ok((ip, Err(error))) => {
+                    failure = format!("could not connect to {host} at {ip}: {error}");
+                }
+                Err(error) => failure = format!("could not connect to {host}: {error}"),
+            },
+            () = sleep(CONNECT_STAGGER), if waiting.len() > 0 => {}
+            else => return Err(Reject::new(BAD_GATEWAY, failure)),
         }
     }
-    Err(Reject::new(BAD_GATEWAY, failure))
+}
+
+/// Alternates IPv6 and IPv4 from the resolver's first choice, so one broken family delays a connection only once.
+fn alternate_families(ips: Vec<IpAddr>) -> Vec<IpAddr> {
+    let is_v4 = |ip: &IpAddr| ip.to_canonical().is_ipv4();
+    let first_is_v4 = ips.first().is_some_and(is_v4);
+    let (preferred, other): (Vec<_>, Vec<_>) =
+        ips.into_iter().partition(|ip| is_v4(ip) == first_is_v4);
+    let mut other = other.into_iter();
+    let mut ordered = Vec::new();
+    for ip in preferred {
+        ordered.push(ip);
+        ordered.extend(other.next());
+    }
+    ordered.extend(other);
+    ordered
 }
 
 /// Whether the host would send to `ip` from `ip` itself or, for IPv6, from the same /64. Routing a UDP socket sends nothing.
