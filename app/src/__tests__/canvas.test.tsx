@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import Canvas from "../canvas/Canvas";
 import { translations } from "../translations";
 
@@ -21,6 +22,9 @@ const write = vi.fn(async (_workspace: string, _path: string, contents: string) 
   onDisk = contents;
   return { success: true, path: PATH, checkpointId: 1 };
 });
+
+/** The first code file loads every language, some 300 files. A busy computer needs longer for them than a test waits. */
+beforeAll(() => (SyntaxHighlighter as unknown as { preload: () => Promise<unknown> }).preload(), 60_000);
 
 beforeEach(() => {
   onDisk = "first\n";
@@ -208,8 +212,10 @@ describe("preview mode", () => {
   it("does not show preview toggle for code files", async () => {
     read.mockResolvedValueOnce({ success: true, path: "C:\\project\\run.ps1", text: "Get-Process\n" } as never);
 
-    await open({ path: "C:\\project\\run.ps1" });
+    await open({ path: "C:\\project\\run.ps1", onRename: () => undefined });
+    await openMenu();
 
+    expect(screen.getByText(t("rename"))).toBeTruthy();
     expect(screen.queryByText(t("preview"))).toBeNull();
     expect(screen.queryByText(t("edit"))).toBeNull();
     const psEditor = screen.getByLabelText("run.ps1") as HTMLTextAreaElement;
@@ -239,8 +245,10 @@ describe("preview mode", () => {
   it("renders extensionless files like LICENSE as plain text without preview toggle", async () => {
     read.mockResolvedValueOnce({ success: true, path: "C:\\project\\LICENSE", text: "MIT License\n" } as never);
 
-    await open({ path: "C:\\project\\LICENSE" });
+    await open({ path: "C:\\project\\LICENSE", onRename: () => undefined });
+    await openMenu();
 
+    expect(screen.getByText(t("rename"))).toBeTruthy();
     expect(screen.queryByText(t("preview"))).toBeNull();
     expect(screen.queryByText(t("edit"))).toBeNull();
     const licenseEditor = screen.getByLabelText("LICENSE") as HTMLTextAreaElement;
