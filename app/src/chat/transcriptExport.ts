@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import geologicaFont from "@fontsource-variable/geologica/files/geologica-latin-wght-normal.woff2?inline";
 import monoFont from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?inline";
+import { escapeHtml } from "../utils";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -447,16 +448,6 @@ export function chatToMarkdown(session: ChatSession, options: TranscriptOptions 
 }
 
 // ---------- HTML ----------
-
-/** Escapes everything that could open markup, quotes included, so no content can break out of the page. */
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 // An image would load from the web when the file is opened, so it becomes a link to the picture instead.
 const MARKDOWN_ELEMENTS = {
