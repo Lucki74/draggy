@@ -9,6 +9,7 @@ use std::time::Duration;
 use draggy_mcp::definition::RemoteCredentials;
 use draggy_mcp::http::Transport;
 use draggy_mcp::log::{Level, Log};
+use draggy_mcp::net::{Http, NetError, Request, Response};
 use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner, Vault};
 use draggy_mcp::provision::InstallCommand;
 use draggy_mcp::signin::{
@@ -536,4 +537,70 @@ fn a_sign_in_the_user_refuses_reports_the_refusal_and_closes_the_listener() {
     assert_eq!(outcome, Err("Sign-in was refused.".to_owned()));
     assert_eq!(stored(&vault, "docs"), Value::Null);
     assert_eq!(redirect.closes(), 1);
+}
+
+/// A client that only hands out the one meant for a sign-in.
+struct Chooser {
+    for_sign_in: Option<Arc<FakeHttp>>,
+    chosen: Option<Arc<FakeHttp>>,
+}
+
+impl Chooser {
+    fn offering(http: FakeHttp) -> Self {
+        Self {
+            for_sign_in: Some(Arc::new(http)),
+            chosen: None,
+        }
+    }
+}
+
+impl Http for Chooser {
+    async fn send(&self, request: Request) -> Result<Response, NetError> {
+        match &self.chosen {
+            Some(http) => http.send(request).await,
+            None => panic!("{} was asked outside the sign-in client", request.url),
+        }
+    }
+
+    async fn for_sign_in(&self, server: &str) -> Result<Option<Self>, String> {
+        assert_eq!(server, SERVER_URL);
+        Ok(Some(Self {
+            for_sign_in: None,
+            chosen: self.for_sign_in.clone(),
+        }))
+    }
+}
+
+#[test]
+fn signing_in_and_renewing_use_the_client_chosen_for_the_server() {
+    let vault = Arc::new(MemoryVault::default());
+    let mut routes = discovery(true);
+    routes.push((
+        "https://auth.example/auth/register".to_owned(),
+        json_reply(&json!({"client_id": "client-1"})),
+    ));
+    routes.push((
+        "https://auth.example/auth/token".to_owned(),
+        json_reply(&json!({"access_token": "at-1", "refresh_token": "rt-1"})),
+    ));
+    let http = Chooser::offering(FakeHttp::routes(routes));
+
+    let outcome = block_on(sign_in(
+        &http,
+        &ports(&vault),
+        &Lines::default(),
+        &FakeRedirect::answering("state-1"),
+        &FakeBrowser::default(),
+        sign_in_request("state-1"),
+    ));
+    assert_eq!(outcome, Ok(()));
+
+    let renewed = block_on(refresh_tokens(
+        &http,
+        &ports(&vault),
+        &Lines::default(),
+        "docs",
+        SERVER_URL,
+    ));
+    assert!(renewed);
 }
