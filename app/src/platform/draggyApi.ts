@@ -283,7 +283,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       diff: (workspaceId, path, staged, untracked, ignoreWhitespace) =>
         ipc.invoke("git:diff", workspaceId, path, staged, untracked, ignoreWhitespace),
       log: (workspaceId, limit, all) => ipc.invoke("git:log", workspaceId, limit, all),
-      show: (workspaceId, hash, ignoreWhitespace) => ipc.invoke("git:show", workspaceId, hash, ignoreWhitespace),
+      changes: (workspaceId, query) => ipc.invoke("git:changes", workspaceId, query),
       branches: (workspaceId) => ipc.invoke("git:branches", workspaceId),
       stage: (workspaceId, paths) => ipc.invoke("git:stage", workspaceId, paths),
       unstage: (workspaceId, paths) => ipc.invoke("git:unstage", workspaceId, paths),

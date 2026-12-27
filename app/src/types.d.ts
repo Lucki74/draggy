@@ -1179,6 +1179,42 @@ export interface GitDiff {
   files?: number;
   /** Changed files left out because they hold credentials. */
   skipped?: number;
+  /** Every changed file with its line counts, when the diff was cut. */
+  changes?: GitFileChange[];
+  error?: string;
+}
+
+/** One changed file. The counts are missing for a binary file and for one that was not counted. */
+export interface GitFileChange {
+  path: string;
+  /** For a rename: where it was. */
+  from?: string;
+  kind: GitChangeKind;
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  submodule?: boolean;
+  /** Its permissions before and after, when they changed. */
+  modes?: [string, string];
+  /** Its own patch. Missing when it is too long to come along with the others. */
+  diff?: string;
+}
+
+/** What to list: one commit or the uncommitted work, and with a path that file alone, at any length. */
+export interface GitChangesQuery {
+  commit?: string;
+  path?: string;
+  from?: string;
+  ignoreWhitespace?: boolean;
+}
+
+export interface GitChanges {
+  success: boolean;
+  files?: GitFileChange[];
+  /** Changed files left out because they hold credentials. */
+  skipped?: number;
+  /** New files that are only named, because there are too many to read. */
+  uncounted?: number;
   error?: string;
 }
 
@@ -2793,8 +2829,8 @@ declare global {
         ) => Promise<GitDiff>;
         /** Recent commits; `all` takes in every branch, for the graph. */
         log: (workspaceId: string, limit?: number, all?: boolean) => Promise<GitLog>;
-        /** The diff one commit made against its first parent. */
-        show: (workspaceId: string, hash: string, ignoreWhitespace?: boolean) => Promise<GitDiff>;
+        /** Every file changed since the last commit, staged or not, or by one commit. */
+        changes: (workspaceId: string, query: GitChangesQuery) => Promise<GitChanges>;
         branches: (workspaceId: string) => Promise<GitBranches>;
         stage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
         unstage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;

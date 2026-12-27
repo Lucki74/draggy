@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Component, Path};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Git, GitError, GitRun, GitRunner, Kind, MAX_DIFF_FILES, args, first_line, tail_lines};
 
@@ -47,7 +47,7 @@ pub struct ChangesQuery<'a> {
 }
 
 /// One changed file. `added` and `removed` are missing for a binary file and for one that was not counted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
     pub path: String,
@@ -58,9 +58,9 @@ pub struct ChangedFile {
     pub added: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removed: Option<u64>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub binary: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub submodule: bool,
     /// The file's permissions before and after, when they changed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,7 +83,8 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl ChangedFile {
-    fn new(path: &str, kind: Kind) -> Self {
+    /// A file that is only named so far.
+    pub fn new(path: &str, kind: Kind) -> Self {
         Self {
             path: path.to_owned(),
             from: None,
@@ -98,7 +99,7 @@ impl ChangedFile {
     }
 
     /// Whether the guard lets both names of the file be shown.
-    pub(super) fn allowed(&self, root: &Path, allow: &impl Fn(&Path) -> bool) -> bool {
+    pub fn allowed(&self, root: &Path, allow: &(impl Fn(&Path) -> bool + ?Sized)) -> bool {
         let mut names = [Some(&self.path), self.from.as_ref()].into_iter().flatten();
         names.all(|name| allow(&root.join(name)))
     }

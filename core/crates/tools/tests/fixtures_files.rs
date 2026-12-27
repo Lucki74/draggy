@@ -851,9 +851,11 @@ impl Scripted {
             .iter()
             .map(String::as_str)
             .find(|arg| SUBCOMMANDS.contains(arg));
-        let listing = sub == Some("diff") && args.iter().any(|arg| arg == "--name-only");
-        let key = if listing {
+        let listing = |flag: &str| sub == Some("diff") && args.iter().any(|arg| arg == flag);
+        let key = if listing("--name-only") {
             Some("diff --name-only")
+        } else if listing("--numstat") {
+            Some("diff --numstat")
         } else {
             sub
         };
@@ -966,6 +968,7 @@ async fn diff_case(input: &Value) -> Value {
             "staged": diff.staged,
             "files": diff.files,
             "skipped": diff.skipped,
+            "changes": diff.changes,
         }),
         Err(error) => json!({ "success": false, "error": error.to_string() }),
     };

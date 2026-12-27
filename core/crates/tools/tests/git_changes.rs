@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use draggy_tools::fs_guard::Guard;
-use draggy_tools::git::{ChangedFile, Changes, ChangesQuery, Compared, Git, Kind};
+use draggy_tools::git::{
+    ChangedFile, Changes, ChangesQuery, Compared, Git, GitError, Kind, describe_changes,
+};
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -58,9 +60,12 @@ const UNCOMMITTED: ChangesQuery<'static> = ChangesQuery {
     ignore_whitespace: false,
 };
 
+async fn try_ask(root: &Path, query: ChangesQuery<'_>) -> Result<Changes, GitError> {
+    Git::default().changes(root, &query, |_| true).await
+}
+
 async fn ask(root: &Path, query: ChangesQuery<'_>) -> Changes {
-    let read = Git::default().changes(root, &query, |_| true).await;
-    read.expect("the changes")
+    try_ask(root, query).await.expect("the changes")
 }
 
 fn named<'a>(changes: &'a Changes, path: &str) -> &'a ChangedFile {
@@ -379,9 +384,10 @@ async fn a_guarded_file_is_neither_named_nor_shown() {
     let (dir, root) = repo(&[(".env", "KEY=first\n"), ("kept.txt", "kept\n")]);
     let guard = Guard::new([dir.path().join("data")]);
     let scope = guard.scope(&root);
+    let core = Git::default();
     let read = async |query: ChangesQuery<'_>| {
-        let read = Git::default().changes(&root, &query, |path| scope.allows(path));
-        read.await.expect("the changes")
+        let read = core.changes(&root, &query, |path| scope.allows(path)).await;
+        read.expect("the changes")
     };
     write(&root, ".env", "KEY=second\n");
     write(&root, "new/.env", "KEY=third\n");
@@ -414,52 +420,31 @@ async fn a_path_from_the_page_never_leaves_the_project_or_becomes_an_option() {
         "",
         &absolute.to_string_lossy(),
     ] {
-        let query = ChangesQuery {
+        let named = ChangesQuery {
             path: Some(path),
             ..UNCOMMITTED
         };
-        assert!(
-            Git::default()
-                .changes(&root, &query, |_| true)
-                .await
-                .is_err(),
-            "{path:?}"
-        );
-        let query = ChangesQuery {
+        let came_from = ChangesQuery {
             path: Some("kept.txt"),
             from: Some(path),
             ..UNCOMMITTED
         };
-        assert!(
-            Git::default()
-                .changes(&root, &query, |_| true)
-                .await
-                .is_err(),
-            "{path:?}"
-        );
+        assert!(try_ask(&root, named).await.is_err(), "{path:?}");
+        assert!(try_ask(&root, came_from).await.is_err(), "{path:?}");
     }
-    let written = dir.path().join("written.txt");
-    let option = format!("--output={}", written.display());
+    let written = root.join("written.txt");
     for path in [
-        option.as_str(),
+        "--output=written.txt",
         "*.txt",
         ":(top)kept.txt",
         ":!other.txt",
         "--cached",
     ] {
-        let read = Git::default().changes(
-            &root,
-            &ChangesQuery {
-                path: Some(path),
-                ..UNCOMMITTED
-            },
-            |_| true,
-        );
-        // An absolute path inside the option is refused on Windows, where a colon cannot be in a name.
-        assert!(
-            read.await.is_ok_and(|changes| changes.files.is_empty()),
-            "{path:?}"
-        );
+        let query = ChangesQuery {
+            path: Some(path),
+            ..UNCOMMITTED
+        };
+        assert!(ask(&root, query).await.files.is_empty(), "{path:?}");
     }
     assert!(!written.exists());
 }
@@ -497,12 +482,7 @@ async fn a_commit_is_listed_against_its_first_parent() {
         compared: Compared::Commit("--output=x"),
         ..UNCOMMITTED
     };
-    assert!(
-        Git::default()
-            .changes(&root, &wrong, |_| true)
-            .await
-            .is_err()
-    );
+    assert!(try_ask(&root, wrong).await.is_err());
 }
 
 #[tokio::test]
@@ -524,4 +504,24 @@ async fn spacing_alone_is_left_out_when_asked() {
         .map(|file| file.path.as_str())
         .collect();
     assert_eq!(paths, ["b.txt"]);
+}
+
+/// The same cases are read by the app's test, so the model sees one wording from both.
+#[test]
+fn the_list_for_the_model_reads_as_the_fixture_says() {
+    let fixture = include_str!("../../../../shared/fixtures/tools/git-described-changes.json");
+    let fixture: serde_json::Value = serde_json::from_str(fixture).expect("a fixture");
+    for case in fixture["cases"].as_array().expect("cases") {
+        let files: Vec<ChangedFile> = serde_json::from_value(case["files"].clone()).expect("files");
+        let times = case["repeat"].as_u64().unwrap_or(1) as usize;
+        let files = vec![files; times].concat();
+        let said = describe_changes(&files);
+        match case["expected"].as_str() {
+            Some(expected) => assert_eq!(said, expected),
+            None => {
+                assert!(said.ends_with(case["expectedEnd"].as_str().expect("an end")));
+                assert_eq!(said.lines().count() as u64, case["expectedLines"]);
+            }
+        }
+    }
 }

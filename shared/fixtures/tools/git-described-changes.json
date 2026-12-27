@@ -1,0 +1,23 @@
+{
+  "description": "The list of changed files the model reads when a diff was cut, from the same changes in the app and in core.",
+  "cases": [
+    {
+      "name": "each kind of change with its line counts",
+      "files": [
+        { "path": "src/app.ts", "kind": "modified", "added": 12, "removed": 3 },
+        { "path": "docs/guide.md", "from": "guide.md", "kind": "renamed", "added": 0, "removed": 0 },
+        { "path": "old notes.txt", "kind": "deleted", "added": 0, "removed": 40 },
+        { "path": "logo.png", "kind": "added", "binary": true },
+        { "path": "new.txt", "kind": "untracked" }
+      ],
+      "expected": "Every changed file, with its added and removed lines:\nM src/app.ts +12 -3\nR guide.md -> docs/guide.md +0 -0\nD old notes.txt +0 -40\nA logo.png (binary)\n? new.txt (not counted)"
+    },
+    {
+      "name": "past five hundred files the rest is counted",
+      "files": [{ "path": "a.txt", "kind": "modified", "added": 1, "removed": 1 }],
+      "repeat": 503,
+      "expectedEnd": "\nM a.txt +1 -1\nand 3 more",
+      "expectedLines": 502
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describeChange, describeStatus, registerGitTools } from "../tools/git";
+import described from "../../../shared/fixtures/tools/git-described-changes.json";
+import { describeChange, describeChanges, describeStatus, registerGitTools } from "../tools/git";
 import { annotationsFor, availableTools, resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
-import type { GitStatus, SearchStep } from "../types";
+import type { GitFileChange, GitStatus, SearchStep } from "../types";
 import { changePath, classifyDiff, diffStats, shouldShowStrip } from "../project/gitView";
 
 /** Git as the model meets it: two tools that only look, offered only where there is a repository to
@@ -154,6 +155,29 @@ describe("git_diff", () => {
     const result = await runTool("git_diff", {}, context, REPO);
 
     expect(result).toContain("1 changed file(s) were left out because they hold credentials");
+  });
+
+  it("names every changed file when the diff was cut", async () => {
+    const changes = [{ path: "src/late.ts", kind: "modified", added: 4, removed: 2 }];
+    vi.stubGlobal("window", {
+      draggy: { git: { diff: async () => ({ success: true, diff: "+x\n", truncated: true, changes }) } },
+    });
+    const { context } = harness();
+
+    const result = await runTool("git_diff", {}, context, REPO);
+
+    expect(result).toContain("ask for one file at a time.\nEvery changed file");
+    expect(result).toContain("M src/late.ts +4 -2");
+  });
+
+  it.each(described.cases)("lists changed files as core does: $name", (one) => {
+    const files = Array.from({ length: one.repeat ?? 1 }, () => one.files as GitFileChange[]).flat();
+    const said = describeChanges(files);
+    if (one.expected) expect(said).toBe(one.expected);
+    else {
+      expect(said.endsWith(one.expectedEnd ?? "")).toBe(true);
+      expect(said.split("\n")).toHaveLength(one.expectedLines ?? 0);
+    }
   });
 
   it("says there is nothing to show when nothing changed", async () => {
