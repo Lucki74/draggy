@@ -1545,7 +1545,10 @@ mod tests {
             windows: Arc::default(),
             browser_used: Arc::default(),
         };
-        let approver = AppResearchApprover(run);
+        let approver = AppResearchApprover {
+            run,
+            max_depth: Some(Depth::Standard),
+        };
         let plan = ResearchPlan {
             question: "Which engine is faster?".to_owned(),
             sub_questions: vec!["Latency | How fast is it?".to_owned()],
@@ -1587,6 +1590,7 @@ mod tests {
                             && step.id.as_deref() == Some(id.as_str())
                             && step.is_complete == Some(false)
                             && step.extra.contains_key("researchPlan")
+                            && step.extra.get("researchMaxDepth") == Some(&json!("standard"))
                     }),
                     _ => false,
                 });
