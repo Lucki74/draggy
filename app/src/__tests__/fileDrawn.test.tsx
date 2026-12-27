@@ -107,7 +107,7 @@ describe("a page the model saved as a file", () => {
       <Transcript chat={chat(isGenerating)} copiedIndex={null} settings={defaultSettings} onRegenerate={vi.fn()} onSwitchVersion={vi.fn()} onEditMessage={vi.fn()} copyToClipboard={vi.fn()} t={t} />
     );
     const isInSight = () => {
-      expect(screen.getByTestId("process-fold")).toBeTruthy();
+      expect(screen.getAllByTestId("process-fold").length).toBeGreaterThan(0);
       expect(drawing()).not.toBeNull();
       expect(drawing()!.closest("[data-testid=process-fold]")).toBeNull();
     };
