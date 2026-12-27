@@ -206,7 +206,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         return;
       case "ended": {
         contexts.get(event.chatId)?.onEnded?.(event.chatId, { aborted: event.aborted, failed: event.failed, continuing: event.continuing });
-        if (!event.aborted && !event.continuing) host.onFinished?.(event.chatId);
+        if (!event.aborted && !event.continuing) host.onFinished?.(event.chatId, event.failed);
         if (event.idle) host.onIdle?.();
         return;
       }

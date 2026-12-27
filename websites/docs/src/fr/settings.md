@@ -26,6 +26,8 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 
 ![Les paramètres généraux de Draggy : langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
 
+Quand une réponse qui a pris plus de quelques secondes est prête, ou que Draggy a besoin de votre autorisation ou d'une réponse, et que sa fenêtre est en arrière-plan, une notification système affiche le titre du chat. Cliquez dessus pour ouvrir ce chat. **Me prévenir quand une réponse est prête**, dans Général, la désactive.
+
 ## Chat et Code
 
 Chacun a ses **Préférences** : son modèle, son mode de réflexion, son accès au web et ses instructions personnalisées. Chat ajoute **Parler** et **Bibliothèque**. Code ajoute **Autorisations** et **Projets**, où chaque projet garde son mode de permission, son `AGENTS.md` ou `DRAGGY.md` et tout ce que vous avez toujours autorisé.

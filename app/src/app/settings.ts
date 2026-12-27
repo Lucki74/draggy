@@ -77,6 +77,7 @@ export const defaultSettings: AppSettings = {
   libraryEnabled: true,
   embedModel: "",
   showMetrics: false,
+  answerNotices: true,
   compactLimit: null,
   fixedContextSize: null,
   imageModel: { source: "local", model: "" },

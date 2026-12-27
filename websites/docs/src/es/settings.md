@@ -26,6 +26,8 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 
 ![Los ajustes generales de Draggy: idioma, y el interruptor que muestra la velocidad y la memoria mientras responde.](shot:app-settings-general)
 
+Cuando una respuesta que tardó más de unos segundos está lista, o Draggy necesita tu permiso o una respuesta, y su ventana está en segundo plano, recibes una notificación del sistema con el título del chat. Haz clic en ella para abrir ese chat. **Avisarme cuando haya una respuesta lista**, en General, la desactiva.
+
 ## Chat y Code
 
 Cada uno tiene sus **Preferencias**: su modelo, modo de pensamiento, acceso a la web e instrucciones personalizadas. Chat añade **Hablar** y **Biblioteca**. Code añade **Permisos** y **Proyectos**, donde cada proyecto guarda su modo de permisos, su `AGENTS.md` o `DRAGGY.md` y todo lo que hayas permitido siempre.
