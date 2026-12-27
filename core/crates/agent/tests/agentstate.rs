@@ -37,8 +37,8 @@ use draggy_agent::skills::{
     skill_invocation,
 };
 use draggy_agent::task_manager::{
-    Attachment, ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn,
-    TurnOutcome, TurnPatch, TurnResult,
+    ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn, TurnOutcome,
+    TurnPatch, TurnResult,
 };
 use draggy_agent::tool_channel::{
     ToolDefinition, choose_channel, looks_like_call, read_arguments, read_repair, repair_prompt,
@@ -888,18 +888,18 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             "stop" => manager.stop(chat, now, &mut ids),
             "stopAll" => manager.stop_all(),
             "forget" => manager.forget(chat, now, &mut ids),
-            "enqueue" => {
-                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
-                let content = op["content"].as_str().unwrap_or("");
-                manager.enqueue(chat, content, attachments, "title", now, &mut ids);
-            }
+            "enqueue" => manager.enqueue(chat, outgoing(op), now, &mut ids),
             "editQueued" => {
                 let id = queued_id(&manager, chat, op);
-                manager.edit_queued(chat, &id, op["content"].as_str().unwrap_or(""));
+                let send = outgoing(op);
+                manager.edit_queued(chat, &id, &send.content, send.typed_text, send.agent);
             }
             "removeQueued" => {
                 let id = queued_id(&manager, chat, op);
                 manager.remove_queued(chat, &id);
+            }
+            "restoreQueued" => {
+                manager.restore_queued(chat, optional(&op["items"]).unwrap_or_default())
             }
             "moveQueued" => {
                 let id = queued_id(&manager, chat, op);

@@ -20,10 +20,10 @@ export function QueueComposer({ initial = NOTES, language = "en" }: { initial?: 
       chatId: "preview",
       queue,
       pendingSteers: [],
-      enqueue: (content) => setQueue((q) => [...q, { id: String(Math.random()), content }]),
+      enqueue: (content, _attachments, typedText) => setQueue((q) => [...q, { id: String(Math.random()), content, typedText }]),
       steer: () => {},
       sendNow: () => {},
-      editQueued: (id, content) => setQueue((q) => q.map((m) => (m.id === id ? { ...m, content } : m))),
+      editQueued: (id, content, typedText) => setQueue((q) => q.map((m) => (m.id === id ? { ...m, content, typedText } : m))),
       removeQueued: (id) => setQueue((q) => q.filter((m) => m.id !== id)),
       moveQueued: (id, offset) =>
         setQueue((q) => {

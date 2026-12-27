@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon, IconButton, Kbd } from "../ui";
 import type { QueuedMessage } from "../types";
+import { typedLine } from "./composerQueue";
 import { composing, keyLabel } from "../ui/shortcuts";
 
 export interface QueueCardProps {
@@ -88,7 +89,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         }}
                         onDragEnd={() => setDragId(null)}
                         tabIndex={0}
-                        aria-label={`${index + 1}. ${item.content}`}
+                        aria-label={`${index + 1}. ${typedLine(item)}`}
                         onKeyDown={(e) => {
                             if (e.target !== e.currentTarget || !e.altKey) return;
                             const offset = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -122,7 +123,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                 className="min-w-0 flex-1 resize-none bg-transparent py-1.5 focus:outline-none"
                             />
                         ) : (
-                            <span className="min-w-0 flex-1 truncate py-1.5">{item.content}</span>
+                            <span className="min-w-0 flex-1 truncate py-1.5">{typedLine(item)}</span>
                         )}
                         {editing?.id !== item.id && (
                             <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">
@@ -140,7 +141,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                     name="pencil-simple"
                                     label={t("edit")}
                                     size="dense"
-                                    onClick={() => setEditing({ id: item.id, text: item.content })}
+                                    onClick={() => setEditing({ id: item.id, text: typedLine(item) })}
                                 />
                                 <IconButton
                                     name="trash"

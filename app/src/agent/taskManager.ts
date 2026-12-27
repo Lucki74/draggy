@@ -51,6 +51,7 @@ import type { GenerationMetrics } from "../llama";
 import { classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
@@ -214,8 +215,10 @@ export interface TaskManager {
   subscribe: (listener: (running: string[]) => void) => () => void;
   /** Holds a message until the running turn ends, then sends it; sends at once when idle. */
   enqueue: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) => void;
-  editQueued: (chatId: string, id: string, content: string) => void;
+  editQueued: (chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) => void;
   removeQueued: (chatId: string, id: string) => void;
+  /** Puts cleared messages back ahead of the queue, each once. They wait there: nothing is sent, and a chat that is gone stays gone. */
+  restoreQueued: (chatId: string, items: QueuedMessage[]) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
   sendQueuedNow: (chatId: string, id: string) => void;
@@ -226,7 +229,7 @@ export interface TaskManager {
   /** Takes back a note the running turn has not read yet; false once it was read. */
   unsteer: (chatId: string, index: number) => boolean;
   /** Stops the running turn and sends this in its place. */
-  sendNow: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  sendNow: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   /** A message written outside any turn, as Talk mode keeps a spoken one; only a manager whose chats Rust writes has
    * it. The first one starts the chat with `title`. */
   appendMessage?: (chatId: string, message: Message, title: string) => void;
@@ -338,6 +341,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const queueMap = new Map<string, QueuedMessage[]>(Object.entries(loadQueues()));
   let queueSnapshot: Record<string, QueuedMessage[]> = Object.fromEntries(queueMap);
   const queueListeners = new Set<() => void>();
+  /** Done once the files queued in an earlier run are in the queues, or could not be read. */
+  const filesRead = readFiles(queueSnapshot).then((files) => {
+    if ([...queueMap.values()].flat().some((item) => item.filesUnread)) {
+      for (const [chatId, queue] of queueMap) queueMap.set(chatId, withFiles(queue, files));
+      publishQueues();
+    }
+    return files;
+  });
+  /** The devices paired now, once they are known. */
+  let pairedDevices: string[] | null = null;
   const lastTurn = new Map<string, string>();
   /** Chats whose next send may go over budget: the user chose to continue anyway. */
   const overBudgetOk = new Set<string>();
@@ -376,17 +389,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return !chatContexts.has(session.id) && workspaceIdOf(session) !== host.getWorkspaceId();
   }
 
-  /** Chats being read from disk before a turn starts in them. */
+  /** Chats being read from disk, or whose queued files are, before a turn starts in them. */
   const reading = new Set<string>();
 
   /** Reads a chat still on disk before its queue or a finished task starts a turn. False when its messages are here. */
   function readFirst(chatId: string): boolean {
-    if (!host.loadChat || !host.getSession(chatId)?.unloaded) return false;
+    const session = host.getSession(chatId);
+    const unloaded = Boolean(host.loadChat && session?.unloaded);
+    if (!unloaded && !queueOf(chatId)[0]?.filesUnread) return false;
     if (reading.has(chatId)) return true;
     reading.add(chatId);
-    void host
-      .loadChat(chatId)
-      .then((chat) => {
+    void Promise.all([unloaded ? host.loadChat!(chatId) : session, filesRead])
+      .then(([chat]) => {
         // Stopped meanwhile, or unreadable: what waits stays queued.
         if (!reading.delete(chatId) || !chat || runs.has(chatId)) return;
         startWaiting(chatId);
@@ -1391,6 +1405,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     if (queue.length === 0) queueMap.delete(chatId);
     else queueMap.set(chatId, queue);
     saveQueue(chatId, queue);
+    publishQueues();
+  }
+
+  function publishQueues() {
     queueSnapshot = Object.fromEntries(queueMap);
     for (const listener of [...queueListeners]) listener();
   }
@@ -1412,8 +1430,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
   }
 
-  function editQueued(chatId: string, id: string, content: string) {
-    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content } : item)));
+  /** The new wording may be another command, or none, so the typed line and the agent change with it. */
+  function editQueued(chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) {
+    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content, typedText, agent } : item)));
   }
 
   function removeQueued(chatId: string, id: string) {
@@ -1422,6 +1441,20 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     if (kept.length === before.length) return;
     setQueue(chatId, kept);
     clearIdleWait(chatId);
+  }
+
+  function restoreQueued(chatId: string, items: QueuedMessage[]) {
+    if (!host.getSession(chatId)) return;
+    if (items.some((item) => item.filesUnread)) {
+      void filesRead.then((files) => restoreQueued(chatId, withFiles(items, files)));
+      return;
+    }
+    const queue = queueOf(chatId);
+    const held = new Set(queue.map((item) => item.id));
+    // A device unpaired since the messages were cleared does not get its own back.
+    const revoked = ({ deviceId }: QueuedMessage) => Boolean(deviceId && pairedDevices && !pairedDevices.includes(deviceId));
+    const back = items.filter((item) => !held.has(item.id) && !revoked(item));
+    if (back.length > 0) setQueue(chatId, [...back, ...queue]);
   }
 
   function moveQueued(chatId: string, id: string, offset: number) {
@@ -1443,11 +1476,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function sendQueuedNow(chatId: string, id: string) {
     const item = queueOf(chatId).find((queued) => queued.id === id);
     if (!item) return;
+    if (item.filesUnread) {
+      void filesRead.then(() => sendQueuedNow(chatId, id));
+      return;
+    }
     removeQueued(chatId, id);
     sendNow(chatId, item.content, item.attachments, item.typedText, item.agent, item.deviceId);
   }
 
   function keepDevices(paired: string[]) {
+    pairedDevices = paired;
     const revoked = (deviceId?: string) => deviceId !== undefined && !paired.includes(deviceId);
     for (const [chatId, queue] of [...queueMap]) {
       const kept = queue.filter((item) => !revoked(item.deviceId));
@@ -1737,6 +1775,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     enqueue,
     editQueued,
     removeQueued,
+    restoreQueued,
     moveQueued,
     sendQueuedNow,
     keepDevices,
