@@ -157,6 +157,10 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[mid] : round((sorted[mid - 1] + sorted[mid]) / 2);
 };
 
+/** The key presses of a run tend to be fast or slow together, and a median would jump between the two kinds of run. */
+const average = (values) => round(values.reduce((sum, value) => sum + value, 0) / values.length);
+const combine = (name, values) => (name === "slowPressPercent" ? average(values) : median(values));
+
 async function openChat(page, title) {
   await page.evaluate(() => window.__bench.reset());
   const opened = await page.evaluate(async (wanted) => {
@@ -199,9 +203,11 @@ async function streamAt(page, cdp, tokensPerSecond) {
   await page.evaluate(() => window.__bench.reset());
   const before = await counters(cdp);
   const startedAt = Date.now();
+  let presses = 0;
   while (await page.evaluate(() => window.__bench.streaming())) {
     if (Date.now() - startedAt > STREAM_LIMIT_MS) break;
     await composer.press("a");
+    presses += 1;
     await page.waitForTimeout(250);
   }
   await page.waitForTimeout(700);
@@ -216,7 +222,7 @@ async function streamAt(page, cdp, tokensPerSecond) {
     frameP95Ms: round(read.frameP95),
     longestTaskMs: round(read.longestTask),
     longTaskTotalMs: round(read.longTaskTotal),
-    typingP95Ms: round(read.typingP95),
+    slowPressPercent: round((read.slowPresses / presses) * 100),
     seconds: round(seconds),
     commits: read.commits,
     cpuPercent: round(((after.TaskDuration - before.TaskDuration) / seconds) * 100),
@@ -276,7 +282,7 @@ try {
     if (!samples.length) continue;
     for (const scenario of Object.keys(samples[0])) {
       results[scenario] = Object.fromEntries(
-        Object.keys(samples[0][scenario]).map((name) => [name, median(samples.map((sample) => sample[scenario][name]))]),
+        Object.keys(samples[0][scenario]).map((name) => [name, combine(name, samples.map((sample) => sample[scenario][name]))]),
       );
     }
   }

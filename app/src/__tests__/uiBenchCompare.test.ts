@@ -5,12 +5,12 @@ import { regressions, repeated } from "../../scripts/ui-bench/compare.mjs";
 
 /** When the UI benchmark calls a pull request slower than its base branch. */
 
-const measured = (typingP95Ms: number, more: Record<string, number> = {}) => ({ "200 tokens/s": { typingP95Ms, ...more } });
-const typing = (before: number, after: number) => ({ scenario: "200 tokens/s", name: "typingP95Ms", before, after });
+const measured = (frameP95Ms: number, more: Record<string, number> = {}) => ({ "200 tokens/s": { frameP95Ms, ...more } });
+const slower = (before: number, after: number) => ({ scenario: "200 tokens/s", name: "frameP95Ms", before, after });
 
 describe("one measurement", () => {
   it("finds a value that is slower by more than the noise", () => {
-    expect(regressions(measured(24), measured(40))).toEqual([typing(24, 40)]);
+    expect(regressions(measured(24), measured(40))).toEqual([slower(24, 40)]);
   });
 
   it.each([
@@ -20,6 +20,12 @@ describe("one measurement", () => {
     ["slower by a small part of a large value", 200, 230],
   ])("accepts a value that is %s", (_, before, after) => {
     expect(regressions(measured(before), measured(after))).toEqual([]);
+  });
+
+  it("lets the share of slow key presses vary as three runs of the same app do", () => {
+    const presses = (slowPressPercent: number) => ({ "200 tokens/s": { slowPressPercent } });
+    expect(regressions(presses(14), presses(39))).toEqual([]);
+    expect(regressions(presses(14), presses(40))).toHaveLength(1);
   });
 
   it.each(["longestTaskMs", "longTaskTotalMs"])("counts %s from 50 ms on, as the browser reports no shorter task", (name) => {
@@ -44,12 +50,12 @@ describe("a second measurement", () => {
   });
 
   it("confirms a slowdown that comes back, with the new numbers", () => {
-    expect(repeated(first, regressions(measured(32), measured(56)))).toEqual([typing(32, 56)]);
+    expect(repeated(first, regressions(measured(32), measured(56)))).toEqual([slower(32, 56)]);
   });
 
   it("does not count another value, nor the same one in another scenario", () => {
     const other = regressions(measured(24, { cpuPercent: 20 }), measured(24, { cpuPercent: 60 }));
-    const elsewhere = regressions({ "50 tokens/s": { typingP95Ms: 24 } }, { "50 tokens/s": { typingP95Ms: 40 } });
+    const elsewhere = regressions({ "50 tokens/s": { frameP95Ms: 24 } }, { "50 tokens/s": { frameP95Ms: 40 } });
     expect(other).toHaveLength(1);
     expect(elsewhere).toHaveLength(1);
     expect(repeated(first, [...other, ...elsewhere])).toEqual([]);
