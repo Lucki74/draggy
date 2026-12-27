@@ -550,6 +550,7 @@ export function Composer({
         supported: null,
         slowBlocksThinking: false,
     }).sent;
+    const toolsStopThinking = modelInfo?.toolsStopThinking === true && !toolsUnavailable;
 
     const modelGlyph = modelProvider ? (
         <ProviderIcon type={modelProvider.type} name={modelProvider.label} size="w-4 h-4" />
@@ -732,7 +733,8 @@ export function Composer({
                         <div className="flex-1" />
                         <EffortGauge
                             value={settings.effort}
-                            sent={sentLevel}
+                            sent={toolsStopThinking ? "off" : sentLevel}
+                            toolsStopThinking={toolsStopThinking}
                             mode={surface}
                             allowMaxInChat={settings.allowMaxInChat}
                             unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
