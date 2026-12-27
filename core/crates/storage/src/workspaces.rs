@@ -82,20 +82,17 @@ impl Default for Workspace {
 }
 
 /// The id and folder of each project saved in the app, for a program that only reads its database.
-pub fn read_projects(user_data: &Path) -> Vec<(String, String)> {
-    let read = || {
-        let conn = open_to_read(user_data)?;
-        let mut statement = conn
-            .prepare(
-                "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
-            )
-            .ok()?;
-        let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .ok()?;
-        Some(rows.filter_map(Result::ok).collect())
+pub fn read_projects(user_data: &Path) -> Result<Vec<(String, String)>, StorageError> {
+    let Some(conn) = open_to_read(user_data, "workspaces")? else {
+        return Ok(Vec::new());
     };
-    read().unwrap_or_default()
+    let mut statement = conn.prepare(
+        "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
+    )?;
+    let projects = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(projects)
 }
 
 impl Storage {
