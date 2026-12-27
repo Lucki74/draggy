@@ -97,6 +97,9 @@ function writer(): CoreSessionWriter & { stored: ChatStateEvent[]; patches: Core
   return { stored, patches, applyStored: (event) => stored.push(event), applyTurnPatch: (event) => patches.push(event), onSaveFailed: vi.fn(), onNotRead: vi.fn() };
 }
 
+/** What these tests wait for is a few promises away, so the default 50 ms between checks would be idle time. */
+const until = (check: () => void) => vi.waitFor(check, { interval: 1 });
+
 const tasks = () => fake.agentCalls.filter((call) => call.channel === "task").map((call) => call.payload as unknown as CoreTaskCommand);
 const commands = (type: CoreTaskCommand["type"]) => tasks().filter((command) => command.type === type);
 const replies = () => fake.agentCalls.filter((call) => call.channel === "hostReply").map((call) => call.payload);
@@ -107,7 +110,7 @@ async function started(overrides: Partial<TaskHost> = {}) {
   const manager = createCoreTaskManager(host, store);
   stops.push(manager.start?.() ?? (() => {}));
   manager.configure(host);
-  await vi.waitFor(() => expect(commands("attach")).toHaveLength(1));
+  await until(() => expect(commands("attach")).toHaveLength(1));
   return { manager, host, sessions, store };
 }
 
@@ -160,7 +163,7 @@ describe("createCoreTaskManager", () => {
     for (const [act, expected] of calls) {
       const before = tasks().length;
       act();
-      await vi.waitFor(() => expect(tasks().length).toBe(before + 1));
+      await until(() => expect(tasks().length).toBe(before + 1));
       expect(tasks().at(-1)).toMatchObject(expected);
     }
     expect(manager.unsteer("chat-1", 0)).toBe(false);
@@ -202,7 +205,7 @@ describe("createCoreTaskManager", () => {
     expect(store.stored.map((event) => event.revision)).toEqual([3]);
     expect(manager.unsteer("chat-1", 0)).toBe(true);
     expect(manager.pendingSteers()["chat-1"]).toBeUndefined();
-    await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "Use 9090" }]));
+    await until(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "Use 9090" }]));
   });
 
   it("takes a note back by its words, so a note the turn read meanwhile cannot shift it", async () => {
@@ -210,7 +213,7 @@ describe("createCoreTaskManager", () => {
     act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, steers: ["first", "second"] }));
     // Rust's turn read "first" while the window still shows both; the person takes back "second", at index 1.
     expect(manager.unsteer("chat-1", 1)).toBe(true);
-    await vi.waitFor(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "second" }]));
+    await until(() => expect(commands("unsteer")).toEqual([{ type: "unsteer", chatId: "chat-1", note: "second" }]));
   });
 
   it("answers a setup request with the setup and leaves the budget to Rust", async () => {
@@ -218,7 +221,7 @@ describe("createCoreTaskManager", () => {
     const turnStart = vi.fn();
     await started({ checkBudget, onTurnStart: turnStart });
     act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" }));
-    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    await until(() => expect(replies()).toHaveLength(1));
     expect(replies()[0]).toEqual({ requestId: "s1", value: { model: "@cloud/a", workspaceId: "default", unattended: false } });
     expect(turnStart).toHaveBeenCalledTimes(1);
     expect(checkBudget).not.toHaveBeenCalled();
@@ -233,7 +236,7 @@ describe("createCoreTaskManager", () => {
     expect(commands("configure")).toHaveLength(1);
     settings = { ...settings, budgets: { ...settings.budgets, enabled: false } };
     manager.configure(host);
-    await vi.waitFor(() => expect(commands("configure")).toHaveLength(2));
+    await until(() => expect(commands("configure")).toHaveLength(2));
     expect(commands("configure")[1]).toMatchObject({ view: { budgets: { enabled: false } } });
   });
 
@@ -244,13 +247,13 @@ describe("createCoreTaskManager", () => {
       act(() => fake.agentTasks.emit({ type: "setupRequest", requestId, chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: true, hasContext: true, measuredKey: "" }));
     // After a reload: Rust still holds the compare column's plan-mode context, the window does not.
     ask("s1");
-    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    await until(() => expect(replies()).toHaveLength(1));
     expect(replies()[0]).toEqual({ requestId: "s1", error: "chatContextLost" });
     expect(turnStart).not.toHaveBeenCalled();
     // Once the window holds the context again, the setup goes ahead with it.
     manager.setChatContext("chat-1", { permission: { mode: "plan", grants: [] } });
     ask("s2");
-    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    await until(() => expect(replies()).toHaveLength(2));
     expect(replies()[1]).toMatchObject({ requestId: "s2", value: { model: "@cloud/a" } });
   });
 
@@ -259,7 +262,7 @@ describe("createCoreTaskManager", () => {
     const cut = { loaded: 8192, modelMax: 32768, used: 9000, canGrow: true };
     act(() => fake.agentTasks.emit({ type: "windowRequest", requestId: "w1", model: "@local/a", cut }));
     act(() => fake.agentTasks.emit({ type: "windowRequest", requestId: "w2", model: "@cloud/a", cut }));
-    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    await until(() => expect(replies()).toHaveLength(2));
     expect(replies()).toEqual([
       { requestId: "w1", value: 16384 },
       { requestId: "w2", value: null },
@@ -267,14 +270,14 @@ describe("createCoreTaskManager", () => {
     act(() =>
       fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@local/a", isRetry: false, isContinuation: true, hasContext: false, growFrom: cut, measuredKey: "" }),
     );
-    await vi.waitFor(() => expect(replies()).toHaveLength(3));
+    await until(() => expect(replies()).toHaveLength(3));
     expect(ladder.grown).toEqual([["@local/a", 32768, 8192]]);
   });
 
   it("answers a fold request with nothing when there is no chat or model to fold", async () => {
     await started({ getModel: () => null });
     act(() => fake.agentTasks.emit({ type: "foldRequest", requestId: "f1", chatId: "chat-1", manual: true }));
-    await vi.waitFor(() => expect(replies()).toEqual([{ requestId: "f1", value: null }]));
+    await until(() => expect(replies()).toEqual([{ requestId: "f1", value: null }]));
     expect(commands("foldStarted")).toEqual([]);
   });
 
@@ -282,7 +285,7 @@ describe("createCoreTaskManager", () => {
     const loadChat = vi.fn(async () => undefined);
     await started({ getSession: () => session("chat-1", { unloaded: true, messageCount: 2 }), loadChat });
     act(() => fake.agentTasks.emit({ type: "foldRequest", requestId: "f1", chatId: "chat-1", manual: true }));
-    await vi.waitFor(() => expect(replies()).toEqual([{ requestId: "f1", error: "fold failed" }]));
+    await until(() => expect(replies()).toEqual([{ requestId: "f1", error: "fold failed" }]));
     expect(loadChat).toHaveBeenCalledWith("chat-1");
   });
 
@@ -314,18 +317,18 @@ describe("createCoreTaskManager", () => {
       setUpSandbox: async () => void done.push("setUp"),
     });
     act(() => fake.agentTasks.emit({ type: "setupRequest", requestId: "s1", chatId: "chat-1", model: "@cloud/a", isRetry: false, isContinuation: false, hasContext: false, measuredKey: "" }));
-    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    await until(() => expect(replies()).toHaveLength(1));
     const answered = () => fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload);
     const emit = (event: CoreEventBody) => act(() => fake.agentEvents.emit({ ...event, runId: "run-1", chatId: "chat-1" } as CoreAgentEvent));
 
     emit({ type: "sandbox", id: "x1", ask: "place" });
-    await vi.waitFor(() => expect(answered()).toEqual([{ requestId: "x1", place: "notSetUp" }]));
+    await until(() => expect(answered()).toEqual([{ requestId: "x1", place: "notSetUp" }]));
     manager.answerApproval("a1", "sandbox");
-    await vi.waitFor(() => expect(fake.agentCalls.find((call) => call.channel === "approve")?.payload).toEqual({ approvalId: "a1", kind: "tool", answer: "sandbox" }));
+    await until(() => expect(fake.agentCalls.find((call) => call.channel === "approve")?.payload).toEqual({ approvalId: "a1", kind: "tool", answer: "sandbox" }));
     emit({ type: "sandbox", id: "x2", ask: "setUp" });
-    await vi.waitFor(() => expect(answered()).toHaveLength(2));
+    await until(() => expect(answered()).toHaveLength(2));
     emit({ type: "sandbox", id: "x3", ask: "settled" });
-    await vi.waitFor(() => expect(answered()).toHaveLength(3));
+    await until(() => expect(answered()).toHaveLength(3));
     expect(done).toEqual(["setUp", "settled"]);
     expect(answered().slice(1)).toEqual([
       { requestId: "x2", place: "settingUp" },
@@ -340,7 +343,7 @@ describe("createCoreTaskManager", () => {
       },
     });
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "sandbox", id: "x1", ask: "settled" } as CoreAgentEvent));
-    await vi.waitFor(() =>
+    await until(() =>
       expect(fake.agentCalls.filter((call) => call.channel === "sandbox").map((call) => call.payload)).toEqual([{ requestId: "x1", place: null, failed: true }]),
     );
   });
@@ -348,7 +351,7 @@ describe("createCoreTaskManager", () => {
   it("leaves a failed turn's quiet retry to Rust: the window sends nothing again and runs no turn of its own", async () => {
     const { manager } = await started();
     manager.send("chat-1", "hi");
-    await vi.waitFor(() => expect(commands("send")).toHaveLength(1));
+    await until(() => expect(commands("send")).toHaveLength(1));
     const sent = tasks().length;
     const turns = web.turns;
     vi.useFakeTimers();
@@ -371,7 +374,7 @@ describe("createCoreTaskManager", () => {
     await started({ priceTurn, recordMetrics, onFinished });
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "done", result: { metrics: null } } as unknown as CoreAgentEvent));
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
-    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
+    await until(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
     expect(priceTurn).not.toHaveBeenCalled();
     expect(recordMetrics).not.toHaveBeenCalled();
   });
@@ -380,7 +383,7 @@ describe("createCoreTaskManager", () => {
     const { manager, store } = await started();
     (window.draggy!.agent as unknown as { task: unknown }).task = async () => ({ success: false, error: "database disk image is malformed", notRead: true });
     manager.send("chat-1", "Hello");
-    await vi.waitFor(() => expect(store.onNotRead).toHaveBeenCalledWith("database disk image is malformed"));
+    await until(() => expect(store.onNotRead).toHaveBeenCalledWith("database disk image is malformed"));
   });
 
   it("folds without holding the chat's later commands, shows the marker, and lets Stop end it", async () => {
@@ -388,14 +391,14 @@ describe("createCoreTaskManager", () => {
     fake.taskValue = (command) => (command.type === "compact" ? "folding" : null);
     let outcome: string | undefined;
     void manager.compact("chat-1").then((done) => (outcome = done));
-    await vi.waitFor(() => expect(commands("compact")).toHaveLength(1));
+    await until(() => expect(commands("compact")).toHaveLength(1));
     manager.stop("chat-1");
     manager.send("chat-1", "Meanwhile");
-    await vi.waitFor(() => expect(commands("send")).toHaveLength(1));
+    await until(() => expect(commands("send")).toHaveLength(1));
     expect(commands("stop")).toHaveLength(1);
     expect(outcome).toBeUndefined();
     act(() => fake.agentTasks.emit({ type: "folded", chatId: "chat-1", outcome: "failed" }));
-    await vi.waitFor(() => expect(outcome).toBe("failed"));
+    await until(() => expect(outcome).toBe("failed"));
     fake.taskValue = (command) => (command.type === "compact" ? "nothing" : null);
     expect(await manager.compact("chat-1")).toBe("nothing");
   });
@@ -411,7 +414,7 @@ describe("createCoreTaskManager", () => {
     const plan = { question: "Q", queries: ["q"], depth: "standard" };
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "researchPlan", id: "p1", plan } as unknown as CoreAgentEvent));
     manager.answerQuestion("p1", null);
-    await vi.waitFor(() => expect(fake.agentCalls.filter((call) => call.channel === "approve" || call.channel === "answer")).toHaveLength(3));
+    await until(() => expect(fake.agentCalls.filter((call) => call.channel === "approve" || call.channel === "answer")).toHaveLength(3));
     expect(fake.agentCalls.filter((call) => call.channel !== "task").map((call) => [call.channel, call.payload])).toEqual([
       ["approve", { approvalId: "a1", kind: "tool", answer: "sandbox" }],
       ["answer", { questionId: "q1", reply: { choices: ["A"], text: "" } }],
@@ -456,7 +459,7 @@ describe("useAgentRuns", () => {
   it("keeps the web manager on web: no call reaches Rust's task manager", async () => {
     const { result } = renderHook(() => useAgentRuns(input()));
     act(() => result.current.send("chat-1", "hi"));
-    await vi.waitFor(() => expect(web.turns).toBeGreaterThan(0));
+    await until(() => expect(web.turns).toBeGreaterThan(0));
     expect(tasks()).toEqual([]);
     expect(result.current.appendMessage).toBeUndefined();
   });
@@ -464,7 +467,7 @@ describe("useAgentRuns", () => {
   it("listens with one manager under StrictMode, as one window has one", async () => {
     const store = writer();
     renderHook(() => useAgentRuns(input(store)), { wrapper: StrictMode });
-    await vi.waitFor(() => expect(commands("attach")).toHaveLength(1));
+    await until(() => expect(commands("attach")).toHaveLength(1));
     act(() => fake.chatState.emit({ chatId: "chat-1", revision: 1, queue: [] }));
     expect(store.stored).toHaveLength(1);
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
@@ -475,7 +478,7 @@ describe("useAgentRuns", () => {
     const turns = web.turns;
     const { result } = renderHook(() => useAgentRuns(input(writer())));
     act(() => result.current.send("chat-1", "hi"));
-    await vi.waitFor(() => expect(commands("send")).toHaveLength(1));
+    await until(() => expect(commands("send")).toHaveLength(1));
     expect(web.turns).toBe(turns);
   });
 });
@@ -494,7 +497,7 @@ describe("useSessions on core", () => {
 
   it("shows a chat Rust sent without saving it, and drops an older write that arrives late", async () => {
     const { hook, saveChat } = storeWith([session("chat-1")]);
-    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
     const reply = { id: "r1", role: "assistant" as const, content: "" };
     act(() => hook.result.current.applyStored({ chatId: "chat-1", revision: 5, session: session("chat-1", { messages: [reply] }) }));
     act(() => hook.result.current.applyTurnPatch({ runId: "run-1", chatId: "chat-1", type: "patch", content: "Hi", textContent: "Hi", steps: [], revision: 6, messageId: "r1" }));
@@ -510,17 +513,17 @@ describe("useSessions on core", () => {
 
   it("saves a rename and a pin field by field, and never saves a transcript write from the window", async () => {
     const { hook, saveChat } = storeWith([session("chat-1")]);
-    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
     act(() => hook.result.current.updateSession("chat-1", (chat) => ({ ...chat, title: "Renamed" })));
     act(() => hook.result.current.updateSession("chat-1", (chat) => ({ ...chat, pinned: true })));
     act(() => hook.result.current.updateSession("chat-1", (chat) => ({ ...chat, messages: [{ id: "m", role: "user", content: "x" }] })));
-    await vi.waitFor(() => expect(fake.chatCalls).toHaveLength(2));
+    await until(() => expect(fake.chatCalls).toHaveLength(2));
     expect(fake.chatCalls).toEqual([
       { channel: "patchMeta", args: ["chat-1", { title: "Renamed" }] },
       { channel: "patchMeta", args: ["chat-1", { pinned: true }] },
     ]);
     act(() => hook.result.current.addSession(session("chat-2")));
-    await vi.waitFor(() => expect(commands("create")).toHaveLength(1));
+    await until(() => expect(commands("create")).toHaveLength(1));
     expect(saveChat).not.toHaveBeenCalled();
   });
 
@@ -528,7 +531,7 @@ describe("useSessions on core", () => {
     let quit: (() => Promise<void>) | undefined;
     Object.assign(window.draggy as object, { onBeforeQuit: (flush: () => Promise<void>) => ((quit = flush), () => {}) });
     const { hook, saveChat } = storeWith([session("chat-1")]);
-    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
     act(() => hook.result.current.applyStored({ chatId: "chat-1", revision: 1, session: session("chat-1", { messages: [{ id: "m1", role: "user", content: "Hello" }] }) }));
     act(() => hook.result.current.updateSession("chat-1", (chat) => ({ ...chat, title: "Renamed" })));
     window.dispatchEvent(new Event("beforeunload"));
@@ -542,7 +545,7 @@ describe("useSessions on core", () => {
   it("deletes a chat only after the commands sent for it, so a create still on its way cannot bring it back", async () => {
     const order: string[] = [];
     const { hook } = storeWith([]);
-    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
     let created: () => void = () => {};
     const api = window.draggy as unknown as { agent: { task: unknown }; db: Record<string, unknown> };
     api.agent.task = (command: CoreTaskCommand) => {
@@ -555,19 +558,20 @@ describe("useSessions on core", () => {
     };
     act(() => hook.result.current.addSession(session("chat-2")));
     act(() => hook.result.current.deleteSession("chat-2"));
-    await vi.waitFor(() => expect(order).toEqual(["create"]));
+    await until(() => expect(order).toEqual(["create"]));
     created();
-    await vi.waitFor(() => expect(order).toEqual(["create", "delete"]));
+    await until(() => expect(order).toEqual(["create", "delete"]));
   });
 
   it("takes back a fork Rust could not read and says so, so no chat shows that would vanish at relaunch", async () => {
     const { hook } = storeWith([]);
-    await vi.waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
     const api = window.draggy as unknown as { agent: { task: unknown } };
     api.agent.task = async () => ({ success: false, error: "Invalid request: unknown role", notRead: true });
     act(() => hook.result.current.addSession(session("fork-1")));
     expect(hook.result.current.getSession("fork-1")).toBeDefined();
-    await vi.waitFor(() => expect(hook.result.current.getSession("fork-1")).toBeUndefined());
+    // The store drops the fork a render before the list does, and `act` waits for that render.
+    await act(() => until(() => expect(hook.result.current.getSession("fork-1")).toBeUndefined()));
     expect(hook.result.current.sessions).toEqual([]);
     expect(hook.result.current.chatStorageProblem).toEqual({ key: "chatNotRead", values: { reason: "Invalid request: unknown role" } });
   });
@@ -604,7 +608,7 @@ describe("the queue card under core", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Send now" })[1]);
     fireEvent.click(screen.getAllByRole("button", { name: "Remove from queue" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    await vi.waitFor(() => expect(commands("removeQueued")).toHaveLength(3));
+    await until(() => expect(commands("removeQueued")).toHaveLength(3));
     expect(commands("steer")).toMatchObject([{ chatId: "chat-1", content: "a note" }]);
     expect(commands("enqueue")).toMatchObject([{ chatId: "chat-1", content: "for later" }]);
     expect(commands("sendQueuedNow")).toEqual([{ type: "sendQueuedNow", chatId: "chat-1", id: "b" }]);
