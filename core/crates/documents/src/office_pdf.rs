@@ -1,7 +1,6 @@
 //! Reads the text of a PDF with lopdf, one section per page.
 //! Lines break where the text moves vertically, which lopdf's own extraction does not do.
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use lopdf::content::Content;
@@ -10,6 +9,7 @@ use lopdf::{Document, Encoding, LoadOptions, Object, ObjectId};
 use crate::js::{Pattern, compile, replace_all, trim};
 use crate::office_error::OfficeError;
 use crate::office_files::{DOCUMENT_TEXT_LIMIT, MAX_PDF_PAGES};
+use crate::office_pdf_letters::{Encodings, limit_tables};
 
 /// The most one stream, or one page's content, may inflate to. A few kilobytes of flate, filters chained, can inflate
 /// to gigabytes.
@@ -62,26 +62,31 @@ pub(crate) const PAGES_NOT_READ: &str = "further pages were not read ---";
 pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     // lopdf reports a file it cannot parse in its own words. The reference's generic message covers all of them.
     let options = LoadOptions::with_max_decompressed_size(MAX_PDF_STREAM_BYTES);
-    let document = Document::load_mem_with_options(bytes, options)
+    let mut document = Document::load_mem_with_options(bytes, options)
         .map_err(|_| OfficeError::PdfOpen("Invalid PDF structure.".to_owned()))?;
     // A document still carrying its encryption dictionary after loading has not been opened with an empty password.
     if document.is_encrypted() {
         return Err(OfficeError::PdfPassword);
     }
 
-    let pages_by_number = document.get_pages();
-    let total = pages_by_number.len();
+    let mut pages = document.get_pages();
+    let total = pages.len();
+    pages.retain(|&number, _| number as usize <= MAX_PDF_PAGES);
+    let readable = limit_tables(&mut document, &pages.values().copied().collect::<Vec<_>>());
+    let document = document;
+    let mut encodings = Encodings::default();
     let mut reached = 0;
     let mut sections = Vec::new();
     let mut length = 0;
     let mut budget = MAX_PDF_DOCUMENT_BYTES;
 
-    for (number, page_id) in pages_by_number.into_iter().take(MAX_PDF_PAGES) {
+    for (number, page_id) in pages.into_iter().take(readable) {
         if budget == 0 {
             tracing::debug!(target: "files.documents", "pdf inflate budget spent");
             break;
         }
-        let text = normalize_page_text(&page_content_text(&document, page_id, &mut budget));
+        let text = page_content_text(&document, page_id, &mut encodings, &mut budget);
+        let text = normalize_page_text(&text);
         reached += 1;
         if text.is_empty() {
             continue;
@@ -106,17 +111,17 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
 /// The text shown on one page, in content order. A text line that moves to a new height starts a new line. A page
 /// whose content cannot be decoded, or inflates past the limit, has no text here, as pdf.js reads on past such damage.
 /// What the content inflates to comes out of `budget`; a page that hits its limit spends all of it.
-fn page_content_text(document: &Document, page_id: ObjectId, budget: &mut usize) -> String {
+fn page_content_text<'a>(
+    document: &'a Document,
+    page_id: ObjectId,
+    encodings: &mut Encodings<'a>,
+    budget: &mut usize,
+) -> String {
     let limit = MAX_PDF_STREAM_BYTES.min(*budget);
     let fonts = document.get_page_fonts(page_id).unwrap_or_default();
-    let encodings: BTreeMap<Vec<u8>, Encoding<'_>> = fonts
-        .into_iter()
-        .filter_map(|(name, font)| {
-            font.get_font_encoding_with_limit(document, MAX_PDF_STREAM_BYTES)
-                .ok()
-                .map(|encoding| (name, encoding))
-        })
-        .collect();
+    for &font in fonts.values() {
+        encodings.read(document, font);
+    }
     let inflated = document.get_page_content_with_limit(page_id, limit).ok();
     *budget -= inflated
         .as_ref()
@@ -142,7 +147,8 @@ fn page_content_text(document: &Document, page_id: ObjectId, budget: &mut usize)
                 encoding = operands
                     .first()
                     .and_then(|font| font.as_name().ok())
-                    .and_then(|name| encodings.get(name));
+                    .and_then(|name| fonts.get(name))
+                    .and_then(|font| encodings.get(font));
             }
             "TL" => leading = number(operands, 0).unwrap_or(leading),
             "Td" | "TD" => {
@@ -307,6 +313,75 @@ mod tests {
     fn page_text_is_read() {
         let bytes = pdf_with_page(HELLO.to_vec(), 16);
         assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nHello");
+    }
+
+    /// Shows code 1 once in each of the fonts /F0, /F1 and so on, whose letter tables hold these ranges. `per_page` of
+    /// them stand on each page.
+    fn pdf_with_letter_tables(ranges: &[&str], per_page: usize) -> Vec<u8> {
+        use lopdf::{Dictionary, Stream, dictionary};
+        let content: String = (0..per_page)
+            .map(|font| format!("BT /F{font} 12 Tf <0001> Tj ET\n"))
+            .collect();
+        let count = ranges.len().div_ceil(per_page);
+        let bytes = pdf_with_pages(content.into(), 0, count);
+        let mut document = Document::load_mem(&bytes).expect("loads");
+        let pages: Vec<ObjectId> = document.page_iter().collect();
+        for (page, ranges) in pages.into_iter().zip(ranges.chunks(per_page)) {
+            let mut fonts = Dictionary::new();
+            for (index, ranges) in ranges.iter().enumerate() {
+                let table = format!(
+                    "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n\
+                     1 beginbfrange\n{ranges}\nendbfrange\n\
+                     endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+                );
+                let table = document.add_object(Stream::new(dictionary! {}, table.into()));
+                fonts.set(
+                    format!("F{index}"),
+                    dictionary! {
+                        "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Sample",
+                        "Encoding" => "Identity-H", "ToUnicode" => table,
+                    },
+                );
+            }
+            document
+                .get_object_mut(page)
+                .and_then(Object::as_dict_mut)
+                .expect("a page")
+                .set("Resources", dictionary! { "Font" => fonts });
+        }
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("saves");
+        bytes
+    }
+
+    #[test]
+    fn a_letter_table_over_the_limit_is_left_out_and_the_rest_is_read() {
+        let tables = [
+            "<00000000> <03FFFFFF> <0058>\n<0001> <0001> <0058>",
+            "<0001> <0001> <0059>",
+            "<0000> <FFFF> <0059>",
+        ];
+        let bytes = pdf_with_letter_tables(&tables, 3);
+        assert!(bytes.len() < 4 * 1024);
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nY\nZ");
+    }
+
+    // Under test the limit for the document holds three tables of this size.
+    const FULL_TABLE: &str = "<0000> <FFFF> <0057>";
+
+    #[test]
+    fn reading_ends_before_the_page_whose_letter_tables_pass_the_document_limit() {
+        let bytes = pdf_with_letter_tables(&[FULL_TABLE; 5], 1);
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            "--- Page 1 ---\nX\n\n--- Page 2 ---\nX\n\n--- Page 3 ---\nX\n\n--- 2 further pages were not read ---"
+        );
+    }
+
+    #[test]
+    fn a_first_page_past_the_document_limit_reads_the_fonts_that_fit() {
+        let bytes = pdf_with_letter_tables(&[FULL_TABLE; 5], 5);
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nX\nX\nX");
     }
 
     #[test]

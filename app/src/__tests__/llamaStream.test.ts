@@ -200,6 +200,119 @@ describe("readLlamaSseStream", () => {
   });
 });
 
+describe("sseToLlamaChunks reads the same events however the bytes are cut", () => {
+  const contentEvent = (content: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}`;
+
+  /** Each reply text with the read that completed it, and how the stream ended. */
+  async function readPieces(pieces: Uint8Array[]): Promise<string[]> {
+    let reads = 0;
+    const reader = {
+      read: async () => {
+        const value = pieces[reads++];
+        return value ? { done: false, value } : { done: true, value: undefined };
+      },
+    } as ReadableStreamDefaultReader<Uint8Array>;
+    const seen: string[] = [];
+    try {
+      for await (const chunk of sseToLlamaChunks(reader)) {
+        if (chunk.message) seen.push(`${reads}:${chunk.message.content}`);
+      }
+      seen.push(`${reads}:end`);
+    } catch {
+      seen.push(`${reads}:lost`);
+    }
+    return seen;
+  }
+
+  /** The plain way: read everything received so far again after each piece. */
+  function expectedOf(pieces: Uint8Array[]): string[] {
+    const decoder = new TextDecoder();
+    const seen: string[] = [];
+    let received = "";
+    let handled = 0;
+    for (let reads = 1; reads <= pieces.length + 1; reads++) {
+      const ended = reads > pieces.length;
+      received += ended ? `${decoder.decode()}\n\n` : decoder.decode(pieces[reads - 1], { stream: true });
+      const settled = received.endsWith("\r") ? received.slice(0, -1) : received;
+      const events = settled.replace(/\r\n?/g, "\n").split("\n\n").slice(0, -1);
+      for (const event of events.slice(handled)) {
+        const dataLines = event.split("\n").filter((line) => line.startsWith("data:"));
+        const data = dataLines.map((line) => line.slice(5).trimStart()).join("\n");
+        if (data === "[DONE]") return [...seen, `${reads}:end`];
+        try {
+          seen.push(`${reads}:${JSON.parse(data).choices[0].delta.content}`);
+        } catch {
+          continue;
+        }
+      }
+      handled = events.length;
+    }
+    return [...seen, `${pieces.length + 1}:lost`];
+  }
+
+  const encoder = new TextEncoder();
+
+  it("at every pair of cuts, for each kind of line end", async () => {
+    for (const lineEnd of ["\n", "\r\n", "\r"]) {
+      const blankLine = lineEnd + lineEnd;
+      const bytes = encoder.encode(`${contentEvent("é😀")}${blankLine}: note${lineEnd}data: x${blankLine}data: [DONE]${blankLine}`);
+      const single = Array.from(bytes, (byte) => Uint8Array.of(byte));
+      expect(await readPieces(single)).toEqual(expectedOf(single));
+      for (let first = 0; first <= bytes.length; first++) {
+        for (let second = first; second <= bytes.length; second += 3) {
+          const pieces = [bytes.subarray(0, first), bytes.subarray(first, second), bytes.subarray(second)];
+          expect(await readPieces(pieces)).toEqual(expectedOf(pieces));
+        }
+      }
+    }
+  });
+
+  it("for random streams cut at random, whether finished or dropped", async () => {
+    let seed = 0x2545f491;
+    const random = (limit: number) => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) % limit;
+    };
+    const lineEnds = ["\n", "\r\n", "\r", "\n\n", "\r\n\r\n", "\r\r", "\n\r", "\n\r\n"];
+    const lines = [
+      contentEvent("one"),
+      contentEvent("é€😀"),
+      'data: {"choices":\ndata: [{"delta":{"content":"two lines"}}]}',
+      'data: {"broken',
+      ": note",
+      "event: message",
+      "",
+    ];
+    for (let round = 0; round < 2_000; round++) {
+      let stream = "";
+      for (let count = random(12); count > 0; count--) stream += lines[random(lines.length)] + lineEnds[random(lineEnds.length)];
+      if (random(2)) stream += `\n\ndata: [DONE]${lineEnds[random(lineEnds.length)]}`;
+      const bytes = encoder.encode(stream);
+      const longest = 1 + random(60);
+      const pieces: Uint8Array[] = [];
+      for (let start = 0; start < bytes.length;) {
+        const end = start + random(longest + 1);
+        pieces.push(bytes.subarray(start, end));
+        start = end;
+      }
+      expect(await readPieces(pieces), JSON.stringify(stream)).toEqual(expectedOf(pieces));
+    }
+  });
+
+  it("reads a large event in small pieces in time that grows with its size, not its square", async () => {
+    const content = "a".repeat(1024 * 1024);
+    const bytes = encoder.encode(`${contentEvent(content)}\n\ndata: [DONE]\n\n`);
+    const pieces: Uint8Array[] = [];
+    for (let start = 0; start < bytes.length; start += 64) pieces.push(bytes.subarray(start, start + 64));
+
+    const seen = await readPieces(pieces);
+    expect(seen).toHaveLength(2);
+    expect(seen[0].endsWith(`:${content}`)).toBe(true);
+  }, 2_000);
+});
+
 describe("ggufErrorMessage", () => {
   it("reads the message out of llama-server's error object instead of printing [object Object]", () => {
     const body = JSON.stringify({ error: { code: 500, message: "Failed to parse tool call arguments", type: "server_error" } });

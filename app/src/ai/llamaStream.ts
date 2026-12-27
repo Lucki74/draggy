@@ -398,6 +398,7 @@ export async function* sseToLlamaChunks(
   reader: ReadableStreamDefaultReader<Uint8Array>,
 ): AsyncGenerator<AdaptedLlamaChunk, void, unknown> {
   const decoder = new TextDecoder();
+  let eventStart = "";
   let buffer = "";
   const pendingTools = new Map<number, PartialToolCall>();
 
@@ -412,7 +413,7 @@ export async function* sseToLlamaChunks(
     if (done) {
       // A server that closes right after its last event, with no blank line, still sent that event.
       buffer += decoder.decode();
-      if (!buffer.trim()) break;
+      if (!(eventStart + buffer).trim()) break;
       buffer += "\n\n";
       ended = true;
     } else {
@@ -423,7 +424,8 @@ export async function* sseToLlamaChunks(
     let sepIndex: number;
 
     while ((sepIndex = buffer.indexOf("\n\n")) !== -1) {
-      const rawEvent = buffer.slice(0, sepIndex);
+      const rawEvent = eventStart + buffer.slice(0, sepIndex);
+      eventStart = "";
       buffer = buffer.slice(sepIndex + 2);
 
       const dataLines = rawEvent
@@ -526,6 +528,11 @@ export async function* sseToLlamaChunks(
       };
     }
     if (ended) break;
+    // Text already searched is set aside, so a large event is not read again on every chunk.
+    // The last two characters stay, since a separator can begin there: LF, then half of a CRLF.
+    const searchedEnd = Math.max(0, buffer.length - 2);
+    eventStart += buffer.slice(0, searchedEnd);
+    buffer = buffer.slice(searchedEnd);
   }
   // Every reply ends with a finish or [DONE]; a stream that closes before either lost its engine mid-answer.
   if (!yieldedDone) throw new Error(engineUnreachable());

@@ -81,6 +81,8 @@ async fn attempt_sign_in<H: Http>(
     request: SignInRequest<'_>,
 ) -> Result<(), String> {
     let redirect_uri = redirect.listen().await?;
+    let guarded = http.for_sign_in(request.url).await?;
+    let http = guarded.as_ref().unwrap_or(http);
     let metadata = discover(http, request.url)
         .await
         .map_err(|error| error.to_string())?;
@@ -233,6 +235,8 @@ async fn renew<H: Http>(
     refresh_token: &str,
     now_ms: f64,
 ) -> Result<Map<String, Value>, String> {
+    let guarded = http.for_sign_in(url).await?;
+    let http = guarded.as_ref().unwrap_or(http);
     let metadata = discover(http, url)
         .await
         .map_err(|error| error.to_string())?;

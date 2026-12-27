@@ -446,6 +446,12 @@
             },
             {
               "type": "index",
+              "name": "message_search_by_message",
+              "tableName": "message_search_content",
+              "sql": "CREATE INDEX message_search_by_message ON message_search_content(c0, c1)"
+            },
+            {
+              "type": "index",
               "name": "messages_by_chat",
               "tableName": "messages",
               "sql": "CREATE INDEX messages_by_chat ON messages(chat_id, position)"
@@ -639,6 +645,12 @@
               "name": "checkpoints_by_workspace",
               "tableName": "checkpoints",
               "sql": "CREATE INDEX checkpoints_by_workspace ON checkpoints(workspace_id, created_at DESC)"
+            },
+            {
+              "type": "index",
+              "name": "message_search_by_message",
+              "tableName": "message_search_content",
+              "sql": "CREATE INDEX message_search_by_message ON message_search_content(c0, c1)"
             },
             {
               "type": "index",
