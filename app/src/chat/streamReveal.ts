@@ -1,11 +1,10 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
 import { rawPages } from "./rawHtml";
-import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
+import { remarkDollarMath, remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a streamed reply is shown: a word at a time, at a pace set by how much is waiting.
  * The timing lives here, apart from React, so it can be tested. */
@@ -107,7 +106,7 @@ export function readOpenFence(block: string): OpenFence | null {
   return { language: opening[2].trim().split(/\s/)[0], code: block.slice(opening[0].length) };
 }
 
-const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkTexMath);
+const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkDollarMath).use(remarkTexMath);
 const unfinishedParser = blockParser().use(remarkUnfinishedCode);
 
 /** Where the code in a Markdown text is, so a rewrite of the text can leave it alone. */
