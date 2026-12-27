@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type SetStateAction } from "react";
 import type { Attachment, ChatSession } from "../types";
 import { logSwallow } from "../logger";
 import { writeLocalStorage } from "../utils";
@@ -100,6 +100,18 @@ const next = <T,>(action: SetStateAction<T>, current: T): T =>
 
 export function useDraft(chatId: string, key: string) {
   const { text, files } = useSyncExternalStore(subscribe, () => readDraft(key));
+
+  // A new chat gets its own key once its first message is in. What was typed since the send moves along.
+  const shown = useRef({ chatId, key });
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = { chatId, key };
+    if (before.chatId !== chatId || before.key === key || key !== `draft_${chatId}`) return;
+    const typed = readDraft(before.key);
+    if (!typed.text && typed.files.length === 0) return;
+    updateDraft(key, () => typed);
+    updateDraft(before.key, () => ({ text: "", files: [] }));
+  }, [chatId, key]);
 
   useEffect(() => {
     keyOfChat.set(chatId, key);
