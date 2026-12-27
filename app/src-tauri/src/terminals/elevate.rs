@@ -166,7 +166,10 @@ fn open(
         dialog.set_title("Draggy");
         dialog.set_secondary_text(Some(&text));
         dialog.add_button(run, gtk::ResponseType::Ok);
-        dialog.add_button(stop, gtk::ResponseType::Cancel);
+        let no = dialog.add_button(stop, gtk::ResponseType::Cancel);
+        // It can open while the user types in the chat, so Enter and the space bar must not press Run.
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        no.grab_focus();
         gtk::glib::MainContext::default().spawn_local(async move {
             let yes = tokio::select! {
                 biased;
