@@ -43,6 +43,15 @@ describe("ResearchPlanCard", () => {
     expect(sent(answer)).toEqual({ question: "How fast is X?", subQuestions: ["Speed", "Price"], topics: ["", ""], depth: "deep", sources: ["web", "papers"] });
   });
 
+  it("offers no depth above the limit from the settings", () => {
+    const depths = () => screen.getAllByRole("radio").map((radio) => radio.textContent?.replace(/research(Depth|Minutes)/g, ""));
+    show(step({ researchMaxDepth: "standard" }));
+    expect(depths()).toEqual(["Quick", "Standard"]);
+    cleanup();
+    show(step());
+    expect(depths()).toEqual(["Quick", "Standard", "Deep"]);
+  });
+
   it("removes and adds sub-questions and drops blank ones", () => {
     const answer = show(step());
     fireEvent.click(screen.getAllByRole("button", { name: "researchRemoveQuestion" })[0]);

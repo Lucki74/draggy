@@ -705,6 +705,8 @@ export interface SearchStep {
   reply?: UserReply | "cancelled";
   /** On a "research_plan" step: the plan the model drafted. */
   researchPlan?: import("./research/run").ResearchPlan;
+  /** On a "research_plan" step: the deepest research the settings allowed when the plan was drafted. */
+  researchMaxDepth?: import("./research/run").Depth;
   /** On a "research_run" step: where the run stands. */
   researchRun?: import("./research/runView").ResearchRunView;
   /** On a read_url step: the address, so a failed read can be retried or opened in the browser. */

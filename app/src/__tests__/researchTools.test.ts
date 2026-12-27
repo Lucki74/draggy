@@ -70,6 +70,15 @@ describe("start_research", () => {
     expect(liveRun(ctx)).toBeNull();
   });
 
+  it("tells the card the deepest research the settings allow", async () => {
+    const ctx = context({
+      askUser: vi.fn(async () => ({ choices: ["approve"], text: "" })),
+      environment: { webMode: "on", researchMaxDepth: "standard" } as ToolContext["environment"],
+    });
+    await tool("start_research").run(PLAN, ctx);
+    expect(ctx.pushStep).toHaveBeenCalledWith(expect.objectContaining({ type: "research_plan", researchMaxDepth: "standard" }));
+  });
+
   it("writes no run when the user cancels the plan", async () => {
     const ctx = context({ approveResearch: vi.fn(async () => null) });
     expect(await tool("start_research").run(PLAN, ctx)).toMatch(/cancelled the research/);
