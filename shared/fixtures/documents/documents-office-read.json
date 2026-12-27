@@ -1,6 +1,6 @@
 {
   "area": "documents",
-  "description": "Text extraction from files under samples/. A case that expects { error } pins the message the reader throws. Routing is by extension. Samples: report.docx and deck.pptx come from the reference writers, book.xlsx from exceljs, paper.pdf and blank.pdf are hand-built PDFs with a valid xref table.",
+  "description": "Text extraction from files under samples/. A case that expects { error } pins the message the reader throws. Routing is by extension. Samples: report.docx and deck.pptx come from the reference writers, book.xlsx from exceljs, paper.pdf, type3-font.pdf and blank.pdf are hand-built PDFs with a valid xref table.",
   "cases": [
     {
       "name": "docx text from a generated report",
@@ -41,6 +41,16 @@
         ]
       },
       "expected": "--- Page 1 ---\nQuarterly plan\nRevenue grew\n\n--- Page 2 ---\nHiring plan"
+    },
+    {
+      "name": "pdf text in a Type 3 font with glyph names of its own",
+      "input": {
+        "fn": "readPdf",
+        "args": [
+          "samples/type3-font.pdf"
+        ]
+      },
+      "expected": "--- Page 1 ---\nQuarterly report\nПривет, café 42\n\n--- Page 2 ---\nSecond page"
     },
     {
       "name": "pdf with no text is refused",
