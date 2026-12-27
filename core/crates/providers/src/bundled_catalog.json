@@ -228,76 +228,6 @@
             "Sadaltager",
             "Sulafat"
           ]
-        },
-        {
-          "id": "gemini-3.1-flash-tts-preview",
-          "voices": [
-            "Zephyr",
-            "Puck",
-            "Charon",
-            "Kore",
-            "Fenrir",
-            "Leda",
-            "Orus",
-            "Aoede",
-            "Callirrhoe",
-            "Autonoe",
-            "Enceladus",
-            "Iapetus",
-            "Umbriel",
-            "Algieba",
-            "Despina",
-            "Erinome",
-            "Algenib",
-            "Rasalgethi",
-            "Laomedeia",
-            "Achernar",
-            "Alnilam",
-            "Schedar",
-            "Gacrux",
-            "Pulcherrima",
-            "Achird",
-            "Zubenelgenubi",
-            "Vindemiatrix",
-            "Sadachbia",
-            "Sadaltager",
-            "Sulafat"
-          ]
-        },
-        {
-          "id": "gemini-2.5-pro-preview-tts",
-          "voices": [
-            "Zephyr",
-            "Puck",
-            "Charon",
-            "Kore",
-            "Fenrir",
-            "Leda",
-            "Orus",
-            "Aoede",
-            "Callirrhoe",
-            "Autonoe",
-            "Enceladus",
-            "Iapetus",
-            "Umbriel",
-            "Algieba",
-            "Despina",
-            "Erinome",
-            "Algenib",
-            "Rasalgethi",
-            "Laomedeia",
-            "Achernar",
-            "Alnilam",
-            "Schedar",
-            "Gacrux",
-            "Pulcherrima",
-            "Achird",
-            "Zubenelgenubi",
-            "Vindemiatrix",
-            "Sadachbia",
-            "Sadaltager",
-            "Sulafat"
-          ]
         }
       ]
     }
@@ -495,14 +425,7 @@
       }
     ],
     "defaultModels": [],
-    "quirks": {},
-    "image": {
-      "protocol": "flux",
-      "defaultModels": [
-        "black-forest-labs/FLUX.2-pro",
-        "openai/gpt-image-2"
-      ]
-    }
+    "quirks": {}
   },
   {
     "id": "fireworks",
