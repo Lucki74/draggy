@@ -196,6 +196,8 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .shadow(true)
             .visible(false)
             .zoom_hotkeys_enabled(true)
+            // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
+            .disable_drag_drop_handler()
             .on_navigation(move |url| match destination(url) {
                 Destination::Window => true,
                 Destination::Nowhere => false,
@@ -704,6 +706,16 @@ mod tests {
             78.0 - (TRAFFIC_LIGHTS.x + 2.0 * spacing + button),
             TRAFFIC_LIGHTS.x
         );
+    }
+
+    #[test]
+    fn the_page_gets_what_is_dropped_on_it() {
+        // A builder's setting can't be read back, and Tauri takes every drop unless each builder says otherwise.
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let read = |file: &str| std::fs::read_to_string(src.join(file)).expect(file);
+        let call = [".disable_drag_drop", "_handler()"].concat();
+        assert_eq!(read("lib.rs").matches(&call).count(), 1);
+        assert_eq!(read("ipc/browser.rs").matches(&call).count(), 2);
     }
 
     #[test]

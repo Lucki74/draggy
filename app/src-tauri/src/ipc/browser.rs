@@ -622,6 +622,8 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     // Set only on Windows, the first time the hook that reads WebView2's click flag runs in the person's tab.
     let hook_ran = Arc::new(AtomicBool::new(false));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+        // Tauri's own drop handler would keep a file from a page that takes uploads.
+        .disable_drag_drop_handler()
         .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
         .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window({
@@ -2663,6 +2665,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let opener = app.clone();
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
+        .disable_drag_drop_handler()
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window(move |url: Url, _features| {

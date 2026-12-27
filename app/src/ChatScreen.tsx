@@ -177,7 +177,11 @@ export default function ChatScreen({
 
   const tightToolbar = toolbarWidth < 420;
 
+  // A queued message, a side pane's tab or some text is dragged through here too, and none is a file to attach.
+  const carriesFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+
   const handleDragOver = (e: React.DragEvent) => {
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     setIsDragging(true);
   };
@@ -190,6 +194,7 @@ export default function ChatScreen({
   };
 
   const handleDrop = async (e: React.DragEvent) => {
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     // The composer and the screen both listen; one drop must attach each file once.
     e.stopPropagation();
