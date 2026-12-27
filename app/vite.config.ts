@@ -111,6 +111,10 @@ export default defineConfig({
     /** onnxruntime-web without its runtime inside, or Vite ships a second copy of each file in `ort/`. */
     conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
     dedupe: ["react", "react-dom"],
+    /** Prism's helper for `&amp;` needs a page in its browser version, and the code editor runs it in a worker. */
+    alias: {
+      "decode-named-character-reference": path.resolve(__dirname, "node_modules/decode-named-character-reference/index.js"),
+    },
   },
   optimizeDeps: {
     /** Speech deps load only via dynamic imports in workers, which the crawler misses. Found late,
