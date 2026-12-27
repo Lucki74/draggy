@@ -1,4 +1,5 @@
 import { diffLines } from "./diff";
+import { placedPictures } from "./placedPictures";
 import { hostnameOf } from "../utils";
 import type { SearchStep } from "../types";
 
@@ -144,7 +145,7 @@ export function editTotals(steps: SearchStep[]) {
 }
 
 /** How many leading segments of a turn fold under the summary row. Prose still being written,
- * approvals, questions and files stay out, and the first of them ends the fold. */
+ * prose with a picture of the chat, approvals, questions and files stay out, and the first of them ends the fold. */
 export function processFoldLength(segments: SearchStep[][]): number {
   let lastText = -1;
   // Only prose still being written may be the reply, so finished prose stays on the rail.
@@ -153,7 +154,7 @@ export function processFoldLength(segments: SearchStep[][]): number {
   });
   const folds = (step: SearchStep) =>
     step.type === "thinking" ||
-    step.type === "text" ||
+    (step.type === "text" && placedPictures(step.content).length === 0) ||
     step.type === "steer" ||
     (isWorkStep(step) && step.type !== "question");
   let length = 0;

@@ -11,6 +11,7 @@ import { ComposerQueueContext } from "./composerQueue";
 import { restoreToComposer } from "./mentions";
 import { ChatImagesContext } from "./AnswerImage";
 import { trackImages } from "../images/imageTracker";
+import { shownMessage } from "../agent/turnHistory";
 import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
 import { allSteps } from "../agent/allSteps";
 
@@ -232,7 +233,8 @@ export function Transcript({
     card?.querySelector("button")?.focus({ preventScroll: true });
   };
 
-  const chatImages = useMemo(() => trackImages(chat.messages), [chat.messages]);
+  // Counted in the versions on screen, as the model counted them when it wrote each one.
+  const chatImages = useMemo(() => trackImages(chat.messages.map(shownMessage)), [chat.messages]);
 
   const jumpToLatest = () => {
     setAtBottom(true);
