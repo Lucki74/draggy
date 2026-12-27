@@ -18,6 +18,12 @@ pub use tokio::process::{Child, ChildStdin};
 
 const READ_CHUNK: usize = 8_192;
 
+/// The most rounds a group kill takes, and the pause between two. A killed process is usually gone after one or two.
+#[cfg(unix)]
+const KILL_ROUNDS: u32 = 250;
+#[cfg(unix)]
+const KILL_PAUSE: Duration = Duration::from_millis(2);
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -686,8 +692,11 @@ pub async fn kill_tree(pid: u32, exited: bool) {
         return;
     }
     #[cfg(unix)]
-    {
-        let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+    for _ in 0..KILL_ROUNDS {
+        if !kill_group_round(pid) {
+            return;
+        }
+        tokio::time::sleep(KILL_PAUSE).await;
     }
     #[cfg(windows)]
     {
@@ -755,6 +764,24 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) -> nix::Result<()> {
     killpg(Pid::from_raw(raw), signal)
 }
 
+/// Kills what is in the group now. True when another round is needed: macOS lists the members before it signals them, so
+/// it misses a child forked meanwhile. It answers with an error once only ended processes are left.
+#[cfg(unix)]
+fn kill_group_round(pid: u32) -> bool {
+    signal_group(pid, nix::sys::signal::Signal::SIGKILL).is_ok() && cfg!(target_os = "macos")
+}
+
+/// As `kill_tree` does for a group, on the calling thread.
+#[cfg(unix)]
+pub(crate) fn kill_group_blocking(pid: u32) {
+    for _ in 0..KILL_ROUNDS {
+        if !kill_group_round(pid) {
+            return;
+        }
+        std::thread::sleep(KILL_PAUSE);
+    }
+}
+
 /// Kills the group if the run is dropped before it finishes, so no child outlives the tool that started it.
 struct GroupGuard {
     pid: Option<u32>,
@@ -774,7 +801,7 @@ impl Drop for GroupGuard {
     fn drop(&mut self) {
         let Some(pid) = self.pid else { return };
         #[cfg(unix)]
-        let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        kill_group_blocking(pid);
         #[cfg(windows)]
         end_job(pid);
     }
