@@ -114,6 +114,8 @@ export function installFakeShell() {
     for (const entry of list.getEntries()) if (entry.name === "keydown" && entry.startTime >= resetAt) typing.push(entry.duration);
   }).observe({ type: "event", durationThreshold: 16 });
 
+  /** A key press that takes longer to show is slow. The browser reports in steps of 8 ms, so the next one is 32. */
+  const SLOW_PRESS_MS = 24;
   const p95 = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.95)] ?? 0;
   window.__bench = {
     /** The frame counter itself keeps the page busy, so an idle measurement turns it off. */
@@ -132,7 +134,7 @@ export function installFakeShell() {
       frameP95: p95(frames),
       longestTask: Math.max(0, ...longTasks),
       longTaskTotal: longTasks.reduce((sum, duration) => sum + duration, 0),
-      typingP95: p95(typing),
+      slowPresses: typing.filter((duration) => duration > SLOW_PRESS_MS).length,
       commits,
       ipcBytes,
     }),
