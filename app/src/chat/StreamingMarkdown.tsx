@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import { OpenCodeFence } from "./CodeBlock";
 import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REPLY_REMARK_PLUGINS, UNFINISHED_REMARK_PLUGINS } from "./markdown";
+import { closeOpenMarks } from "./openMarks";
 import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
 
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
@@ -109,7 +110,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
       rehypePlugins={rehypePlugins as never}
       components={components}
     >
-      {source}
+      {unfinished ? closeOpenMarks(source) : source}
     </ReactMarkdown>
   );
 });
