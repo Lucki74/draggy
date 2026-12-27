@@ -23,6 +23,7 @@ import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
 import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
+import { focusChatBox } from "../chat/typeAnywhere";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -574,6 +575,7 @@ export default function AppShell({
   const handleNewChat = useCallback(() => {
     setSelectedChatId(generateId());
     setViewMode("chat");
+    focusChatBox();
     // By the user's rule, a new chat starts at the default level or stays where the last one was moved to.
     const effort = startingEffort(settings.newChatStart, settings.effort, settings.defaultEffort);
     const codeEffort = startingEffort(settings.newChatStart, settings.codeEffort, settings.codeDefaultEffort);
