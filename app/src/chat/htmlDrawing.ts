@@ -82,7 +82,8 @@ type Colours = Omit<Look, "rem">;
 const PAPER: Colours = { dark: false, background: "#ffffff", text: "#1a1e24" };
 const NIGHT: Colours = { dark: true, background: "#15171a", text: "#e7eaed" };
 
-const lookCss = ({ dark, background, text, rem }: Look) => `html{color-scheme:${dark ? "dark" : "light"};background:${background};color:${text};font:${rem}/1.5 system-ui,sans-serif}
+/** With a background of its own on <html>, a page's <body> would colour only as far as its text goes. */
+const lookCss = ({ dark, background, text, rem }: Look, hasOwnPaper = false) => `html{color-scheme:${dark ? "dark" : "light"};${hasOwnPaper ? "" : `background:${background};`}color:${text};font:${rem}/1.5 system-ui,sans-serif}
 body{margin:0;font-size:0.875rem;padding:16px;box-sizing:border-box;overflow-wrap:break-word}
 img,svg{max-width:100%}
 a{text-decoration:underline}
@@ -162,27 +163,67 @@ export function paintDrawing(page: Document): void {
   const sheet = page.getElementById(LOOK_ID);
   const view = page.defaultView;
   if (!sheet || !view) return;
+  const { backgroundColor, backgroundImage } = view.getComputedStyle(page.querySelector("body")!);
+  const hasOwnPaper = backgroundImage !== "none" || (channels(backgroundColor)?.[3] ?? 1) > 0.5;
   const [app, other] = looks();
   for (const look of [app, other, app]) {
-    sheet.textContent = lookCss(look);
+    sheet.textContent = lookCss(look, hasOwnPaper);
     if (!isUnreadable(page, view, look.dark)) return;
   }
 }
 
 /** What a page that fills whatever height it is given gets. */
 const FILLING_PX = 320;
+/** Room around a page that centres itself, above and below together. */
+const CENTRED_ROOM_PX = 32;
 
-/** How tall the page is by itself: in a frame with no height, so that one sized by its frame does not grow for ever. */
+/** Whether an element is laid out in the page's own flow. What is placed out of the top on purpose, like a round shape
+ * in a corner or a link for keyboards, is not. */
+function isInFlow(element: Element, view: Window): boolean {
+  for (let at: Element | null = element; at; at = at.parentElement) if (/absolute|fixed/.test(view.getComputedStyle(at).position)) return false;
+  return true;
+}
+
+/** How tall the page is by itself. Nobody can scroll to what sticks out above the top, so a page that does gets the
+ * room it needs, or is moved down. */
 export function drawingHeight(frame: HTMLIFrameElement): number {
   const root = frame.contentDocument?.documentElement;
-  if (!root) return 0;
+  const view = frame.contentWindow;
+  if (!root || !view) return 0;
   const shown = frame.style.height;
-  frame.style.height = "0px";
+  const elements = [...root.querySelectorAll("body *")].slice(0, LOOKED_AT);
+  const place = (height: number) => {
+    frame.style.height = `${height}px`;
+    return elements.map((element) => element.getBoundingClientRect()).map(({ top, bottom }) => ({ top: top + root.scrollTop, bottom: bottom + root.scrollTop }));
+  };
+
+  root.style.paddingTop = "";
+  // In a frame with no height, so that a page sized by its frame does not grow for ever.
+  const flat = place(0);
   let height = root.scrollHeight;
+  // A body as tall as the window is shorter than what it holds here, and its room below is lost in that.
+  const body = root.querySelector("body")!;
+  const room = parseFloat(view.getComputedStyle(body).paddingBottom) || 0;
+  const lowest = flat.reduce((low, { bottom }) => Math.max(low, bottom), 0);
+  if (lowest > body.getBoundingClientRect().bottom + root.scrollTop) height = Math.min(height + room, Math.max(height, lowest + room));
+  let above = 0;
+  if (flat.some(({ top }) => top < 0)) {
+    let needed = 0;
+    place(FILLING_PX).forEach(({ top }, index) => {
+      const from = flat[index];
+      if (from.top >= 0) return;
+      // How far it comes down for each pixel of height: half of one when it is centred, not at all when it is not.
+      const share = (top - from.top) / FILLING_PX;
+      if (share > 0.1) needed = Math.max(needed, -from.top / share, share < 0.9 ? from.bottom / (1 - share) : 0);
+      else if (from.top < above && isInFlow(elements[index], view)) above = from.top;
+    });
+    if (needed > height) height = Math.ceil(needed) + CENTRED_ROOM_PX;
+  }
   if (height < 40) {
     frame.style.height = `${FILLING_PX}px`;
-    if (root.scrollHeight >= FILLING_PX && root.querySelector("body > *")) height = Math.max(height, root.querySelector("body")!.scrollHeight);
+    if (root.scrollHeight >= FILLING_PX && root.querySelector("body > *")) height = Math.max(height, body.scrollHeight);
   }
+  if (above < 0) root.style.paddingTop = `${-above}px`;
   frame.style.height = shown;
-  return height;
+  return height - above;
 }

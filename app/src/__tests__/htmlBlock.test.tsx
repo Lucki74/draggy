@@ -193,23 +193,64 @@ describe("the frame of an HTML block", () => {
     document.documentElement.removeAttribute("style");
   });
 
-  it("is as tall as its page, up to a limit that Show all lifts", async () => {
-    const load = async (height: number) => {
-      const view = frames()[0].contentWindow as unknown as { Element: typeof Element };
-      Object.defineProperty(view.Element.prototype, "scrollHeight", { configurable: true, get: () => height });
+  it("leaves the paper to a page with a background of its own, so that it colours all of the frame", async () => {
+    const paper = async (background: string) => {
+      const { body } = frames()[0].contentDocument!;
+      body.innerHTML = '<style id="draggy-look"></style>';
+      body.style.background = background;
       await act(async () => void fireEvent.load(frames()[0]));
+      return /^html\{[^}]*background:/.test(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent!);
     };
     show(fenced(CARD));
-    await load(300);
-    expect(frames()[0].style.height).toBe("300px");
+    expect(await paper("none")).toBe(true);
+    expect(await paper("rgb(238, 242, 255)")).toBe(false);
+  });
+
+  const box = () => frames()[0].parentElement!;
+  /** jsdom lays nothing out: what the page would measure in a frame of that height. */
+  const lay = async (scrollHeight: (height: number) => number, top: (height: number) => number = () => 0, tall = 20, style = "") => {
+    const view = frames()[0].contentWindow as unknown as { Element: typeof Element };
+    const height = () => parseFloat(frames()[0].style.height);
+    frames()[0].contentDocument!.body.innerHTML = `<div style="${style}">Plan</div>`;
+    Object.defineProperty(view.Element.prototype, "scrollHeight", { configurable: true, get: () => scrollHeight(height()) });
+    view.Element.prototype.getBoundingClientRect = () => ({ top: top(height()), bottom: top(height()) + tall }) as DOMRect;
+    await act(async () => void fireEvent.load(frames()[0]));
+  };
+
+  it("is as tall as its page, up to a limit that Show all lifts", async () => {
+    show(fenced(CARD));
+    await lay(() => 300);
+    expect(box().style.height).toBe("300px");
     expect(screen.queryByRole("button", { name: en.htmlShowAll })).toBeNull();
 
-    await load(2000);
-    expect(frames()[0].style.height).toBe("480px");
-    fireEvent.click(screen.getByRole("button", { name: en.htmlShowAll }));
+    await lay(() => 2000);
+    expect(box().style.height).toBe("480px");
     expect(frames()[0].style.height).toBe("2000px");
+    fireEvent.click(screen.getByRole("button", { name: en.htmlShowAll }));
+    expect(box().style.height).toBe("2000px");
     fireEvent.click(screen.getByRole("button", { name: en.htmlShowLess }));
-    expect(frames()[0].style.height).toBe("480px");
+    expect(box().style.height).toBe("480px");
+  });
+
+  it.each([
+    ["is centred", 200, (height: number) => (height - 200) / 2, "", 232],
+    ["is centred and taller than the box", 700, (height: number) => (height - 700) / 2, "", 732],
+    ["sits a third from the top", 200, (height: number) => height * 0.3 - 100, "", 366],
+    ["sits at the bottom", 80, (height: number) => height - 80, "position:absolute", 112],
+  ])("makes room for all of a page that %s", async (_, tall, top, style, expected) => {
+    show(fenced(CARD));
+    await lay((height) => Math.max(height, top(height) + tall), top, tall, style);
+    expect(frames()[0].style.height).toBe(`${expected}px`);
+  });
+
+  it("moves a page down that begins above the top, but not what is hidden up there on purpose", async () => {
+    show(fenced(CARD));
+    await lay(() => 150, () => -40);
+    expect(frames()[0].style.height).toBe("190px");
+    expect(frames()[0].contentDocument!.documentElement.style.paddingTop).toBe("40px");
+    await lay(() => 150, () => -40, 20, "position:absolute");
+    expect(frames()[0].style.height).toBe("150px");
+    expect(frames()[0].contentDocument!.documentElement.style.paddingTop).toBe("");
   });
 });
 
