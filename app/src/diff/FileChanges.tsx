@@ -64,5 +64,10 @@ export function FileChanges({ change, load, children, t }: FileChangesProps) {
   };
 
   const lines = waits ? 2 : changedLines(change);
-  return <InView estimatedHeight={lines * LINES.rowHeight}>{body()}</InView>;
+  // Letting the browser skip a box this large costs it a second layout when the file opens.
+  return (
+    <InView estimatedHeight={lines * LINES.rowHeight} className="[content-visibility:visible]!">
+      {body()}
+    </InView>
+  );
 }

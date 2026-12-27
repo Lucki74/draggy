@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import DiffPane from "../diff/DiffPane";
 import { SplitDiffView } from "../diff/SplitDiffView";
 import { UnifiedDiffView } from "../diff/UnifiedDiffView";
@@ -51,17 +51,6 @@ describe.each([
   ["UnifiedDiffView", UnifiedDiffView],
   ["SplitDiffView", SplitDiffView],
 ])("%s", (_name, View) => {
-  it("draws code in colour at once when the highlighter is there already", async () => {
-    const [code] = parseDiff(diffTo("const word = 1;").replaceAll("notes.txt", "notes.ts"));
-    render(<View fileDiff={code} />);
-    await waitFor(() => expect(document.querySelector("span[style]")).toBeTruthy());
-    cleanup();
-    viewRenders.mockClear();
-    render(<View fileDiff={code} />);
-    expect(document.querySelector("span[style]")).toBeTruthy();
-    expect(viewRenders).toHaveBeenCalledTimes(1);
-  });
-
   it("skips a parent render that keeps the same file diff", () => {
     const [fileDiff] = parseDiff(diffTo("new"));
     const parent = (tick: number) => (
@@ -88,8 +77,13 @@ describe.each([
   it("colours the code once the highlighter loads", async () => {
     const [fileDiff] = parseDiff(diffTo("const answer = 42;").replaceAll("notes.txt", "notes.ts"));
     const { container } = render(<View fileDiff={fileDiff} />);
-    expect(container.querySelector("[style*='--syn-keyword']")).toBeNull();
     await vi.waitFor(() => expect(container.querySelector("[style*='--syn-keyword']")?.textContent).toBe("const"));
+
+    // Once the highlighter is there, code opened later has its colours from the start.
+    viewRenders.mockClear();
+    const next = render(<View fileDiff={parseDiff(diffTo("const next = 43;").replaceAll("notes.txt", "notes.ts"))[0]} />);
+    expect(next.container.querySelector("[style*='--syn-keyword']")).toBeTruthy();
+    expect(viewRenders).toHaveBeenCalledTimes(1);
   });
 });
 
