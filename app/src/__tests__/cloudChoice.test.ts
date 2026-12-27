@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   modelKey,
   modelOptions,
+  offeredProviders,
   resolveChoice,
   splitModelKey,
   usableProviders,
@@ -35,6 +38,13 @@ describe("cloud voice choice", () => {
     expect(usableProviders(providers).map((provider) => provider.id)).toEqual(["openai", "groq"]);
   });
 
+  it("offers OpenAI's ending voice only to someone who already speaks through it", () => {
+    const ids = (saved: string) => offeredProviders(providers, saved).map((provider) => provider.id);
+    expect(ids("openai")).toEqual(["openai", "gemini", "groq"]);
+    expect(ids("groq")).toEqual(["gemini", "groq"]);
+    expect(resolveChoice(offeredProviders(providers, ""), { provider: "", model: "", voice: "" }).provider).toBe("groq");
+  });
+
   it("keeps a saved choice that still resolves", () => {
     expect(
       resolveChoice(providers, { provider: "groq", model: "canopylabs/orpheus-v1-english", voice: "hannah" }),
@@ -63,6 +73,15 @@ describe("cloud voice choice", () => {
       model: "gpt-4o-mini-tts",
       voice: "",
     });
+  });
+
+  it("moves the two old Gemini voice models to the current one and keeps the voice", () => {
+    const file = path.resolve(import.meta.dirname, "../../../core/crates/providers/src/bundled_catalog.json");
+    const catalog = JSON.parse(fs.readFileSync(file, "utf8")) as (CloudProvider & { speech?: { models: CloudProvider["models"] } })[];
+    const gemini = catalog.filter((entry) => entry.id === "gemini").map((entry) => ({ ...entry, configured: true, models: entry.speech?.models ?? [] }));
+    for (const model of ["gemini-3.1-flash-tts-preview", "gemini-2.5-pro-preview-tts"]) {
+      expect(resolveChoice(gemini, { provider: "gemini", model, voice: "Kore" })).toEqual({ provider: "gemini", model: "gemini-3.8-flash-tts", voice: "Kore" });
+    }
   });
 
   it("resolves to nothing when no provider can speak", () => {

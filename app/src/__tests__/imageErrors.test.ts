@@ -36,6 +36,11 @@ describe("imageFailure", () => {
     expect(imageFailure({ code: "E_ENGINE_START", error: "x", params: { reason: "missing weights" } })).toContain("missing weights");
   });
 
+  it("names a provider's image model that is gone and says where to pick another", () => {
+    const text = imageFailure({ code: "E_MODEL_GONE", error: "unknown-provider", params: { model: "black-forest-labs/FLUX.2-pro" } });
+    expect(text).toBe("black-forest-labs/FLUX.2-pro is no longer available. Pick another image model in Settings, under Models.");
+  });
+
   it("keeps the engine's own words for a failure it has no message for", () => {
     expect(imageFailure({ code: "E_FAILED", error: "generate_image returned empty results" })).toContain("generate_image returned empty results");
   });

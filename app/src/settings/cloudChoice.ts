@@ -28,6 +28,12 @@ export function usableProviders(providers: CloudProvider[]): CloudProvider[] {
   return providers.filter((provider) => provider.configured && provider.models.length > 0);
 }
 
+/** The providers a voice can be picked from. OpenAI's voice ends soon, so only someone who already speaks through it
+ * still sees it. */
+export function offeredProviders(providers: CloudProvider[], saved: string): CloudProvider[] {
+  return providers.filter((provider) => provider.id !== "openai" || saved === "openai");
+}
+
 /** The option id of one model. Provider ids never contain a bar, so the first bar splits it back. */
 export function modelKey(provider: string, model: string): string {
   return `${provider}|${model}`;

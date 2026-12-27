@@ -1,3 +1,4 @@
+import type { CloudImageList } from "./images/cloudImageOptions";
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
@@ -1835,6 +1836,8 @@ export interface ProviderModel {
   pinned: boolean;
   /** Left unticked when a provider is first added: not a chat model, or a dated snapshot of another listed id. */
   noise: boolean;
+  /** Its provider takes tools from it only with thinking off, so a turn with tools does not think. */
+  toolsStopThinking?: boolean;
   override: Partial<Record<ProviderCapability, boolean>> | null;
 }
 
@@ -3366,7 +3369,7 @@ declare global {
       voice: LocalVoiceApi;
 
       images: {
-        cloudModels: () => Promise<{ providers: { id: string; name: string; models: string[] }[] }>;
+        cloudModels: () => Promise<CloudImageList>;
         cloudGenerate: (request: {
           provider: string;
           model: string;

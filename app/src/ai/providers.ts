@@ -101,7 +101,7 @@ export interface ModelGroup {
 
 /** Every enabled provider's ticked models, under its label; the engine's own come from `listInstalledModels`.
  * A ticked model its listing lacks still shows, knowing nothing, so an offline provider keeps its place. */
-export async function listAllModels(options: { listedWhenNoneTicked?: boolean } = {}): Promise<ModelGroup[]> {
+export async function listAllModels(options: { listedOnly?: boolean } = {}): Promise<ModelGroup[]> {
   const api = typeof window === "undefined" ? undefined : window.draggy?.providers;
   if (!api) return [];
   const instances = (await api.list().catch(swallowed("ai", "no provider instances listed", []))).filter((instance) => instance.enabled);
@@ -110,9 +110,11 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
       const answer = await api.models(instance.id).catch(swallowed("ai", "the main process already logged this call", null));
       const listed = answer?.success ? answer.models : [];
       const ready = Boolean(answer?.success) && (instance.hasKey || !instance.needsKey);
-      // Setup offers a keyed provider's chat models before any is ticked, so its picker is never empty.
-      if (options.listedWhenNoneTicked && instance.pinnedModels.length === 0) {
-        const models = listed.filter((model) => !model.noise);
+      // Setup starts on the first model it offers, so once the provider has answered only listed ones count.
+      // With none ticked, or every ticked one gone, it offers the listed chat models.
+      if (options.listedOnly && (listed.length > 0 || instance.pinnedModels.length === 0)) {
+        const ticked = instance.pinnedModels.flatMap((id) => listed.find((model) => model.id === id) ?? []);
+        const models = ticked.length > 0 ? ticked : listed.filter((model) => !model.noise);
         return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
       }
       const models = instance.pinnedModels.map(

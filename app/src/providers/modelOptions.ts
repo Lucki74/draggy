@@ -7,12 +7,12 @@ import { swallowed } from "../logger";
 import { fill } from "../onboarding/text";
 
 /** The enabled providers' ticked models, listed again whenever a provider changes. */
-export function useProviderGroups(listedWhenNoneTicked = false): ModelGroup[] {
+export function useProviderGroups(listedOnly = false): ModelGroup[] {
   const [groups, setGroups] = useState<ModelGroup[]>([]);
   useEffect(() => {
     let live = true;
     const load = () =>
-      void listAllModels({ listedWhenNoneTicked })
+      void listAllModels({ listedOnly })
         .then((found) => live && setGroups(found.filter((group) => group.models.length > 0)))
         .catch(swallowed("providers", "best effort, the screen works without it"));
     load();
@@ -21,7 +21,7 @@ export function useProviderGroups(listedWhenNoneTicked = false): ModelGroup[] {
       live = false;
       stop();
     };
-  }, [listedWhenNoneTicked]);
+  }, [listedOnly]);
   return groups;
 }
 

@@ -324,6 +324,14 @@ pub fn capabilities_for(entry: Option<&CatalogEntry>, model_id: &str) -> Capabil
         .unwrap_or_default()
 }
 
+/// Whether the provider takes tools from this model only with thinking off. The `toolsStopThinking` quirk names which.
+pub fn tools_stop_thinking(entry: Option<&CatalogEntry>, model_id: &str) -> bool {
+    entry
+        .and_then(|entry| entry.quirks.as_ref()?.get("toolsStopThinking")?.as_str())
+        .and_then(compile)
+        .is_some_and(|re| re.is_match(model_id).unwrap_or(false))
+}
+
 /// Ids that are not chat models and are dropped from listings: embeddings, moderation, speech-to-text, video, music, realtime.
 pub const NOISE: [&str; 4] = [
     "(^|[-_/.:])(embed|embedding|embeddings|embedqa)([-_.:]|$)",
@@ -449,7 +457,7 @@ mod tests {
         assert!(openai.speech_voices("missing").is_empty());
         let gemini = catalog.find("gemini").unwrap();
         assert_eq!(gemini.speech_protocol(), Some("gemini-tts"));
-        assert_eq!(gemini.speech_voices("gemini-2.5-pro-preview-tts").len(), 30);
+        assert_eq!(gemini.speech_voices("gemini-3.8-flash-tts").len(), 30);
         assert!(catalog.find("anthropic").unwrap().image.is_none());
         assert!(catalog.image_entries().any(|e| e.id == "openrouter"));
         assert!(catalog.speech_entries().all(|e| e.speech.is_some()));
