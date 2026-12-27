@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import Logo from "../Logo";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { Button as UiButton } from "../ui/Button";
@@ -226,6 +226,9 @@ export interface SelectOption {
   disabled?: boolean;
 }
 
+/** The gap between a select's button and its list, and the one the list keeps to the window's edge. */
+const LIST_MARGIN = 14;
+
 /** A choice of many, in a menu. A value missing from the options is still shown, or a removed
  * model would be swapped silently the moment this renders. */
 export function Select({
@@ -247,7 +250,27 @@ export function Select({
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ above: boolean; maxHeight: number } | null>(null);
   useDismiss(open, [boxRef], () => setOpen(false));
+
+  // Under the button, or above it where the window ends too soon, and never past the window's edge.
+  useLayoutEffect(() => {
+    const box = boxRef.current?.getBoundingClientRect();
+    if (!open || !box || !listRef.current) return;
+    const under = window.innerHeight - box.bottom - LIST_MARGIN;
+    const over = box.top - LIST_MARGIN;
+    const height = listRef.current.offsetHeight;
+    const above = height > under && over > under;
+    setPlace({ above, maxHeight: Math.min(height, above ? over : under) });
+    return () => setPlace(null);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const chosen = list?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (place && list && chosen) list.scrollTop = chosen.offsetTop - (list.clientHeight - chosen.offsetHeight) / 2;
+  }, [place]);
 
   const listed =
     value && !options.some((option) => option.id === value)
@@ -278,7 +301,14 @@ export function Select({
       </button>
 
       {open && (
-        <div id={listId} role="listbox" aria-label={label} className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}>
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label={label}
+          className={`${FLOAT_CLASSES} start-0 end-0 ${place?.above ? "bottom-full mb-1.5" : "top-full mt-1.5"} max-h-64 overflow-y-auto py-1`}
+          style={{ maxHeight: place?.maxHeight }}
+        >
           {listed.length === 0 ? (
             <p className="px-3 py-1.5 text-text-tertiary">{placeholder}</p>
           ) : (
