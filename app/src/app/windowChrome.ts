@@ -4,6 +4,14 @@ import { logSwallow, swallowed } from "../logger";
 
 /** On macOS the system draws the traffic lights over the title bar's left end, so the page draws no caption buttons. */
 export const NATIVE_CONTROLS = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+/** On macOS an empty toolbar centers the window buttons in 52px at any text size, so the page's top row is as high.
+ * No line runs below it there: the sidebar goes up to the window's edge. */
+export const TITLE_BAR_HEIGHT = NATIVE_CONTROLS ? "h-[52px]" : "h-10 border-b border-rule";
+/** The top edge of overlays that leave the title bar free. */
+export const BELOW_TITLE_BAR = NATIVE_CONTROLS ? "top-[52px]" : "top-10";
+/** The sidebar's color and edge. On macOS the color alone sets it apart, in the top row as well. */
+export const SIDEBAR_SURFACE = NATIVE_CONTROLS ? "bg-surface-base" : "bg-surface-canvas";
+export const SIDEBAR_EDGE = NATIVE_CONTROLS ? "" : "border-e";
 /** The title bar's end padding: room for the caption buttons where the page draws them. */
 export const TITLE_BAR_END = NATIVE_CONTROLS ? "pe-3" : "pe-[140px]";
 
@@ -43,5 +51,5 @@ export function useTitleBarStart(): string {
       void unlisten.then((stop) => stop()).catch(swallowed("window-controls", "unlisten failed"));
     };
   }, []);
-  return NATIVE_CONTROLS && !fullscreen ? "ps-[78px]" : "ps-3";
+  return NATIVE_CONTROLS && !fullscreen ? "ps-[88px]" : "ps-3";
 }

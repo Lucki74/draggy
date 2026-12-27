@@ -1779,6 +1779,8 @@ export default function AppShell({
         onToggleSidebar={toggleSidebar}
         dockOpen={dockOpen}
         onToggleDock={dockUsable ? toggleDock : undefined}
+        sidebarCovered={settingsOpen}
+        title={viewMode === "chat" ? currentSession?.title : undefined}
         diffStats={
           codePanes && gitStatus
             ? {

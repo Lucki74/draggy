@@ -9,6 +9,14 @@ const t = (key: string) => translations.en[key] || key;
 afterEach(cleanup);
 
 describe("TitleBar", () => {
+  it("is a 40px bar with a line below and no chat title where the page draws the caption buttons", () => {
+    render(<TitleBar t={t} sidebarOpen={true} onToggleSidebar={() => {}} title="Harbour tides" />);
+    const classes = screen.getByRole("banner").className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["h-10", "border-b", "ps-3", "pe-[140px]"]));
+    expect(screen.queryByText("Harbour tides")).toBeNull();
+    expect(document.querySelector("[data-region=sidebar-top]")).toBeNull();
+  });
+
   it("renders the sidebar button and no update indicator without an update", () => {
     render(<TitleBar t={t} sidebarOpen={true} onToggleSidebar={() => {}} />);
 
