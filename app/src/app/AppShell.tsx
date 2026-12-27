@@ -1,6 +1,6 @@
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Toast } from "../ui/Toast";
 import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
@@ -1314,8 +1314,9 @@ export default function AppShell({
 
   // A link clicked anywhere in the app loads in the Browser pane; main asks for the pane to show.
   const showBrowserHere = () => updateDockLayout(keepWithChat(openPane(currentDockLayout, "browser"), "browser"));
+  // Known as soon as a chat is drawn: later, a request in between would open the pane in the chat from before.
   const openBrowserRef = useRef(showBrowserHere);
-  useEffect(() => {
+  useLayoutEffect(() => {
     openBrowserRef.current = showBrowserHere;
   });
   useEffect(() => window.draggy?.browserPane?.onOpen(() => openBrowserRef.current()), []);
