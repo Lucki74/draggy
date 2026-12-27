@@ -1903,7 +1903,7 @@ describe("keeping prose where the model wrote it", () => {
     const probe = makeHost();
     const { promise } = run([userMessage("Count to five hundred")], controller.signal, probe);
 
-    await vi.waitFor(() => expect(probe.steps.some((step) => step.type === "text")).toBe(true));
+    await vi.waitFor(() => expect(probe.steps.find((step) => step.type === "text")?.content).toMatch(/^1, 2, /));
     controller.abort();
     const result = await promise;
 

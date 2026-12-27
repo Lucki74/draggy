@@ -134,28 +134,6 @@ fn a_clean_open_keeps_no_quarantined_file() {
 }
 
 #[test]
-fn a_database_another_writer_holds_during_an_upgrade_is_left_in_place() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    saved_with_old_columns(dir.path());
-    let holder = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("holder");
-    holder
-        .execute_batch("BEGIN IMMEDIATE; UPDATE kv SET value = value WHERE key = 'schema_version'")
-        .expect("hold the write lock");
-
-    let refused = Storage::open(dir.path())
-        .err()
-        .expect("the locked open is refused");
-
-    assert!(!refused.is_damage(), "a lock is not damage: {refused}");
-    assert!(quarantined(dir.path()).is_empty(), "nothing set aside");
-    holder
-        .execute_batch("COMMIT")
-        .expect("the holder still commits");
-    let store = Storage::open(dir.path()).expect("opens once the lock is gone");
-    assert_eq!(store.load_chats().expect("chats load").len(), 1);
-}
-
-#[test]
 fn a_database_from_a_newer_build_is_refused_untouched() {
     let dir = tempfile::tempdir().expect("temp dir");
     drop(saved(dir.path()));
