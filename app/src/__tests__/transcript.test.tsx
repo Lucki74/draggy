@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { keepPlace, providePlace, provideReading } from "../reload/place";
 import { Transcript } from "../chat/Transcript";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { defaultSettings } from "../app/settings";
@@ -274,6 +275,33 @@ describe("opening a saved chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
     grow(4500);
     expect(gap()).toBeLessThanOrEqual(1);
+  });
+
+  it("goes back to the row a reload left, once its messages are loaded, and lets go when the user moves", () => {
+    withLayout();
+    // Every row is 100px tall, and the box starts at the top of the window.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement?.className === "space-y-6" ? [...this.parentElement.children].indexOf(this) : -1;
+      return new DOMRect(0, index < 0 ? 0 : index * 100 - top, 100, 100);
+    });
+    const stops = [
+      providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      provideReading(() => ({ chatId: "c1", row: 12, offset: 30 })),
+    ];
+    keepPlace();
+    stops.forEach((stop) => stop());
+    const { rerender } = render(transcript({ ...savedChat("c1"), messages: [] }));
+    rerender(transcript(savedChat("c1")));
+    grow(2600);
+    expect(top).toBe(1230);
+    grow(4100);
+    expect(top).toBe(1230);
+
+    fireEvent.wheel(window, { deltaY: 100 });
+    top = 2000;
+    grow(4200);
+    expect(top).toBe(2000);
+    vi.restoreAllMocks();
   });
 
   it("drops Jump to latest when a rewind cuts the transcript back to where the user is", () => {

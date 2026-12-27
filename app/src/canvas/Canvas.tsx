@@ -35,6 +35,7 @@ import {
 } from "../chat/markdown";
 import { OpenOutsideContext } from "../chat/openFileContext";
 import { modHeld } from "../ui/shortcuts";
+import { holdReload } from "../reload/unfinished";
 
 const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
@@ -289,6 +290,25 @@ export default function Canvas({
     const timer = window.setTimeout(() => void saveRef.current(), AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
   }, [canAutosave, state?.draft]);
+
+  // A reload writes what the pause in typing had not, and is held back by edits that cannot be written.
+  useEffect(() => {
+    const unwritten = () => {
+      const { state: last } = latest.current;
+      return last !== null && isDirty(last) ? last : null;
+    };
+    const rendered = () => new Promise((resolve) => setTimeout(resolve, 0));
+    return holdReload({
+      list: () => (unwritten() ? ["text"] : []),
+      save: async () => {
+        await writesEnded(workspaceId, path);
+        await rendered();
+        if (unwritten()?.conflict !== null) return;
+        await saveRef.current();
+        await rendered();
+      },
+    });
+  }, [workspaceId, path]);
 
   const menuItems: MenuEntry[] = [
     ...(isMarkdown || isSvg

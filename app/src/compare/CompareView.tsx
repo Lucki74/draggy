@@ -8,6 +8,7 @@ import type { CompareEntry } from "./startCompare";
 import type { ChatSession } from "../types";
 import { useLiveSession } from "../app/liveSessions";
 import { logSwallow } from "../logger";
+import { useUnfinished } from "../reload/unfinished";
 
 interface CompareViewProps {
   /** The chats being compared, or null while models are being picked. */
@@ -39,6 +40,7 @@ export function CompareView({ entries, getSession, label, t, busy, onStart, onSt
     if (isCloud) setCloud((now) => (now.includes(name) ? now : [...now, name]));
   };
   const billed = models.filter((name) => cloud.includes(name)).length > 1;
+  useUnfinished("text", !entries && prompt.trim().length > 0);
   const ready = models.length >= 2 && prompt.trim().length > 0;
 
   return (

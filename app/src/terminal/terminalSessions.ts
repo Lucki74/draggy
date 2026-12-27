@@ -2,6 +2,7 @@ import { logBreadcrumb, logRendererEvent, logSwallow } from "../logger";
 import { createTerminalView, type TerminalView } from "./xtermView";
 import { promptText } from "./terminalBus";
 import type { ShellId } from "./shells";
+import { holdReload } from "../reload/unfinished";
 
 /** The open terminals, kept outside the pane so switching to another dock pane and back does not
  * close a shell. Each one is an xterm on its own element that the pane attaches where it shows. */
@@ -31,6 +32,12 @@ let sessions: TerminalSession[] = [];
 const active = new Map<string, string>();
 const listeners = new Set<() => void>();
 let disposers: Array<() => void> = [];
+
+// A reloaded window cannot show a shell opened before it, and nothing else would ever close that shell.
+holdReload({
+  list: () => sessions.map(() => "terminal" as const),
+  end: () => [...sessions].forEach((session) => closeSession(session.id)),
+});
 
 const notify = () => {
   sessions = [...sessions];

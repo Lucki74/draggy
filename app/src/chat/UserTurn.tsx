@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { withoutControlChars } from "../utils";
+import { useUnfinished } from "../reload/unfinished";
 import { Button, Icon, IconButton, Lightbox } from "../ui";
 import { looksLikeImage } from "./attachments";
 import { VideoTurnCard } from "./VideoAttachment";
@@ -51,6 +52,7 @@ export function UserTurn({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const attachments = msg.attachments ?? [];
   const typed = msg.typedText ?? msg.content;
+  useUnfinished("text", isEditing && editContent !== typed);
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {

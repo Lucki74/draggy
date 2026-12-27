@@ -13,6 +13,7 @@ Los atajos funcionan desde cualquier punto de la ventana. <kbd>Ctrl</kbd>+<kbd>/
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>B</kbd> | Mostrar u ocultar la barra lateral |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd><kbd>N</kbd> | Nuevo chat o sesión |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd><kbd>,</kbd> | Abrir ajustes |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | <kbd>⌘</kbd><kbd>R</kbd> | Recargar la página del panel del navegador cuando ese panel está delante; si no, Draggy. Si algo fuera a interrumpirse, Draggy pregunta antes |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>D</kbd> | Abrir el panel de diferencias |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>B</kbd> | Abrir el panel del navegador |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>T</kbd> | Abrir una pestaña de terminal nueva (con un proyecto abierto) |

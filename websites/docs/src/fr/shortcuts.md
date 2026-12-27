@@ -13,6 +13,7 @@ Les raccourcis fonctionnent depuis n'importe où dans la fenêtre. <kbd>Ctrl</kb
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>B</kbd> | Afficher ou masquer la barre latérale |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd><kbd>N</kbd> | Nouvelle discussion ou session |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd><kbd>,</kbd> | Ouvrir les paramètres |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | <kbd>⌘</kbd><kbd>R</kbd> | Recharger la page du panneau du navigateur quand ce panneau est au premier plan, sinon Draggy. Si quelque chose devait être interrompu, Draggy demande d'abord |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>D</kbd> | Ouvrir le panneau de diff |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>B</kbd> | Ouvrir le panneau du navigateur |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>T</kbd> | Ouvrir un nouvel onglet de terminal (projet ouvert) |

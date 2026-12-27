@@ -9,6 +9,7 @@ import type { ProviderCatalogEntry, ProviderInstance } from "../types";
 import { swallowed } from "../logger";
 import { composing } from "../ui/shortcuts";
 import { type Translate, GENERIC } from "./providerFacts";
+import { useUnfinished } from "../reload/unfinished";
 
 const untouched = (instance: ProviderInstance | undefined, added: ProviderInstance) =>
   instance !== undefined && !instance.enabled && instance.pinnedModels.length === 0 && instance.baseUrl === added.baseUrl;
@@ -57,6 +58,7 @@ export function AddProvider({
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
   const [refused, setRefused] = useState(false);
+  useUnfinished("text", Boolean(addressing && (address.trim() || name.trim())));
   const searchRef = useRef<HTMLInputElement>(null);
   const refusalRef = useRef<HTMLParagraphElement>(null);
   // The panel ends the page, so the reason is scrolled to once rather than left below the fold.

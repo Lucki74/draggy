@@ -3384,6 +3384,10 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** Runs what `onBeforeQuit` registered, for a reload, which loses the page as a quit does. */
+      saveAll?: () => Promise<void>;
+      /** The reload item of the macOS menu, pressed or clicked. */
+      onReloadKey?: (callback: () => void) => Unsubscribe;
       /** The main window was closed while the app runs on, as on a Mac. */
       onWindowClosed?: (callback: () => void) => Unsubscribe;
 

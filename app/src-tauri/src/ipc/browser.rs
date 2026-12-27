@@ -678,6 +678,8 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     if agent_owned {
         guard::guard_pane(WebView2Cdp::new(webview.clone()));
     }
+    #[cfg(target_os = "linux")]
+    crate::reload_key::watch(&webview);
     // The trace starts with the tab, as Electron's does, so early console lines are kept.
     trace_of(app, &webview);
     watch_tab(app, &webview);
@@ -2482,6 +2484,7 @@ fn encode_query(text: &str) -> String {
 /// The toolbar's buttons. The Tauri bar lives in the window, so it needs nothing from the pane.
 /// The bar's height in the popout, as Electron's toolbar.
 const BAR_HEIGHT: f64 = 48.0;
+const POPOUT_WINDOW_PREFIX: &str = "browser-popout-window-";
 const POPOUT_BAR_PREFIX: &str = "browser-popout-bar-";
 const POPOUT_PAGE_PREFIX: &str = "browser-pane-popout-";
 
@@ -2489,6 +2492,20 @@ const POPOUT_PAGE_PREFIX: &str = "browser-pane-popout-";
 pub fn popout_page_of(bar: &str) -> Option<String> {
     let number = bar.strip_prefix(POPOUT_BAR_PREFIX)?;
     is_number(number).then(|| format!("{POPOUT_PAGE_PREFIX}{number}"))
+}
+
+/// The page in a popout window, from the window's label. `None` for any other window.
+pub(crate) fn popout_page_in(window: &str) -> Option<String> {
+    let number = window.strip_prefix(POPOUT_WINDOW_PREFIX)?;
+    is_number(number).then(|| format!("{POPOUT_PAGE_PREFIX}{number}"))
+}
+
+/// Reloads one page as the bar's button does.
+pub(crate) fn reload_page(app: &AppHandle, page: &str) {
+    let Some(webview) = app.get_webview(page) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move { step(&webview, "reload").await });
 }
 
 /// The bar that belongs to a popout page, from the page's label. `None` for any other label.
@@ -2642,7 +2659,7 @@ fn web_address(href: String) -> Option<String> {
 /// rules: http, https and about pages only.
 fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     let number = app.state::<Panes>().labels.fetch_add(1, Ordering::Relaxed);
-    let window_label = format!("browser-popout-window-{number}");
+    let window_label = format!("{POPOUT_WINDOW_PREFIX}{number}");
     let page_label = format!("{POPOUT_PAGE_PREFIX}{number}");
     let bar_label = format!("{POPOUT_BAR_PREFIX}{number}");
     let window = tauri::window::WindowBuilder::new(app, &window_label)
@@ -2683,6 +2700,8 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     crate::browser::content_rules::apply(&page);
+    #[cfg(target_os = "linux")]
+    crate::reload_key::watch(&page);
     let resize_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(size) = event {
@@ -3895,6 +3914,11 @@ mod popout_routing_tests {
     fn malformed_labels_pair_with_nothing() {
         assert_eq!(popout_page_of("browser-popout-bar-"), None);
         assert_eq!(popout_page_of("browser-popout-bar-3x"), None);
+        assert_eq!(
+            popout_page_in("browser-popout-window-3").as_deref(),
+            Some("browser-pane-popout-3")
+        );
+        assert_eq!(popout_page_in("main"), None);
         assert_eq!(popout_page_of("main"), None);
         assert_eq!(popout_bar_of("browser-pane-popout-"), None);
         assert_eq!(popout_bar_of("browser-pane-1"), None);

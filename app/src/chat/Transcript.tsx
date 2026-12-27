@@ -13,6 +13,7 @@ import { ChatImagesContext } from "./AnswerImage";
 import { trackImages } from "../images/imageTracker";
 import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
 import { allSteps } from "../agent/allSteps";
+import { provideReading, readingIn, readingRestored } from "../reload/place";
 
 export interface TranscriptProps {
   chat: ChatSession;
@@ -38,6 +39,9 @@ const KEEP_MOUNTED = 30;
 const ROWS_AT_THE_END = 2;
 
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home", " "]);
+/** After a reload, how long rows may still grow and move the place the user was reading. */
+const RETURN_MS = 2000;
+const USER_INPUT = ["wheel", "pointerdown", "keydown", "touchstart"];
 /** How long after one of those keys the browser may still be scrolling smoothly. */
 const SCROLL_KEY_MS = 400;
 
@@ -152,11 +156,37 @@ export function Transcript({
     const content = contentRef.current;
     if (!box || !content) return;
     box.scrollTop = box.scrollHeight;
-    if (typeof ResizeObserver === "undefined") return;
+
+    // After a reload the user reads on where they were. The messages load after the chat opens and grow as they are
+    // drawn, so the place waits for its row and is held until the user moves.
+    const reading = readingIn(chat.id);
+    let returning = reading !== null;
+    let arrived: ReturnType<typeof setTimeout> | undefined;
+    const arrive = () => {
+      if (returning) readingRestored();
+      returning = false;
+    };
+    const goBack = () => {
+      const row = reading && content.children[reading.row];
+      if (!row) return;
+      isAtBottom.current = false;
+      setScrolledAway(true);
+      box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top + reading.offset;
+      arrived ??= setTimeout(arrive, RETURN_MS);
+    };
+    if (returning) goBack();
+    for (const input of USER_INPUT) window.addEventListener(input, arrive, true);
+    const letGo = () => {
+      clearTimeout(arrived);
+      for (const input of USER_INPUT) window.removeEventListener(input, arrive, true);
+    };
+
+    if (typeof ResizeObserver === "undefined") return letGo;
     const observer = new ResizeObserver(() => {
       lastScrollHeight.current = box.scrollHeight;
       lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
-      if (isAtBottom.current) box.scrollTop = box.scrollHeight;
+      if (returning) goBack();
+      else if (isAtBottom.current) box.scrollTop = box.scrollHeight;
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
         isAtBottom.current = true;
@@ -165,8 +195,25 @@ export function Transcript({
     });
     observer.observe(content);
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      letGo();
+      observer.disconnect();
+    };
   }, [chat.id]);
+
+  // Where the user is reading, for a reload. At the end there is nothing to keep: a chat opens there.
+  useEffect(
+    () =>
+      provideReading(() => {
+        const box = scrollContainerRef.current;
+        if (!box || isAtBottom.current) return null;
+        const top = box.getBoundingClientRect().top;
+        const rows = [...(contentRef.current?.children ?? [])].map((row) => row.getBoundingClientRect());
+        const row = rows.findIndex((place) => place.bottom > top);
+        return row === -1 ? null : { chatId: chat.id, row, offset: top - rows[row].top };
+      }),
+    [chat.id],
+  );
 
   // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
   // that starts there can end anywhere.

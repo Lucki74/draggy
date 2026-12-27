@@ -1,5 +1,7 @@
 /** The renderer's whole native API, built on any transport that matches `IpcLike`. */
 
+import { whileUnfinished, type Unfinished } from "../reload/unfinished";
+
 /** The four calls the API needs. Listeners get `(event, value)`. */
 export interface IpcLike {
   // The channel decides the reply type, and the declared API types it at each call site.
@@ -15,7 +17,30 @@ export interface IpcLike {
  * its cleanup, so it logs once. */
 const MAX_LISTENERS_PER_CHANNEL = 20;
 
-export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
+/** Calls whose progress only this page follows: Rust may finish them, but after a reload nobody shows it. */
+const FOLLOWED: Record<string, Unfinished> = {
+  "gguf:download": "download",
+  "largemodel:download": "download",
+  "sd:download-repo": "download",
+  "colibri:install": "download",
+  "risk:install": "download",
+  "sandbox:install": "download",
+  "sandbox:installWsl": "download",
+  "sandbox:pullDocker": "download",
+  "browser-driver:install": "download",
+  "heretic:build": "noLimits",
+};
+
+export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"]> {
+  const ipc: IpcLike = {
+    invoke: (channel, ...args) => {
+      const call = transport.invoke(channel, ...args);
+      return FOLLOWED[channel] ? whileUnfinished(FOLLOWED[channel], call) : call;
+    },
+    send: (channel, ...args) => transport.send(channel, ...args),
+    on: (channel, listener) => transport.on(channel, listener),
+    removeListener: (channel, listener) => transport.removeListener(channel, listener),
+  };
   const listenerCounts = new Map<string, number>();
   const warnedChannels = new Set<string>();
   const subscribe = (channel: string, callback: (value: never) => void) => {
@@ -46,8 +71,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
   /** What the window runs before Draggy quits. It answers with none registered too, so a quit from
    * the startup screen does not sit out the timeout. */
   const beforeQuit = new Set<() => unknown>();
+  const saveAll = async () => void (await Promise.allSettled([...beforeQuit].map(async (handler) => handler())));
   ipc.on("app:flush-saves", async () => {
-    await Promise.allSettled([...beforeQuit].map(async (handler) => handler()));
+    await saveAll();
     ipc.send("app:saves-flushed");
   });
 
@@ -683,5 +709,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         beforeQuit.delete(handler);
       };
     },
+    saveAll,
+    onReloadKey: (callback) => subscribe("app:reload-key", callback),
   };
 }
