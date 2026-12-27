@@ -126,6 +126,32 @@ describe("a queued message after a restart", () => {
   });
 });
 
+describe("a cleared message that is put back", () => {
+  it("has its files again, now and after a restart, even when it was cleared before they were read", async () => {
+    queuedBefore();
+    await written();
+    const { manager, queue } = started();
+    const cleared = queue();
+    manager.removeQueued("chat-1", cleared[0].id);
+    await vi.waitFor(() => expect(files.size).toBe(0));
+    manager.restoreQueued("chat-1", cleared);
+    await vi.waitFor(() => expect(queue()).toMatchObject([{ content: "Review the page in this photo", attachments: [PHOTO], typedText: "/review", agent: AGENT, deviceId: "phone-1" }]));
+    await written();
+    const again = started();
+    await vi.waitFor(() => expect(again.queue()[0].attachments).toEqual([PHOTO]));
+  });
+
+  it("stays away when its device was unpaired meanwhile", async () => {
+    queuedBefore();
+    const { manager, queue } = started();
+    const cleared = [...queue(), { id: "own", content: "Mine" }];
+    manager.removeQueued("chat-1", cleared[0].id);
+    manager.keepDevices!([]);
+    manager.restoreQueued("chat-1", cleared);
+    await vi.waitFor(() => expect(queue().map((item) => item.id)).toEqual(["own"]));
+  });
+});
+
 describe("the files of queued messages", () => {
   it("stay out of the storage that drafts need, and go with their message", async () => {
     const { manager, queue } = started();

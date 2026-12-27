@@ -359,6 +359,10 @@ impl ChatTurns {
                 manager.remove_queued(&chat_id, &id);
                 Value::Null
             }
+            TaskCommand::RestoreQueued { chat_id, items } => {
+                manager.restore_queued(&chat_id, items);
+                Value::Null
+            }
             TaskCommand::MoveQueued {
                 chat_id,
                 id,

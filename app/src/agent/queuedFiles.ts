@@ -15,7 +15,7 @@ const settled = <T>(request: IDBRequest<T>) =>
     request.onerror = () => reject(request.error);
   });
 
-async function inStore<T>(work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function inStore<T>(work: (store: IDBObjectStore) => Promise<T>): Promise<T> {
   opening ??= (async () => {
     const request = indexedDB.open(DATABASE, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
@@ -25,15 +25,15 @@ async function inStore<T>(work: (store: IDBObjectStore) => IDBRequest<T>): Promi
     opening = null;
     throw error;
   });
-  return settled(work(database.transaction(STORE, "readwrite").objectStore(STORE)));
+  return work(database.transaction(STORE, "readwrite").objectStore(STORE));
 }
 
 export function keepFiles(id: string, files: Attachment[]): void {
-  void inStore((store) => store.put(files, id)).catch(swallowed("chat", "the files are queued for this run only"));
+  void inStore((store) => settled(store.put(files, id))).catch(swallowed("chat", "the files are queued for this run only"));
 }
 
 export function dropFiles(id: string): void {
-  void inStore((store) => store.delete(id)).catch(swallowed("chat", "a later start drops the files"));
+  void inStore((store) => settled(store.delete(id))).catch(swallowed("chat", "a later start drops the files"));
 }
 
 /** The files of the messages that have some, and forgets the files of messages that no queue holds any more. */
@@ -42,11 +42,13 @@ export async function readFiles(queues: Record<string, QueuedMessage[]>): Promis
   const found = new Map<string, Attachment[]>();
   if (wanted.size === 0) return found;
   try {
-    for (const key of await inStore((store) => store.getAllKeys())) {
+    // Read in one go, so a message cleared meanwhile can still be put back with its files.
+    const [keys, files] = await inStore((store) => Promise.all([settled(store.getAllKeys()), settled(store.getAll())]));
+    keys.forEach((key, at) => {
       const id = String(key);
-      if (wanted.has(id)) found.set(id, (await inStore((store) => store.get(id))) as Attachment[]);
+      if (wanted.has(id)) found.set(id, files[at] as Attachment[]);
       else dropFiles(id);
-    }
+    });
   } catch (error) {
     swallowed("chat", "the queued messages are there without their files")(error);
   }

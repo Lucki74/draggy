@@ -119,6 +119,19 @@ impl TaskManager {
         self.set_queue(chat_id, queue);
     }
 
+    /// Puts cleared messages back ahead of the queue, each once. They wait there: nothing is sent, and a chat that
+    /// is gone stays gone.
+    pub fn restore_queued(&mut self, chat_id: &str, items: Vec<QueuedMessage>) {
+        if self.session(chat_id).is_none() {
+            return;
+        }
+        let queue = self.queue(chat_id).to_vec();
+        let mut back = items;
+        back.retain(|item| queue.iter().all(|held| held.id != item.id));
+        back.extend(queue);
+        self.set_queue(chat_id, back);
+    }
+
     /// Moves a queued message `offset` places; a move past either end does nothing.
     pub fn move_queued(&mut self, chat_id: &str, id: &str, offset: i64) {
         let mut queue = self.queue(chat_id).to_vec();

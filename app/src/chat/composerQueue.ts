@@ -15,6 +15,8 @@ export interface ComposerQueue {
   sendNow: (content: string, attachments?: Attachment[], typedText?: string) => void;
   editQueued: (id: string, content: string, typedText?: string) => void;
   removeQueued: (id: string) => void;
+  /** Offers to put back what Clear just removed. */
+  onCleared?: (items: QueuedMessage[]) => void;
   moveQueued: (id: string, offset: number) => void;
   sendQueuedNow: (id: string) => void;
 }

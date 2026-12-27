@@ -46,6 +46,7 @@ export type CoreTaskCommand =
   | ({ type: "unsteer"; note: string } & Chat)
   | ({ type: "editQueued"; id: string; content: string; typedText?: string; agent?: AgentTurn } & Chat)
   | ({ type: "removeQueued"; id: string } & Chat)
+  | ({ type: "restoreQueued"; items: QueuedMessage[] } & Chat)
   | ({ type: "moveQueued"; id: string; offset: number } & Chat)
   | ({ type: "sendQueuedNow"; id: string } & Chat)
   | ({ type: "stop" } & Chat)

@@ -898,6 +898,9 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
                 let id = queued_id(&manager, chat, op);
                 manager.remove_queued(chat, &id);
             }
+            "restoreQueued" => {
+                manager.restore_queued(chat, optional(&op["items"]).unwrap_or_default())
+            }
             "moveQueued" => {
                 let id = queued_id(&manager, chat, op);
                 manager.move_queued(chat, &id, op["offset"].as_i64().unwrap_or(0));

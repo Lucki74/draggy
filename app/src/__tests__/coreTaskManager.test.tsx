@@ -141,6 +141,7 @@ describe("createCoreTaskManager", () => {
       [() => manager.editQueued("chat-1", "q1", "Edited"), { type: "editQueued", chatId: "chat-1", id: "q1", content: "Edited" }],
       [() => manager.editQueued("chat-1", "q1", "Edited", "/review Edited", agent), { type: "editQueued", chatId: "chat-1", id: "q1", content: "Edited", typedText: "/review Edited", agent }],
       [() => manager.removeQueued("chat-1", "q1"), { type: "removeQueued", chatId: "chat-1", id: "q1" }],
+      [() => manager.restoreQueued("chat-1", [{ id: "q1", content: "Later" }]), { type: "restoreQueued", chatId: "chat-1", items: [{ id: "q1", content: "Later" }] }],
       [() => manager.moveQueued("chat-1", "q1", -1), { type: "moveQueued", chatId: "chat-1", id: "q1", offset: -1 }],
       [() => manager.sendQueuedNow("chat-1", "q1"), { type: "sendQueuedNow", chatId: "chat-1", id: "q1" }],
       [() => manager.stop("chat-1"), { type: "stop", chatId: "chat-1" }],

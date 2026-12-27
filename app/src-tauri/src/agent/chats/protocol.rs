@@ -251,6 +251,10 @@ pub enum TaskCommand {
         chat_id: String,
         id: String,
     },
+    RestoreQueued {
+        chat_id: String,
+        items: Vec<QueuedMessage>,
+    },
     MoveQueued {
         chat_id: String,
         id: String,

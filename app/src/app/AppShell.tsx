@@ -96,7 +96,7 @@ import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, QueuedMessage, SessionImportRefusal, Workspace } from "../types";
 import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
@@ -279,7 +279,9 @@ export default function AppShell({
     setViewMode("chat");
   }, []);
 
-  const [viewToast, setViewToast] = useState<string | null>(null);
+  const [viewToast, setViewToast] = useState<string | { chatId: string; cleared: QueuedMessage[] } | null>(null);
+  // Stable, as the notice counts its time anew when this changes, and a running reply renders this often.
+  const closeViewToast = useCallback(() => setViewToast(null), []);
 
   const [openedOn, setOpenedOn] = useState<SettingsTab | undefined>();
   if (openSettingsOn !== openedOn) {
@@ -444,6 +446,7 @@ export default function AppShell({
     onFinished: (chatId) => {
       if (chatId === watchingRef.current) return;
       setFinishedChatId(chatId);
+      setViewToast(null);
       setTimeout(() => setFinishedChatId((current) => (current === chatId ? null : current)), 8000);
     },
     t,
@@ -806,6 +809,10 @@ export default function AppShell({
           withAgent(typedText, (agent) => runs.sendNow(queueChatId, content, attachments, typedText, agent)),
         editQueued: (id, content, typedText) => withAgent(typedText, (agent) => runs.editQueued(queueChatId, id, content, typedText, agent)),
         removeQueued: (id) => runs.removeQueued(queueChatId, id),
+        onCleared: (cleared) => {
+          setFinishedChatId(null);
+          setViewToast({ chatId: queueChatId, cleared });
+        },
         moveQueued: (id, offset) => runs.moveQueued(queueChatId, id, offset),
         sendQueuedNow: (id) => runs.sendQueuedNow(queueChatId, id),
       }
@@ -1596,12 +1603,23 @@ export default function AppShell({
           title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => backendError(settingsProblem)) : undefined}
         />
 
-        <Toast
-          open={Boolean(viewToast)}
-          onClose={() => setViewToast(null)}
-          duration={1500}
-          title={viewToast ?? undefined}
-        />
+        {typeof viewToast === "string" && <Toast key={viewToast} open onClose={closeViewToast} duration={1500} title={viewToast} />}
+        {viewToast && typeof viewToast !== "string" && (
+          <Toast
+            key={viewToast.cleared[0].id}
+            open
+            onClose={closeViewToast}
+            duration={8000}
+            title={viewToast.cleared.length === 1 ? t("queueClearedOne") : t("queueCleared").replace("{count}", String(viewToast.cleared.length))}
+            action={{
+              label: t("undoChange"),
+              onClick: () => {
+                runs.restoreQueued(viewToast.chatId, viewToast.cleared);
+                closeViewToast();
+              },
+            }}
+          />
+        )}
 
         <Sidebar
           covered={settingsOpen}

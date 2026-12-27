@@ -360,6 +360,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     },
     editQueued: (chatId, id, content, typedText, agent) => forward({ type: "editQueued", chatId, id, content, typedText, agent }),
     removeQueued: (chatId, id) => forward({ type: "removeQueued", chatId, id }),
+    restoreQueued: (chatId, items) => forward({ type: "restoreQueued", chatId, items }),
     moveQueued: (chatId, id, offset) => forward({ type: "moveQueued", chatId, id, offset }),
     sendQueuedNow: (chatId, id) => forward({ type: "sendQueuedNow", chatId, id }),
     stop: (chatId) => forward({ type: "stop", chatId }),

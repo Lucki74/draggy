@@ -1313,6 +1313,303 @@
       }
     },
     {
+      "name": "restored messages go ahead of the queue, and a second time adds nothing",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "enqueue",
+            "chatId": "a",
+            "content": "later"
+          },
+          {
+            "op": "restoreQueued",
+            "chatId": "a",
+            "items": [
+              {
+                "id": "one",
+                "content": "Work as the helper: look",
+                "typedText": "/helper look",
+                "agent": {
+                  "id": "helper",
+                  "permissions": "plan",
+                  "errors": []
+                }
+              },
+              {
+                "id": "two",
+                "content": "second"
+              }
+            ]
+          },
+          {
+            "op": "restoreQueued",
+            "chatId": "a",
+            "items": [
+              {
+                "id": "one",
+                "content": "Work as the helper: look",
+                "typedText": "/helper look",
+                "agent": {
+                  "id": "helper",
+                  "permissions": "plan",
+                  "errors": []
+                }
+              },
+              {
+                "id": "two",
+                "content": "second"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "Work as the helper: look",
+              "typedText": "/helper look",
+              "agent": {
+                "id": "helper",
+                "permissions": "plan",
+                "errors": []
+              }
+            },
+            {
+              "content": "second"
+            },
+            {
+              "content": "later"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "restored messages wait in a chat with no turn running",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "stop",
+            "chatId": "a"
+          },
+          {
+            "op": "restoreQueued",
+            "chatId": "a",
+            "items": [
+              {
+                "id": "one",
+                "content": "Work as the helper: look",
+                "typedText": "/helper look",
+                "agent": {
+                  "id": "helper",
+                  "permissions": "plan",
+                  "errors": []
+                }
+              },
+              {
+                "id": "two",
+                "content": "second"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "queues": {
+          "a": [
+            {
+              "content": "Work as the helper: look",
+              "typedText": "/helper look",
+              "agent": {
+                "id": "helper",
+                "permissions": "plan",
+                "errors": []
+              }
+            },
+            {
+              "content": "second"
+            }
+          ]
+        },
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": false,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
+      "name": "messages are not restored into a chat that is gone",
+      "input": {
+        "model": "qwen3:8b",
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "restoreQueued",
+            "chatId": "b",
+            "items": [
+              {
+                "id": "one",
+                "content": "Work as the helper: look",
+                "typedText": "/helper look",
+                "agent": {
+                  "id": "helper",
+                  "permissions": "plan",
+                  "errors": []
+                }
+              },
+              {
+                "id": "two",
+                "content": "second"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": []
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": []
+      }
+    },
+    {
       "name": "queued messages move up and down within the queue",
       "input": {
         "model": "qwen3:8b",

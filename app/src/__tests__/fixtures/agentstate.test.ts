@@ -779,6 +779,10 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
       case "removeQueued":
         manager.removeQueued(op.chatId as string, queuedId(op));
         break;
+      case "restoreQueued":
+        manager.restoreQueued(op.chatId as string, op.items as never);
+        await flush();
+        break;
       case "moveQueued":
         manager.moveQueued(op.chatId as string, queuedId(op), op.offset as number);
         break;

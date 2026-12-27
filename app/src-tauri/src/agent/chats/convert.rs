@@ -43,6 +43,7 @@ pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
         | TaskCommand::Unsteer { chat_id, .. }
         | TaskCommand::EditQueued { chat_id, .. }
         | TaskCommand::RemoveQueued { chat_id, .. }
+        | TaskCommand::RestoreQueued { chat_id, .. }
         | TaskCommand::MoveQueued { chat_id, .. }
         | TaskCommand::SendQueuedNow { chat_id, .. }
         | TaskCommand::Stop { chat_id }

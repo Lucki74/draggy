@@ -773,7 +773,10 @@ export function Composer({
                                 onMove={queued.moveQueued}
                                 onSendNow={queued.sendQueuedNow}
                                 onRemove={queued.removeQueued}
-                                onClear={() => queue.forEach((item) => queued.removeQueued(item.id))}
+                                onClear={() => {
+                                    queue.forEach((item) => queued.removeQueued(item.id));
+                                    queued.onCleared?.(queue);
+                                }}
                                 steers={steers}
                                 onUnsteer={unsteer ? takeBackSteer : undefined}
                                 generating={chat.isGenerating}

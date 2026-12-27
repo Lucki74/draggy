@@ -217,6 +217,8 @@ export interface TaskManager {
   enqueue: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) => void;
   editQueued: (chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) => void;
   removeQueued: (chatId: string, id: string) => void;
+  /** Puts cleared messages back ahead of the queue, each once. They wait there: nothing is sent, and a chat that is gone stays gone. */
+  restoreQueued: (chatId: string, items: QueuedMessage[]) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
   sendQueuedNow: (chatId: string, id: string) => void;
@@ -341,10 +343,14 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const queueListeners = new Set<() => void>();
   /** Done once the files queued in an earlier run are in the queues, or could not be read. */
   const filesRead = readFiles(queueSnapshot).then((files) => {
-    if (![...queueMap.values()].flat().some((item) => item.filesUnread)) return;
-    for (const [chatId, queue] of queueMap) queueMap.set(chatId, withFiles(queue, files));
-    publishQueues();
+    if ([...queueMap.values()].flat().some((item) => item.filesUnread)) {
+      for (const [chatId, queue] of queueMap) queueMap.set(chatId, withFiles(queue, files));
+      publishQueues();
+    }
+    return files;
   });
+  /** The devices paired now, once they are known. */
+  let pairedDevices: string[] | null = null;
   const lastTurn = new Map<string, string>();
   /** Chats whose next send may go over budget: the user chose to continue anyway. */
   const overBudgetOk = new Set<string>();
@@ -1437,6 +1443,20 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     clearIdleWait(chatId);
   }
 
+  function restoreQueued(chatId: string, items: QueuedMessage[]) {
+    if (!host.getSession(chatId)) return;
+    if (items.some((item) => item.filesUnread)) {
+      void filesRead.then((files) => restoreQueued(chatId, withFiles(items, files)));
+      return;
+    }
+    const queue = queueOf(chatId);
+    const held = new Set(queue.map((item) => item.id));
+    // A device unpaired since the messages were cleared does not get its own back.
+    const revoked = ({ deviceId }: QueuedMessage) => Boolean(deviceId && pairedDevices && !pairedDevices.includes(deviceId));
+    const back = items.filter((item) => !held.has(item.id) && !revoked(item));
+    if (back.length > 0) setQueue(chatId, [...back, ...queue]);
+  }
+
   function moveQueued(chatId: string, id: string, offset: number) {
     const queue = queueOf(chatId).slice();
     const from = queue.findIndex((item) => item.id === id);
@@ -1465,6 +1485,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   function keepDevices(paired: string[]) {
+    pairedDevices = paired;
     const revoked = (deviceId?: string) => deviceId !== undefined && !paired.includes(deviceId);
     for (const [chatId, queue] of [...queueMap]) {
       const kept = queue.filter((item) => !revoked(item.deviceId));
@@ -1754,6 +1775,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     enqueue,
     editQueued,
     removeQueued,
+    restoreQueued,
     moveQueued,
     sendQueuedNow,
     keepDevices,
