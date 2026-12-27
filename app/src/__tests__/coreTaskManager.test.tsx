@@ -12,6 +12,7 @@ import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import type { ChatSession, ChatStateEvent } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
+import { fakeIndexedDb } from "./helpers/fakeIndexedDb";
 import { latestForeground } from "../tasks/taskStore";
 import { agentBlocks } from "../terminal/terminalBus";
 import SENT_VIEW from "../../../shared/fixtures/agentevents/configure-view.json";
@@ -433,6 +434,15 @@ describe("createCoreTaskManager", () => {
     expect(localStorage.getItem("queue_chat-9")).not.toBeNull();
     await started();
     expect(fake.chatCalls.filter((call) => call.channel === "importQueues")).toHaveLength(1);
+  });
+
+  it("imports the files of those queues too", async () => {
+    const files = [{ name: "a.txt", type: "text/plain", content: "kept" }];
+    vi.stubGlobal("indexedDB", fakeIndexedDb(new Map([["q1", files]])));
+    localStorage.setItem("queue_chat-9", JSON.stringify([{ id: "q1", content: "Kept", files: true }]));
+    await started();
+    await vi.waitFor(() => expect(fake.chatCalls).toEqual([{ channel: "importQueues", args: [{ "chat-9": [{ id: "q1", content: "Kept", attachments: files }] }] }]));
+    vi.unstubAllGlobals();
   });
 });
 

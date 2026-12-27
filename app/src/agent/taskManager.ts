@@ -51,6 +51,7 @@ import type { GenerationMetrics } from "../llama";
 import { classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
@@ -338,6 +339,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const queueMap = new Map<string, QueuedMessage[]>(Object.entries(loadQueues()));
   let queueSnapshot: Record<string, QueuedMessage[]> = Object.fromEntries(queueMap);
   const queueListeners = new Set<() => void>();
+  /** Done once the files queued in an earlier run are in the queues, or could not be read. */
+  const filesRead = readFiles(queueSnapshot).then((files) => {
+    if (![...queueMap.values()].flat().some((item) => item.filesUnread)) return;
+    for (const [chatId, queue] of queueMap) queueMap.set(chatId, withFiles(queue, files));
+    publishQueues();
+  });
   const lastTurn = new Map<string, string>();
   /** Chats whose next send may go over budget: the user chose to continue anyway. */
   const overBudgetOk = new Set<string>();
@@ -376,17 +383,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return !chatContexts.has(session.id) && workspaceIdOf(session) !== host.getWorkspaceId();
   }
 
-  /** Chats being read from disk before a turn starts in them. */
+  /** Chats being read from disk, or whose queued files are, before a turn starts in them. */
   const reading = new Set<string>();
 
   /** Reads a chat still on disk before its queue or a finished task starts a turn. False when its messages are here. */
   function readFirst(chatId: string): boolean {
-    if (!host.loadChat || !host.getSession(chatId)?.unloaded) return false;
+    const session = host.getSession(chatId);
+    const unloaded = Boolean(host.loadChat && session?.unloaded);
+    if (!unloaded && !queueOf(chatId)[0]?.filesUnread) return false;
     if (reading.has(chatId)) return true;
     reading.add(chatId);
-    void host
-      .loadChat(chatId)
-      .then((chat) => {
+    void Promise.all([unloaded ? host.loadChat!(chatId) : session, filesRead])
+      .then(([chat]) => {
         // Stopped meanwhile, or unreadable: what waits stays queued.
         if (!reading.delete(chatId) || !chat || runs.has(chatId)) return;
         startWaiting(chatId);
@@ -1391,6 +1399,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     if (queue.length === 0) queueMap.delete(chatId);
     else queueMap.set(chatId, queue);
     saveQueue(chatId, queue);
+    publishQueues();
+  }
+
+  function publishQueues() {
     queueSnapshot = Object.fromEntries(queueMap);
     for (const listener of [...queueListeners]) listener();
   }
@@ -1443,6 +1455,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function sendQueuedNow(chatId: string, id: string) {
     const item = queueOf(chatId).find((queued) => queued.id === id);
     if (!item) return;
+    if (item.filesUnread) {
+      void filesRead.then(() => sendQueuedNow(chatId, id));
+      return;
+    }
     removeQueued(chatId, id);
     sendNow(chatId, item.content, item.attachments, item.typedText, item.agent, item.deviceId);
   }

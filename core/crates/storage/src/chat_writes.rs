@@ -576,6 +576,7 @@ mod tests {
         let item = StoredQueueItem {
             id: "q1".into(),
             content: "later".into(),
+            attachments: None,
             typed_text: None,
             agent: None,
         };

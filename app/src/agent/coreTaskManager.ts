@@ -16,6 +16,7 @@ import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import { summarizeFold } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
 import { modelHistory } from "./turnHistory";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues } from "./turnQueue";
 import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
@@ -470,8 +471,12 @@ async function importWebQueues() {
     return;
   }
   const kept = loadQueues();
+  const files = await readFiles(kept);
   const stored = Object.fromEntries(
-    Object.entries(kept).map(([chatId, queue]) => [chatId, queue.map(({ id, content, typedText, agent }) => ({ id, content, typedText, agent }))]),
+    Object.entries(kept).map(([chatId, queue]) => [
+      chatId,
+      withFiles(queue, files).map(({ id, content, attachments, typedText, agent }) => ({ id, content, attachments, typedText, agent })),
+    ]),
   );
   const answer = await window.draggy?.chats?.importQueues(stored);
   if (!answer?.success) return;

@@ -761,6 +761,13 @@
                 {
                   "id": "a",
                   "content": "first",
+                  "attachments": [
+                    {
+                      "name": "notes.txt",
+                      "type": "text/plain",
+                      "content": "kept"
+                    }
+                  ],
                   "typedText": "/fix first"
                 },
                 {
@@ -864,6 +871,13 @@
               {
                 "id": "a",
                 "content": "first",
+                "attachments": [
+                  {
+                    "name": "notes.txt",
+                    "type": "text/plain",
+                    "content": "kept"
+                  }
+                ],
                 "typedText": "/fix first"
               },
               {
@@ -895,6 +909,13 @@
               {
                 "id": "a",
                 "content": "first",
+                "attachments": [
+                  {
+                    "name": "notes.txt",
+                    "type": "text/plain",
+                    "content": "kept"
+                  }
+                ],
                 "typedText": "/fix first"
               },
               {
