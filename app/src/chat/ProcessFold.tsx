@@ -104,7 +104,7 @@ function SummaryLine({ steps, open, onToggle, language, t }: SummaryLineProps) {
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="step-line flex min-h-6 w-full items-center gap-1.5 rounded-xs text-start text-[0.8125rem] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="step-line flex min-h-6 w-full items-center gap-1.5 rounded-xs text-start text-[0.8125rem] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
       {done && <span className="min-w-0 truncate">{done}</span>}
       {done && failure && <span aria-hidden="true" className="text-text-tertiary">·</span>}

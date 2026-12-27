@@ -989,6 +989,8 @@ main h2:focus {
 /* A reply's steps one under another, each with its icon before the line. */
 .rail {
   padding-block: 2px;
+  /* A message clips at its edges, which would cut the focus ring of a line that runs all the way across. */
+  padding-inline-end: 4px;
 }
 /* A rail that ends its block leaves the gap to whatever holds it, so margins do not stack. */
 .rail:last-child {
@@ -1086,8 +1088,13 @@ main h2:focus {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-inline-end: 12px;
+  scrollbar-gutter: stable;
   -webkit-mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
   mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+}
+/* As narrow as the limited box with its scrollbar, so "Show all" breaks no line anew and the text stays put. */
+.step-box.is-full {
+  padding-inline-end: 20px;
 }
 .step-box.more-above {
   --fade-above: 20px;
@@ -1095,9 +1102,18 @@ main h2:focus {
 .step-box.more-below {
   --fade-below: 28px;
 }
+.step-box {
+  /* Room for the ring when Tab scrolls the box to an edge of the transcript. */
+  scroll-margin-block: 4px;
+}
+/* Drawn around the box, since the mask that fades its edges would hide a ring of its own. */
 .step-box:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: none;
+}
+.step-ring:has(> .step-box:focus-visible) {
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
+  border-radius: var(--r-xs);
 }
 /* Code never scrolls sideways: a long line wraps under itself, indented past its own indent. */
 .code-wrap > *,

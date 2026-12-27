@@ -66,7 +66,7 @@ export function StepLine({ row, verb, target, mono, repeatTarget, meta, reason, 
           title={canOpen ? (open ? t("hideStepDetails") : t("showStepDetails")) : undefined}
           disabled={!canOpen}
           onClick={() => row.setDepth(open ? "line" : "box")}
-          className={`step-line flex min-h-6 min-w-0 flex-1 items-center gap-[7px] rounded-xs text-start focus-visible:outline-2 focus-visible:outline-offset-2 ${canOpen ? "cursor-pointer hover:text-text-primary" : "cursor-default"}`}
+          className={`step-line flex min-h-6 min-w-0 flex-1 items-center gap-[7px] rounded-xs text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${canOpen ? "cursor-pointer hover:text-text-primary" : "cursor-default"}`}
         >
           {/* A verb with no target carries the whole line, a long URL included, so it is the part that shrinks. */}
           <span className={`${target ? "flex-none" : "min-w-0 truncate"}${active ? " live-sweep" : ""}`}>{verb}</span>

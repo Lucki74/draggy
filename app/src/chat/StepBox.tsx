@@ -80,16 +80,18 @@ export function StepBox({ id, row, whole = false, live, line, children, t }: Ste
 
   return (
     <div id={id} className="step-fade pt-1 pb-1">
-      <div
-        ref={box}
-        data-testid="step-box"
-        onScroll={limited ? onScroll : undefined}
-        role={limited && tall ? "region" : undefined}
-        aria-labelledby={limited && tall ? `${id}-line` : undefined}
-        tabIndex={limited && tall ? 0 : undefined}
-        className={`step-box${limited ? " is-limited" : ""}${limited && hidden.above ? " more-above" : ""}${limited && hidden.below ? " more-below" : ""}`}
-      >
-        <div ref={content}>{children}</div>
+      <div className="step-ring">
+        <div
+          ref={box}
+          data-testid="step-box"
+          onScroll={limited ? onScroll : undefined}
+          role={limited && tall ? "region" : undefined}
+          aria-labelledby={limited && tall ? `${id}-line` : undefined}
+          tabIndex={limited && tall ? 0 : undefined}
+          className={`step-box${limited ? " is-limited" : whole ? "" : " is-full"}${limited && hidden.above ? " more-above" : ""}${limited && hidden.below ? " more-below" : ""}`}
+        >
+          <div ref={content}>{children}</div>
+        </div>
       </div>
       {tall && !whole && (
         <button
@@ -98,7 +100,7 @@ export function StepBox({ id, row, whole = false, live, line, children, t }: Ste
           aria-expanded={!limited}
           aria-controls={id}
           onClick={limited ? showAll : close}
-          className="mt-1 flex min-h-6 items-center gap-1.5 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="mt-1 flex min-h-6 items-center gap-1.5 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <Icon name={limited ? "caret-down" : "caret-up"} size={11} />
           {t(limited ? "stepShowAll" : "stepClose")}
