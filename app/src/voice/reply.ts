@@ -3,7 +3,7 @@ import { ggufModelName } from "../ai/engineAdapter";
 import { engineFailure, engineUnreachable } from "../ai/engineErrors";
 import { failureOf, readFailure, sseToLlamaChunks } from "../ai/llamaStream";
 import { VOICE_SEARCH_MARKER } from "../prompts";
-import { VOICE_NUM_PREDICT, VOICE_TEMPERATURE } from "./constants";
+import { VOICE_FIRST_WORD_MS, VOICE_MAX_CHARS, VOICE_MAX_TOKENS, VOICE_TEMPERATURE } from "./constants";
 import { chatEndpoint, isRemote } from "../ai/providers";
 import { loggedFetch, logRendererEvent, swallowed } from "../logger";
 
@@ -106,16 +106,25 @@ export interface StreamOptions {
   onDelta: (delta: string) => boolean | void;
 }
 
-export async function streamVoiceChat(options: StreamOptions): Promise<void> {
+/** How a reply ended, for the log: a model can stop without having said a word. */
+export interface ReplyEnd {
+  /** The provider's finish reason, "timeout" when no word came in time, or "cut" when it was ended here. */
+  reason: string;
+  /** Everything the model wrote, its reasoning included; 0 when nobody counted. */
+  tokens: number;
+  reasoningChars: number;
+}
+
+export async function streamVoiceChat(options: StreamOptions): Promise<ReplyEnd> {
   const end = beginLlamaWork(options.model);
   try {
-    await streamVoice(options);
+    return await streamVoice(options);
   } finally {
     end();
   }
 }
 
-async function streamVoice(options: StreamOptions): Promise<void> {
+async function streamVoice(options: StreamOptions): Promise<ReplyEnd> {
   if (typeof window !== "undefined" && window.draggy?.gguf && !isRemote(options.model)) {
     const started = await window.draggy.gguf.start({ modelPath: ggufModelName(options.model) });
     if (!started?.success && !started?.alreadyRunning) {
@@ -123,6 +132,29 @@ async function streamVoice(options: StreamOptions): Promise<void> {
     }
   }
 
+  const end: ReplyEnd = { reason: "cut", tokens: 0, reasoningChars: 0 };
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (options.signal?.aborted) stop();
+  options.signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(() => {
+    end.reason = "timeout";
+    stop();
+  }, VOICE_FIRST_WORD_MS);
+  try {
+    await readVoice(options, controller.signal, end, () => clearTimeout(timer));
+  } catch (error) {
+    if (end.reason !== "timeout") throw error;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", stop);
+    // A reply that is over early must not go on being written, and paid for, unheard.
+    stop();
+  }
+  return end;
+}
+
+async function readVoice(options: StreamOptions, signal: AbortSignal, end: ReplyEnd, onFirstWord: () => void): Promise<void> {
   const response = await loggedFetch(chatEndpoint(options.model), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -130,13 +162,13 @@ async function streamVoice(options: StreamOptions): Promise<void> {
       model: ggufModelName(options.model),
       stream: true,
       temperature: VOICE_TEMPERATURE,
-      max_tokens: VOICE_NUM_PREDICT,
+      max_tokens: VOICE_MAX_TOKENS,
       messages: options.messages,
-      // A reasoning model otherwise spends the whole spoken budget thinking and says nothing at all.
       chat_template_kwargs: { enable_thinking: false },
-      ...(!isRemote(options.model) ? { cache_prompt: true } : {}),
+      // Some templates ignore that switch. A budget of zero ends the reasoning whatever the template says.
+      ...(!isRemote(options.model) ? { cache_prompt: true, thinking_budget_tokens: 0 } : {}),
     }),
-    signal: options.signal,
+    signal,
   });
 
   if (!response.ok) {
@@ -146,11 +178,21 @@ async function streamVoice(options: StreamOptions): Promise<void> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error(engineUnreachable());
 
+  let written = 0;
+  let finish = "stop";
   for await (const chunk of sseToLlamaChunks(reader)) {
     if (chunk.error) throw new Error(engineFailure(failureOf(chunk.error)));
+    finish = chunk.done_reason ?? finish;
+    end.tokens = chunk.eval_count ?? end.tokens;
+    end.reasoningChars += chunk.message?.thinking?.length ?? 0;
     const delta = chunk.message?.content;
-    if (delta && options.onDelta(delta) === false) return;
+    if (!delta) continue;
+    onFirstWord();
+    if (options.onDelta(delta) === false) return;
+    written += delta.length;
+    if (written >= VOICE_MAX_CHARS) return;
   }
+  end.reason = finish;
 }
 
 export interface ReplyRequest {
@@ -177,6 +219,7 @@ export interface ReplyResult {
   spoken: string;
   /** The query that was run, if one was. */
   searched: string | null;
+  end: ReplyEnd;
 }
 
 type Mode = "sniff" | "speak" | "query" | "drop";
@@ -193,6 +236,7 @@ export async function generateReply(
   ];
 
   let spoken = "";
+  let end: ReplyEnd = { reason: "cut", tokens: 0, reasoningChars: 0 };
 
   const speak = (piece: string) => {
     if (!piece) return;
@@ -209,7 +253,7 @@ export async function generateReply(
 
     const unthink = createThinkFilter();
 
-    await streamVoiceChat({
+    end = await streamVoiceChat({
       model: request.model,
       messages,
       signal: request.signal,
@@ -269,11 +313,11 @@ export async function generateReply(
   };
 
   const query = await runPass(request.searchEnabled);
-  if (!query) return { spoken, searched: null };
+  if (!query) return { spoken, searched: null, end };
 
   events.onSearch(query);
   const findings = await request.search(query);
-  if (request.signal.aborted) return { spoken, searched: query };
+  if (request.signal.aborted) return { spoken, searched: query, end };
 
   messages.push({
     role: "user",
@@ -283,7 +327,7 @@ export async function generateReply(
   });
 
   await runPass(false);
-  return { spoken, searched: query };
+  return { spoken, searched: query, end };
 }
 
 /** The handful of results a spoken answer can actually be built from. */
