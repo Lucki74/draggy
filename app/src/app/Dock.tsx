@@ -32,6 +32,8 @@ import type { GitStatus, TaskWorktree } from "../types";
 export interface DockProps {
   layout: DockLayout;
   onLayoutChange: (next: DockLayout) => void;
+  /** The layout without the tabs whose shell is gone. Nobody closed them, so a remembered terminal stays remembered. */
+  onShellsGone: (next: DockLayout) => void;
   onNewPane: () => void;
   /** What the start page can open. */
   start: Omit<StartPageProps, "t">;
@@ -65,6 +67,7 @@ export interface DockProps {
 export function Dock({
   layout,
   onLayoutChange,
+  onShellsGone,
   onNewPane,
   start,
   canvasPath,
@@ -101,14 +104,14 @@ export function Dock({
 
   const sessions = useSyncExternalStore(subscribeSessions, allSessions);
 
-  // A shell's tab goes with the shell: sessions do not outlive the app, so a saved tab with none is stale.
+  // A shell closed in one chat leaves its tab in the others, where it goes once that chat is on screen.
   useEffect(() => {
     const stale = layout.panes.filter((pane) => {
       const id = terminalIdOf(pane);
       return id !== null && !sessions.some((session) => session.id === id);
     });
-    if (stale.length) onLayoutChange(stale.reduce(closePane, layout));
-  }, [layout, sessions, onLayoutChange]);
+    if (stale.length) onShellsGone(stale.reduce(closePane, layout));
+  }, [layout, sessions, onShellsGone]);
 
   const handleClosePane = useCallback(
     (pane: PaneId) => {

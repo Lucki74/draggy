@@ -1615,7 +1615,7 @@ export interface ChatSession {
   unread?: boolean;
   /** How much work the transcript shows. Missing means normal. */
   view?: import("./chat/transcriptView").TranscriptView;
-  /** Saved dock panes, active tab and width for this session. */
+  /** Dock panes, active tab and width for this session, kept until the app closes and never stored. */
   dock?: import("./app/dockLayout").DockLayout;
 }
 
