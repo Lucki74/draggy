@@ -1,6 +1,8 @@
 import { useContext } from "react";
 import ApprovalCard, { type ApprovalCardProps } from "../../chat/ApprovalCard";
 import { MANY_LINES, plainly } from "../../chat/approvalDisplay";
+import { fileName, useShownChange } from "../../chat/askedChange";
+import DiffBlock from "../../chat/DiffBlock";
 import { CONCERN_KEY } from "../../chat/concerns";
 import { Icon } from "../../ui";
 import { ProjectNameContext } from "./remoteContext";
@@ -10,6 +12,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
   const { step, t, onAnswer } = props;
   const project = useContext(ProjectNameContext);
   const approval = step.approval;
+  const change = useShownChange(step.answer ? undefined : approval?.change, approval?.target ?? "");
   if (!approval || step.answer || !onAnswer) return <ApprovalCard {...props} />;
 
   const command = approval.kind === "command";
@@ -29,10 +32,15 @@ export function RemoteApproval(props: ApprovalCardProps) {
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="r-ask">
       <h3>
         <Icon name={approval.concern || approval.sandbox || outside ? "shield-warning" : "shield"} size={20} />
-        {command ? t(typing ? "approvalTaskInput" : "remoteAskCommand") : t("remoteAskTool")}
+        {change && target ? t(change.title).replace("{name}", () => fileName(target)) : command ? t(typing ? "approvalTaskInput" : "remoteAskCommand") : t("remoteAskTool")}
       </h3>
       {command && typing && target == null ? (
         <p>{t("approvalTaskInputEmpty")}</p>
+      ) : change && target ? (
+        <>
+          {fileName(target) !== target && <p className="font-mono break-all">{target}</p>}
+          <DiffBlock before={change.before} after={change.after} asked={change} t={t} />
+        </>
       ) : (
         <pre>{command ? (target ?? approval.tool) : [approval.tool, target].filter(Boolean).join("\n")}</pre>
       )}

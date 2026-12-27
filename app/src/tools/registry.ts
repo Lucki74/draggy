@@ -1,6 +1,6 @@
 import type { TrackedImage } from "../images/imageTracker";
 import type { TrackedVideo } from "./video";
-import type { AppSettings, PermissionMode, SearchStep, UserQuestion, UserReply } from "../types";
+import type { AppSettings, AskedChange, PermissionMode, SearchStep, UserQuestion, UserReply } from "../types";
 import type { ToolAnnotations } from "../agent/permissions";
 import type { PlanItem } from "../plan/plan";
 import { logRendererEvent } from "../logger";
@@ -147,6 +147,8 @@ export interface ToolSpec {
   available?: (environment: ToolEnvironment) => boolean;
   /** Left out of the list a small model sees, to spare its context. It can still be called. */
   extended?: boolean;
+  /** What a call would write to a file, for the card that asks about it. */
+  change?: (args: Record<string, unknown>, context: ToolContext) => AskedChange;
   run: (args: Record<string, unknown>, context: ToolContext) => Promise<string | ToolOutcome>;
 }
 
@@ -315,6 +317,10 @@ export function requiredFor(name: string): string[] {
 
 export function annotationsFor(name: string): ToolAnnotations {
   return registry.get(name)?.annotations ?? {};
+}
+
+export function fileChange(name: string, args: Record<string, unknown>, context: ToolContext): AskedChange | undefined {
+  return registry.get(name)?.change?.(args, context);
 }
 
 export function toolGroup(name: string): ToolGroup | undefined {

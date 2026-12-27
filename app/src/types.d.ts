@@ -574,6 +574,17 @@ export interface SubagentStepState {
   reply?: string;
 }
 
+/** A write or an edit as the model asked for it, before it is made. */
+export interface AskedChange {
+  /** Where the file is: a subagent may work in a copy of the project of its own. */
+  workspaceId: string;
+  /** For an edit: the text it replaces. A write has none and replaces the whole file. */
+  find?: string;
+  text: string;
+  /** For an edit: in how many places `find` must stand. */
+  times?: number;
+}
+
 export interface SearchStep {
   id: string;
   type:
@@ -694,6 +705,8 @@ export interface SearchStep {
     outside?: boolean;
     /** Smart approvals: what the risk check found in the command, shown on the card. */
     concern?: import("./agent/smart").Concern;
+    /** What the call would write to the file `target` names, for the card. Gone once it is answered. */
+    change?: AskedChange;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;

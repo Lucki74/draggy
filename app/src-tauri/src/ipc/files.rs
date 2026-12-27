@@ -817,6 +817,10 @@ impl ChatFiles {
 }
 
 impl draggy_agent_tools::FileChannels for ChatFiles {
+    fn workspace(&self) -> &str {
+        &self.workspace
+    }
+
     fn read(&self, target: &str) -> Value {
         self.answer("read", |services| {
             read_now(services, &self.workspace, target)

@@ -10,11 +10,15 @@ interface DiffBlockProps {
   filePath?: string;
   /** Inside a card that already names the file: no frame and no header of its own. */
   bare?: boolean;
+  /** On the card that asks before the change is made: fewer lines at first, but every line on request. `numbered` is
+   * false when the lines were not found in the file, so nobody knows their numbers. */
+  asked?: { numbered: boolean };
   t: (key: string) => string;
 }
 
 /** How many lines are shown before the block asks to be opened up. */
 const PREVIEW_LINES = 14;
+const ASKED_LINES = 8;
 
 const TINTS: Record<DiffLine["kind"], string> = {
   added: "bg-[color-mix(in_srgb,var(--ok)_10%,transparent)] text-text-primary [&>span:nth-child(3)]:text-ok",
@@ -30,9 +34,12 @@ const MARKS: Record<DiffLine["kind"], string> = {
 
 /** What an edit did, in the usual diff shape. Never the whole file: the change should be checkable
  * at a glance, and larger ones can be opened. */
-export default function DiffBlock({ before, after, filePath, bare = false, t }: DiffBlockProps) {
-  const onOpenDiff = useContext(OpenDiffContext);
-  const diff = useMemo(() => diffLines(before, after), [before, after]);
+export default function DiffBlock({ before, after, filePath, bare = false, asked, t }: DiffBlockProps) {
+  const openDiff = useContext(OpenDiffContext);
+  // The diff pane shows changes that were made, so an asked one has nothing to open there.
+  const onOpenDiff = asked ? null : openDiff;
+  const every = asked !== undefined;
+  const diff = useMemo(() => diffLines(before, after, every), [before, after, every]);
   const [open, setOpen] = useState(false);
 
   if (diff.summary) {
@@ -79,8 +86,11 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
       : hunk.lines,
   );
 
-  const shown = open ? rows : rows.slice(0, PREVIEW_LINES);
-  const more = rows.length > PREVIEW_LINES;
+  const preview = asked ? ASKED_LINES : PREVIEW_LINES;
+  const shown = open ? rows : rows.slice(0, preview);
+  const more = rows.length > preview;
+  const numbered = asked?.numbered ?? true;
+  const numberAt = (line: number | null) => (line === null || !numbered ? "" : line + 1);
 
   return (
     <div dir="ltr" className={bare ? "" : "mt-1 overflow-hidden rounded-sm border border-rule bg-surface-base"}>
@@ -99,7 +109,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
         )}
       </div>}
 
-      <div className="max-h-[420px] overflow-y-auto overflow-x-hidden py-1">
+      <div tabIndex={asked && open ? 0 : undefined} className={`overflow-y-auto overflow-x-hidden py-1 ${asked ? "max-h-60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" : "max-h-[420px]"}`}>
         {shown.map((row, index) =>
           "gap" in row ? (
             <div
@@ -113,11 +123,11 @@ export default function DiffBlock({ before, after, filePath, bare = false, t }: 
               key={`${index}-${row.before}-${row.after}`}
               className={`flex font-mono text-[0.75rem] leading-5 ${TINTS[row.kind]}`}
             >
-              <span className="w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary">
-                {row.before === null ? "" : row.before + 1}
+              <span className={numbered ? "w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary" : "hidden"}>
+                {numberAt(row.before)}
               </span>
-              <span className="w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary">
-                {row.after === null ? "" : row.after + 1}
+              <span className={numbered ? "w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary" : "w-3 flex-shrink-0"}>
+                {numberAt(row.after)}
               </span>
               <span className="flex-shrink-0 select-none pe-2">
                 {MARKS[row.kind]}

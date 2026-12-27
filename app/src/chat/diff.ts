@@ -124,7 +124,8 @@ function toHunks(lines: DiffLine[]): DiffHunk[] {
   return hunks;
 }
 
-export function diffLines(beforeText: string, afterText: string): FileDiff {
+/** `every` lists a change too big to line up as all its old lines and then all its new ones, not as a count. */
+export function diffLines(beforeText: string, afterText: string, every = false): FileDiff {
   const before = split(beforeText);
   const after = split(afterText);
 
@@ -153,10 +154,8 @@ export function diffLines(beforeText: string, afterText: string): FileDiff {
     return { hunks: [], added: 0, removed: 0 };
   }
 
-  if (
-    beforeMiddle.length > MAX_ALIGNED_LINES ||
-    afterMiddle.length > MAX_ALIGNED_LINES
-  ) {
+  const long = beforeMiddle.length > MAX_ALIGNED_LINES || afterMiddle.length > MAX_ALIGNED_LINES;
+  if (long && !every) {
     return {
       hunks: [],
       added: afterMiddle.length,
@@ -165,7 +164,12 @@ export function diffLines(beforeText: string, afterText: string): FileDiff {
     };
   }
 
-  const middle = alignMiddle(beforeMiddle, afterMiddle);
+  const middle: DiffLine[] = long
+    ? [
+        ...beforeMiddle.map((text, index) => ({ kind: "removed" as const, text, before: index, after: null })),
+        ...afterMiddle.map((text, index) => ({ kind: "added" as const, text, before: null, after: index })),
+      ]
+    : alignMiddle(beforeMiddle, afterMiddle);
 
   const lines: DiffLine[] = [
     ...before.slice(0, start).map((text, index) => ({

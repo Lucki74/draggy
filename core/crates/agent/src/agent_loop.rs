@@ -964,6 +964,10 @@ pub const TOOL_IMAGES_TEXT: &str = "Image from the tool result above.";
 pub trait ToolRuntime {
     /// What a tool can do to the world. An unknown tool reads as the cautious answer.
     fn annotations(&self, name: &str) -> ToolAnnotations;
+    /// What a call would write to a file, for the card that asks about it. None for a call that changes no file.
+    fn file_change(&self, _name: &str, _args: &Value) -> Option<Value> {
+        None
+    }
     /// Runs one tool and returns what the model reads back. An unknown name returns a message, not an error.
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String;
     /// Lets the tools rewrite the wire before each model call, as research receipts shrink read pages.
@@ -3917,6 +3921,9 @@ impl<'a> Turn<'a> {
         } else if call.left_yolo {
             approval.extra.insert("outside".into(), json!(true));
         }
+        if let Some(change) = self.ports.tools.file_change(name, call.args) {
+            approval.extra.insert("change".into(), change);
+        }
         pending.approval = Some(approval);
         self.push_step(pending);
         // The card has to be on screen before the answer is awaited.
@@ -3932,9 +3939,13 @@ impl<'a> Turn<'a> {
             tracing::warn!(target: "agent.loop", tool = name, "approval unavailable, call refused");
             return nobody_to_ask(name);
         };
-        self.patch_step(&id, "answer,isComplete", |step| {
+        self.patch_step(&id, "answer,isComplete,approval", |step| {
             step.answer = Some(answer.as_str().into());
             step.is_complete = Some(true);
+            // The edit's own step keeps what changed, so the chat does not store it twice.
+            if let Some(approval) = step.approval.as_mut() {
+                approval.extra.remove("change");
+            }
         });
         self.sync_steps();
 
