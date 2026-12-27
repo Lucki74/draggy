@@ -140,7 +140,7 @@ const generateImage: ToolSpec = {
       const dropped = result.referenceDropped
         ? ` The reference ${reference?.image.id ?? "picture"} was not used, because this image model cannot start from a picture or the file was gone, so it was drawn from the prompt alone. Tell the user.`
         : "";
-      return `TOOL RESULT (generate_image): Saved ${result.path} as ${tracked.id}${size}. The user can already see the picture; do not describe it as if they cannot. To show it in your answer, put {image}${tracked.id}|${info.title || "A short title"}{image} on a line of its own.${dropped}`;
+      return `TOOL RESULT (generate_image): Saved ${result.path} as ${tracked.id}${size}. The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {image}${tracked.id}|${info.title || "A short title"}{image} on a line of its own.${dropped}`;
     }
     if (result.code === "E_CANCELLED") return "TOOL RESULT (generate_image): The user stopped the image before it was finished.";
     if (result.code === "E_EXISTS") {

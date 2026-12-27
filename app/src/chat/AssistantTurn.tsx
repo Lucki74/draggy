@@ -19,6 +19,7 @@ import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
 import SubagentChat from "./SubagentChat";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
+import MadeThings from "./MadeThings";
 import TurnActions from "./TurnActions";
 import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
@@ -325,6 +326,9 @@ export function AssistantTurn({
     else segments.push([step]);
   }
 
+  const drawsBody = (!isFailed || hasGeneratedText) && !bodyInStep;
+  const drawnTexts = [...segments.flat().filter((step) => step.type === "text").map((step) => step.content), ...(drawsBody ? [text] : [])];
+
   // A yes to an approval shows as the call it allowed, so only the verbose view keeps the card.
   const drawsNothing = (step: SearchStep) =>
     (step.type === "approval" && Boolean(step.answer) && step.answer !== "no" && view !== "verbose") ||
@@ -430,7 +434,7 @@ export function AssistantTurn({
             <TurnTime key="time" turnId={msg.id} running={runningNow} durationMs={displayMsg.metrics?.totalMs} t={t} />
           ) : null,
           ...segments.map(drawSegment),
-          (!isFailed || hasGeneratedText) && !bodyInStep ? (
+          drawsBody ? (
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
                 <StreamingMarkdown
@@ -446,6 +450,8 @@ export function AssistantTurn({
           ) : null,
           // After the reply text: before it, React would move the text past this once it is no longer a step.
           isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
+          // While the reply is written, its text may still place them.
+          runningNow ? null : <MadeThings key="made" messageId={msg.id} steps={steps} drawn={drawnTexts} />,
           isFailed ? (
             <div
               key="failure"

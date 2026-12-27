@@ -138,7 +138,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
     );
   // An ID the chat does not have draws nothing rather than a broken icon.
   if (!shown || broken) return null;
-  const name = title || (tracked?.origin === "attached" ? tracked.label : "") || (web ? hostnameOf(wanted) : wanted);
+  const name = title || tracked?.label || (web ? hostnameOf(wanted) : wanted);
 
   return (
     <>
