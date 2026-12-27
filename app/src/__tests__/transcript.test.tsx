@@ -319,9 +319,12 @@ describe("opening a saved chat", () => {
     ];
     keepPlace();
     stops.forEach((stop) => stop());
+    height = 4000;
     render(transcript(savedChat("c1")));
+    // Before any size is reported, so the start of the chat never shows. The end of the stand-in is at the top
+    // edge, so the row is near enough to be drawn, however long that takes.
+    expect(top).toBe(1300);
     grow(4000);
-    // The end of the stand-in is at the top edge, so the row is near enough to be drawn, however long that takes.
     expect(top).toBe(1300);
     act(() => vi.advanceTimersByTime(10_000));
     long = 2300;
