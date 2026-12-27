@@ -41,7 +41,7 @@ export function EffortBackdrop({ level, quiet }: EffortBackdropProps) {
         if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
         const box = canvas.getBoundingClientRect();
         const gauge = canvas.closest("form")?.querySelector('[data-testid="effort-gauge"]')?.getBoundingClientRect();
-        const origin = gauge ? { x: gauge.left - box.left + gauge.width / 2, y: gauge.top - box.top + gauge.height / 2 } : { x: 26, y: box.height - 46 };
+        const origin = gauge ? { x: gauge.left - box.left + gauge.width / 2, y: gauge.top - box.top + gauge.height / 2 } : { x: box.width / 2, y: box.height / 2 };
         engine.current.play(from, to, origin);
         // quiet is read at the moment of the change only.
         // eslint-disable-next-line react-hooks/exhaustive-deps

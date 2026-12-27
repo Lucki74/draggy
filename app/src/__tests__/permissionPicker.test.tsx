@@ -93,7 +93,7 @@ describe("PermissionPicker warning", () => {
     renderClosed(true);
 
     expect(screen.queryByTestId("permission-shield")).toBeNull();
-    // It takes the shield's place on the rail button.
+    // It takes the shield's place on the button.
     const pill = screen.getByRole("button", { name: /Plan only/ });
     expect(pill.firstElementChild?.contains(screen.getByTestId("no-tools-warning"))).toBe(true);
 
