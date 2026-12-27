@@ -30,10 +30,20 @@ export function decodeImageChoice(value: string): ImageModelChoice {
   return { source: "local", model: "" };
 }
 
-/** Whether a saved provider model has left the list, as when its provider stopped making pictures. */
-export function cloudImageGone(choice: ImageModelChoice, cloud: CloudImageProvider[]): boolean {
-  if (choice.source !== "cloud" || !choice.model) return false;
-  return !cloud.some((provider) => provider.id === choice.provider && provider.models.includes(choice.model));
+/** What `images:cloud-models` answers. */
+export interface CloudImageList {
+  providers: CloudImageProvider[];
+  /** Providers that make pictures but have no key the app can read. */
+  unconnected: { id: string; name: string }[];
+}
+
+/** Why a saved provider model cannot be used: its provider has no key, or no longer offers it. */
+export function cloudImageProblem(choice: ImageModelChoice, list: CloudImageList): { keyless: string } | "gone" | null {
+  if (choice.source !== "cloud" || !choice.model) return null;
+  const keyless = list.unconnected.find((provider) => provider.id === choice.provider);
+  if (keyless) return { keyless: keyless.name };
+  const offered = list.providers.some((provider) => provider.id === choice.provider && provider.models.includes(choice.model));
+  return offered ? null : "gone";
 }
 
 /**

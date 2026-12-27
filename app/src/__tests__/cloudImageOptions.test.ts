@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { cloudImageGone, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
+import { cloudImageProblem, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
 import { migrateImageModel } from "../app/settings";
 
 describe("image model migration", () => {
@@ -36,18 +36,26 @@ describe("image picker values", () => {
   });
 });
 
-describe("a saved image model that left the list", () => {
-  const cloud = [{ id: "openai", name: "OpenAI", models: ["gpt-image-2.6-flare"] }];
+describe("a saved image model that cannot be used", () => {
+  const list = {
+    providers: [{ id: "openai", name: "OpenAI", models: ["gpt-image-2.6-flare"] }],
+    unconnected: [{ id: "gemini", name: "Google Gemini" }],
+  };
+  const saved = (provider: string, model: string) => cloudImageProblem({ source: "cloud", provider, model }, list);
 
-  it("is gone when its provider lists it no more or makes no pictures at all", () => {
-    expect(cloudImageGone({ source: "cloud", provider: "openai", model: "gpt-image-2.6-flare" }, cloud)).toBe(false);
-    expect(cloudImageGone({ source: "cloud", provider: "openai", model: "old" }, cloud)).toBe(true);
-    expect(cloudImageGone({ source: "cloud", provider: "together", model: "black-forest-labs/FLUX.2-pro" }, cloud)).toBe(true);
+  it("is gone when its provider is connected without it, or makes no pictures", () => {
+    expect(saved("openai", "gpt-image-2.6-flare")).toBeNull();
+    expect(saved("openai", "old")).toBe("gone");
+    expect(saved("together", "black-forest-labs/FLUX.2-pro")).toBe("gone");
+  });
+
+  it("is not gone when only the key is missing", () => {
+    expect(saved("gemini", "gemini-3.1-flash-image")).toEqual({ keyless: "Google Gemini" });
   });
 
   it("is never a local or automatic choice", () => {
-    expect(cloudImageGone({ source: "local", model: "sdxl-turbo" }, cloud)).toBe(false);
-    expect(cloudImageGone({ source: "local", model: "" }, [])).toBe(false);
+    expect(cloudImageProblem({ source: "local", model: "sdxl-turbo" }, list)).toBeNull();
+    expect(cloudImageProblem({ source: "local", model: "" }, list)).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type CloudImageProvider, cloudImageGone, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
+import { type CloudImageList, cloudImageProblem, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
 import { Button as UiButton } from "../ui/Button";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
 import { formatBytes } from "../formatBytes";
@@ -75,15 +75,21 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   const imageEngine = useImageEngine();
   const imageModels = imageEngine.models.filter((entry) => entry.installed);
   // Null until the list has answered, so a saved model is not called gone while it loads.
-  const [cloudListed, setCloudImage] = useState<CloudImageProvider[] | null>(null);
-  const cloudImage = cloudListed ?? [];
-  const imageGone = cloudListed !== null && cloudImageGone(settings.imageModel, cloudListed);
+  const [cloudListed, setCloudListed] = useState<CloudImageList | null>(null);
+  const cloudImage = cloudListed?.providers ?? [];
+  const imageProblem = cloudListed && cloudImageProblem(settings.imageModel, cloudListed);
+  const imageNote =
+    imageProblem === "gone"
+      ? fill(t("imageModelGone"), { model: settings.imageModel.model })
+      : imageProblem
+        ? fill(t("imageModelNoKey"), { provider: imageProblem.keyless, model: settings.imageModel.model })
+        : undefined;
   useEffect(() => {
     let live = true;
     void window.draggy?.images
       ?.cloudModels()
       .then((reply) => {
-        if (live) setCloudImage(reply?.providers ?? []);
+        if (live && reply) setCloudListed(reply);
       })
       .catch(swallowed("settings", "the main process already logged this call"));
     return () => {
@@ -212,8 +218,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
       </Group>
 
       <Group title={t("capabilityImageGeneration")}>
-        <Row label={t("imageModel")} description={imageGone ? fill(t("imageModelGone"), { model: settings.imageModel.model }) : undefined}>
-          {imageModels.length === 0 && cloudImage.length === 0 && !imageGone ? (
+        <Row label={t("imageModel")} description={imageNote}>
+          {imageModels.length === 0 && cloudImage.length === 0 && !imageNote ? (
             <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (
             <Select
