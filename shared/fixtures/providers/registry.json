@@ -34,11 +34,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -64,11 +64,11 @@
                 "enabled": false,
                 "pinnedModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "knownModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "promptProfile": "auto",
                 "modelOverrides": {},
@@ -93,11 +93,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -171,11 +171,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -197,11 +197,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -231,11 +231,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -272,11 +272,11 @@
                 "enabled": false,
                 "pinnedModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "knownModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "promptProfile": "auto",
                 "modelOverrides": {},
@@ -303,11 +303,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -346,11 +346,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -642,6 +642,125 @@
       }
     },
     {
+      "name": "DeepSeek and OpenAI models that were shut down hand their tick to the one that took over",
+      "input": {
+        "store": {
+          "providers": {
+            "instances": [
+              {
+                "id": "deepseek",
+                "type": "deepseek",
+                "label": "DeepSeek",
+                "enabled": false,
+                "promptProfile": "auto",
+                "modelOverrides": {},
+                "pinnedModels": [
+                  "deepseek-chat",
+                  "deepseek-reasoner",
+                  "deepseek-v4-pro"
+                ]
+              },
+              {
+                "id": "openai",
+                "type": "openai",
+                "label": "OpenAI",
+                "enabled": false,
+                "promptProfile": "auto",
+                "modelOverrides": {},
+                "pinnedModels": [
+                  "gpt-5.5",
+                  "gpt-5-mini"
+                ]
+              }
+            ]
+          }
+        },
+        "ops": [
+          {
+            "op": "list"
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "value": [
+              {
+                "id": "deepseek",
+                "type": "deepseek",
+                "label": "DeepSeek",
+                "enabled": false,
+                "promptProfile": "auto",
+                "modelOverrides": {},
+                "pinnedModels": [
+                  "deepseek-flash",
+                  "deepseek-v4-pro"
+                ],
+                "name": "DeepSeek",
+                "kind": "cloud",
+                "protocol": "openai",
+                "baseUrl": "https://api.deepseek.com/v1",
+                "hasKey": false,
+                "keyHint": "",
+                "needsKey": true,
+                "newModels": []
+              },
+              {
+                "id": "openai",
+                "type": "openai",
+                "label": "OpenAI",
+                "enabled": false,
+                "promptProfile": "auto",
+                "modelOverrides": {},
+                "pinnedModels": [
+                  "gpt-5.5",
+                  "gpt-6-luna"
+                ],
+                "name": "OpenAI",
+                "kind": "cloud",
+                "protocol": "openai",
+                "baseUrl": "https://api.openai.com/v1",
+                "hasKey": false,
+                "keyHint": "",
+                "needsKey": true,
+                "newModels": []
+              }
+            ]
+          }
+        ],
+        "providers": {
+          "instances": [
+            {
+              "id": "deepseek",
+              "type": "deepseek",
+              "label": "DeepSeek",
+              "enabled": false,
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "pinnedModels": [
+                "deepseek-chat",
+                "deepseek-reasoner",
+                "deepseek-v4-pro"
+              ]
+            },
+            {
+              "id": "openai",
+              "type": "openai",
+              "label": "OpenAI",
+              "enabled": false,
+              "promptProfile": "auto",
+              "modelOverrides": {},
+              "pinnedModels": [
+                "gpt-5.5",
+                "gpt-5-mini"
+              ]
+            }
+          ]
+        },
+        "vault": {}
+      }
+    },
+    {
       "name": "the key goes to the keystore, and only its last four characters are listed",
       "input": {
         "ops": [
@@ -675,11 +794,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -701,11 +820,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -728,11 +847,11 @@
                 "enabled": false,
                 "pinnedModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "knownModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "promptProfile": "auto",
                 "modelOverrides": {},
@@ -756,11 +875,11 @@
                 "enabled": false,
                 "pinnedModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "knownModels": [
                   "gpt-5.5",
-                  "gpt-5-mini"
+                  "gpt-6-luna"
                 ],
                 "promptProfile": "auto",
                 "modelOverrides": {}
@@ -781,11 +900,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -838,11 +957,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -867,11 +986,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -893,11 +1012,11 @@
               "enabled": true,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -921,11 +1040,11 @@
               "enabled": true,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -972,11 +1091,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1006,11 +1125,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -1137,11 +1256,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1163,11 +1282,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1238,11 +1357,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1264,11 +1383,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1290,11 +1409,11 @@
               "enabled": true,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1316,11 +1435,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1344,11 +1463,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -1387,11 +1506,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -1418,11 +1537,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -2114,11 +2233,11 @@
               "enabled": false,
               "pinnedModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -2144,7 +2263,7 @@
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {},
@@ -2170,7 +2289,7 @@
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
@@ -2190,7 +2309,7 @@
               ],
               "knownModels": [
                 "gpt-5.5",
-                "gpt-5-mini"
+                "gpt-6-luna"
               ],
               "promptProfile": "auto",
               "modelOverrides": {}
