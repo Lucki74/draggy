@@ -770,11 +770,11 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         await flush();
         break;
       case "enqueue":
-        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never);
+        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never, op.typedText as string | undefined, op.agent as never);
         await flush();
         break;
       case "editQueued":
-        manager.editQueued(op.chatId as string, queuedId(op), op.content as string);
+        manager.editQueued(op.chatId as string, queuedId(op), op.content as string, op.typedText as string | undefined, op.agent as never);
         break;
       case "removeQueued":
         manager.removeQueued(op.chatId as string, queuedId(op));

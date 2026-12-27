@@ -100,7 +100,7 @@ import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, Ses
 import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
-import { startAgentSend } from "../chat/agentPolicy";
+import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
 import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
 import { takePendingNoLimits } from "../noLimits/chatFlag";
 import { useNoLimits } from "../noLimits/useNoLimits";
@@ -783,6 +783,14 @@ export default function AppShell({
     ? (selectedChatId ?? visibleSessions[0]?.id ?? blankChatId)
     : selectedChatId;
 
+  /** Calls `send` with the agent a typed line runs, or shows why that agent cannot run. */
+  const withAgent = (typedText: string | undefined, send: (agent: AgentTurn | undefined) => void) => {
+    const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
+    void startAgentSend(typedText, getCustomCommands(), permissionMode, canUse, allToolNames(), send).then(setAgentErrors, (error: unknown) =>
+      setAgentErrors([String(error)]),
+    );
+  };
+
   const measureConversation = runs.measure;
   const queueChatId = currentChatId ?? null;
   const composerQueue: ComposerQueue | undefined = queueChatId
@@ -790,11 +798,13 @@ export default function AppShell({
         chatId: queueChatId,
         queue: runs.queues[queueChatId] ?? [],
         pendingSteers: runs.pendingSteers[queueChatId] ?? [],
-        enqueue: (content, attachments) => runs.enqueue(queueChatId, content, attachments),
+        enqueue: (content, attachments, typedText) =>
+          withAgent(typedText, (agent) => runs.enqueue(queueChatId, content, attachments, typedText, agent)),
         steer: (content) => runs.steer(queueChatId, content),
         unsteer: (index) => runs.unsteer(queueChatId, index),
-        sendNow: (content, attachments) => runs.sendNow(queueChatId, content, attachments),
-        editQueued: (id, content) => runs.editQueued(queueChatId, id, content),
+        sendNow: (content, attachments, typedText) =>
+          withAgent(typedText, (agent) => runs.sendNow(queueChatId, content, attachments, typedText, agent)),
+        editQueued: (id, content, typedText) => withAgent(typedText, (agent) => runs.editQueued(queueChatId, id, content, typedText, agent)),
         removeQueued: (id) => runs.removeQueued(queueChatId, id),
         moveQueued: (id, offset) => runs.moveQueued(queueChatId, id, offset),
         sendQueuedNow: (id) => runs.sendQueuedNow(queueChatId, id),
@@ -1723,10 +1733,7 @@ export default function AppShell({
           chatNotice={chatNotice}
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
-            const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
-            void startAgentSend(typedText, getCustomCommands(), permissionMode, canUse, allToolNames(), (agent) =>
-              runs.send(chatId, content, attachments, typedText, agent),
-            ).then(setAgentErrors, (error: unknown) => setAgentErrors([String(error)]));
+            withAgent(typedText, (agent) => runs.send(chatId, content, attachments, typedText, agent));
           }}
           onRegenerateChat={onRegenerateChat}
           onSwitchVersionChat={onSwitchVersionChat}

@@ -26,7 +26,7 @@ import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
-import { ComposerQueueContext } from "./composerQueue";
+import { ComposerQueueContext, typedLine } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
@@ -389,6 +389,12 @@ export function Composer({
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
+    /** The prompt of a custom command with the line as typed. Any other text stays as it is. */
+    const expandTyped = (line: string): { content: string; typedText?: string } => {
+        const content = expandCommands?.(line) ?? line;
+        return content === line ? { content } : { content, typedText: line };
+    };
+
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
         if (needsImageModel) return;
@@ -396,20 +402,24 @@ export function Composer({
             onStopGeneration();
             return;
         }
-        const content = withoutControlChars(input).trim();
+        const { content, typedText } = expandTyped(withoutControlChars(input).trim());
         if (!content && attachedFiles.length === 0) return;
-        // A steer note carries no attachments, so files fall back to the queue.
-        if (mode === "queue" || (mode === "steer" && attachedFiles.length > 0)) queued.enqueue(content, attachedFiles);
-        else if (mode === "steer") queued.steer(content);
-        else queued.sendNow(content, attachedFiles);
+        // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
+        if (mode === "now") queued.sendNow(content, attachedFiles, typedText);
+        else if (mode === "queue" || typedText || attachedFiles.length > 0) queued.enqueue(content, attachedFiles, typedText);
+        else queued.steer(content);
         setInput("");
         clearAttachments();
     };
 
     const saveEdit = () => {
         if (!editing) return;
-        const text = editing.text.trim();
-        if (text) queued?.editQueued(editing.id, text);
+        const line = editing.text.trim();
+        const item = queue.find((one) => one.id === editing.id);
+        if (line && item && line !== typedLine(item)) {
+            const { content, typedText } = expandTyped(line);
+            queued?.editQueued(editing.id, content, typedText);
+        }
         setEditing(null);
         inputRef.current?.focus();
     };
@@ -438,13 +448,7 @@ export function Composer({
         // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
         let typedText: string | undefined;
         if (command?.id === "image") sanitizedInput = `Generate an image: ${command.argument}`;
-        else if (expandCommands) {
-            const expanded = expandCommands(sanitizedInput);
-            if (expanded !== sanitizedInput) {
-                typedText = sanitizedInput;
-                sanitizedInput = expanded;
-            }
-        }
+        else ({ content: sanitizedInput, typedText } = expandTyped(sanitizedInput));
 
         onSendMessage(sanitizedInput, attachedFiles, typedText);
         setInput("");
@@ -918,7 +922,7 @@ export function Composer({
                                     if (e.key === "ArrowUp" && !input && queue.length > 0) {
                                         e.preventDefault();
                                         const last = queue[queue.length - 1];
-                                        setEditing({ id: last.id, text: last.content });
+                                        setEditing({ id: last.id, text: typedLine(last) });
                                         return;
                                     }
                                     if (e.key === "Enter" && modHeld(e)) {

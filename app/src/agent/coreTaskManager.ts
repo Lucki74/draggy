@@ -345,10 +345,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     run: async () => {},
     send: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "send", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    sendNow: (chatId, content, attachments, typedText?: string, agent?: Parameters<TaskManager["send"]>[4]) =>
+    sendNow: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "sendNow", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    enqueue: (chatId, content, attachments) =>
-      forward({ type: "enqueue", chatId, content, attachments, title: titleFor(content, attachments) }),
+    enqueue: (chatId, content, attachments, typedText, agent) =>
+      forward({ type: "enqueue", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
     steer: (chatId, content) => forward({ type: "steer", chatId, content, title: titleFor(content) }),
     unsteer: (chatId, index) => {
       const notes = steers[chatId] ?? [];
@@ -358,7 +358,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       forward({ type: "unsteer", chatId, note: notes[index] });
       return true;
     },
-    editQueued: (chatId, id, content) => forward({ type: "editQueued", chatId, id, content }),
+    editQueued: (chatId, id, content, typedText, agent) => forward({ type: "editQueued", chatId, id, content, typedText, agent }),
     removeQueued: (chatId, id) => forward({ type: "removeQueued", chatId, id }),
     moveQueued: (chatId, id, offset) => forward({ type: "moveQueued", chatId, id, offset }),
     sendQueuedNow: (chatId, id) => forward({ type: "sendQueuedNow", chatId, id }),

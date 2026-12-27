@@ -1102,6 +1102,8 @@ fn a_queue_survives_a_reopen() {
         chat_id: CHAT.to_owned(),
         content: "Later".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     let reopened = Harness::open(
@@ -1466,6 +1468,8 @@ fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
         chat_id: CHAT.to_owned(),
         content: "And this".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     go.store(true, Ordering::SeqCst);
@@ -1936,6 +1940,8 @@ fn a_quit_as_a_turn_ends_keeps_the_queued_message_exactly_once() {
         chat_id: CHAT.to_owned(),
         content: "Later".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     // The window holds the chat as it was before the queued message was taken in, and its quit flush writes it.
@@ -2476,6 +2482,8 @@ fn queues_imported_after_the_owner_started_are_held_and_kept() {
         chat_id: CHAT.to_owned(),
         content: "Typed here".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     let queues = harness.storage.load_queues().expect("queues");

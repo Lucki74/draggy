@@ -60,7 +60,7 @@ describe("Composer while a reply generates", () => {
     fireEvent.change(field(), { target: { value: "later thing" } });
     fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
 
-    expect(queue.enqueue).toHaveBeenCalledWith("later thing", []);
+    expect(queue.enqueue).toHaveBeenCalledWith("later thing", [], undefined);
     expect(queue.steer).not.toHaveBeenCalled();
   });
 
@@ -76,7 +76,7 @@ describe("Composer while a reply generates", () => {
     fireEvent.keyDown(field(), { key: "Enter" });
 
     expect(queue.steer).not.toHaveBeenCalled();
-    expect(queue.enqueue).toHaveBeenCalledWith("look at this", [{ name: "screenshot.png", type: "image/png" }]);
+    expect(queue.enqueue).toHaveBeenCalledWith("look at this", [{ name: "screenshot.png", type: "image/png" }], undefined);
   });
 
   it("Ctrl+Shift+Enter sends now with its attachments", () => {
@@ -90,7 +90,7 @@ describe("Composer while a reply generates", () => {
     fireEvent.change(field(), { target: { value: "right now" } });
     fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true, shiftKey: true });
 
-    expect(queue.sendNow).toHaveBeenCalledWith("right now", [{ name: "screenshot.png", type: "image/png" }]);
+    expect(queue.sendNow).toHaveBeenCalledWith("right now", [{ name: "screenshot.png", type: "image/png" }], undefined);
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
@@ -229,7 +229,7 @@ describe("Composer queue editing", () => {
     fireEvent.change(editor, { target: { value: "reworded" } });
     fireEvent.keyDown(editor, { key: "Enter" });
 
-    expect(queue.editQueued).toHaveBeenCalledWith("b", "reworded");
+    expect(queue.editQueued).toHaveBeenCalledWith("b", "reworded", undefined);
     expect(screen.queryByRole("textbox", { name: "Edit" })).toBeNull();
   });
 

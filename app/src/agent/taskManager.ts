@@ -215,7 +215,7 @@ export interface TaskManager {
   subscribe: (listener: (running: string[]) => void) => () => void;
   /** Holds a message until the running turn ends, then sends it; sends at once when idle. */
   enqueue: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) => void;
-  editQueued: (chatId: string, id: string, content: string) => void;
+  editQueued: (chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) => void;
   removeQueued: (chatId: string, id: string) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
@@ -227,7 +227,7 @@ export interface TaskManager {
   /** Takes back a note the running turn has not read yet; false once it was read. */
   unsteer: (chatId: string, index: number) => boolean;
   /** Stops the running turn and sends this in its place. */
-  sendNow: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  sendNow: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   /** A message written outside any turn, as Talk mode keeps a spoken one; only a manager whose chats Rust writes has
    * it. The first one starts the chat with `title`. */
   appendMessage?: (chatId: string, message: Message, title: string) => void;
@@ -1424,8 +1424,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
   }
 
-  function editQueued(chatId: string, id: string, content: string) {
-    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content } : item)));
+  /** The new wording may be another command, or none, so the typed line and the agent change with it. */
+  function editQueued(chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) {
+    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content, typedText, agent } : item)));
   }
 
   function removeQueued(chatId: string, id: string) {
