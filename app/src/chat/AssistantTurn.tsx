@@ -446,7 +446,6 @@ export function AssistantTurn({
               ]
             : []),
           ...rest.map(renderSegment),
-          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           (!isFailed || hasGeneratedText) && !bodyInStep ? (
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
@@ -461,6 +460,8 @@ export function AssistantTurn({
               )}
             </div>
           ) : null,
+          // After the reply text: before it, React would move the text past this once it is no longer a step.
+          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           isFailed ? (
             <div
               key="failure"
