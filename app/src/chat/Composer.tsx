@@ -50,6 +50,7 @@ import type {
 } from "../types";
 import { effectiveEffort, nextEffort } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
+import { useUnfinished } from "../reload/unfinished";
 
 const MAX_INPUT_HEIGHT = 200;
 /** A short window caps the field sooner, so the buttons under it stay in view. */
@@ -265,6 +266,7 @@ export function Composer({
     const queued = queueCtx?.chatId === chat.id ? queueCtx : null;
     const queue = queued?.queue ?? [];
     const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+    useUnfinished("text", Boolean(editing && queue.some((item) => item.id === editing.id && item.content !== editing.text)));
     const [mention, setMention] = useState<Mention | null>(null);
     const [mentionIndex, setMentionIndex] = useState(0);
     const mentionHits = useMentionHits(mention?.query ?? null, workContext?.searchFiles);

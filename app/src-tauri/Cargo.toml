@@ -81,8 +81,13 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
 tauri-plugin-updater = "2.14"
 
+# The version portable-pty answers with, to read a terminal's mode.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", default-features = false, features = ["term"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "3", features = ["v2_24"] }
+gtk = "0.19"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]

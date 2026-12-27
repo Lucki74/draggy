@@ -1,7 +1,7 @@
 import React from "react";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
-import { keyLabel } from "./shortcuts";
+import { keyLabel, onMac } from "./shortcuts";
 
 export interface ShortcutsSheetProps {
   open: boolean;
@@ -30,6 +30,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("settings"), keys: [keyLabel("Mod+,")] },
         { label: t("settingsSearch"), keys: [keyLabel("Mod+F")] },
         { label: t("toggleSidebar"), keys: [keyLabel("Mod+B")] },
+        { label: t("reloadWindow"), keys: onMac() ? [keyLabel("Mod+R")] : [keyLabel("Mod+R"), "F5"] },
         { label: t("stopGenerating"), keys: ["Esc"] },
       ],
     },
@@ -49,6 +50,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("projectFiles"), keys: [keyLabel("Mod+Shift+F")] },
         { label: t("diffPane"), keys: [keyLabel("Mod+Shift+D")] },
         { label: t("browser"), keys: [keyLabel("Mod+Shift+B")] },
+        { label: t("reloadPage"), keys: [keyLabel("Mod+R")] },
         { label: t("plan"), keys: [keyLabel("Mod+Shift+L")] },
         { label: t("terminal"), keys: [keyLabel("Mod+Shift+T")] },
         { label: t("sendToBackground"), keys: [keyLabel("Mod+Alt+B")] },

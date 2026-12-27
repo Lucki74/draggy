@@ -1,3 +1,4 @@
+import { holdReload } from "../reload/unfinished";
 import { onDiskChange, openState, pathKey, type CanvasState } from "./drafts";
 
 /** Edits that were not on disk yet when their file was closed, kept until the file is opened again. */
@@ -7,6 +8,11 @@ const keyOf = (workspaceId: string, path: string) => `${workspaceId}\n${pathKey(
 
 /** The last write of each file that is still on its way. */
 const writes = new Map<string, Promise<unknown>>();
+
+holdReload({
+  list: () => [...unsaved].map(() => "text" as const),
+  save: () => Promise.allSettled([...writes.values()]),
+});
 
 /** Resolves once every write of the file asked for so far has ended, well or not. */
 export async function writesEnded(workspaceId: string, path: string): Promise<void> {

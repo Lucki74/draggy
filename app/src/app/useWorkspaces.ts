@@ -20,6 +20,8 @@ export interface WorkspaceStore {
   active: Workspace;
   /** Whether the list has arrived. Until then the projects are missing from `workspaces`, and `active` is a stand-in. */
   listed: boolean;
+  /** The project that opens, known before the list is read. `active` stands in for it until then. */
+  activeId: string;
   select: (id: string) => void;
   /** Asks for a folder, makes a project of it at the given permission mode, and switches to it. */
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
@@ -230,6 +232,7 @@ export function useWorkspaces(): WorkspaceStore {
     workspaces,
     active,
     listed,
+    activeId,
     select,
     addProject,
     addTask,

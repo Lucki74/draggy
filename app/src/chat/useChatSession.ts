@@ -63,6 +63,7 @@ import type {
     VideoRef,
 } from "../types";
 import { logRendererError, swallowed } from "../logger";
+import { useUnfinished } from "../reload/unfinished";
 
 const MEASURE_DELAY_MS = 400;
 /** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
@@ -150,6 +151,7 @@ export function useChatSession({
     const [fileErrors, setFileErrors] = useState<string[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
     const [micState, setMicState] = useState<MicState>("idle");
+    useUnfinished("dictation", micState !== "idle");
     const [micDetail, setMicDetail] = useState("");
     const [micAnalyser, setMicAnalyser] = useState<AnalyserNode | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);

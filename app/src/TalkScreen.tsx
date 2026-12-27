@@ -16,6 +16,7 @@ import VoicePackSetup from "./voice/VoicePackSetup";
 import VoicePicker from "./voice/VoicePicker";
 import { useVoicePack } from "./voice/useVoicePack";
 import { hearthHeat, isMicBlocked } from "./voice/talkHeat";
+import { useUnfinished } from "./reload/unfinished";
 import { emptyConversationView, openConversation, planFor } from "./voice/conversation";
 import { usesNativeVoice } from "./voice/nativeVoice";
 import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
@@ -57,6 +58,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
 
   const [view, setView] = useState<ConversationView>(() => ({ ...emptyConversationView(), stage: "starting" }));
   const [step, setStep] = useState<StartupStep>({ label: "", percent: 0, measured: false });
+  useUnfinished("talk", view.stage === "live");
   const [failure, setFailure] = useState<Failure>(null);
   const [voiceError, setVoiceError] = useState("");
   const [history, setHistory] = useState(false);

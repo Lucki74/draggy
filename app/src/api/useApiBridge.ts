@@ -4,6 +4,7 @@ import { answerApiRequest, pickModel } from "./answer";
 import { budgetStop } from "../stats/budgetGuard";
 import type { AppSettings } from "../types";
 import { logRendererError, swallowed } from "../logger";
+import { holdReload } from "../reload/unfinished";
 
 interface BridgeInput {
   model: string | null;
@@ -25,6 +26,7 @@ export function useApiBridge(input: BridgeInput): void {
     if (!bridge) return;
 
     const running = new Map<string, AbortController>();
+    const letReload = holdReload({ list: () => [...running].map(() => "apiRequest" as const) });
 
     const stopRequests = bridge.onRequest(({ id, request, defaultModel, webTools }) => {
       const controller = new AbortController();
@@ -89,6 +91,7 @@ export function useApiBridge(input: BridgeInput): void {
       stopRequests();
       stopPrepares();
       stopAborts();
+      letReload();
       for (const controller of running.values()) controller.abort();
       running.clear();
     };

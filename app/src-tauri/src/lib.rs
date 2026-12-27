@@ -20,6 +20,7 @@ pub mod paths;
 pub mod pricing;
 pub mod proc_log;
 pub mod quit;
+mod reload_key;
 pub mod secrets;
 pub mod splash;
 pub mod storage;
@@ -369,7 +370,12 @@ pub fn run() {
             "The local chat gateway could not be set up: {error}"
         ));
     }
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(reload_key::menu)
+        .on_menu_event(|app, event| reload_key::on_menu(app, event.id.as_ref()));
+    let builder = builder
         // Must come first so a second launch is caught before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);

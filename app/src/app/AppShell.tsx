@@ -11,6 +11,9 @@ import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
 import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
+import { providePlace, returningTo } from "../reload/place";
+import { askToReload } from "../reload/reload";
+import { useUnfinished, whileUnfinished } from "../reload/unfinished";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
 import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
@@ -103,8 +106,8 @@ import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, QueuedMessage, SessionImportRefusal, Workspace } from "../types";
-import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, viewOf, type TranscriptView } from "../chat/transcriptView";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace, QueuedMessage } from "../types";
+import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView, viewOf } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
@@ -171,11 +174,13 @@ export default function AppShell({
   const t = useTranslator(settings.language);
   setUiLanguage(settings.language);
 
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const workspaces = useWorkspaces();
+  const [returning] = useState(() => returningTo(workspaces.activeId));
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(returning?.chatId ?? null);
   /** Why the last typed agent command was not sent. Cleared by the next send. */
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
   const [openedAt] = useState(() => Date.now());
-  const [viewMode, setViewMode] = useState<ViewMode>("chat");
+  const [viewMode, setViewMode] = useState<ViewMode>(returning?.view ?? "chat");
   useEffect(() => {
     logBreadcrumb(`screen:${viewMode}`);
   }, [viewMode]);
@@ -186,9 +191,10 @@ export default function AppShell({
   // Read again on leaving settings, where an engine or a model may have been installed.
   const imageEngine = useImageEngine(viewMode);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({
-    tab: "general",
+    tab: returning?.settingsTab ?? "general",
     id: 0,
   });
+  const settingsTab = useRef(settingsRequest.tab);
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [indexedWorkspaces, setIndexedWorkspaces] = useState<string[]>([]);
   // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
@@ -198,7 +204,7 @@ export default function AppShell({
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
   const watchingRef = useRef<string | null>(null);
-  const [canvas, setCanvas] = useState<{ workspaceId: string; path: string } | null>(null);
+  const [canvas, setCanvas] = useState<{ workspaceId: string; path: string } | null>(returning?.canvas ?? null);
 
   const [sidebarOpen, setSidebarOpen] = useState(
     () => localStorage.getItem("draggy_sidebar_open") !== "false",
@@ -233,7 +239,6 @@ export default function AppShell({
   const [coreRuntime] = useState(() => settings.agentRuntime === "core" && Boolean(window.draggy?.agent));
   const store = useSessions(coreRuntime ? "core" : "web");
   useRecheckOnline();
-  const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
@@ -264,7 +269,7 @@ export default function AppShell({
     dockOverlay,
     observeWorkArea,
     paneResize,
-  } = useShellLayout({ canvasPath });
+  } = useShellLayout({ canvasPath, initialRightPaneWidth: returning?.dockWidth });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
 
@@ -504,6 +509,9 @@ export default function AppShell({
     selectChatModel: onSelectModel,
     ready: store.hydrated && workspaces.workspaces.length > 0,
   });
+  // Under "core" replies run in Rust, and the reloaded window finds them there.
+  useUnfinished("reply", coreRuntime ? 0 : runs.running.length, runs.stopAll);
+  useUnfinished("queuedFiles", !coreRuntime && Object.values(runs.queues).flat().some((message) => message.attachments?.length));
   // Read again when a reply starts or ends, which is when a model gets loaded.
 
   useEffect(() => {
@@ -811,8 +819,13 @@ export default function AppShell({
 
   const blankChatId = `blank-${active.id}`;
 
+  // A chat of another project would get the messages typed here without being on screen.
+  // Until the list of projects is read, `active` only stands in for the one that opens.
+  const selected = store.sessions.find((session) => session.id === selectedChatId);
+  const elsewhere = selected !== undefined && ![active.id, workspaces.activeId].includes(workspaceIdOf(selected));
+
   const currentChatId = store.hydrated
-    ? (selectedChatId ?? visibleSessions[0]?.id ?? blankChatId)
+    ? ((elsewhere ? null : selectedChatId) ?? visibleSessions[0]?.id ?? blankChatId)
     : selectedChatId;
 
   /** Calls `send` with the agent a typed line runs, or shows why that agent cannot run. */
@@ -1089,7 +1102,19 @@ export default function AppShell({
   const [shownHere, setShownHere] = useState<readonly string[]>([]);
   const dockHidden = Boolean(settings.dockHidden) && !(currentChatId && shownHere.includes(currentChatId));
 
-  const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>({});
+  const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>(returning?.docks ?? {});
+  useEffect(() =>
+    providePlace(() => ({
+      workspaceId: workspaces.activeId,
+      chatId: currentChatId,
+      // Talk opens the microphone by itself, which nobody asked for after a reload.
+      view: viewMode === "talk" ? "chat" : viewMode,
+      settingsTab: settingsTab.current,
+      docks: dockLayoutsByChat,
+      dockWidth: rightPaneWidth,
+      canvas,
+    })),
+  );
 
   const currentDockLayout = useMemo<DockLayout>(() => {
     const stored =
@@ -1462,6 +1487,17 @@ export default function AppShell({
             },
           ]
         : []),
+      {
+        id: "action-reload",
+        label: t("reloadWindow"),
+        category: t("paletteSectionActions"),
+        icon: "arrow-clockwise",
+        shortcut: keyLabel("Mod+R"),
+        onSelect: () => {
+          setPaletteOpen(false);
+          askToReload();
+        },
+      },
       {
         id: "action-shortcuts",
         label: t("keyboardShortcuts"),
@@ -1937,7 +1973,7 @@ export default function AppShell({
           onApproval={runs.answerApproval}
           onRevert={handleRevert}
           onInitProject={draftProject}
-          onCompact={() => runs.compact(currentChatId!)}
+          onCompact={() => whileUnfinished("reply", runs.compact(currentChatId!))}
           composerQueue={composerQueue}
           onOpenUsage={handleOpenUsage}
           onMeasureContext={measureContext}
@@ -2063,6 +2099,7 @@ export default function AppShell({
             onClearSessions={() => clearSide("code")}
             onLibraryChange={refreshLibraryReadiness}
             startDownloads={startDownloads}
+            onTabChange={(tab) => void (settingsTab.current = tab)}
             onClose={closeSettings}
             active={viewMode === "settings"}
           />

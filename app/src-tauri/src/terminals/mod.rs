@@ -4,6 +4,7 @@ pub mod commands;
 pub mod elevate;
 pub mod launch;
 pub mod pipe;
+mod processes;
 pub mod pty;
 pub mod sanitize;
 pub mod tasks;

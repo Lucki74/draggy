@@ -9,6 +9,7 @@ import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
+import { providePageInPane } from "../reload/reload";
 import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
@@ -137,6 +138,18 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
       api.setVisible(false);
     };
   }, [nativeShows]);
+
+  // The reload key does what the bar's button does, and nothing where that button is off.
+  useEffect(() =>
+    providePageInPane({
+      holds: (element) => bodyRef.current?.parentElement?.contains(element) ?? false,
+      nativeShown: () => nativeShows,
+      reload: () => {
+        if (showAgent && agent.mode === "takeover") void window.draggy?.browserAgent.sendInput({ kind: "history", action: "reload" });
+        else if (!showAgent && !showSetup && hasPage) void window.draggy?.browserBar.action("reload");
+      },
+    }),
+  );
 
   const pane = window.draggy?.browserPane;
   const selectUserTab = (index: number) => {

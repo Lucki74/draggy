@@ -5,11 +5,12 @@ import ChatScreen from "../ChatScreen";
 import { toWireMessage } from "../agent/agentLoop";
 import { defaultSettings } from "../app/settings";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
-import { MOST_SAVED_PASTE_CHARS, readDraft, updateDraft } from "../chat/composerDrafts";
+import { keepDraftFiles, MOST_SAVED_PASTE_CHARS, readDraft, updateDraft } from "../chat/composerDrafts";
 import { cardText, fileNames, LONG_PASTE_CHARS, pastedFile, pastedLabel } from "../chat/pastedText";
 import { QueueCard } from "../chat/QueueCard";
 import { translations } from "../translations";
 import type { Attachment, ChatSession, Message, QueuedMessage } from "../types";
+import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 
 /** A long paste sits in the message box as a card, and the question around it stays readable. */
 
@@ -314,6 +315,31 @@ describe("a card after a restart", () => {
     drafts.updateDraft("draft_new_chat", () => ({ files: [] }));
     vi.resetModules();
     expect((await import("../chat/composerDrafts")).readDraft("draft_new_chat").files).toEqual([]);
+  });
+
+  it("comes back once after a reload, in its place among the other files", async () => {
+    installFakeDraggyApi();
+    const kept = new Map<string, string>();
+    Object.assign(window.draggy!.db!, {
+      get: async (key: string) => ({ success: true, value: kept.get(key) ?? null }),
+      set: async (key: string, value: string) => (kept.set(key, value), { success: true }),
+    });
+    const file = (name: string): Attachment => ({ name, type: "text/plain", content: name });
+    // The same text pasted twice is two cards, and the second long one is more than the browser storage takes.
+    const files = [file("plan.txt"), pastedFile(LOG, t), pastedFile(LOG, t), file("notes.txt")];
+    updateDraft("draft_c1", () => ({ files }));
+    const tooLong = pastedFile("x".repeat(MOST_SAVED_PASTE_CHARS), t);
+    updateDraft("draft_c2", () => ({ files: [tooLong] }));
+    expect(await keepDraftFiles()).toBe(true);
+    vi.resetModules();
+    const drafts = await import("../chat/composerDrafts");
+    // The chat is on screen, with the cards that survive by themselves, before the rest is read.
+    expect(drafts.readDraft("draft_c1").files).toHaveLength(2);
+    await drafts.restoreDraftFiles();
+    expect(drafts.readDraft("draft_c1").files).toEqual(files);
+    expect(drafts.readDraft("draft_c2").files).toEqual([tooLong]);
+    clearFakeDraggyApi();
+    sessionStorage.clear();
   });
 
   const pasteInto = (key: string, length: number) => updateDraft(key, () => ({ files: [pastedFile("x".repeat(length), t)] }));
