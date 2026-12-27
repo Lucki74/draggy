@@ -26,7 +26,7 @@ export interface TranscriptProps {
   onRewind?: (index: number) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
-  copyToClipboard: (text: string, idx: number) => Promise<void>;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => Promise<void>;
   t: (key: string) => string;
 }
 

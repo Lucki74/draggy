@@ -1,22 +1,8 @@
 import type React from "react";
+import { codeHtml, isSkipped, plainText, toPasteHtml } from "./pasteHtml";
 
 /** Copying part of a rendered reply gives back Markdown, so lists, code, links and emphasis
  * survive a paste into a plain text editor. The HTML stays on the clipboard for rich editors. */
-
-const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "svg", "SVG", "INPUT"]);
-
-const isSkipped = (element: Element) =>
-  SKIPPED_TAGS.has(element.tagName) ||
-  element.hasAttribute("data-copy-skip") ||
-  element.getAttribute("aria-hidden") === "true";
-
-/** Text of an element, leaving out what is skipped, such as a code block's header. */
-function plainText(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-  if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return "";
-  if (node instanceof Element && isSkipped(node)) return "";
-  return [...node.childNodes].map(plainText).join("");
-}
 
 const block = (text: string) => `\n\n${text.trim()}\n\n`;
 
@@ -136,6 +122,12 @@ export function toMarkdown(root: Node): string {
   return tidy(children(root));
 }
 
+/** Whether a selection stays within one code block, where every line break is content. */
+function isInCode(selection: Selection): boolean {
+  const around = selection.getRangeAt(0).commonAncestorContainer;
+  return Boolean((around instanceof Element ? around : around.parentElement)?.closest("[data-code]"));
+}
+
 /** Copy handler for a rendered reply. A selection inside one run of text is left to the browser. */
 export function copyAsMarkdown(event: React.ClipboardEvent) {
   const selection = window.getSelection();
@@ -150,7 +142,8 @@ export function copyAsMarkdown(event: React.ClipboardEvent) {
   const markdown = toMarkdown(holder);
   if (!markdown) return;
 
-  event.clipboardData.setData("text/plain", markdown);
-  event.clipboardData.setData("text/html", holder.innerHTML);
+  const code = isInCode(selection) ? plainText(holder) : null;
+  event.clipboardData.setData("text/plain", code ?? markdown);
+  event.clipboardData.setData("text/html", code === null ? toPasteHtml(holder) : codeHtml(code));
   event.preventDefault();
 }
