@@ -11,7 +11,7 @@ const BACKGROUND_LIGHT: [u8; 3] = [0xf5, 0xf7, 0xf9];
 const BACKGROUND_DARK: [u8; 3] = [0x0e, 0x10, 0x12];
 
 /// The colour themes of src/app/themes.ts: name, whether it is dark, canvas.
-const COLOR_THEMES: [(&str, bool, [u8; 3]); 15] = [
+const COLOR_THEMES: [(&str, bool, [u8; 3]); 16] = [
     ("black", true, [0x00, 0x00, 0x00]),
     ("graphite", true, [0x1c, 0x1c, 0x1e]),
     ("midnight", true, [0x0b, 0x10, 0x20]),
@@ -21,6 +21,7 @@ const COLOR_THEMES: [(&str, bool, [u8; 3]); 15] = [
     ("plum", true, [0x17, 0x0f, 0x1f]),
     ("wine", true, [0x1c, 0x0c, 0x11]),
     ("cocoa", true, [0x1a, 0x13, 0x0e]),
+    ("white", false, [0xfa, 0xfa, 0xfa]),
     ("paper", false, [0xf8, 0xf3, 0xe7]),
     ("sand", false, [0xf3, 0xe9, 0xdd]),
     ("mint", false, [0xeb, 0xf6, 0xef]),
