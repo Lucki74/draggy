@@ -389,8 +389,11 @@ export function Composer({
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
-    /** The prompt of a custom command with the line as typed. Any other text stays as it is. */
+    /** What a typed line is sent as, idle or during a reply: a custom command's prompt with the line as typed, or the line itself. */
     const expandTyped = (line: string): { content: string; typedText?: string } => {
+        const command = parseSlashArgument(line);
+        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
+        if (command?.id === "image") return { content: `Generate an image: ${command.argument}` };
         const content = expandCommands?.(line) ?? line;
         return content === line ? { content } : { content, typedText: line };
     };
@@ -433,11 +436,11 @@ export function Composer({
         }
         if (unavailable) return;
 
-        let sanitizedInput = withoutControlChars(input).trim();
+        const line = withoutControlChars(input).trim();
 
-        if (!sanitizedInput && attachedFiles.length === 0) return;
+        if (!line && attachedFiles.length === 0) return;
 
-        const command = parseSlashArgument(sanitizedInput);
+        const command = parseSlashArgument(line);
         if (command?.id === "compact-limit") {
             if (setCompactLimit(command.argument)) {
                 setInput("");
@@ -445,12 +448,8 @@ export function Composer({
             return;
         }
 
-        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
-        let typedText: string | undefined;
-        if (command?.id === "image") sanitizedInput = `Generate an image: ${command.argument}`;
-        else ({ content: sanitizedInput, typedText } = expandTyped(sanitizedInput));
-
-        onSendMessage(sanitizedInput, attachedFiles, typedText);
+        const { content, typedText } = expandTyped(line);
+        onSendMessage(content, attachedFiles, typedText);
         setInput("");
         // Sent with this message; left in place they would ride along on the next one.
         clearAttachments();

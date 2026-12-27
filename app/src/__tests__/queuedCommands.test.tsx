@@ -51,11 +51,13 @@ function newest() {
   return { asked: request.messages[request.messages.length - 1].content, agent: request.agent };
 }
 
-describe("a custom command typed while a reply is written", () => {
+describe("a command typed while a reply is written", () => {
   beforeEach(async () => {
     turns.length = 0;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
     installFakeDraggyApi();
+    const { sd } = (window as unknown as { draggy: { sd: Record<string, unknown> } }).draggy;
+    sd.status = async () => ({ success: true, installed: true, runner: null, runners: [], defaultRunner: null, model: "", models: [], ready: true });
     render(<App />);
     await screen.findByRole("radio", { name: "Chat" }, FIRST_LOAD);
     await settle();
@@ -137,7 +139,40 @@ describe("a custom command typed while a reply is written", () => {
     expect(newest()).toEqual({ asked: "Just say hi", agent: null });
   });
 
-  it("leaves a built-in command and plain text as they were", async () => {
+  it("asks for a picture with /image as it does when idle, however it is sent", async () => {
+    await type("/image a cat");
+    const idle = newest().asked;
+    expect(idle).toBe("Generate an image: a cat");
+
+    await type("/image a cat", { ctrlKey: true });
+    await endTurn();
+    expect(newest().asked).toBe(idle);
+
+    await type("/image a cat", { ctrlKey: true, shiftKey: true });
+    expect(turns).toHaveLength(3);
+    expect(newest().asked).toBe(idle);
+
+    // A note the reply never read is sent after it.
+    await type("/image a cat");
+    expect(turns).toHaveLength(3);
+    await endTurn();
+    expect(turns).toHaveLength(4);
+    expect(newest().asked).toBe(idle);
+  });
+
+  it("asks for a picture when a queued message is edited into /image", async () => {
+    await type("Hello");
+    await type("later", { ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Edit" });
+    fireEvent.change(editor, { target: { value: "/image a dog" } });
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }));
+    await settle();
+    await endTurn();
+    expect(newest().asked).toBe("Generate an image: a dog");
+  });
+
+  it("leaves other text that starts with a slash as it is", async () => {
     await type("Hello");
     await type("/dev/null is a file", { ctrlKey: true });
     await endTurn();
