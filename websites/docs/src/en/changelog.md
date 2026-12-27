@@ -6,6 +6,21 @@ section: reference
 
 Every build of Draggy is a release on GitHub, with its notes and installers: [Draggy releases](https://github.com/Lucki74/draggy/releases).
 
+## Build 21
+
+- Answers can hold drawings: pages, charts and 3D scenes appear right in the chat. See [Drawings and 3D scenes](doc:chat-and-code#drawings).
+- **White** is a new light theme in `Settings → Appearance`.
+- Settings are grouped by what they are about, and the search finds any setting.
+- **Notify me when an answer is ready** in General sends a system notification when an answer is done or Draggy needs you.
+- Voice mode speaks English with seven voices and has push to talk. Talk now also answers with models that always think first.
+- Thinking and tool calls show as quiet lines, the model menu shows logos, and a long paste becomes a card in the message box.
+- Subagents can run at the same time.
+- Setup lets you choose the drive that stores models.
+- The browser pane blocks ads on macOS and Linux.
+- PDF exports on macOS have numbered A4 pages.
+- Arabic and Hebrew answers run from right to left.
+- Together AI is no longer offered for pictures, because it stops making them on January 4. OpenAI ends its voice on January 6, and Talk then uses a voice on your computer.
+
 ## Build 20
 
 - **Smart approvals** in the Code settings let a small risk model on your computer run low-risk sandbox commands without asking. Anything it flags or cannot rate still asks. It is off until you turn it on and agree to download the model.

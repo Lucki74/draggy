@@ -66,6 +66,12 @@ Guardar la edición de un mensaje que enviaste también vuelve a ese mensaje: se
 
 **Bifurcar el chat desde aquí** copia en cambio el chat hasta un mensaje en un chat nuevo. Los cambios hechos en el chat original no se pueden deshacer desde la copia.
 
+## Dibujos y escenas 3D {#drawings}
+
+Pide un gráfico, una tarjeta, un diseño de página o una escena 3D, y el modelo puede dibujarlo directamente en el chat. Un dibujo funciona separado del resto de Draggy y no carga nada de la web.
+
+En Linux funcionan los botones y las partes móviles de un dibujo. En Windows y macOS están desactivados por ahora: allí una escena 3D se queda quieta y puedes girarla a mano.
+
 ## Exportar conversaciones
 
 **Exportar…** en el menú de sesión de la barra lateral abre **Exportar el chat**. Elige un **Formato**, Markdown (`.md`), HTML (`.html`) o PDF (`.pdf`), y si incluir **Incluir las llamadas a herramientas** e **Incluir el razonamiento**. El archivo también contiene las diferencias de código y las métricas de generación.

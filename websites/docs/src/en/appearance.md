@@ -6,7 +6,7 @@ section: customize
 
 ## Theme
 
-`Settings → Appearance` has light, dark and 15 color themes: nine dark ones and six light ones. Turn on Match system to follow your computer's light or dark setting. The drawing at the top of the page shows your choice right away.
+`Settings → Appearance` has light, dark and 16 color themes: nine dark ones and seven light ones. Turn on Match system to follow your computer's light or dark setting. The drawing at the top of the page shows your choice right away.
 
 ![Draggy's Appearance settings: a drawing of the app, Match system, accent color, text size and the dark themes.](shot:app-settings-appearance)
 

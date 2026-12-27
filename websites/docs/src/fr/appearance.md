@@ -6,7 +6,7 @@ section: customize
 
 ## Thème
 
-`Paramètres → Apparence` propose le clair, le sombre et 15 thèmes de couleur : neuf sombres et six clairs. Activez « Comme le système » pour suivre le réglage clair ou sombre de votre ordinateur. Le dessin en haut de la page montre votre choix tout de suite.
+`Paramètres → Apparence` propose le clair, le sombre et 16 thèmes de couleur : neuf sombres et sept clairs. Activez « Comme le système » pour suivre le réglage clair ou sombre de votre ordinateur. Le dessin en haut de la page montre votre choix tout de suite.
 
 ![Les paramètres Apparence de Draggy : un dessin de l'application, « Comme le système », la couleur d'accent, la taille du texte et les thèmes sombres.](shot:app-settings-appearance)
 
