@@ -1,6 +1,6 @@
 //! The gateway every model request goes through. A provider's model is routed to its adapter, its request is sent
 //! to that instance's own address, and its answer comes back in llama-server's shape. A runtime-backed account has
-//! no address, so its answer comes from the account runtime. The built-in engine is passed through untouched.
+//! no address, so its answer comes from the account runtime. The built-in engine is passed through, less the pictures it refuses.
 //! Answers are written to a `ReplySink` as they are made, so a stream reaches the renderer chunk by chunk and a
 //! reader that goes away stops the upstream request.
 
@@ -19,7 +19,7 @@ use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
 use crate::facts::{Learned, Lesson};
 use crate::http::{
-    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, read_text,
+    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, Whole, read_text,
 };
 use crate::js::truthy;
 use crate::registry::{InstanceConnection, Keystore, KvStore, Registry};
@@ -560,15 +560,31 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         if let Some(cid) = cid {
             headers.insert("x-request-id".to_owned(), cid.to_owned());
         }
-        let (head, mut body) = self.http.open(&HttpRequest {
+        let mut asked = HttpRequest {
             method: Method::Post,
             url,
             headers,
-            body: Some(request.body.clone()),
+            body: pictures::webp_as_png(&request.body).or_else(|| Some(request.body.clone())),
             timeout_ms: None,
             // The built-in engine runs under Draggy's watch, and a large model may need hours for a long prompt.
             silence_ms: None,
-        })?;
+        };
+        let (mut head, mut body) = self.http.open(&asked)?;
+        // A chat sends its old pictures every time, so one the engine cannot read would end it for good.
+        if !head.ok() {
+            let error = read_text(body.as_mut())?;
+            let readable = error
+                .contains(pictures::REFUSAL)
+                .then(|| pictures::without_unreadable(asked.body.as_deref()?))
+                .flatten();
+            if readable.is_some() {
+                warn!(target: "providers.gateway", "engine refused a picture, asked again without it");
+                asked.body = readable;
+                (head, body) = self.http.open(&asked)?;
+            } else {
+                body = Box::new(Whole::from(error));
+            }
+        }
         let mut out: BTreeMap<String, String> = head
             .headers
             .iter()
@@ -1083,5 +1099,6 @@ fn completion_value(answer: &Completion) -> Value {
     )
 }
 
+mod pictures;
 #[cfg(test)]
 mod tests;

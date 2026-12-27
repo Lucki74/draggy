@@ -13,6 +13,8 @@ workspace = true
 draggy-js = { path = "../js" }
 base64 = "0.22"
 fancy-regex = "0.19"
+image-webp = "0.2.5"
+png = "0.18.1"
 regex = "1"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
