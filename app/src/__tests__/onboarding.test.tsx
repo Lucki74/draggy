@@ -373,7 +373,7 @@ describe("the preferences step", () => {
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     expect(screen.getByRole("switch", { name: en("showMetrics") })).toBeTruthy();
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
-    const thinking = screen.getByRole("radiogroup", { name: en("thinking") });
+    const thinking = screen.getByRole("radiogroup", { name: en("effort") });
     expect(within(thinking).getByRole("radio", { name: en("effortMax") }).getAttribute("aria-checked")).toBe("true");
   });
 

@@ -92,7 +92,7 @@ export default function BudgetsGroup({ settings, onUpdate, t }: BudgetsGroupProp
 
   return (
     <Group title={t("budgetTitle")}>
-      <Row label={t("budgetEnable")}>
+      <Row label={t("budgetEnable")} description={t("budgetEnableHint")}>
         <Toggle checked={budgets.enabled} onChange={(enabled) => save({ enabled })} label={t("budgetEnable")} />
       </Row>
       {budgets.enabled && (

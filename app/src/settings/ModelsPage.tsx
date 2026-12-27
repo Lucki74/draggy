@@ -252,7 +252,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         </Row>
         <Block>
           <div data-setting={t("compactLimitSetting")}>
-            <p className="mb-3 text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="mb-3 mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{t("compactLimitHint")}</p>
             <CompactLimitField
               key={String(settings.compactLimit)}
               limit={settings.compactLimit ?? null}

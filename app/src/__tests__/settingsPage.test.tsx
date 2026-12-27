@@ -324,7 +324,7 @@ describe("Code's preferences", () => {
   it("writes thinking to Code's own field", async () => {
     const { onUpdate } = renderSettings("code");
 
-    const thinking = screen.getByRole("radiogroup", { name: "Thinking" });
+    const thinking = screen.getByRole("radiogroup", { name: "Thinking effort" });
     await act(async () => within(thinking).getByRole("radio", { name: "High" }).click());
 
     expect(onUpdate).toHaveBeenCalledWith({ codeDefaultEffort: "high", codeEffort: "high" });

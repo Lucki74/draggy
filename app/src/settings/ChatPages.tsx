@@ -177,18 +177,18 @@ export function ChatPreferencesPage({
             onChange={onSelectChatModel}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.defaultEffort}
             options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
             onChange={(defaultEffort) => onUpdate({ defaultEffort, effort: defaultEffort })}
           />
         </Row>
-        <Row label={t("allowMaxInChat")}>
+        <Row label={t("allowMaxInChat")} description={t("allowMaxInChatHint")}>
           <Toggle label={t("allowMaxInChat")} checked={settings.allowMaxInChat} onChange={(allowMaxInChat) => onUpdate({ allowMaxInChat })} />
         </Row>
-        <Row label={t("newChatStart")}>
+        <Row label={t("newChatStart")} description={t("newChatStartHint")}>
           <Segmented
             label={t("newChatStart")}
             value={settings.newChatStart}

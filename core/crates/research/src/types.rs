@@ -72,7 +72,7 @@ impl Depth {
     }
 }
 
-/// The limits of one depth. The first six match `DEPTHS` in `run.ts`; the two caps are Rust-only hard stops.
+/// The limits of one depth. All but `max_queries`, a Rust-only hard stop, match `DEPTHS` in `run.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DepthSpec {

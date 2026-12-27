@@ -202,11 +202,11 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
             onChange={(searchProvider) => onUpdate({ searchProvider: searchProvider as SearchProvider })}
           />
         </Row>
-        <ServiceKeyRow id="openalex" label={t("openAlexKey")} t={t} />
-        <ServiceKeyRow id="github" label={t("githubToken")} t={t} />
+        <ServiceKeyRow id="openalex" label={t("openAlexKey")} hint={t("openAlexKeyHint")} t={t} />
+        <ServiceKeyRow id="github" label={t("githubToken")} hint={t("githubTokenHint")} t={t} />
       </Group>
 
-      <Group title={t("researchRunTitle")}>
+      <Group title={t("researchRunTitle")} description={t("researchGroupHint")}>
         <Row label={t("researchModelStart")} description={t("researchModelStartHint")}>
           <Toggle
             checked={settings.researchModelStart}
@@ -214,7 +214,7 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
             label={t("researchModelStart")}
           />
         </Row>
-        <Row label={t("researchMaxDepth")}>
+        <Row label={t("researchMaxDepth")} description={t("researchMaxDepthHint")}>
           <Select
             label={t("researchMaxDepth")}
             value={settings.researchMaxDepth}
@@ -222,7 +222,7 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
             onChange={(researchMaxDepth) => onUpdate({ researchMaxDepth: researchMaxDepth as AppSettings["researchMaxDepth"] })}
           />
         </Row>
-        <Row label={t("researchKeep")}>
+        <Row label={t("researchKeep")} description={t("researchKeepHint")}>
           <Select
             label={t("researchKeep")}
             value={settings.researchKeep}
@@ -327,7 +327,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
 }
 
 /** Write-only, like a provider's key: nothing of the key comes back, only whether one is set. */
-export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; label: string; t: Translate }) {
+export function ServiceKeyRow({ id, label, hint, t }: { id: "openalex" | "github"; label: string; hint?: string; t: Translate }) {
   const [status, setStatus] = useState<{ hasKey: boolean; keystore: boolean } | null>(null);
   const [draft, setDraft] = useState("");
   const { ask, dialog } = useConfirm(t);
@@ -345,7 +345,7 @@ export function ServiceKeyRow({ id, label, t }: { id: "openalex" | "github"; lab
   };
 
   return (
-    <Row label={label} description={status && !status.keystore ? t("searchKeyThisRun") : undefined}>
+    <Row label={label} description={status && !status.keystore ? t("searchKeyThisRun") : hint}>
       <div className="flex w-full items-center gap-2 sm:w-auto">
         <input
           type="password"
