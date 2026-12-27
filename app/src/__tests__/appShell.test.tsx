@@ -616,6 +616,33 @@ describe("closing the Browser pane", () => {
   });
 });
 
+describe("a request for the Browser pane", () => {
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("opens it in the chat that was drawn a moment ago", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    const api = installFakeDraggyApi();
+    const chat = {
+      id: "trips", title: "Trips", updatedAt: 1,
+      messages: [{ id: "u", role: "user", content: "Do fewer people cycle in the rain?" }],
+    };
+    Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [chat] }) });
+    // Right after the chat is drawn, before React runs the effects that wait for the next free moment.
+    const drawn = new MutationObserver(() => {
+      if (!document.body.textContent?.includes(chat.messages[0].content)) return;
+      drawn.disconnect();
+      api.browserPaneOpen.emit();
+    });
+    drawn.observe(document.body, { childList: true, subtree: true });
+    render(<App />);
+    expect(await screen.findByRole("tab", { name: /Browser/ }, FIRST_LOAD)).toBeTruthy();
+  });
+});
+
 /** The runtime is picked once, in AppShell, from the hidden setting: a wrong test there would ship "core" to everyone. */
 describe("the agent runtime the window loads with", () => {
   let api: FakeApi;
