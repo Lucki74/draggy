@@ -225,6 +225,12 @@ Documentation screenshots come from `npm run shots` (the docs screenshots) and `
 - Look at every generation-dependent shot before publishing it.
 - Each build's release notes replace the previous ones: keep only the notes file for the current build, `.github/RELEASE-NOTES-BUILD-X.md` during preparation and `.github/RELEASE-NOTES-BUILD-<n>.md` once the build number is set.
 
+## Waiting on slow commands
+
+- Send quick calls (`git diff`, `ls`, reading a file) on their own, not in the same batch as a build, a test suite or a release check. Many agent tools hold a batch back until its slowest call is done, so a read that takes a tenth of a second can cost minutes.
+- Run a command that takes longer than about 30 seconds in the background if your tool can, keep working, and act on its completion notice. Don't wait with `sleep` or a polling loop.
+- When nothing sends a notice, such as a CI run, wait on the condition itself (`gh run watch`, `gh pr checks --watch`) rather than sleeping for a guessed time.
+
 ## Environment notes
 
 - Bash heredocs can consume backslash escape characters; write Python or Node helper scripts when authoring complex strings.
