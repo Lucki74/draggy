@@ -145,7 +145,8 @@ describe("daylight saving", () => {
     process.env.TZ = "America/New_York";
   });
   afterAll(() => {
-    process.env.TZ = zone;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   });
 
   it("misses a run in the skipped hour and runs a repeated hour once, as the clock note says", () => {

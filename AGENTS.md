@@ -40,7 +40,7 @@ Run every command below from `app/`.
 npm run check
 ```
 
-Typecheck, lint, and run the test suite (`tsc -b`, `eslint .`, `vitest run`). Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS. For the macOS VM sandbox, `sandbox-macos.yml` runs the same three in `app/sandbox/`, and clippy and the tests of `draggy-tools`, on macOS for pull requests and pushes to `main` that touch them.
+Typecheck, lint, and run the test suite (`tsc`, `eslint .`, `vitest run`). The typecheck uses TypeScript 7, installed as `typescript-native`, while `typescript` stays on 6 for ESLint. Use `npm run typecheck`, since `npx tsc` runs 6. Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS. It runs the same three in `app/sandbox/` on Linux and macOS.
 
 ```bash
 npm run tauri:dev
@@ -224,6 +224,12 @@ Documentation screenshots come from `npm run shots` (the docs screenshots) and `
 - Set `TEMP` and `TMP` to a neutral folder such as `C:\demo` first, so settings screenshots do not show your user name.
 - Look at every generation-dependent shot before publishing it.
 - Each build's release notes replace the previous ones: keep only the notes file for the current build, `.github/RELEASE-NOTES-BUILD-X.md` during preparation and `.github/RELEASE-NOTES-BUILD-<n>.md` once the build number is set.
+
+## Waiting on slow commands
+
+- Send quick calls (`git diff`, `ls`, reading a file) on their own, not in the same batch as a build or a test suite. Many agent tools hold a batch back until its slowest call is done, so a read that takes a tenth of a second can cost minutes.
+- Run a command that takes longer than about 30 seconds in the background if your tool can, keep working, and act on its completion notice. Don't wait with `sleep` or a polling loop.
+- When nothing sends a notice, such as a CI run, wait on the condition itself, in the background if your tool can (`gh run watch --exit-status`, `gh pr checks --watch`), rather than sleeping for a guessed time. Without `--exit-status`, `gh run watch` succeeds even when the run failed.
 
 ## Environment notes
 

@@ -24,7 +24,7 @@ npm run tauri:dev
 npm run check
 ```
 
-Typecheck, lint and the tests (`tsc -b`, `eslint .`, `vitest run`). CI runs the same command, plus `cargo fmt --check`, `cargo clippy` and `cargo test` in `app/src-tauri/`. On Windows, `npm run tauri:build` stages the sidecar and writes the NSIS installer into `src-tauri/target/release/bundle/nsis/`. On macOS and Linux, use `npx tauri build`.
+Typecheck, lint and the tests (`tsc`, `eslint .`, `vitest run`). CI runs the same command, plus `cargo fmt --check`, `cargo clippy` and `cargo test` in `app/src-tauri/`. On Windows, `npm run tauri:build` stages the sidecar and writes the NSIS installer into `src-tauri/target/release/bundle/nsis/`. On macOS and Linux, use `npx tauri build`.
 
 ## How it is laid out
 

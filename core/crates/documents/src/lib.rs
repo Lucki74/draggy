@@ -11,6 +11,7 @@ pub mod office_files;
 pub mod office_html;
 pub mod office_markdown;
 pub mod office_pdf;
+mod office_pdf_letters;
 pub mod office_pptx;
 pub mod office_read;
 pub mod office_xlsx;
