@@ -179,7 +179,13 @@ jobs:
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item $policy -Force | Out-Null
           Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
+          # The app asks WSL for its sandbox image at start. That boots a virtual machine, and about one runner in
+          # twelve was lost with it, so WSL's container tool is out of the way here.
+          $wslc = "$env:ProgramFiles\WSL\wslc.exe"
+          if (Test-Path $wslc) { Rename-Item $wslc wslc.off -ErrorAction Stop }
           npm run e2e
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Get-Process vmwp -ErrorAction Ignore) { throw 'The app started a virtual machine, which can take the runner down.' }
 
   check:
     # The ruleset requires this exact name. Without a matrix, a skipped run still reports it.
