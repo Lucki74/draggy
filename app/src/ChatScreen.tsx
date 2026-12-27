@@ -4,6 +4,7 @@ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { Transcript } from "./chat/Transcript";
 import { Composer, type WorkContext } from "./chat/Composer";
 import { useChatSession } from "./chat/useChatSession";
+import { usePastedText } from "./chat/usePastedText";
 import { useToollessPlan } from "./chat/useToollessPlan";
 import { pickGreeting } from "./greetings";
 import TypedGreeting from "./TypedGreeting";
@@ -147,6 +148,15 @@ export default function ChatScreen({
     t,
   });
 
+  const pastedText = usePastedText({
+    chatId: chat.id,
+    files: session.attachedFiles,
+    addFile: session.addFile,
+    removeFile: session.removeFile,
+    expandCommands: session.expandCommands,
+    t,
+  });
+
   useToollessPlan({
     active: surface === "code",
     canUseTools: session.modelInfo ? !session.toolsUnavailable : undefined,
@@ -223,6 +233,8 @@ export default function ChatScreen({
     if (hasFiles) {
       e.preventDefault();
       await session.processFiles(files);
+    } else {
+      pastedText.onPaste(e);
     }
   };
 
@@ -326,7 +338,9 @@ export default function ChatScreen({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onKeyDown={pastedText.onKeyDown}
     >
+      <p role="status" className="sr-only">{pastedText.announcement}</p>
       <AnimatePresence>
         {isDragging && (
           <motion.div
