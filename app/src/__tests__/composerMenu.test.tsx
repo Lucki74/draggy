@@ -19,11 +19,11 @@ describe("the + menu", () => {
     }
     // Skills are reached with / in the message, not from this menu.
     for (const name of ["Code review", "PDF"]) expect(screen.queryByText(name)).toBeNull();
-    // Web access has its own toggle on the rail.
+    // Web access has its own toggle beside the menu.
     expect(screen.queryByRole("menuitemradio", { name: "On" })).toBeNull();
   });
 
-  it("turns web access on and off from the rail", () => {
+  it("turns web access on and off from the box", () => {
     render(<ComposerPreview />);
     const web = screen.getByRole("button", { name: "Web access" });
     expect(web.getAttribute("aria-pressed")).toBe("true");

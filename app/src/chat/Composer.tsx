@@ -3,7 +3,7 @@ import React, { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, u
 import { WorkTab } from "./WorkTab";
 import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
-import { RAIL_BUTTON } from "./railButton";
+import { TOOL_BUTTON } from "./toolButton";
 import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
@@ -20,7 +20,7 @@ import { ConfirmDialog } from "../settings/Controls";
 import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
-import { chipSegments, parseSlashArgument } from "./slashCommands";
+import { bareCommand, chipSegments, parseSlashArgument } from "./slashCommands";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
@@ -298,8 +298,24 @@ export function Composer({
 
     const chipLayerRef = useRef<HTMLDivElement>(null);
 
+    const toggleWeb = () => {
+        if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
+        else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
+    };
+    const chooseFiles = () => (pickFiles ? void pickFiles() : fileInputRef.current?.click());
+
+    /** The commands that work a control of this box; the session runs the others. */
+    const controlCommands: Partial<Record<string, () => void>> = {
+        model: () => setOpenMenu("model"),
+        web: toggleWeb,
+        think: () => stepEffort(),
+        files: chooseFiles,
+        permissions: () => setOpenMenu("permission"),
+    };
+
     const pickSlash = (id: string) => {
         const caret = runSlashCommand(id);
+        controlCommands[id]?.();
         if (typeof caret !== "number") return;
         requestAnimationFrame(() => {
             inputRef.current?.focus();
@@ -338,13 +354,14 @@ export function Composer({
     }, []);
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
-    // Ctrl+Shift+E steps to the next level; the gauge shows it, and plays Ignition on the way into Max.
-    const cycleEffort = useEffectEvent(() => {
+    // Ctrl+Shift+E and /think step to the next level; the gauge shows it, and plays Ignition on the way into Max.
+    const stepEffort = () => {
         const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
         // The gauge shows nothing lit here, so a yes brings back the saved level instead of stepping past it.
         if (thinkingUnavailable) askForThinking(settings.effort === "off" ? next : settings.effort);
         else onPatchSettings({ effort: next });
-    });
+    };
+    const cycleEffort = useEffectEvent(stepEffort);
 
     // Claude Code's menu keys: Ctrl+Shift+M mode, Ctrl+Shift+E effort, Ctrl+Shift+I model.
     useEffect(() => {
@@ -389,20 +406,37 @@ export function Composer({
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
-    /** The prompt of a custom command with the line as typed. Any other text stays as it is. */
+    /** What a typed line is sent as, idle or during a reply: a custom command's prompt with the line as typed, or the line itself. */
     const expandTyped = (line: string): { content: string; typedText?: string } => {
+        const command = parseSlashArgument(line);
+        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
+        if (command?.id === "image") return { content: `Generate an image: ${command.argument}` };
         const content = expandCommands?.(line) ?? line;
         return content === line ? { content } : { content, typedText: line };
+    };
+
+    /** Runs a line that is a command of the app, idle or during a reply. False leaves it to be sent. */
+    const ranCommand = (line: string): boolean => {
+        const command = parseSlashArgument(line);
+        if (command?.id === "compact-limit") {
+            if (setCompactLimit(command.argument)) setInput("");
+            return true;
+        }
+        const bare = bareCommand(line, surface);
+        if (bare) pickSlash(bare);
+        return bare !== null;
     };
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: SendMode) => {
         if (needsImageModel) return;
+        const line = withoutControlChars(input).trim();
+        if (ranCommand(line)) return;
         if (!queued) {
             onStopGeneration();
             return;
         }
-        const { content, typedText } = expandTyped(withoutControlChars(input).trim());
+        const { content, typedText } = expandTyped(line);
         if (!content && attachedFiles.length === 0) return;
         // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
         if (mode === "now") queued.sendNow(content, attachedFiles, typedText);
@@ -437,26 +471,14 @@ export function Composer({
             sendWhileGenerating("steer");
             return;
         }
+        const line = withoutControlChars(input).trim();
+        // Before the model check: with none loaded, /model is how to pick one.
+        if (ranCommand(line)) return;
         if (unavailable) return;
+        if (!line && attachedFiles.length === 0) return;
 
-        let sanitizedInput = withoutControlChars(input).trim();
-
-        if (!sanitizedInput && attachedFiles.length === 0) return;
-
-        const command = parseSlashArgument(sanitizedInput);
-        if (command?.id === "compact-limit") {
-            if (setCompactLimit(command.argument)) {
-                setInput("");
-            }
-            return;
-        }
-
-        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
-        let typedText: string | undefined;
-        if (command?.id === "image") sanitizedInput = `Generate an image: ${command.argument}`;
-        else ({ content: sanitizedInput, typedText } = expandTyped(sanitizedInput));
-
-        onSendMessage(sanitizedInput, attachedFiles, typedText);
+        const { content, typedText } = expandTyped(line);
+        onSendMessage(content, attachedFiles, typedText);
         setInput("");
         // Sent with this message; left in place they would ride along on the next one.
         clearAttachments();
@@ -480,7 +502,7 @@ export function Composer({
             id: "attach",
             label: t("addFiles"),
             icon: <Icon name="file-arrow-up" size={16} />,
-            onSelect: () => (pickFiles ? void pickFiles() : fileInputRef.current?.click()),
+            onSelect: chooseFiles,
         },
         {
             id: "folder",
@@ -707,65 +729,17 @@ export function Composer({
 
                 <form
                     onSubmit={handleSubmit}
-                    className="relative flex rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
+                    className="relative rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
                     <EffortBackdrop level={settings.effort} quiet={thinkingUnavailable} />
-                    {/* The rail holds what shapes a turn; it never clips, so the Ignition spark can rise past the top cell. */}
-                    <div data-testid="composer-rail" className="relative flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
-                        <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
-                        <Menu
-                            label={t("composerAdd")}
-                            side="top"
-                            align="start"
-                            items={plusItems}
-                            trigger={(props) => (
-                                <button {...props} type="button" aria-label={t("composerAdd")} title={t("composerAdd")} className={RAIL_BUTTON}>
-                                    <Icon name="plus" size={20} />
-                                </button>
-                            )}
-                        />
-                        <WebSwitch
-                            on={webMode === "on"}
-                            unavailable={toolsUnavailable}
-                            label={t("webAccess")}
-                            title={webTitle}
-                            onToggle={() => {
-                                if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
-                                else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
-                            }}
-                        />
-                        {showPermission && (
-                            <PermissionPicker
-                                mode={permissionMode!}
-                                {...menuState("permission")}
-                                onPick={onPermissionMode!}
-                                toolsUnavailable={toolsUnavailable}
-                                onEnableTools={(carryOn) => askToForce("tools", carryOn)}
-                                t={t}
-                            />
-                        )}
-                        <div className="flex-1" />
-                        <EffortGauge
-                            value={settings.effort}
-                            sent={sentLevel}
-                            mode={surface}
-                            allowMaxInChat={settings.allowMaxInChat}
-                            unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
-                            onEnableThinking={askForThinking}
-                            onChange={(effort) => onPatchSettings({ effort })}
-                            onAllowMax={() => onOpenSettings("chat")}
-                            t={t}
-                        />
-                    </div>
-
-                    <div className="relative flex min-w-0 flex-1 flex-col">
+                    <div className="flex flex-col">
                         {chat.isGenerating && (
                             <div className="absolute inset-x-4 top-0 pointer-events-none">
                                 <Fuse label={t("working")} />
                             </div>
                         )}
 
-                        <div className="overflow-hidden rounded-se-lg flex-shrink-0">
+                        <div className="overflow-hidden rounded-t-lg flex-shrink-0">
                             <RemoteFilesNotice
                                 model={model}
                                 provider={modelProvider?.label}
@@ -851,7 +825,7 @@ export function Composer({
                             </div>
                         )}
 
-                        <div className="relative flex-1">
+                        <div className="relative">
                             {chipRanges.length > 0 && (
                                 <div
                                     ref={chipLayerRef}
@@ -956,14 +930,57 @@ export function Composer({
                                     }
                                 }}
                                 placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
-                                className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
+                                className="block w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                                 rows={1}
-                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
+                                style={{ minHeight: "42px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
                             />
                         </div>
 
-                        {/* End-aligned; a narrow window folds No limits, the context wheel and the mic into the add menu. */}
-                        <div data-testid="composer-row" className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2 pt-1 min-w-0">
+                        {/* A narrow window folds No limits, the context wheel and the mic into the add menu. */}
+                        <div data-testid="composer-row" className="flex items-center justify-end gap-1 px-2 pb-2 min-w-0">
+                            {/* What shapes a turn. It never clips, so the Ignition spark can rise past the last cell. */}
+                            <div data-testid="composer-tools" className="me-auto flex shrink-0 items-center gap-1">
+                                <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
+                                <Menu
+                                    label={t("composerAdd")}
+                                    side="top"
+                                    align="start"
+                                    items={plusItems}
+                                    trigger={(props) => (
+                                        <button {...props} type="button" aria-label={t("composerAdd")} title={t("composerAdd")} className={TOOL_BUTTON}>
+                                            <Icon name="plus" size={20} />
+                                        </button>
+                                    )}
+                                />
+                                <WebSwitch
+                                    on={webMode === "on"}
+                                    unavailable={toolsUnavailable}
+                                    label={t("webAccess")}
+                                    title={webTitle}
+                                    onToggle={toggleWeb}
+                                />
+                                {showPermission && (
+                                    <PermissionPicker
+                                        mode={permissionMode!}
+                                        {...menuState("permission")}
+                                        onPick={onPermissionMode!}
+                                        toolsUnavailable={toolsUnavailable}
+                                        onEnableTools={(carryOn) => askToForce("tools", carryOn)}
+                                        t={t}
+                                    />
+                                )}
+                                <EffortGauge
+                                    value={settings.effort}
+                                    sent={sentLevel}
+                                    mode={surface}
+                                    allowMaxInChat={settings.allowMaxInChat}
+                                    unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
+                                    onEnableThinking={askForThinking}
+                                    onChange={(effort) => onPatchSettings({ effort })}
+                                    onAllowMax={() => onOpenSettings("chat")}
+                                    t={t}
+                                />
+                            </div>
                             <Popover
                                 label={t("model")}
                                 side="top"
@@ -974,7 +991,8 @@ export function Composer({
                                 trigger={(props) => (
                                     <Chip
                                         {...props}
-                                        dropdown
+                                        // Folded, the name needs the caret's room.
+                                        dropdown={!tightToolbar}
                                         icon={modelGlyph}
                                         className="max-w-[220px] min-w-0 shrink"
                                         label={modelLabel(model)}
@@ -1037,6 +1055,7 @@ export function Composer({
                             {noLimits && onNoLimits && !tightToolbar ? (
                                 <Chip
                                     selected
+                                    className="shrink-0"
                                     icon={<Icon name="shield-warning" size={16} />}
                                     label={t("noLimits")}
                                     title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
@@ -1063,13 +1082,13 @@ export function Composer({
                                     size="dense"
                                     disabled={micBusy}
                                     onClick={handleMicClick}
-                                    className={`${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
+                                    className={`shrink-0 ${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
                                 />
                             )}
 
                             {chat.isGenerating ? (
                                 // Stop appears where Send was, so the second click of a double-click on Send lands here.
-                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9" onClick={(e) => e.detail < 2 && onStopGeneration()} />
+                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9 shrink-0" onClick={(e) => e.detail < 2 && onStopGeneration()} />
                             ) : (
                                 <IconButton
                                     type="submit"
@@ -1078,7 +1097,7 @@ export function Composer({
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
                                     title={unavailable ?? t("send")}
-                                    className={`!size-9 ${canSend ? "" : "bg-surface-tint"}`}
+                                    className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}
                         </div>
