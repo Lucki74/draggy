@@ -47,7 +47,7 @@ const shows = (text: string) => screen.queryByText(text) !== null;
 function edit(content: string) {
   click("Edit");
   fireEvent.change(screen.getByRole("textbox", { name: "Edit" }), { target: { value: content } });
-  click("Save");
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Send)$/ }));
 }
 
 describe("the earlier wording of an edited question", () => {
