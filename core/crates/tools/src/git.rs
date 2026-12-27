@@ -1,18 +1,22 @@
 //! Read-only git for the model: status and diffs, never a commit, stage or fetch. Repository
 //! config can run programs (fsmonitor, filters, diff drivers), so every call switches those off and takes no locks.
 
+mod changes;
+
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 
 use crate::fs_guard::relative_text;
 use crate::spawn::{self, CancelToken, CaptureLimits, SpawnError, SpawnOptions};
 use crate::vm::git_guard::{GitGuard, GitPlan};
+
+pub use changes::{ChangedFile, Changes, ChangesQuery, Compared, describe_changes, parse_changes};
 
 /// How long one git call may take before it is treated as hung.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -144,7 +148,7 @@ impl GitRunner for SpawnRunner {
 }
 
 /// The kind of change a status entry describes, in plain words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Modified,
@@ -153,6 +157,20 @@ pub enum Kind {
     Renamed,
     Untracked,
     Conflicted,
+}
+
+impl Kind {
+    /// The letter `git status --short` would show, which the model reads.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::Modified => "M",
+            Self::Added => "A",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Untracked => "?",
+            Self::Conflicted => "U",
+        }
+    }
 }
 
 /// One changed file. `from` is set only for a rename.
@@ -218,6 +236,8 @@ pub struct Diff {
     pub staged: bool,
     pub files: usize,
     pub skipped: usize,
+    /// Every changed file with its line counts, only filled when the text was cut.
+    pub changes: Vec<ChangedFile>,
 }
 
 /// The git calls for one process. Remembers whether git exists, since that does not change while Draggy runs.
@@ -347,7 +367,8 @@ impl<R: GitRunner> Git<R> {
 
         let mut listing = common.clone();
         listing.extend(args(&["--name-only", "-z", "--"]));
-        listing.push(if relative.is_empty() { "." } else { relative }.to_owned());
+        let scope = if relative.is_empty() { "." } else { relative };
+        listing.push(scope.to_owned());
         let listed = self.git(root, &listing).await;
         if listed.code != 0 {
             tracing::error!(target: "files.git", subcommand = "diff", code = listed.code, stderrTail = tail_lines(&listed.stderr).as_deref(), "diff list failed");
@@ -372,11 +393,12 @@ impl<R: GitRunner> Git<R> {
                 staged,
                 files: 0,
                 skipped,
+                changes: Vec::new(),
             });
         }
 
         let named = &allowed[..allowed.len().min(MAX_DIFF_FILES)];
-        let mut content = common;
+        let mut content = common.clone();
         content.push("--".to_owned());
         content.extend(named.iter().map(|name| (*name).to_owned()));
         let result = self.git(root, &content).await;
@@ -392,12 +414,21 @@ impl<R: GitRunner> Git<R> {
         } else {
             result.stdout
         };
+        let changes = if truncated {
+            let listed = self.list_changes(root, &common, None, &[scope]).await;
+            let mut listed = listed.unwrap_or_default();
+            listed.retain(|file| file.allowed(root, &allow));
+            listed
+        } else {
+            Vec::new()
+        };
         Ok(Diff {
             diff,
             truncated,
             staged,
             files: named.len(),
             skipped,
+            changes,
         })
     }
 }

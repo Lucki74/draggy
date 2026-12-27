@@ -1,7 +1,7 @@
 import { pathsFromArgs } from "../agent/permissions";
 import { registerTools } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
-import type { GitChange, GitStatus } from "../types";
+import type { GitChange, GitFileChange, GitStatus } from "../types";
 import { toolFlags } from "../agent/permissions";
 
 /** Git for the model. Status, diffs and history only look. Stage, unstage, commit and switching
@@ -36,6 +36,21 @@ export function describeChange(change: GitChange): string {
           : "not staged";
 
   return `${LETTERS[change.kind]} ${where} (${change.kind}, ${state})`;
+}
+
+/** How many files a cut diff names, as a status does. */
+const MAX_DESCRIBED_FILES = 500;
+
+/** The changed files, one per line, for a diff that was too long to show whole. */
+export function describeChanges(files: GitFileChange[]): string {
+  const lines = files.slice(0, MAX_DESCRIBED_FILES).map((file) => {
+    const where = file.from ? `${file.from} -> ${file.path}` : file.path;
+    const counted = file.added !== undefined && file.removed !== undefined;
+    const counts = counted ? `+${file.added} -${file.removed}` : file.binary ? "(binary)" : "(not counted)";
+    return `${LETTERS[file.kind]} ${where} ${counts}`;
+  });
+  const more = files.length > MAX_DESCRIBED_FILES ? [`and ${files.length - MAX_DESCRIBED_FILES} more`] : [];
+  return ["Every changed file, with its added and removed lines:", ...lines, ...more].join("\n");
 }
 
 /** The status as text a model can reason about. */
@@ -157,6 +172,7 @@ const gitDiff: ToolSpec = {
 
     const notes = [
       result.truncated ? "The diff was too long and has been cut short; ask for one file at a time." : "",
+      result.changes?.length ? describeChanges(result.changes) : "",
       result.skipped
         ? `${result.skipped} changed file(s) were left out because they hold credentials. Do not try to read them another way.`
         : "",

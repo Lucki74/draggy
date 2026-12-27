@@ -9,7 +9,8 @@ use std::time::Instant;
 
 use draggy_diagnostics::{Diagnostics, Level, TimeOptions};
 use draggy_tools::git::{
-    self, GitRun, GitRunner, MAX_DIFF_CHARS, MAX_DIFF_FILES, SAFE_FLAGS, SpawnRunner,
+    self, ChangedFile, GitRun, GitRunner, Kind, MAX_DIFF_CHARS, MAX_DIFF_FILES, SAFE_FLAGS,
+    SpawnRunner,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -46,6 +47,17 @@ struct Added {
     text: String,
     files: usize,
     more: bool,
+    /// Every new file, also the ones without text.
+    names: Vec<String>,
+    /// How many new files the guard keeps back.
+    skipped: usize,
+}
+
+impl Added {
+    fn changes(&self) -> Vec<ChangedFile> {
+        let new = |name: &String| ChangedFile::new(name, Kind::Untracked);
+        self.names.iter().map(new).collect()
+    }
 }
 
 fn fail(error: impl Into<String>) -> Value {
@@ -339,23 +351,25 @@ impl<R: GitRunner> Git<R> {
             .copied()
             .filter(|name| allow(&root.join(name)))
             .collect();
-        let skipped = changed.len() - allowed.len();
         let added = if !opts.staged && opts.untracked {
             self.untracked_diff(diag, root, relative, allow).await
         } else {
             Added::default()
         };
+        let skipped = changed.len() - allowed.len() + added.skipped;
 
         if allowed.is_empty() {
             timer.end(Some(json!({ "files": added.files, "skipped": skipped })));
             let text = clip_diff(&added.text);
+            let truncated = added.more || text.len() < added.text.len();
             return json!({
                 "success": true,
                 "diff": text,
-                "truncated": added.more || text.len() < added.text.len(),
+                "truncated": truncated,
                 "staged": opts.staged,
                 "files": added.files,
                 "skipped": skipped,
+                "changes": if truncated { added.changes() } else { Vec::new() },
             });
         }
 
@@ -364,7 +378,7 @@ impl<R: GitRunner> Git<R> {
             .take(MAX_DIFF_FILES)
             .map(|name| (*name).to_owned())
             .collect();
-        let mut rest = common;
+        let mut rest = common.clone();
         rest.push("--".to_owned());
         rest.extend(named.iter().cloned());
         let result = self.git(diag, root, rest).await;
@@ -392,7 +406,26 @@ impl<R: GitRunner> Git<R> {
             "truncated": truncated,
         })));
 
-        json!({ "success": true, "diff": text, "truncated": truncated, "staged": opts.staged, "files": files, "skipped": skipped })
+        // What was cut away is still named, with its line counts.
+        let mut changes = Vec::new();
+        if truncated {
+            let mut listing = common;
+            listing.extend(words(&["--raw", "--numstat", "-z", "--"]));
+            listing.push(relative.to_owned());
+            let listed = self.git(diag, root, listing).await;
+            changes = git::parse_changes(&listed.stdout);
+            changes.retain(|file| file.allowed(root, allow));
+            changes.append(&mut added.changes());
+        }
+        json!({
+            "success": true,
+            "diff": text,
+            "truncated": truncated,
+            "staged": opts.staged,
+            "files": files,
+            "skipped": skipped,
+            "changes": changes,
+        })
     }
 
     /// New files as additions, since `git diff` does not list files git does not know yet.
@@ -410,13 +443,17 @@ impl<R: GitRunner> Git<R> {
             return Added::default();
         }
 
-        let names: Vec<&str> = listed
+        let mut names: Vec<&str> = listed
             .stdout
             .split('\0')
             .filter(|name| !name.is_empty())
-            .filter(|name| allow(&root.join(name)))
             .collect();
-        let mut added = Added::default();
+        let total = names.len();
+        names.retain(|name| allow(&root.join(name)));
+        let mut added = Added {
+            skipped: total - names.len(),
+            ..Added::default()
+        };
         for name in names.iter().take(MAX_UNTRACKED_DIFFS) {
             let mut argv = words(&[
                 "diff",
@@ -440,6 +477,7 @@ impl<R: GitRunner> Git<R> {
             added.files += 1;
         }
         added.more = names.len() > MAX_UNTRACKED_DIFFS;
+        added.names = names.into_iter().map(str::to_owned).collect();
         added
     }
 
@@ -509,84 +547,6 @@ impl<R: GitRunner> Git<R> {
             })
             .collect();
         json!({ "success": true, "commits": commits })
-    }
-
-    /// The changes one commit made, against its first parent. `allow` drops guarded files by path.
-    pub async fn show(
-        &self,
-        diag: &Diagnostics,
-        root: &Path,
-        hash: &str,
-        ignore_whitespace: bool,
-        allow: &(dyn Fn(&Path) -> bool + Sync),
-    ) -> Value {
-        let rev = hash.trim();
-        if !is_hash(rev) {
-            return fail("That is not a commit.");
-        }
-        if !self.available(diag).await {
-            return fail(NOT_INSTALLED);
-        }
-        let Some(disarmed) = self.disarm(diag, root).await else {
-            return fail(REFUSED);
-        };
-
-        let mut common = disarmed;
-        common.extend(words(&[
-            "show",
-            "--format=",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--ignore-submodules=all",
-            "--diff-merges=first-parent",
-            "--relative",
-        ]));
-        if ignore_whitespace {
-            common.push("-w".to_owned());
-        }
-
-        let mut listing = common.clone();
-        listing.extend(words(&["--name-only", "-z"]));
-        listing.push(rev.to_owned());
-        listing.push("--".to_owned());
-        let listed = self.git(diag, root, listing).await;
-        if listed.code != 0 {
-            return fail(first_line(&listed.stderr));
-        }
-
-        let changed: Vec<&str> = listed
-            .stdout
-            .split('\0')
-            .map(|name| name.trim_start_matches('\n'))
-            .filter(|name| !name.is_empty())
-            .collect();
-        let allowed: Vec<&str> = changed
-            .iter()
-            .copied()
-            .filter(|name| allow(&root.join(name)))
-            .collect();
-        let skipped = changed.len() - allowed.len();
-        if allowed.is_empty() {
-            return json!({ "success": true, "diff": "", "truncated": false, "files": 0, "skipped": skipped });
-        }
-
-        let named: Vec<String> = allowed
-            .iter()
-            .take(MAX_DIFF_FILES)
-            .map(|name| (*name).to_owned())
-            .collect();
-        let mut argv = common;
-        argv.push(rev.to_owned());
-        argv.push("--".to_owned());
-        argv.extend(named.iter().cloned());
-        let result = self.git(diag, root, argv).await;
-        if result.code != 0 {
-            return fail(first_line(&result.stderr));
-        }
-        let text = clip_diff(&result.stdout);
-        let truncated = text.len() < result.stdout.len() || named.len() < allowed.len();
-        json!({ "success": true, "diff": text, "truncated": truncated, "files": named.len(), "skipped": skipped })
     }
 
     /// Local branches, the current one marked.
@@ -789,10 +749,6 @@ fn log_count(limit: Option<f64>) -> usize {
         truncated
     };
     value.clamp(1.0, MAX_LOG_ENTRIES as f64) as usize
-}
-
-fn is_hash(text: &str) -> bool {
-    (4..=64).contains(&text.len()) && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// The names in a `%D` decoration: "HEAD -> main, origin/main, tag: v1" gives each ref with its kind.
@@ -1075,17 +1031,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn log_and_show_list_the_commit() {
+    async fn a_diff_that_was_cut_still_names_every_file_the_guard_allows() {
+        let (dir, root) = repo().await;
+        write(&root, "readme.md", &"changed\n".repeat(20_000));
+        write(&root, "src/app.ts", "export const a = 2;\n");
+        for at in 0..30 {
+            write(&root, &format!("new/{at:02}.txt"), "new\n");
+        }
+        write(&root, "new/secret.txt", "secret\n");
+        let opts = DiffOptions {
+            relative: ".",
+            staged: false,
+            untracked: true,
+            ignore_whitespace: false,
+        };
+        let out = Git::new(SpawnRunner)
+            .diff(&diag(dir.path()), &root, &opts, &|p| {
+                !p.ends_with("secret.txt")
+            })
+            .await;
+        assert_eq!(out["truncated"], true);
+        let changes = out["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 32);
+        assert_eq!(changes[0]["added"], 20_000);
+        assert_eq!(changes[1]["path"], "src/app.ts");
+        assert_eq!(out["skipped"], 1);
+        assert!(!out.to_string().contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn log_lists_the_commit() {
         let (dir, root) = repo().await;
         let d = diag(dir.path());
         let git = Git::new(SpawnRunner);
         let log = git.log(&d, &root, None, false).await;
         assert_eq!(log["success"], true);
         assert_eq!(log["commits"].as_array().unwrap().len(), 1);
-        let hash = log["commits"][0]["hash"].as_str().unwrap().to_owned();
-        let show = git.show(&d, &root, &hash, false, &|_| true).await;
-        assert_eq!(show["success"], true);
-        assert!(show["diff"].as_str().unwrap().contains("hello"));
     }
 
     #[tokio::test]
