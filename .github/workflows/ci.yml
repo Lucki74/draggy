@@ -56,7 +56,8 @@ jobs:
           emit() { if [ -n "$2" ]; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
           emit code "$code"; emit ui "$ui"; emit rust "$rust"
 
-  # On Windows too, since some UI tests only run there.
+  # Both Windows jobs run for every code change: some UI tests read Rust files, and the e2e test drives the built UI.
+  # On Windows, since some UI tests only run there.
   check-js:
     name: Typecheck, lint and test (windows-latest)
     needs: changes
@@ -181,21 +182,23 @@ jobs:
           npm run e2e
 
   check:
-    # The ruleset requires this exact name, and a skipped run still reports it.
+    # The ruleset requires this exact name. Without a matrix, a skipped run still reports it.
     name: Typecheck, lint, test and Rust checks (windows-latest)
     needs: [changes, check-js, check-windows-rust]
-    # Without always(), a failed job above would skip this one, and the ruleset counts skipped as passed.
-    if: always() && needs.changes.outputs.code == 'true'
+    # The ruleset counts skipped as passed, so only a pull request without code may skip this job. If one of the
+    # Windows jobs or the change detection fails or is cancelled, it runs and fails.
+    if: always() && needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require both Windows jobs
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           JS_RESULT: ${{ needs.check-js.result }}
           RUST_RESULT: ${{ needs.check-windows-rust.result }}
         run: |
           if [ "$JS_RESULT" != success ] || [ "$RUST_RESULT" != success ]; then
-            echo "::error::Windows checks did not pass: typecheck, lint and test: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
+            echo "::error::Windows checks did not pass: change detection: $CHANGES_RESULT, typecheck, lint and test: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
             exit 1
           fi
 
@@ -271,7 +274,7 @@ jobs:
           mkdir -p src-tauri/binaries/{npm,krun,node-res}
           touch src-tauri/binaries/{node,ffmpeg,ffprobe,draggy}-"$triple" src-tauri/binaries/node-res/node
 
-      # The Windows job runs the full suite, and this is the only file it skips.
+      # check-js runs the full suite on Windows, and this is the only file it skips.
       - name: UI test that Windows skips
         if: runner.os == 'Linux'
         run: npx vitest run src/__tests__/fetchKrun.test.ts --reporter=dot
