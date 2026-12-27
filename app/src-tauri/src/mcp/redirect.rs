@@ -73,7 +73,8 @@ impl Redirect for LoopbackRedirect {
     }
 }
 
-/// Takes the first request, answers it, and reports what it carried. A connection that sends none is passed over.
+/// Takes the first request for the callback, answers it, and reports what it carried. Any other connection is passed
+/// over: a port scan, Draggy's own included, must not end a sign-in.
 async fn serve(listener: TcpListener, sender: oneshot::Sender<Answer>) {
     let answer = loop {
         match listener.accept().await {
@@ -107,6 +108,12 @@ async fn read_request(stream: &mut TcpStream) -> Vec<u8> {
 async fn respond(mut stream: TcpStream) -> Option<Answer> {
     let request = String::from_utf8_lossy(&read_request(&mut stream).await).into_owned();
     let (line, _) = request.split_once('\n')?;
+    if !is_callback(line) {
+        let refusal = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(refusal).await;
+        let _ = stream.shutdown().await;
+        return None;
+    }
     let answer = parse_request_line(line);
     let body = match &answer {
         Ok(_) => "Signed in. You can close this tab and go back to Draggy.",
@@ -119,6 +126,12 @@ async fn respond(mut stream: TcpStream) -> Option<Answer> {
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.shutdown().await;
     Some(answer)
+}
+
+/// Whether a request line asks for the address the sign-in was told to come back to.
+fn is_callback(line: &str) -> bool {
+    let target = line.split_whitespace().nth(1).unwrap_or("");
+    target.split('?').next() == Some("/callback")
 }
 
 /// Reads `code`, `state` and `error` from a request line such as `GET /callback?code=x HTTP/1.1`.
@@ -234,6 +247,24 @@ mod tests {
         let (redirect, connect) = waiting().await;
         drop(connect().await);
         let _silent = connect().await;
+        let mut browser = connect().await;
+        browser.write_all(REQUEST).await.unwrap();
+        browser.write_all(b"\r\n").await.unwrap();
+
+        assert_eq!(redirect.callback().await.unwrap().code, "abc");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_for_another_path_does_not_end_the_sign_in() {
+        let (redirect, connect) = waiting().await;
+        for path in ["/", "/v1/models", "/callbacks?code=stray"] {
+            let mut stray = connect().await;
+            let request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            stray.write_all(request.as_bytes()).await.unwrap();
+            let mut page = String::new();
+            stray.read_to_string(&mut page).await.unwrap();
+            assert!(page.starts_with("HTTP/1.1 404 "), "{path}: {page}");
+        }
         let mut browser = connect().await;
         browser.write_all(REQUEST).await.unwrap();
         browser.write_all(b"\r\n").await.unwrap();
