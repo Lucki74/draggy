@@ -113,6 +113,7 @@ import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDri
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
+import { ErrorBoundary } from "../ErrorBoundary";
 
 /** The toast for each reason an archive was refused. */
 const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
@@ -1593,6 +1594,7 @@ export default function AppShell({
           title={viewToast ?? undefined}
         />
 
+        <ErrorBoundary scope="area" className={sidebarOpen ? "w-64 flex-shrink-0 border-e border-rule" : "hidden"}>
         <Sidebar
           covered={settingsOpen}
           mode={mode}
@@ -1692,7 +1694,9 @@ export default function AppShell({
           onToggleOpen={toggleSidebar}
           onOpenPalette={() => setPaletteOpen(true)}
         />
+        </ErrorBoundary>
 
+        <ErrorBoundary scope="area" resetKey={`${viewMode} ${currentChatId}`} className="flex-1 min-w-0">
         <MainColumn
           arrivingModel={arrivingModel}
           engineInstall={engineInstall}
@@ -1762,6 +1766,13 @@ export default function AppShell({
           }
           onOpenDiff={handleOpenDiff}
           dockNode={
+            <ErrorBoundary
+              scope="area"
+              resetKey={currentDockLayout.active}
+              onClose={currentDockLayout.active ? () => updateDockLayout(closePane(currentDockLayout, currentDockLayout.active!)) : undefined}
+              className="flex-shrink-0 border-s border-rule"
+              style={{ width: currentDockLayout.width }}
+            >
             <Dock
               layout={currentDockLayout}
               onLayoutChange={updateDockLayout}
@@ -1806,8 +1817,10 @@ export default function AppShell({
               }}
               onOpenParent={() => activeTask && handleSelectWorkspace(activeTask.parentId)}
             />
+            </ErrorBoundary>
           }
         />
+        </ErrorBoundary>
 
         <div
           ref={settingsRef}
@@ -1818,6 +1831,7 @@ export default function AppShell({
           }
           aria-hidden={viewMode !== "settings"}
         >
+          <ErrorBoundary scope="area" onClose={closeSettings}>
           <SettingsPage
             settings={settings}
             chatModel={model}
@@ -1847,6 +1861,7 @@ export default function AppShell({
             onClose={closeSettings}
             active={viewMode === "settings"}
           />
+          </ErrorBoundary>
         </div>
       </div>
 
