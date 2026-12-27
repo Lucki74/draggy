@@ -4,11 +4,12 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@te
 import { defaultSettings } from "../app/settings";
 import AssistantTurn from "../chat/AssistantTurn";
 import { copyAsMarkdown } from "../chat/copyMarkdown";
+import { sanitizeHtml } from "../chat/htmlPreview";
 import { MARKDOWN_COMPONENTS, REPLY_COMPONENTS } from "../chat/markdown";
 import { SettledMarkdown } from "../chat/SettledMarkdown";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
 import { translations } from "../translations";
-import type { Message } from "../types";
+import type { Message, SearchStep } from "../types";
 
 // A busy computer needs longer for a drawing than the second that a test waits.
 configure({ asyncUtilTimeout: 10_000 });
@@ -23,8 +24,6 @@ const show = (source: string, components = REPLY_COMPONENTS) => render(<SettledM
 const frames = () => [...document.querySelectorAll("iframe")];
 /** The page in the frame, read the way a browser reads it. */
 const page = (at = 0) => new DOMParser().parseFromString(frames()[at].srcdoc, "text/html");
-/** What a click on Preview does, for a page with scripts. */
-const draw = () => fireEvent.click(screen.getByRole("button", { name: en.preview }));
 const code = () => [...document.querySelectorAll("[data-code] code")].map((element) => element.textContent);
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
@@ -87,11 +86,9 @@ describe("an HTML block in a finished reply", () => {
     expect(frames()).toHaveLength(0);
   });
 
-  it("starts with the code when it has scripts, and says that they are off when drawn all the same", () => {
+  it("is drawn without its scripts where they may not run, and says that they are off", () => {
     for (const source of [`${CARD}<script>alert(1)</script>`, '<button style="color:red" onclick="go()">x</button>', '<a style="color:red" href="javascript:go()">x</a>']) {
       show(fenced(source));
-      expect(frames()).toHaveLength(0);
-      draw();
       expect(screen.getByText(en.htmlScriptsOff)).toBeTruthy();
       expect(frames()[0].srcdoc).not.toMatch(/<script|onclick|javascript:/i);
       cleanup();
@@ -110,7 +107,6 @@ describe("an HTML block in a finished reply", () => {
 
   it("keeps the style and class a page gives its body", () => {
     show(fenced('<!doctype html><html><head><style>.night{color:#fff}</style></head><body class="night" style="background:#111" onload="go()"><p>x</p></body></html>'));
-    draw();
     expect(page().body.className).toBe("night");
     expect(page().body.getAttribute("style")).toBe("background:#111");
     expect(page().body.hasAttribute("onload")).toBe(false);
@@ -126,18 +122,161 @@ describe("an HTML block in a finished reply", () => {
 
 describe("a whole reply with HTML", () => {
   const ignore = () => undefined;
-  const reply = (isGenerating: boolean) => {
+  const turn = (isGenerating: boolean, isLast = true) => {
     const message: Message = { id: "a1", role: "assistant", content: `${fenced(CARD)}\n\nDone.` };
     const step = { id: "s1", type: "text" as const, content: fenced(CARD), isComplete: true };
-    render(
-      <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={isGenerating} isGenerating={isGenerating}
-        isLast onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
-        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />,
+    return (
+      <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={isLast} isGenerating={isGenerating}
+        isLast={isLast} onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
+        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
     );
   };
 
   it.each([false, true])("draws it in the text before a tool call and in the answer (still writing: %s)", (isGenerating) => {
-    reply(isGenerating);
+    render(turn(isGenerating));
+    expect(frames()).toHaveLength(2);
+  });
+
+  it("keeps the same frames when the next message is sent, so that what was set in them stays", () => {
+    const { rerender } = render(turn(false));
+    const before = [...frames()];
+    rerender(turn(false, false));
+    expect([...frames()]).toEqual(before);
+    expect(before.every((frame) => frame.isConnected)).toBe(true);
+  });
+
+  describe("when the answer ends", () => {
+    const WHOLE = `Here it is:\n\n${fenced(CARD)}\n\nMove the slider.`;
+    const step = (id: string, over: Partial<SearchStep>): SearchStep => ({ id, type: "text", content: "", isComplete: true, ...over });
+    const thought = step("t1", { type: "thinking", content: "A card fits." });
+    const tool = step("c1", { type: "tool_call", tool: "read_file", content: "read_file" });
+    const at = (steps: SearchStep[], text: string, isGenerating: boolean, over: Partial<Message> = {}, isLast = true) => {
+      const message: Message = { id: "a1", role: "assistant", content: text, steps, ...over };
+      return (
+        <AssistantTurn msg={message} displayMsg={message} idx={1} text={text} steps={steps} live={isLast} isGenerating={isGenerating}
+          isLast={isLast} onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore} onResume={ignore}
+          settings={{ ...defaultSettings, showMetrics: true }} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
+      );
+    };
+
+    interface Ending {
+      /** The steps in front of the text. */
+      before?: SearchStep[];
+      written?: string;
+      /** The text once the model is done, when it isn't the one written. */
+      text?: string;
+      over?: Partial<Message>;
+      drawings?: number;
+    }
+    const endings: [string, Ending][] = [
+      ["with text after it", {}],
+      ["with nothing after it", { written: fenced(CARD).trim() }],
+      ["with blank lines at the start of what was written", { written: `\n\n${WHOLE}\n`, text: WHOLE }],
+      ["without a fence", { written: `<style>p{color:red}</style>\n<div class="card"><p>Total</p></div>\n\nDone.` }],
+      ["after thoughts", { before: [thought] }],
+      ["after a tool", { before: [tool] }],
+      ["after thoughts, a tool and more thoughts", { before: [thought, tool, { ...thought, id: "t2" }] }],
+      ["after another drawing and a tool", { before: [step("s0", { content: WHOLE }), tool], drawings: 2 }],
+      ["with two drawings", { written: `${WHOLE}\n\n${fenced(CARD)}\n\nDone.`, drawings: 2 }],
+      ["with a file", { over: { attachments: [{ name: "a.pdf", type: "application/pdf" }] as Message["attachments"] } }],
+      ["stopped", { over: { stopped: true } }],
+      ["cut off", { over: { cut: true } }],
+      ["failed", { over: { failed: true, error: "The model went away." } as Partial<Message> }],
+      ["with the time it took", { over: { metrics: { totalMs: 1200, evalCount: 40 } as unknown as Message["metrics"] } }],
+    ];
+
+    it.each(endings)("keeps the same frame, never taken out: %s", (_, { before = [], written = WHOLE, text = written, over, drawings = 1 }) => {
+      vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: ignore, removeEventListener: ignore }));
+      try {
+        const { container, rerender } = render(at([...before, step("s1", { content: written, isComplete: false })], "", true));
+        const drawn = [...container.querySelectorAll("iframe")];
+        expect(drawn).toHaveLength(drawings);
+
+        const changes = new MutationObserver(ignore);
+        changes.observe(container, { childList: true, subtree: true });
+        rerender(at(before, text, true));
+        rerender(at(before, text, false, over));
+        rerender(at(before, text, false, over, false));
+        const taken = changes.takeRecords().flatMap((change) => [...change.removedNodes]);
+        expect(taken.filter((node) => drawn.some((frame) => node.contains(frame)))).toEqual([]);
+        expect([...container.querySelectorAll("iframe")]).toEqual(drawn);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    describe("while the text is still coming in word by word", () => {
+      const LONG = "One more sentence for it. ".repeat(900);
+      it.each([
+        ["one stopped in the middle of its page", `Here it is:\n\n\`\`\`html\n${CARD.slice(0, -20)}`, "", false],
+        ["one of more than 20,000 characters", WHOLE, `${WHOLE}\n\n${LONG}The end.`, false],
+        ["one in a window nobody sees", WHOLE, `${WHOLE}\n\nMore of it. The end.`, true],
+      ])("is all there with the same frame once the next message is sent: %s", (_, written, rest, isHidden) => {
+        const text = rest || written;
+        const { container, rerender } = render(at([], written, false));
+        const drawn = container.querySelector("iframe");
+        expect(drawn).toBeTruthy();
+        if (isHidden) {
+          vi.stubGlobal("requestAnimationFrame", () => 0);
+          vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+        }
+        rerender(at([], text, true));
+        rerender(at([], text, false, { stopped: true }));
+        rerender(at([], text, false, { stopped: true }, false));
+        vi.restoreAllMocks();
+        expect(container.querySelector("iframe")).toBe(drawn);
+        expect(container.querySelector(".ember-caret")).toBeNull();
+        if (rest) expect(container.textContent).toContain("The end.");
+      });
+    });
+
+    it("goes away when the answer is written anew", async () => {
+      const { container, rerender } = render(at([], WHOLE, false));
+      const old = container.querySelector("iframe");
+      expect(old).toBeTruthy();
+      rerender(at([], "", true));
+      expect(container.querySelector("iframe")).toBeNull();
+      rerender(at([], WHOLE.replace("Hello", "Again"), false));
+      await waitFor(() => expect(page().querySelector("h3")?.textContent).toBe("Again"));
+      expect(frames()).not.toContain(old);
+      await waitFor(() => expect(document.body.textContent).toContain("Move the slider."));
+    });
+
+    it.each([["the last reply", true], ["an older one", false]])("is the one of the version that is shown, in %s", async (_, isLast) => {
+      const { rerender } = render(at([], WHOLE, false, {}, isLast));
+      for (const [text, title] of [[WHOLE.replace("Hello", "Second"), "Second"], [WHOLE, "Hello"]]) {
+        rerender(at([], text, false, {}, isLast));
+        await waitFor(() => expect(page().querySelector("h3")?.textContent).toBe(title));
+        await waitFor(() => expect(frames()).toHaveLength(1));
+      }
+    });
+  });
+
+  it("keeps the same frame when a stopped reply is continued", () => {
+    const stopped = `${fenced(CARD)}\n\nMove the`;
+    const at = (steps: SearchStep[], text: string, isGenerating: boolean) => {
+      const message: Message = { id: "a1", role: "assistant", content: text, steps, stopped: !isGenerating };
+      return (
+        <AssistantTurn msg={message} displayMsg={message} idx={1} text={text} steps={steps} live isGenerating={isGenerating}
+          isLast onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
+          settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
+      );
+    };
+    const { container, rerender } = render(at([], stopped, false));
+    const frame = container.querySelector("iframe");
+    expect(frame).toBeTruthy();
+    const changes = new MutationObserver(ignore);
+    changes.observe(container, { childList: true, subtree: true });
+    for (const words of [" slider", " slider."]) rerender(at([{ id: "s2", type: "text", content: stopped + words, isComplete: false }], stopped, true));
+    rerender(at([], `${stopped} slider.`, true));
+    rerender(at([], `${stopped} slider.`, false));
+    const taken = changes.takeRecords().flatMap((change) => [...change.removedNodes]);
+    expect(taken.filter((node) => node.contains(frame))).toEqual([]);
+    expect(container.querySelector("iframe")).toBe(frame);
+  });
+
+  it("draws it in an older reply too", () => {
+    render(turn(false, false));
     expect(frames()).toHaveLength(2);
   });
 });
@@ -145,7 +284,6 @@ describe("a whole reply with HTML", () => {
 describe("the frame of an HTML block", () => {
   it("may run no script, whatever the page holds", () => {
     show(fenced(`${CARD}<script>x()</script>`));
-    draw();
     expect(frames()[0].getAttribute("sandbox")).toBe("allow-same-origin");
     expect(frames()[0].hasAttribute("src")).toBe(false);
   });
@@ -175,7 +313,7 @@ describe("the frame of an HTML block", () => {
     const drawn = page();
     for (const element of drawn.body.querySelectorAll("*")) {
       for (const { name } of element.attributes) {
-        expect(name).not.toMatch(/^(href|xlink:href|action|formaction|ping|srcset|poster|background|autofocus|tabindex|contenteditable|data-.*|on.*)$/);
+        expect(name).not.toMatch(/^(href|xlink:href|action|formaction|ping|srcset|poster|background|autofocus|tabindex|contenteditable|data-tauri.*|on.*)$/);
       }
     }
     expect(drawn.querySelector("link, base, iframe, object, embed, video, audio, area, script, meta[http-equiv=refresh]")).toBeNull();
@@ -213,6 +351,18 @@ describe("the frame of an HTML block", () => {
     show(fenced(CARD));
     expect(await paper("none")).toBe(true);
     expect(await paper("rgb(238, 242, 255)")).toBe(false);
+  });
+
+  it("keeps the parts and names a drawing is styled by, and leaves the same HTML in a file as plain as it was", () => {
+    const source = `<fieldset data-kind="a" style="padding:1px"><legend>Size</legend><meter min="0" max="9" value="4"></meter><x-card role="note">one</x-card></fieldset><svg><mask id="m"><rect/></mask><marker id="tip"/><path mask="url(#m)" marker-end="url(#tip)" d="M0 0"/><path mask="url(https://outside.example/a#m)" d="M1 1"/></svg>`;
+    show(fenced(source));
+    const { body } = page();
+    expect(body.querySelector("fieldset[data-kind=a] legend")?.textContent).toBe("Size");
+    expect(body.querySelector("meter")?.getAttribute("max")).toBe("9");
+    expect(body.querySelector("x-card[role=note]")?.textContent).toBe("one");
+    expect(body.querySelector("path")?.getAttribute("marker-end")).toBe("url(#tip)");
+    expect(body.querySelectorAll("path")[1].hasAttribute("mask")).toBe(false);
+    expect(sanitizeHtml(source)).not.toMatch(/fieldset|meter|x-card|data-kind|role=|mask|marker/);
   });
 
   it("gives a page with a light background light fields in a dark app, and a dark one dark fields in a light app", async () => {
@@ -327,24 +477,54 @@ describe("HTML in a reply without a fence", () => {
 });
 
 describe("while the reply is written", () => {
-  const stream = (source: string, streaming = true) => <StreamingMarkdown source={source} streaming={streaming} animateOnMount={false} components={REPLY_COMPONENTS} />;
+  const stream = (source: string, streaming = true) => <StreamingMarkdown source={source} streaming={streaming} animateOnMount={false} components={REPLY_COMPONENTS} drawsPages />;
+  /** The carets that show. A drawing that says itself what is being made hides the one behind it. */
+  const carets = () => [...document.querySelectorAll(".ember-caret")].filter((caret) => !caret.matches("pre:has([data-arriving]) + .ember-caret"));
 
   it.each([
     ["a fence", fenced(CARD)],
     ["a card in the text", CARD.replace("\n  <a", "\n\n  <a")],
-  ])("%s is code, and is drawn once when it is complete", async (_, whole) => {
+  ])("%s is a drawing from its first line on, and the finished page takes its place", async (_, whole) => {
     const view = render(stream(whole.slice(0, 80)));
+    const [draft] = frames();
+    const place = draft.parentElement;
     for (let end = 80; end < whole.length; end += 7) {
       view.rerender(stream(whole.slice(0, end)));
-      expect(document.querySelector("[data-code=html]"), `${end}`).toBeTruthy();
-      expect(document.querySelector("iframe, h3")).toBeNull();
+      expect(frames(), `${end}`).toEqual([draft]);
+      expect(document.querySelector("h3")).toBeNull();
+      expect(carets()).toEqual([]);
+      expect(code()).toEqual([]);
     }
 
     view.rerender(stream(`${whole}\n\nMore text`));
-    await waitFor(() => expect(frames()).toHaveLength(1));
-    const [drawn] = frames();
+    await waitFor(() => expect(frames()).toHaveLength(2));
+    const drawn = frames().find((frame) => frame !== draft)!;
+    expect(drawn.parentElement).toBe(place);
+    await act(async () => void fireEvent.load(drawn));
+    await waitFor(() => expect(frames()).toEqual([drawn]));
     view.rerender(stream(`${whole}\n\nMore text and the end.`, false));
     await screen.findByText("end.");
     expect(frames()).toEqual([drawn]);
+  });
+
+  it.each([
+    ["shown as code", "```html\n<button>Save</button>\n<p"],
+    ["in a list", "1. One\n\n   ```html\n   <button>Save</button>\n   <p"],
+    ["not decided yet", "```html\n<butt"],
+  ])("a page %s has the caret, like any other code", (_, source) => {
+    render(stream(source));
+    expect(frames()).toEqual([]);
+    expect(carets()).toHaveLength(1);
+  });
+
+  it("each page in a list is whole as soon as its own fence closes", async () => {
+    const item = (n: number) => `${n}. One\n\n   ${fenced(CARD).split("\n").join("\n   ")}\n\n`;
+    const both = item(1) + item(2);
+    const view = render(stream(both.slice(0, item(1).length + 80)));
+    await waitFor(() => expect(frames()).toHaveLength(2));
+    expect(document.querySelectorAll("[data-arriving]")).toHaveLength(1);
+    view.rerender(stream(both));
+    await waitFor(() => expect(frames()).toHaveLength(3));
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 });

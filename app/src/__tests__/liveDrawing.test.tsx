@@ -171,10 +171,8 @@ describe("a page with scripts in a reply", () => {
     expect(document.querySelector("[data-code] code")?.textContent).toContain("<script>");
   });
 
-  it("starts with its code, and stays a picture, when the user turned scripts off", async () => {
+  it("stays a picture when the user turned scripts off", async () => {
     show({ isOn: false });
-    expect(frame()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: en.preview }));
     await isStill(en.htmlScriptsOff);
     expect(stage).not.toHaveBeenCalled();
   });
@@ -185,7 +183,6 @@ describe("a page with scripts in a reply", () => {
   ])("does not run on %s yet", async (_, userAgent) => {
     vi.stubGlobal("navigator", { userAgent, clipboard: {} });
     show();
-    fireEvent.click(screen.getByRole("button", { name: en.preview }));
     await isStill(en.htmlScriptsOff);
   });
 

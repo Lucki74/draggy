@@ -33,6 +33,21 @@ const ALLOWED_ATTRIBUTES = new Set([
   "spreadmethod", "stop-color", "stop-opacity", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
   "text-anchor", "transform",
 ]);
+/** More of a drawing, which stands in a frame that runs nothing. A canvas stays empty there, but it keeps its place. */
+const DRAWING_TAGS = new Set([
+  "abbr", "address", "canvas", "center", "cite", "data", "del", "dfn", "fieldset", "hgroup", "ins", "kbd", "legend",
+  "menu", "meter", "optgroup", "output", "progress", "q", "samp", "search", "time", "var", "wbr",
+  "clippath", "marker", "mask", "pattern",
+]);
+/** A tag of the page's own, which its styles may name. */
+const OWN_TAG = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+const DRAWING_ATTRIBUTES = new Set([
+  "clip-path", "clippathunits", "datetime", "hidden", "high", "label", "low", "marker-end", "marker-mid", "marker-start",
+  "markerheight", "markerunits", "markerwidth", "mask", "max", "maxlength", "min", "multiple", "open", "optimum", "orient",
+  "patterntransform", "patternunits", "pathlength", "readonly", "refx", "refy", "role", "start", "step",
+]);
+/** What a page's styles and readers go by. */
+const OWN_ATTRIBUTE = /^(?:data(?!-tauri)|aria)-[\w-]+$/;
 /** Names that only mean something to a page's own style sheet. Without one, they could only match the app's. */
 const PAGE_NAMES = new Set(["class", "for", "id", "name"]);
 
@@ -43,11 +58,12 @@ const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 /** A style that scripts rather than styles. */
 const UNSAFE_STYLE = /expression\s*\(|(?:javascript|data|vbscript):/i;
 /** Attributes whose value is CSS. */
-const CSS_ATTRIBUTES = new Set(["fill", "stroke", "style"]);
-/** A colour that is a gradient of the same drawing. */
-const OWN_GRADIENT = /^url\(\s*#[\w-]+\s*\)$/;
+const CSS_ATTRIBUTES = new Set(["clip-path", "fill", "marker-end", "marker-mid", "marker-start", "mask", "stroke", "style"]);
+/** A colour, mask or arrow that is another part of the same drawing. */
+const OWN_PART = /^url\(\s*#[\w-]+\s*\)$/;
 
-function pageCss(css: string): string {
+/** The style sheet of a page, without what loads files or acts. */
+export function pageCss(css: string): string {
   // A word takes the place of what is taken out: with nothing there, the text around it could join into a new name.
   const plainCss = css.replace(/expression\s*\(/gi, "blocked(").replace(/(?:javascript|data|vbscript):/gi, "blocked:");
   return withoutLoading(plainCss)
@@ -66,10 +82,10 @@ export function isHtmlContent(content: string): boolean {
 }
 
 /** What the media list of a style may hold. It names a kind of screen, never a file. */
-const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
+export const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
 
-/** Takes out of a page all that could act rather than show. */
-function clean(node: Element, allowStyles: boolean) {
+/** Takes out of what is in this element all that could act rather than show. */
+export function clean(node: Element, allowStyles: boolean) {
   for (const child of childrenOf(node)) {
     const tag = tagOf(child);
 
@@ -81,7 +97,7 @@ function clean(node: Element, allowStyles: boolean) {
       continue;
     }
 
-    if (!ALLOWED_TAGS.has(tag)) {
+    if (!ALLOWED_TAGS.has(tag) && !(allowStyles && (DRAWING_TAGS.has(tag) || OWN_TAG.test(tag)))) {
       // A <div> wrapper is worth keeping the contents of; a <script> is not.
       if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
         drop(child);
@@ -95,7 +111,10 @@ function clean(node: Element, allowStyles: boolean) {
     for (const attribute of attributesOf(child)) {
       const name = attribute.name.toLowerCase();
 
-      if (!ALLOWED_ATTRIBUTES.has(name) || (!allowStyles && PAGE_NAMES.has(name))) {
+      const isKnown = allowStyles
+        ? ALLOWED_ATTRIBUTES.has(name) || DRAWING_ATTRIBUTES.has(name) || OWN_ATTRIBUTE.test(name)
+        : ALLOWED_ATTRIBUTES.has(name) && !PAGE_NAMES.has(name);
+      if (!isKnown) {
         dropAttribute(child, attribute.name);
         continue;
       }
@@ -104,7 +123,7 @@ function clean(node: Element, allowStyles: boolean) {
         dropAttribute(child, attribute.name);
         continue;
       }
-      if (allowStyles && name !== "style" && OWN_GRADIENT.test(value)) continue;
+      if (allowStyles && name !== "style" && OWN_PART.test(value)) continue;
       if (CSS_ATTRIBUTES.has(name) && (UNSAFE_STYLE.test(attribute.value) || loadsFiles(attribute.value))) {
         dropAttribute(child, attribute.name);
       }

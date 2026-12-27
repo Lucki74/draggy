@@ -64,8 +64,15 @@ describe("a page the model saved as a file", () => {
     expect(screen.getByTestId("file-step")).toBeTruthy();
   });
 
-  it("opens on its code when it has scripts, and says that they are off when previewed", () => {
-    const game = `${CARD}<script>start()</script>`;
+  it("is a still picture when its scripts may not run, and says so", () => {
+    show(file({ fileContent: `${CARD}<script>start()</script>` }));
+    expect(drawing()?.getAttribute("sandbox")).toBe("allow-same-origin");
+    expect(drawing()?.getAttribute("srcdoc")).not.toContain("start()");
+    expect(screen.getByText(en.htmlScriptsOff)).toBeTruthy();
+  });
+
+  it("opens on its code when only its scripts would draw something, and says that they are off when previewed", () => {
+    const game = `<style>canvas{width:100%}</style><canvas id="board"></canvas><script>start()</script>`;
     show(file({ fileContent: game }));
     expect(drawing()).toBeNull();
     expect(screen.getByTestId("live-args-tail").textContent).toBe(game);

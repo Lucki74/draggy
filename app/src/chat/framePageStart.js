@@ -558,6 +558,11 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
     if (beyond > 0) {
       // A page as tall as its frame plus a bit would grow for ever.
       if (settled && beyond === over) return;
+      // The bar for scrolling takes width, and its lines more height than they need in a frame that fits.
+      const { overflow } = root.style;
+      root.style.overflow = "hidden";
+      height = root.scrollHeight;
+      root.style.overflow = overflow;
     } else {
       // Only the first report for a width may ask for less room, or a page sized by its frame would shrink to nothing.
       if (settled && isSameWidth) {

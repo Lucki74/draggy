@@ -6,7 +6,7 @@ import { widgetLooks, type WidgetLook } from "./widgetLook";
 /** Turns HTML from a reply into a page for a frame that runs no scripts and loads nothing. */
 
 /** Longer code is shown as code only. */
-const MAX_CHARS = 200_000;
+export const MAX_CHARS = 200_000;
 const LOOK_ID = "draggy-look";
 
 /** The frame's own wall behind the cleaned markup: styles, pictures and the font written in the page, nothing else. */
@@ -20,7 +20,7 @@ export interface HtmlDrawing {
   /** The code says how it looks. If not, it is an example of code. */
   hasOwnLook: boolean;
   /** Something is there to see without scripts, with a look of its own. If not, the code says more than the drawing. */
-  isFinished: boolean;
+  showsWithoutScripts: boolean;
 }
 
 const runsScripts = (page: Document) =>
@@ -33,8 +33,10 @@ const runsScripts = (page: Document) =>
 const hidesMember = (name: string) => name in Document.prototype || name in HTMLFormElement.prototype;
 
 /** Takes out links, which would load their address into the frame, and names the app would trip over. Any other name
- * stays, as styles and groups of radio buttons go by them. */
-function dropLinksAndNames(body: Element) {
+ * stays, as styles and groups of radio buttons go by them. Nobody should type a password into a drawing, so none of its
+ * fields looks as if it were safe there. */
+export function dropTraps(body: Element) {
+  for (const field of body.querySelectorAll("input[type=password]")) field.setAttribute("type", "text");
   for (const element of body.querySelectorAll("[href], [name], [id]")) {
     for (const { name, value } of attributesOf(element)) {
       if (name === "href" || ((name === "name" || name === "id") && hidesMember(value))) dropAttribute(element, name);
@@ -42,37 +44,45 @@ function dropLinksAndNames(body: Element) {
   }
 }
 
-/** The class and style a page gives its <body>, cleaned like any other. */
-function bodyAttributes(page: Document): string {
-  const stand = document.createElement("div");
+/** An element with the class and style a page gives its <body>, still to be cleaned like any other. */
+export function bodyStand(page: Document): HTMLElement {
+  const stand = page.createElement("div");
   for (const name of ["class", "style", "dir", "lang"]) {
     const value = bodyOf(page).getAttribute(name) ?? rootOf(page).getAttribute(name);
     if (value) stand.setAttribute(name, value);
   }
+  return stand;
+}
+
+function bodyAttributes(page: Document): string {
   // Cut off by length: some engines leave a > in a value as it is, so it does not mark the end of the tag.
   const [open, close] = ["<div", "></div>"];
-  const clean = sanitizeHtml(stand.outerHTML, false, true);
+  const clean = sanitizeHtml(bodyStand(page).outerHTML, false, true);
   return clean.startsWith(open) && clean.endsWith(close) ? clean.slice(open.length, -close.length) : "";
 }
+
+const pageOf = (attributes: string, body: string) =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style></head><body${attributes}>${body}</body></html>`;
+
+/** A page with the app's look and nothing in it yet. */
+export const emptyPage = (): string => pageOf("", "");
 
 export function drawHtml(source: string): HtmlDrawing | null {
   if (source.length > MAX_CHARS) return null;
   const written = new DOMParser().parseFromString(source, "text/html");
   // With its body opened first, or a style at the start would end up in the head.
   const body = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html"));
-  dropLinksAndNames(body);
-  // Nobody should type a password into a drawing, so none looks as if it were safe there.
-  for (const field of body.querySelectorAll("input[type=password]")) field.setAttribute("type", "text");
+  dropTraps(body);
   const hasText = [...body.querySelectorAll("*"), body].some(
     (element) => tagOf(element) !== "style" && nodesOf(element).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
   );
-  const isVisible = hasText || body.querySelector("svg, img, hr, input, button, textarea, select, [style]") !== null;
+  const isVisible = hasText || body.querySelector("svg, img, hr, input, button, textarea, select, [style]:not(canvas)") !== null;
 
   return {
-    page: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style></head><body${bodyAttributes(written)}>${body.innerHTML}</body></html>`,
+    page: pageOf(bodyAttributes(written), body.innerHTML),
     hasScripts: runsScripts(written),
     hasOwnLook: hasOwnLook(source),
-    isFinished: isVisible && hasOwnLook(source),
+    showsWithoutScripts: isVisible && hasOwnLook(source),
   };
 }
 
@@ -204,12 +214,12 @@ function isInFlow(element: Element, view: Window): boolean {
   return true;
 }
 
-/** How tall the page is by itself. Nobody can scroll to what sticks out above the top, so a page that does gets the
- * room it needs, or is moved down. */
+/** How tall the page is by itself, or 0 while its frame has no width, which can last on a busy computer. Nobody can scroll
+ * to what sticks out above the top, so a page that does gets the room it needs, or is moved down. */
 export function drawingHeight(frame: HTMLIFrameElement): number {
   const root = frame.contentDocument?.documentElement;
   const view = frame.contentWindow;
-  if (!root || !view) return 0;
+  if (!root || !view?.innerWidth) return 0;
   const shown = frame.style.height;
   const elements = [...root.querySelectorAll("body *")].slice(0, LOOKED_AT);
   const place = (height: number) => {

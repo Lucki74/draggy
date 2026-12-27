@@ -22,10 +22,26 @@ const FIRST_TAG = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(!doctype\s+html|[a-z][
 /** Whether HTML says how it looks. Plain tags are an example of code, or text the app already shows well. */
 export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\b|<svg\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
 
+const FENCED_PAGE = /(?:`{3}|~{3})\s*(?:html|svg)\b/i;
+
+/** Whether a reply may hold a drawing, in a fence or without one. */
+export const mayHoldDrawing = (text: string): boolean => FENCED_PAGE.test(text) || hasOwnLook(text);
+
 const firstTag = (text: string): string | null => {
   const name = FIRST_TAG.exec(text)?.[1].toLowerCase();
   return name ? (name.startsWith("!") ? "html" : name) : null;
 };
+
+/** Under a heading either may follow: a page that is drawn, or an example of code. */
+const UNDER_HEADING = /^(?:h[1-6]|p|div|section|main|article|header|figure|hr)$/;
+/** Longer than this, it is taken for what it is so far. */
+const UNSURE_CHARS = 400;
+
+/** Whether a piece that starts with a heading has shown neither a look of its own nor a tag of an example so far. */
+export const mayGetLook = (html: string): boolean =>
+  html.length < UNSURE_CHARS &&
+  /^h[1-6]$/.test(firstTag(html) ?? "") &&
+  [...html.matchAll(TAG)].every(([, , name]) => !name || UNDER_HEADING.test(name.toLowerCase()) || IN_TEXT.has(name.toLowerCase()));
 
 /** How many of this tag a text opens, and how many of them it leaves open. */
 function count(text: string, tag: string) {

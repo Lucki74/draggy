@@ -10,7 +10,9 @@ export interface Trouble {
   isRefused: boolean;
 }
 
-export type FrameMessage = { type: "resize"; height: number } | ({ type: "trouble" } & Trouble);
+/** `ready`: the page is laid out and its scripts have run. `started`: it shows what the draft showed, and moves on from
+ * there. `touched`: someone uses it. */
+export type FrameMessage = { type: "resize"; height: number } | { type: "ready" | "started" | "touched" } | ({ type: "trouble" } & Trouble);
 
 const MAX_TEXT = 300;
 
@@ -22,6 +24,7 @@ export function readFrameMessage(data: unknown): FrameMessage | null {
     const { height } = message;
     return typeof height === "number" && Number.isFinite(height) && height > 0 ? { type: "resize", height } : null;
   }
+  if (message.type === "ready" || message.type === "started" || message.type === "touched") return { type: message.type };
   if (message.type !== "trouble") return null;
   const text = typeof message.text === "string" ? message.text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT) : "";
   return { type: "trouble", text, isSlow: message.isSlow === true, isRefused: message.isRefused === true };
