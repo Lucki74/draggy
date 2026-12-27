@@ -681,6 +681,7 @@ export default function AppShell({
         next,
         workspaces.workspaces,
         localStorage.getItem(LAST_PROJECT_KEY),
+        workspaces.listed,
       );
       if (target) workspaces.select(target);
       setSelectedChatId(null);
@@ -1110,7 +1111,9 @@ export default function AppShell({
   const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
   const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
 
+  const [filesAsked, setFilesAsked] = useState(false);
   const handleOpenFiles = useCallback(async () => {
+    if (!workspaces.listed) return setFilesAsked(true);
     if (active.rootPath) {
       updateDockLayout(openPane(currentDockLayout, "files"));
       return;
@@ -1124,7 +1127,14 @@ export default function AppShell({
       }
     }
     setViewMode("files");
-  }, [active.rootPath, currentChatId, currentDockLayout, mode, updateDockLayout]);
+  }, [active.rootPath, workspaces.listed, currentChatId, currentDockLayout, mode, updateDockLayout]);
+
+  // Files asked for before the projects were listed open once they are.
+  useEffect(() => {
+    if (!filesAsked || !workspaces.listed) return;
+    setFilesAsked(false);
+    void handleOpenFiles();
+  }, [filesAsked, workspaces.listed, handleOpenFiles]);
 
   const handleOpenFile = useCallback(
     (path: string) => {
