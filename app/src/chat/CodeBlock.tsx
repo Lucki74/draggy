@@ -43,6 +43,9 @@ function isLongCode(value: string): boolean {
 /** A constant, so the highlighter does not read the code again on every render. */
 const renderChunks = (code: HighlightedCode) => <ChunkedCode {...code} />;
 
+/** The highlighter has one grammar for these and calls it "markup". The label keeps the name they are known by. */
+const MARKUP = new Set(["html", "xml", "svg"]);
+
 const Bare = ({ children }: { children?: React.ReactNode }) => <Fragment>{children}</Fragment>;
 
 const CodeChunk = memo(function CodeChunk({ language, value }: CodeBlockProps) {
@@ -89,6 +92,7 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
   };
 
   const runShell = shellForLanguage(language);
+  const grammar = MARKUP.has(language) ? "markup" : language;
 
   return (
     <div dir="ltr" data-code={language} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
@@ -120,11 +124,11 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
         </div>
       </div>
       {live ? (
-        <LiveCode language={language} value={value} />
+        <LiveCode language={grammar} value={value} />
       ) : isLongCode(value) ? (
         <SyntaxHighlighter
           style={SYNTAX_THEME}
-          language={language}
+          language={grammar}
           PreTag="div"
           customStyle={CODE_STYLE}
           // Set, because a renderer alone would turn it on and wrap every line in one more element.
@@ -134,7 +138,7 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
           {value}
         </SyntaxHighlighter>
       ) : (
-        <SyntaxHighlighter style={SYNTAX_THEME} language={language} PreTag="div" customStyle={CODE_STYLE}>
+        <SyntaxHighlighter style={SYNTAX_THEME} language={grammar} PreTag="div" customStyle={CODE_STYLE}>
           {value}
         </SyntaxHighlighter>
       )}
@@ -156,9 +160,6 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   sh: "bash",
   zsh: "bash",
   ps1: "powershell",
-  html: "markup",
-  xml: "markup",
-  svg: "markup",
   yml: "yaml",
   docker: "dockerfile",
 };

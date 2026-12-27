@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
@@ -8,6 +10,8 @@ import {
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
 } from "../chat/markdown";
+
+const css = readFileSync(join(__dirname, "..", "index.css"), "utf8");
 
 /** Exercises markdown rendering: GitHub alert callouts, document remark plugins, and sanitization. */
 
@@ -115,6 +119,27 @@ describe("Code in a reply", () => {
     expect(pills).toHaveLength(2);
     for (const pill of pills) expect(pill.className).toContain("bg-surface-raised");
     expect(screen.queryByText("Copy")).toBeNull();
+  });
+
+  it.each([
+    ["html", "html"],
+    ["HTML", "html"],
+    ["svg", "svg"],
+    ["xml", "xml"],
+    ["ts", "typescript"],
+  ])("names a %s fence %s and colours it", async (written, label) => {
+    const root = show(`\`\`\`${written}\n<b title="x">y</b>\n\`\`\``);
+    expect(blocks(root).map((block) => block.dataset.code)).toEqual([label]);
+    expect(within(root).getByText(label)).toBeTruthy();
+    await waitFor(() => expect(root.querySelectorAll("code span").length).toBeGreaterThan(2));
+  });
+
+  it("starts the first line of a block where the others start, since the padding of inline code stays out of it", () => {
+    const [, inline] = /^(\.markdown-body :not\(pre\) > code.*) \{$/m.exec(css) ?? [];
+    expect(inline).toBeTruthy();
+    const root = show("Run `npm ci`:\n\n```html\n<div>\n</div>\n```\n\n```\nplain\n```");
+    root.classList.add("markdown-body");
+    expect([...root.querySelectorAll(inline)].map((code) => code.textContent)).toEqual(["npm ci"]);
   });
 
   it("shows a fence still being written as a code block", () => {

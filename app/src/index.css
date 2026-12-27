@@ -342,7 +342,8 @@ body.browser-bar {
 [align="left"] {
     text-align: left;
 }
-.markdown-body :not(pre) > code {
+/* Code in a line of text. The highlighter's own <code> names its language and stands in a <div>. */
+.markdown-body :not(pre) > code:not([class*="language-"]) {
     background-color: var(--surface-raised);
     color: var(--text-primary);
     @apply px-1.5 py-0.5 rounded-xs text-[0.875em] font-mono;
