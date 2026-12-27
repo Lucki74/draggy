@@ -4,29 +4,39 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, ErrorCode, OptionalExtension};
 
 use crate::js::{iso_timestamp, now_millis, utf16_prefix};
 use crate::{SCHEMA_VERSION, StorageError, chats, migrate, queues, research, schema};
 
-/// A quick integrity walk, then the three reads that fail on a damaged index or key-value table.
+/// The page structure of every real table, the search index's inner tables included, and of the schema itself.
+/// Naming `sqlite_schema` also checks the free pages, which naming any other table leaves out.
+const DAMAGED_TABLE: &str = "WITH checked (name) AS (
+      SELECT 'sqlite_schema'
+      UNION ALL SELECT name FROM main.sqlite_schema WHERE type = 'table' AND rootpage > 0)
+    SELECT quick_check FROM checked, pragma_quick_check(checked.name) WHERE quick_check <> 'ok' LIMIT 1";
+
+/// The same walk over the whole file, which also compares the search index with every message's text.
+const DAMAGED_FILE: &str =
+    "SELECT quick_check FROM pragma_quick_check WHERE quick_check <> 'ok' LIMIT 1";
+
+/// How much of the file a check covers. The whole file takes several times longer, as FTS5 splits all text again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Depth {
+    Tables,
+    WholeFile,
+}
+
+/// A quick integrity walk, then the reads that fail on a damaged index or key-value table.
 /// Without these every save would fail for good, with nothing shown to the user. False only for damage
 /// SQLite reports; a lock or an I/O failure is returned as an error, since it says nothing about the file.
-pub(crate) fn is_usable(conn: &Connection) -> Result<bool, StorageError> {
-    // quick_check walks the page structure, which a bare SELECT does not, so it sees damage a probe would miss.
-    let verdict = conn.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
-    match verdict.map_err(StorageError::from) {
-        Ok(verdict) if verdict.eq_ignore_ascii_case("ok") => {}
-        Ok(verdict) => {
-            tracing::warn!(target: "storage.recover", verdict = %utf16_prefix(&verdict, 200), "quick_check reported a problem");
-            return Ok(false);
-        }
-        Err(error) => return damaged(error),
+pub(crate) fn is_usable(conn: &Connection, depth: Depth) -> Result<bool, StorageError> {
+    if !pages_are_sound(conn, depth)? {
+        return Ok(false);
     }
 
     let probes = [
         "SELECT value FROM kv WHERE key = 'schema_version'",
-        "SELECT COUNT(*) FROM message_search",
         "SELECT COUNT(*) FROM chats",
     ];
     for probe in probes {
@@ -36,7 +46,52 @@ pub(crate) fn is_usable(conn: &Connection) -> Result<bool, StorageError> {
             return damaged(error.into());
         }
     }
-    Ok(true)
+    search_index_is_usable(conn)
+}
+
+/// The integrity walk alone. False for damage, with other failures returned as in `is_usable`.
+pub(crate) fn pages_are_sound(conn: &Connection, depth: Depth) -> Result<bool, StorageError> {
+    let check = match depth {
+        Depth::Tables => DAMAGED_TABLE,
+        Depth::WholeFile => DAMAGED_FILE,
+    };
+    let verdict = conn
+        .query_row(check, [], |row| row.get::<_, String>(0))
+        .optional();
+    match verdict.map_err(StorageError::from) {
+        Ok(None) => Ok(true),
+        Ok(Some(verdict)) => {
+            tracing::warn!(target: "storage.recover", verdict = %utf16_prefix(&verdict, 200), "quick_check reported a problem");
+            Ok(false)
+        }
+        Err(error) => damaged(error),
+    }
+}
+
+/// Reads every entry of the search index, whose damage the page checks cannot see and would fail later saves.
+fn search_index_is_usable(conn: &Connection) -> Result<bool, StorageError> {
+    // Preparing opens the index. One this build cannot open at all is an error, not damage.
+    if let Err(error) = conn.prepare("SELECT rowid FROM message_search") {
+        return damaged(error.into());
+    }
+    // The ranked search reads what the term list does not: the term lookup, the totals and one message's row.
+    // An index without terms is searched for an empty phrase, since a search for NULL is an error.
+    let read = conn.execute_batch(
+        "CREATE VIRTUAL TABLE temp.search_terms USING fts5vocab(main, message_search, row);
+         SELECT COUNT(*) FROM temp.search_terms;
+         SELECT rank, chat_id FROM message_search WHERE message_search MATCH
+           '\"' || COALESCE((SELECT term FROM temp.search_terms LIMIT 1), '') || '\"' LIMIT 1;
+         DROP TABLE temp.search_terms;",
+    );
+    match read {
+        // An inner table that is gone fails as a plain SQL error, without a damage code.
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::Unknown) => {
+            tracing::warn!(target: "storage.recover", error = %error, "the search index is not usable");
+            Ok(false)
+        }
+        Err(error) => damaged(error.into()),
+        Ok(()) => Ok(true),
+    }
 }
 
 /// A database file and the journal files beside it.
@@ -458,7 +513,7 @@ fn move_database(old: &Path, new: &Path) -> Result<(), StorageError> {
 }
 
 /// `path` with `suffix` appended to the file name, keeping the bytes of a non-UTF-8 name intact.
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)

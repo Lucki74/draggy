@@ -1,3 +1,5 @@
+import { webcrypto } from "node:crypto";
+import { ReadableStream } from "node:stream/web";
 import { afterAll } from "vitest";
 
 /** Node 25 exposes its own `localStorage` global, unusable without a file, and it shadows the one
@@ -44,6 +46,12 @@ if (broken) {
     });
   }
 }
+
+// jsdom has neither of these, and in the VM pool Node's own are out of reach.
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true, writable: true });
+}
+globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream;
 
 /** The handful of browser APIs jsdom leaves out that the interface calls without checking. Each is
  * a no-op: none of them decide anything under test. */

@@ -26,4 +26,5 @@ url = "2"
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }
 hex = "0.4"
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy"] }
 tokio = { version = "1", features = ["rt", "macros", "time", "test-util", "net", "io-util"] }

@@ -353,6 +353,24 @@ fn strings() -> BTreeMap<String, String> {
     .collect()
 }
 
+/// How long a harness's waits last.
+struct Waits {
+    /// How long the window that asks through the outbox waits for an answer; None for the scripted window.
+    ask: Option<Duration>,
+    /// How long a turn waits for the run that holds its chat.
+    unwind: Duration,
+}
+
+impl Default for Waits {
+    /// A replaced run always gets long enough to let go, however slow the machine.
+    fn default() -> Self {
+        Self {
+            ask: None,
+            unwind: WAIT,
+        }
+    }
+}
+
 impl Harness {
     fn new(answers: Vec<Answer>) -> Self {
         Self::with_window(answers, None)
@@ -380,6 +398,19 @@ impl Harness {
         Self::assemble(answers, None, None, false, research, None)
     }
 
+    /// `with_research`, for a chat whose other run never lets go, so its turn gives up after `unwind`.
+    fn with_research_held(
+        answers: Vec<Answer>,
+        unwind: Duration,
+        research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
+    ) -> Self {
+        let waits = Waits {
+            unwind,
+            ..Waits::default()
+        };
+        Self::assemble_with(answers, waits, None, false, Arc::default(), research, None)
+    }
+
     /// A harness whose turns have the app's own file tools, in the chat's folder under the data folder.
     fn with_files(answers: Vec<Answer>) -> Self {
         Self::assemble(answers, None, None, true, |_| None, None)
@@ -398,9 +429,13 @@ impl Harness {
         research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
         hooks: Option<Vec<HookEntry>>,
     ) -> Self {
+        let waits = Waits {
+            ask,
+            ..Waits::default()
+        };
         Self::assemble_with(
             answers,
-            ask,
+            waits,
             commands,
             files,
             Arc::default(),
@@ -411,7 +446,7 @@ impl Harness {
 
     fn assemble_with(
         answers: Vec<Answer>,
-        ask: Option<Duration>,
+        waits: Waits,
         commands: Option<Arc<AtomicUsize>>,
         files: bool,
         money: Arc<budget::TestMoney>,
@@ -427,7 +462,7 @@ impl Harness {
             Arc::new(KeptEvents::default()),
             Box::new(NoBrowser),
         ));
-        let port: Arc<dyn TurnWindow> = match ask {
+        let port: Arc<dyn TurnWindow> = match waits.ask {
             Some(within) => Arc::new(AskWindow::new(Arc::clone(&kept) as Arc<dyn Outbox>, within)),
             None => Arc::clone(&window) as Arc<dyn TurnWindow>,
         };
@@ -443,7 +478,7 @@ impl Harness {
             research,
             hooks,
         };
-        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock);
+        let turns = Self::open_with(&storage, &runs, &kept, port, launch, &clock, waits.unwind);
         let harness = Self {
             clock,
             turns,
@@ -477,7 +512,7 @@ impl Harness {
             research: None,
             hooks: None,
         };
-        Self::open_with(storage, runs, kept, port, launch, &clock)
+        Self::open_with(storage, runs, kept, port, launch, &clock, WAIT)
     }
 
     fn open_with(
@@ -487,6 +522,7 @@ impl Harness {
         port: Arc<dyn TurnWindow>,
         launch: TestLaunch,
         clock: &Arc<HandClock>,
+        unwind: Duration,
     ) -> Arc<ChatTurns> {
         ChatTurns::new(
             Some(Arc::clone(storage)),
@@ -494,9 +530,8 @@ impl Harness {
             Arc::clone(kept) as Arc<dyn Outbox>,
             port,
             Arc::new(launch),
-            // A replaced run always gets long enough to let go, however slow the machine.
             Timing {
-                unwind: WAIT,
+                unwind,
                 save: SAVE_DELAY,
                 clock: Arc::clone(clock) as Arc<dyn Clock>,
             },
@@ -2125,81 +2160,94 @@ fn every_stored_shape_either_keeps_every_field_through_a_send_or_is_refused_unto
         "v127-written.db",
         "rust-written.db",
     ];
-    let (mut kept, mut refused) = (0, Vec::new());
-    for (file, value) in fixture_chats() {
-        let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
-            continue;
-        };
-        let harness = Harness::new(vec![text_reply("Answer.")]);
-        let Some(id) = chat.id.clone() else {
-            continue;
-        };
-        if harness.storage.save_chat(&chat).is_err() {
-            continue;
-        }
-        let chat = harness
-            .storage
-            .load_chat(&id)
-            .expect("read")
-            .expect("stored");
-        let before = serde_json::to_value(&chat).expect("json");
-        // Reading a chat into the owner's types and back loses nothing.
-        if let Ok(session) = session_of(&chat) {
-            let back = serde_json::to_value(chat_of(&session).expect("back")).expect("json");
-            assert_eq!(comparable(&back), comparable(&before), "{file} {id}");
-        }
-        let sent = harness.turns.command(TaskCommand::Send {
-            chat_id: id.clone(),
-            content: "Next".to_owned(),
-            attachments: None,
-            typed_text: None,
-            agent: None,
-            title: String::new(),
-        });
-        if sent.is_err() {
-            assert!(
-                !app_written.contains(&file.as_str()),
-                "{file} {id}: {sent:?}"
-            );
+    let (kept, refused) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let chats = Mutex::new(fixture_chats().into_iter());
+    let next_chat = || chats.lock().unwrap().next();
+    let check_chats = || {
+        while let Some((file, value)) = next_chat() {
+            let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
+                continue;
+            };
+            let harness = Harness::new(vec![text_reply("Answer.")]);
+            let Some(id) = chat.id.clone() else {
+                continue;
+            };
+            if harness.storage.save_chat(&chat).is_err() {
+                continue;
+            }
+            let chat = harness
+                .storage
+                .load_chat(&id)
+                .expect("read")
+                .expect("stored");
+            let before = serde_json::to_value(&chat).expect("json");
+            // Reading a chat into the owner's types and back loses nothing.
+            if let Ok(session) = session_of(&chat) {
+                let back = serde_json::to_value(chat_of(&session).expect("back")).expect("json");
+                assert_eq!(comparable(&back), comparable(&before), "{file} {id}");
+            }
+            let sent = harness.turns.command(TaskCommand::Send {
+                chat_id: id.clone(),
+                content: "Next".to_owned(),
+                attachments: None,
+                typed_text: None,
+                agent: None,
+                title: String::new(),
+            });
+            if sent.is_err() {
+                assert!(
+                    !app_written.contains(&file.as_str()),
+                    "{file} {id}: {sent:?}"
+                );
+                harness.turns.flush();
+                assert_eq!(stored_json(&harness.storage, &id).as_ref(), Some(&before));
+                refused.lock().unwrap().push(format!("{file} {id}"));
+                continue;
+            }
+            harness.ended(1);
             harness.turns.flush();
-            assert_eq!(stored_json(&harness.storage, &id).as_ref(), Some(&before));
-            refused.push(format!("{file} {id}"));
-            continue;
+            let after = stored_json(&harness.storage, &id).expect("stored");
+            // What the person sees of the earlier messages is the chat as loaded and settled, as the window settles it.
+            let settled = session_of(&chat)
+                .map(settle_session)
+                .and_then(|session| chat_of(&session));
+            let settled =
+                comparable(&serde_json::to_value(settled.expect("settled")).expect("json"));
+            let earlier = settled["messages"].as_array().cloned().unwrap_or_default();
+            let now = comparable(&after)["messages"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(now.len(), earlier.len() + 2, "{file} {id}");
+            for (old, new) in earlier.iter().zip(&now) {
+                assert_eq!(old, new, "{file} {id}");
+            }
+            for key in [
+                "title",
+                "workspaceId",
+                "plan",
+                "pinned",
+                "view",
+                "generation",
+            ] {
+                assert_eq!(before.get(key), after.get(key), "{file} {id} {key}");
+            }
+            assert_eq!(
+                numbers_as_floats(&before["compaction"]),
+                numbers_as_floats(&after["compaction"]),
+                "{file} {id}"
+            );
+            kept.fetch_add(1, Ordering::SeqCst);
         }
-        harness.ended(1);
-        harness.turns.flush();
-        let after = stored_json(&harness.storage, &id).expect("stored");
-        // What the person sees of the earlier messages is the chat as loaded and settled, as the window settles it.
-        let settled = session_of(&chat)
-            .map(settle_session)
-            .and_then(|session| chat_of(&session));
-        let settled = comparable(&serde_json::to_value(settled.expect("settled")).expect("json"));
-        let earlier = settled["messages"].as_array().cloned().unwrap_or_default();
-        let now = comparable(&after)["messages"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        assert_eq!(now.len(), earlier.len() + 2, "{file} {id}");
-        for (old, new) in earlier.iter().zip(&now) {
-            assert_eq!(old, new, "{file} {id}");
+    };
+    // Every chat needs a database of its own, which is slow to make on Windows, so the chats share out the cores.
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+            scope.spawn(check_chats);
         }
-        for key in [
-            "title",
-            "workspaceId",
-            "plan",
-            "pinned",
-            "view",
-            "generation",
-        ] {
-            assert_eq!(before.get(key), after.get(key), "{file} {id} {key}");
-        }
-        assert_eq!(
-            numbers_as_floats(&before["compaction"]),
-            numbers_as_floats(&after["compaction"]),
-            "{file} {id}"
-        );
-        kept += 1;
-    }
+    });
+    let (kept, mut refused) = (kept.into_inner(), refused.into_inner().unwrap());
+    refused.sort();
     assert!(kept > 100, "only {kept} chats kept");
     println!("{kept} chats kept every field; refused untouched: {refused:?}");
 }
@@ -2984,7 +3032,9 @@ fn a_resumed_run_whose_turn_is_stopped_before_it_starts_is_let_go() {
 #[test]
 fn a_resumed_run_whose_turn_fails_to_start_is_let_go() {
     let held = Mutex::new(None);
-    let harness = Harness::with_research(vec![Answer::Hang(vec![text_delta("Busy")])], |storage| {
+    let unwind = Duration::from_millis(300);
+    let busy = vec![Answer::Hang(vec![text_delta("Busy")])];
+    let harness = Harness::with_research_held(busy, unwind, |storage| {
         let slot = gathering_run(storage, "run-f");
         *held.lock().unwrap() = Some(slot.clone());
         Some(TurnResearch {

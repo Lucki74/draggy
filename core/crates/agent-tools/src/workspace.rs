@@ -11,7 +11,7 @@ use draggy_tools::files::{
     Checkpoint, CheckpointStore, NewCheckpoint, Recycler, StoreError, content_hash,
 };
 use draggy_tools::fs_guard::{Guard, ResolveOptions};
-use draggy_tools::spawn::CancelToken;
+use draggy_tools::spawn::{CancelToken, is_variable_in};
 use serde_json::Value;
 use tokio::runtime::Handle;
 
@@ -72,7 +72,7 @@ impl WorkspaceContext {
     /// still need their own variables.
     pub fn base_env(&self) -> Vec<(OsString, OsString)> {
         std::env::vars_os()
-            .filter(|(name, _)| !self.scrub_keys.iter().any(|key| name == key.as_str()))
+            .filter(|(name, _)| !is_variable_in(name, &self.scrub_keys))
             .collect()
     }
 
