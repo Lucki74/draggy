@@ -653,15 +653,7 @@ fn append(task: &Task, sink: &Mutex<Option<File>>, text: &str) {
 /// Stops a process and everything it started.
 fn kill_tree(pid: u32) {
     #[cfg(unix)]
-    {
-        use nix::sys::signal::{Signal, killpg};
-        use nix::unistd::Pid;
-        if let Ok(raw) = i32::try_from(pid)
-            && raw > 0
-        {
-            let _ = killpg(Pid::from_raw(raw), Signal::SIGKILL);
-        }
-    }
+    crate::spawn::kill_group_blocking(pid);
     #[cfg(windows)]
     if !crate::spawn::end_job(pid) {
         let args = [
