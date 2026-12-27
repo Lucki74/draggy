@@ -560,6 +560,8 @@ describe("what a page may not have", () => {
   it.each([
     ["a plain prefix", `<a:link xmlns:a="http://www.w3.org/1999/xhtml"/>`],
     ["a prefix with other letters", `<é:link xmlns:é="http://www.w3.org/1999/xhtml"/>`],
+    ["a prefix with an Ogham blank", `<a\u1680:link xmlns:a\u1680="http://www.w3.org/1999/xhtml"/>`],
+    ["a prefix with a byte order mark", `<a\ufeff:link xmlns:a\ufeff="http://www.w3.org/1999/xhtml"/>`],
     ["a prefix that waits for the mark", `<a:link xmlns:a="http://www.w3.org/1999/xhtml" xmlns:x-a="http://www.w3.org/1999/xhtml"/>`],
     ["such a prefix with other letters", `<é:iframe xmlns:é="http://www.w3.org/1999/xhtml" xmlns:x-é="http://www.w3.org/1999/xhtml"/>`],
   ])("makes no link and no frame in XML with %s", (_, text) => {
