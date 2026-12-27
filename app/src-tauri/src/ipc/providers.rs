@@ -794,6 +794,7 @@ mod tests {
                 cloud: true,
                 pinned: true,
                 noise: false,
+                tools_stop_thinking: false,
                 override_flags: None,
             }]
         });

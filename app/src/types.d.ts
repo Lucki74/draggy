@@ -1833,6 +1833,8 @@ export interface ProviderModel {
   pinned: boolean;
   /** Left unticked when a provider is first added: not a chat model, or a dated snapshot of another listed id. */
   noise: boolean;
+  /** Its provider takes tools from it only with thinking off, so a turn with tools does not think. */
+  toolsStopThinking?: boolean;
   override: Partial<Record<ProviderCapability, boolean>> | null;
 }
 
