@@ -228,6 +228,15 @@ describe("RemoteApproval", () => {
     expect(empty.container.textContent).toContain("approvalTaskInput");
     expect(empty.container.textContent).toContain("approvalTaskInputEmpty");
   });
+
+  it("says what would happen to a file and shows the lines", () => {
+    const change = { workspaceId: "w1", find: "old line", text: "new line", times: 1 };
+    const { container } = render(<RemoteApproval step={step({ tool: "edit_file", target: "site/index.html", change })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askChangeFile");
+    expect(container.textContent).toContain("site/index.html");
+    expect(container.textContent).toContain("-old line+new line");
+    expect(container.textContent).not.toContain("edit_file");
+  });
 });
 
 describe("useRoute", () => {
