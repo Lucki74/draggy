@@ -30,8 +30,8 @@ export interface DiffPaneProps {
   onSendMessage?: (prompt: string) => void;
 }
 
-/** How many file rows are built together, and how tall a closed one is. */
-const FILES = { size: 100, rowHeight: 33 };
+/** How many file rows are built at once, and how tall a closed one is. */
+const FILES = { whole: 300, rowHeight: 33 };
 
 /** Split needs room for two columns of code. */
 const SPLIT_MIN_WIDTH = 700;
@@ -289,6 +289,7 @@ export function DiffPane({
     },
   ];
 
+  const groups = useMemo(() => [shown], [shown]);
   const fileRow = (change: GitFileChange) => {
     const { path } = change;
     return (
@@ -424,7 +425,7 @@ export function DiffPane({
           <div className="p-8 text-center text-text-tertiary text-xs">{t(files.length === 0 ? "gitClean" : "gitNoDiff")}</div>
         ) : (
           <ViewWatcherContext.Provider value={watcher}>
-            <InBlocks rows={shown} {...FILES}>
+            <InBlocks groups={groups} {...FILES}>
               {(rows) => rows.map(fileRow)}
             </InBlocks>
           </ViewWatcherContext.Provider>

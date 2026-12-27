@@ -234,11 +234,11 @@ describe("DiffPane", () => {
     listOnly(files, 100_000);
     await renderPane();
     expect(screen.getByText(t("gitChangedFiles").replace("{count}", "3000"))).toBeTruthy();
-    expect(fileRows()).toHaveLength(100);
+    expect(fileRows()).toHaveLength(25);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: t("reviewShowLong") }));
     });
-    expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(100);
+    expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(25);
     vi.unstubAllGlobals();
   });
 

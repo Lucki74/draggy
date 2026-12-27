@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import type { DiffLine, ParsedFileDiff } from "./diffParser";
 import { LINES } from "./changes";
 import { InBlocks } from "./InBlocks";
@@ -23,6 +23,11 @@ export function LineCode({ line, runs, className = "" }: { line: DiffLine; runs?
   );
 }
 
+/** Where the lines of a hunk begin, between it and the one before. */
+export function HunkHeader({ text }: { text: string }) {
+  return <div className="h-6 flex items-center ps-12 text-[0.6875rem] text-text-tertiary bg-surface-raised/50 select-none truncate">{text}</div>;
+}
+
 function Lines({ path, lines }: { path: string; lines: DiffLine[] }) {
   const runs = useDiffHighlight(path, lines);
   return lines.map((line, index) => (
@@ -40,20 +45,12 @@ function Lines({ path, lines }: { path: string; lines: DiffLine[] }) {
 
 /** One column of lines, each with its number and a tint for what changed. */
 export const UnifiedDiffView = memo(function UnifiedDiffView({ fileDiff }: UnifiedDiffViewProps) {
+  const lines = useMemo(() => fileDiff.hunks.map((hunk) => hunk.lines), [fileDiff]);
   return (
     <div dir="ltr" className="font-mono text-[0.75rem] leading-5 select-text">
-      {fileDiff.hunks.map((hunk, hunkIndex) => (
-        <div key={hunkIndex}>
-          {hunkIndex > 0 && (
-            <div className="h-6 flex items-center ps-12 text-[0.6875rem] text-text-tertiary bg-surface-raised/50 select-none truncate">
-              {hunk.header}
-            </div>
-          )}
-          <InBlocks rows={hunk.lines} {...LINES}>
-            {(lines) => <Lines path={fileDiff.newPath || fileDiff.oldPath} lines={lines} />}
-          </InBlocks>
-        </div>
-      ))}
+      <InBlocks groups={lines} {...LINES} above={(hunk) => hunk > 0 && <HunkHeader text={fileDiff.hunks[hunk].header} />}>
+        {(some) => <Lines path={fileDiff.newPath || fileDiff.oldPath} lines={some} />}
+      </InBlocks>
     </div>
   );
 });
