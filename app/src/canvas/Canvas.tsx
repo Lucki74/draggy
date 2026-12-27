@@ -618,6 +618,7 @@ export default function Canvas({
                 )}
                 <textarea
                   ref={textareaRef}
+                  data-code-editor
                   value={state.draft}
                   onChange={(event) => {
                     const draft = event.target.value;

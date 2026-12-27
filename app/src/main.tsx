@@ -19,9 +19,11 @@ import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
 import { sendModifierClicksOut } from "./platform/externalLinks";
+import { undoByKey } from "./platform/undoKeys";
 
 installGlobalHandlers();
 sendModifierClicksOut();
+undoByKey();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */
