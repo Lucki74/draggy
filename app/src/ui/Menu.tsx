@@ -92,7 +92,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         const measure = (event?: Event) => {
             const anchor = anchorRef.current;
             const list = listRef.current;
-            if (!anchor || !list || (event && list.contains(event.target as Node))) return;
+            if (!anchor || !list || (event?.target instanceof Node && list.contains(event.target))) return;
             setPlace(placeInWindow(anchor.getBoundingClientRect(), { width: list.offsetWidth, height: list.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }, align));
         };
         measure();
