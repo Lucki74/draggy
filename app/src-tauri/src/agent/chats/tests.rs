@@ -1668,7 +1668,7 @@ fn a_window_that_missed_a_part_hears_the_whole_reply_while_the_turn_waits() {
         Box::new(text_reply("Done.")),
     )]);
     harness.send("Hello");
-    harness.running();
+    harness.streaming();
     let run_id = harness.turns.lock().live.keys().next().cloned();
     let run_id = run_id.expect("a run");
     let reply = |content: &str| EventBody::Patch {
