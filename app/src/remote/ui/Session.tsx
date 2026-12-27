@@ -3,6 +3,7 @@ import type { AppMode } from "../../app/modes";
 import { defaultSettings } from "../../app/settings";
 import type { ApprovalCardProps } from "../../chat/ApprovalCard";
 import { ApprovalCardContext } from "../../chat/approvalCardContext";
+import { EnterSendsContext } from "../../chat/enterSendsContext";
 import { AnswerQuestionContext } from "../../chat/questionContext";
 import { Transcript } from "../../chat/Transcript";
 import Logo from "../../Logo";
@@ -15,6 +16,7 @@ import { RemoteComposer, type RemoteComposerProps } from "./RemoteComposer";
 import { ProjectNameContext, useRemoteTools } from "./remoteContext";
 import { Segments } from "./Segments";
 import { useGit } from "./useGit";
+import { MOUSE, useMedia } from "./useScreen";
 import type { OpenChat } from "./useRemote";
 import { type Panel, Workspace } from "./Workspace";
 
@@ -124,6 +126,7 @@ export function Session(props: SessionProps) {
   const [side, setSide] = useState<Panel>("changes");
   const project = state.projects.find((candidate) => candidate.id === workspaceId);
   const running = chat?.running ?? false;
+  const enterSends = useMedia(MOUSE);
   const git = useGit(project?.id ?? null, running);
   const view: View = project && !widest && picked.chatId === chatId ? picked.view : "session";
 
@@ -232,7 +235,9 @@ export function Session(props: SessionProps) {
         <div className="r-thread" hidden={view !== "session"}>
           <ProjectNameContext value={project?.name ?? ""}>
             <ApprovalCardContext value={drawApproval}>
-              <AnswerQuestionContext value={answer}>{thread}</AnswerQuestionContext>
+              <AnswerQuestionContext value={answer}>
+                <EnterSendsContext value={enterSends}>{thread}</EnterSendsContext>
+              </AnswerQuestionContext>
             </ApprovalCardContext>
           </ProjectNameContext>
           <RemoteComposer
