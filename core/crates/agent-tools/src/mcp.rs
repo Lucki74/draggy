@@ -76,6 +76,7 @@ impl McpSession {
         };
         let ports = Ports {
             vault: Arc::new(MemoryVault::default()),
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NoPackages),
             clock: Arc::new(SystemClock),
         };
