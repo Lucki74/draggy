@@ -45,6 +45,19 @@ const showFolded = (steps: SearchStep[], view: TranscriptView = "normal") =>
     </TranscriptViewContext.Provider>,
   );
 
+describe("the direction of a reply", () => {
+  it("comes from what the model wrote, not from the app's words above it", () => {
+    show([
+      { id: "s1", type: "reading", content: "Read **notes.md**", isComplete: true },
+      { id: "s2", type: "text", content: "قرأت الملف.", isComplete: true },
+    ]);
+
+    for (const text of ["قرأت الملف.", "Done."]) {
+      expect(screen.getByText(text).closest("[dir=auto]")?.textContent).toBe(text);
+    }
+  });
+});
+
 describe("steps in a finished reply", () => {
   it("marks a step that failed as failed", () => {
     show([{ id: "s1", type: "error", content: "Writing **format.ts**", isComplete: true }]);
