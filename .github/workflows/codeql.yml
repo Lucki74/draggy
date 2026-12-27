@@ -19,10 +19,33 @@ jobs:
       security-events: write
       actions: read
     steps:
+      # A step here, not its own job: a failed or skipped upstream job would let the required check pass unscanned.
+      - name: Check for JavaScript or TypeScript changes
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # A rename out of JavaScript only shows in the previous name.
+          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)') || { echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          # The compare API lists at most 300 files, so a longer list always scans.
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          run=false
+          if printf '%s\n' "$files" | grep -qE '\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$|(^|/)package(-lock)?\.json$|^\.github/workflows/codeql\.yml$'; then run=true; fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.diff.outputs.run == 'true'
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: steps.diff.outputs.run == 'true'
         with:
           languages: javascript-typescript
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: steps.diff.outputs.run == 'true'
