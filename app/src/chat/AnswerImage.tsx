@@ -46,6 +46,19 @@ export function withImageTokens(text: string, streaming = false): string {
   return streaming ? replaceInProse(placed, OPEN_TAIL, streaming, () => "") : placed;
 }
 
+const CHAT_PICTURE = /!\[((?:\\.|[^\]\\\n])*)\]\(<?(?:(img_\d+)|created\/([^\\/\n<>]+?))>?(?:\s+"(?:\\.|[^"\\\n])*")?\)/gi;
+
+/** The text for a file that leaves the app, where a picture's ID means nothing: its title and file name stand there
+ * instead, never its folder. As in the app, an ID the chat does not have leaves nothing. */
+export function withPicturesNamed(text: string, images: () => TrackedImage[]): string {
+  return replaceInProse(withImageTokens(text), CHAT_PICTURE, false, (_, title, id?: string, created?: string) => {
+    const image = id && images().find((one) => one.id === id.toLowerCase());
+    const file = created ?? (image ? (image.path?.split(/[\\/]/).pop() ?? image.label) : "");
+    if (!file) return "";
+    return `*Picture: ${title ? `${title} (${file})` : file}*`;
+  });
+}
+
 const WEB = /^https?:\/\//i;
 // Public image hosts that fetch nothing else and whose access logs a page author cannot read.
 // Not images.unsplash.com: its mark= and blend= fetch any address.
