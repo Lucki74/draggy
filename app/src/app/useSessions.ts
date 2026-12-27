@@ -135,15 +135,26 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const sessionsRef = useRef(sessions);
   const publishedAt = useRef(0);
+  const heldBack = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dropHeldBack = useCallback(() => {
+    clearTimeout(heldBack.current);
+    heldBack.current = undefined;
+  }, []);
+  useEffect(() => dropHeldBack, [dropHeldBack]);
   /** Puts a changed chat in the list. Text a stream adds goes to its own row, and to the whole window once a second. */
   const replaceSession = useCallback((before: ChatSession, after: ChatSession, grew = onlyGrew(before, after)) => {
     sessionsRef.current = sessionsRef.current.map((session) => (session.id === after.id ? after : session));
     setLiveSession(after);
-    const now = performance.now();
-    if (now - publishedAt.current < PUBLISH_MAX_MS && grew) return;
-    publishedAt.current = now;
-    setSessions(sessionsRef.current);
-  }, []);
+    const publish = () => {
+      dropHeldBack();
+      publishedAt.current = performance.now();
+      setSessions(sessionsRef.current);
+    };
+    const wait = publishedAt.current + PUBLISH_MAX_MS - performance.now();
+    if (!grew || wait <= 0) return publish();
+    // A command can print its last line and go quiet, so no later change would bring that line to the window.
+    heldBack.current ??= setTimeout(publish, wait);
+  }, [dropHeldBack]);
   useEffect(() => settleLiveSessions(sessions), [sessions]);
   /** The revision of each chat Rust last sent, so an older write that arrives late is dropped. */
   const revisions = useRef(new Map<string, number>());
