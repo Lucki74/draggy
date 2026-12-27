@@ -7,7 +7,7 @@ use draggy_web::policy::{is_private_hostname, is_private_ip};
 use draggy_web::public_net::PublicNet;
 use reqwest::ClientBuilder;
 use reqwest::redirect::Policy;
-use url::Url;
+use url::{Host, Url};
 
 use crate::http::is_event_stream;
 use crate::net::{Http, Method, NetError, Request, Response};
@@ -30,6 +30,8 @@ enum Follow {
 #[derive(Clone)]
 pub struct ReqwestHttp {
     client: reqwest::Client,
+    /// For servers on this computer, which a proxy may not reach or may not be meant to see.
+    direct: reqwest::Client,
     /// Connects to public addresses only.
     guarded: reqwest::Client,
     net: PublicNet,
@@ -67,13 +69,13 @@ impl ReqwestHttp {
                 .build()
                 .map_err(|error| error.without_url().to_string())
         };
-        let policy = if follow == Follow::SameOrigin {
-            same_origin()
-        } else {
-            Policy::none()
+        let policy = || match follow {
+            Follow::SameOrigin => same_origin(),
+            _ => Policy::none(),
         };
         Ok(Self {
-            client: finish(builder().redirect(policy))?,
+            client: finish(builder().redirect(policy()))?,
+            direct: finish(builder().redirect(policy()).no_proxy())?,
             guarded: finish(net.guard(builder().redirect(Policy::none())))?,
             net,
             follow,
@@ -88,7 +90,13 @@ impl ReqwestHttp {
                 let reason = "a public server may not lead to an address on the local network";
                 return Err(NetError::Failed(reason.to_owned()));
             }
-            let client = if public { &self.guarded } else { &self.client };
+            let client = if public {
+                &self.guarded
+            } else if is_loopback(&request.url) {
+                &self.direct
+            } else {
+                &self.client
+            };
             let response = build_request(client, &request)
                 .send()
                 .await
@@ -125,6 +133,16 @@ impl ReqwestHttp {
         }
         let peer = answer.remote_addr();
         peer.is_some_and(|peer| is_private_ip(peer.ip()))
+    }
+}
+
+/// Whether an address is written as this computer's own. Another name for it follows the proxy settings, as in a browser.
+fn is_loopback(url: &str) -> bool {
+    match Url::parse(url).ok().as_ref().and_then(Url::host) {
+        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
     }
 }
 
@@ -526,6 +544,50 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert!(!reached.is_finished(), "the local address was contacted");
             reached.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_on_this_computer_is_reached_without_the_proxy_and_a_named_one_through_it() {
+        let (proxy, heard) = serve_and_hear(json_answer("{}")).await;
+        let proxy = format!("http://127.0.0.1:{proxy}");
+        for follow in [Follow::Checked, Follow::SameOrigin] {
+            let http = ReqwestHttp::build(follow, PublicNet::default(), || {
+                ClientBuilder::new().proxy(reqwest::Proxy::all(&proxy).expect("a proxy"))
+            })
+            .expect("client");
+            for host in ["127.0.0.1", "localhost"] {
+                let port = serve_once(json_answer("direct")).await;
+                let request = get(format!("http://{host}:{port}/mcp"));
+                assert_eq!(http.send(request).await.expect("answer").body, "direct");
+            }
+            if follow == Follow::SameOrigin {
+                let named = get("http://server.invalid/mcp".to_owned());
+                assert_eq!(http.send(named).await.expect("answer").body, "{}");
+            }
+        }
+        let heard = heard.await.expect("a request");
+        assert!(
+            heard.starts_with("get http://server.invalid/mcp"),
+            "{heard}"
+        );
+    }
+
+    #[test]
+    fn only_this_computers_own_addresses_skip_the_proxy() {
+        for (url, own) in [
+            ("http://localhost:3000/mcp", true),
+            ("http://LOCALHOST/mcp", true),
+            ("http://mcp.localhost/", true),
+            ("http://127.0.0.1:8080/mcp", true),
+            ("http://127.1.2.3/", true),
+            ("http://[::1]:8080/", true),
+            ("http://192.168.1.20/mcp", false),
+            ("http://nas.local/mcp", false),
+            ("http://localhost.example.com/", false),
+            ("http://notlocalhost/", false),
+        ] {
+            assert_eq!(is_loopback(url), own, "{url}");
         }
     }
 
