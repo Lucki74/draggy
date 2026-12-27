@@ -3,7 +3,11 @@
 
 export const IMAGE_EXTENSIONS = [
   "png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "ico", "cur", "avif", "apng", "tiff", "tif",
+  "heic", "heif",
 ];
+
+/** Pictures only the web view of a Mac can read, so no other picker offers them. */
+export const MAC_ONLY_EXTENSIONS = ["heic", "heif", "tiff", "tif"];
 
 export const VIDEO_EXTENSIONS = [
   "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts", "ogv",

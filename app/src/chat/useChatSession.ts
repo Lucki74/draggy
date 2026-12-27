@@ -3,6 +3,7 @@ import {
     ACCEPTED_EXTENSIONS,
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
+    MAC_ONLY_EXTENSIONS,
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
@@ -11,6 +12,7 @@ import {
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
 import { startVideoIndex } from "./videoStatus";
+import { sendablePicture } from "./sendablePicture";
 import {
     foldWindow,
     getModelInfo,
@@ -48,6 +50,7 @@ import {
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
+import { onMac } from "../ui/shortcuts";
 import { decodeText, isBinary } from "../utils";
 import { draftForgotten, draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
@@ -58,7 +61,7 @@ import type {
     InstalledSkill,
     VideoRef,
 } from "../types";
-import { logRendererError, logSwallow, swallowed } from "../logger";
+import { logRendererError, swallowed } from "../logger";
 
 const MEASURE_DELAY_MS = 400;
 /** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
@@ -87,27 +90,6 @@ export interface UseChatSessionOptions {
     onInitProject?: () => void;
     t: (key: string) => string;
 }
-
-const canDecodeImage = async (file: File): Promise<boolean> => {
-    if (file.size === 0) return false;
-    try {
-        const bitmap = await createImageBitmap(file);
-        const usable = bitmap.width > 0 && bitmap.height > 0;
-        bitmap.close();
-        return usable;
-    } catch (error) {
-        logSwallow("chat", error, "image cannot be decoded, rejected");
-        return false;
-    }
-};
-
-const readDataUrl = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target?.result as string);
-        reader.onerror = () => reject(new Error("Could not read file"));
-        reader.readAsDataURL(file);
-    });
 
 /* State coordinator for the draft, model telemetry, slash actions and mic input. */
 export function useChatSession({
@@ -379,7 +361,7 @@ export function useChatSession({
         (extension) =>
             documentsSupported ||
             (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
-    ).concat(visionSupported ? IMAGE_EXTENSIONS : []);
+    ).concat(visionSupported ? IMAGE_EXTENSIONS.filter((extension) => onMac() || !MAC_ONLY_EXTENSIONS.includes(extension)) : []);
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
@@ -438,16 +420,9 @@ export function useChatSession({
                 }
 
                 if (plan.kind === "image") {
-                    if (!(await canDecodeImage(file))) {
-                        rejected.push(`${file.name} - ${t("unreadableImage")}`);
-                        continue;
-                    }
-
-                    accepted.push({
-                        name: file.name,
-                        type: file.type || `image/${plan.extension || "png"}`,
-                        content: await readDataUrl(file),
-                    });
+                    const picture = await sendablePicture(file);
+                    if (picture) accepted.push(picture);
+                    else rejected.push(`${file.name} - ${t("unreadableImage")}`);
                     continue;
                 }
 

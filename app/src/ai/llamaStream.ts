@@ -14,11 +14,11 @@ const IMAGE_SIGNATURES: [string, string][] = [
   ["Qk", "image/bmp"],
 ];
 
+/** What base64 image data is by its first bytes, or undefined for a type no signature here names. */
+export const imageTypeOf = (base64: string): string | undefined => IMAGE_SIGNATURES.find(([prefix]) => base64.startsWith(prefix))?.[1];
+
 /** The data URL for base64 image data, typed from its first bytes since the server wants a type. */
-function imageUrl(base64: string): string {
-  const type = IMAGE_SIGNATURES.find(([prefix]) => base64.startsWith(prefix))?.[1] ?? "image/png";
-  return `data:${type};base64,${base64}`;
-}
+const imageUrl = (base64: string): string => `data:${imageTypeOf(base64) ?? "image/png"};base64,${base64}`;
 
 /** llama-server speaks the OpenAI shape: a type on every tool call a history replays, and images as
  * `image_url` parts of the content, not the `images` list an Ollama-style message carried. */
