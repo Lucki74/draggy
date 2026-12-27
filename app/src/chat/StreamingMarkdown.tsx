@@ -3,7 +3,7 @@ import { MermaidStreamingContext } from "./mermaidStreaming";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import { OpenCodeFence } from "./CodeBlock";
-import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS, UNFINISHED_REMARK_PLUGINS } from "./markdown";
+import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REPLY_REMARK_PLUGINS, UNFINISHED_REMARK_PLUGINS } from "./markdown";
 import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
 
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
@@ -91,7 +91,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
 
   return (
     <ReactMarkdown
-      remarkPlugins={unfinished ? UNFINISHED_REMARK_PLUGINS : REMARK_PLUGINS}
+      remarkPlugins={unfinished ? UNFINISHED_REMARK_PLUGINS : REPLY_REMARK_PLUGINS}
       rehypePlugins={rehypePlugins as never}
       components={components}
     >

@@ -84,7 +84,7 @@ function convert(node: Node): string {
   }
 
   const language = node.getAttribute("data-code");
-  if (language !== null) return fence(plainText(node), language);
+  if (language !== null) return fence(node.getAttribute("data-source") ?? plainText(node), language);
 
   const tag = node.tagName;
   const heading = /^H([1-6])$/.exec(tag);
@@ -146,6 +146,16 @@ export function copyAsMarkdown(event: React.ClipboardEvent) {
     holder.appendChild(selection.getRangeAt(index).cloneContents());
   }
   if (!holder.querySelector("*")) return;
+
+  // What is drawn from code is pasted as the code, never as the page itself.
+  for (const drawn of holder.querySelectorAll("[data-source]")) {
+    const code = document.createElement("code");
+    code.textContent = drawn.getAttribute("data-source");
+    const block = document.createElement("pre");
+    block.dataset.code = drawn.getAttribute("data-code") ?? "";
+    block.append(code);
+    drawn.replaceWith(block);
+  }
 
   const markdown = toMarkdown(holder);
   if (!markdown) return;

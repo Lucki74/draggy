@@ -14,6 +14,8 @@ import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
 import { rehypeSafeStyle } from "./safeCss";
+import { HtmlPre } from "./HtmlBlock";
+import { remarkRawHtml } from "./rawHtml";
 import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a reply is rendered. rehypeSanitize sits between rehypeRaw and the page, and that order
@@ -60,8 +62,11 @@ export const REMARK_PLUGINS = [
   remarkBreaks,
 ];
 
-/** For the block still being written, where a code span may not be closed yet. */
-export const UNFINISHED_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkUnfinishedCode];
+/** For a finished reply, or a finished block of one. */
+export const REPLY_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkRawHtml];
+
+/** For the block still being written, where a code span or a tag may not be closed yet. */
+export const UNFINISHED_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkUnfinishedCode, () => remarkRawHtml({ unfinished: true })];
 
 const SANITIZE_SCHEMA = {
   ...defaultSchema,
@@ -144,3 +149,6 @@ export const MARKDOWN_COMPONENTS = {
   "draggy-cite": CiteChip,
   img: AnswerImage,
 };
+
+/** For a reply, where an HTML block is drawn. Files and release notes show theirs as code. */
+export const REPLY_COMPONENTS = { ...MARKDOWN_COMPONENTS, pre: HtmlPre };

@@ -1,0 +1,171 @@
+import { sanitizeHtml } from "./htmlPreview";
+import { hasOwnLook } from "./rawHtml";
+
+/** Turns HTML from a reply into a page for a frame that runs no scripts and loads nothing. */
+
+/** Longer code is shown as code only. */
+const MAX_CHARS = 200_000;
+const LOOK_ID = "draggy-look";
+
+/** The frame's own wall behind the cleaned markup: styles written in the page, pictures written in the page, nothing else. */
+const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+
+export interface HtmlDrawing {
+  /** The whole document of the frame, but for its first colours. */
+  page: string;
+  /** The code has scripts, and the drawing goes without them. */
+  hasScripts: boolean;
+  /** Something is there to see, with a look of its own. If not, the code says more than the drawing. */
+  isFinished: boolean;
+}
+
+const runsScripts = (page: Document) =>
+  [...page.querySelectorAll("*")].some(
+    ({ localName, attributes }) => localName === "script" || [...attributes].some(({ name, value }) => /^on/i.test(name) || /^\s*javascript:/i.test(value)),
+  );
+
+/** The class and style a page gives its <body>, cleaned like any other. */
+function bodyAttributes(page: Document): string {
+  const stand = page.createElement("div");
+  for (const name of ["class", "style", "dir", "lang"]) {
+    const value = page.body.getAttribute(name) ?? page.documentElement.getAttribute(name);
+    if (value) stand.setAttribute(name, value);
+  }
+  return /^<div([^>]*)>/.exec(sanitizeHtml(stand.outerHTML, false, true))?.[1] ?? "";
+}
+
+export function drawHtml(source: string): HtmlDrawing | null {
+  if (source.length > MAX_CHARS) return null;
+  const written = new DOMParser().parseFromString(source, "text/html");
+  // With its body opened first, or a style at the start would end up in the head.
+  const { body } = new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html");
+  // A link would load its address into the frame, in place of the drawing.
+  for (const link of body.querySelectorAll("[href]")) link.removeAttribute("href");
+  const hasText = [...body.querySelectorAll("*"), body].some(
+    (element) => element.localName !== "style" && [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
+  );
+  const isVisible = hasText || body.querySelector("svg, img, hr, input, button, textarea, select, [style]") !== null;
+
+  return {
+    page: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style></head><body${bodyAttributes(written)}>${body.innerHTML}</body></html>`,
+    hasScripts: runsScripts(written),
+    isFinished: isVisible && hasOwnLook(source),
+  };
+}
+
+interface Look {
+  dark: boolean;
+  background: string;
+  text: string;
+  /** What 1rem is, as in the app, so the page follows the text size of the settings. */
+  rem: string;
+}
+
+type Colours = Omit<Look, "rem">;
+const PAPER: Colours = { dark: false, background: "#ffffff", text: "#1a1e24" };
+const NIGHT: Colours = { dark: true, background: "#15171a", text: "#e7eaed" };
+
+const lookCss = ({ dark, background, text, rem }: Look) => `html{color-scheme:${dark ? "dark" : "light"};background:${background};color:${text};font:${rem}/1.5 system-ui,sans-serif}
+body{margin:0;font-size:0.875rem;padding:16px;box-sizing:border-box;overflow-wrap:break-word}
+img,svg{max-width:100%}
+a{text-decoration:underline}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:${background}}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,${text} 30%,${background});border-radius:8px}`;
+
+/** The look of the app, and the opposite ones for a page that cannot be read in them. */
+function looks(): Look[] {
+  const dark = document.body.classList.contains("dark");
+  const style = getComputedStyle(document.body);
+  const background = style.getPropertyValue("--surface-base").trim();
+  const text = style.getPropertyValue("--text-primary").trim();
+  const [app, other] = dark ? [NIGHT, PAPER] : [PAPER, NIGHT];
+  const rem = getComputedStyle(document.documentElement).fontSize || "1rem";
+  return [{ ...(background && text ? { dark, background, text } : app), rem }, { ...other, rem }];
+}
+
+const EMPTY_LOOK = `<style id="${LOOK_ID}"></style>`;
+
+/** The page with the app's colours in it from the start. */
+export const withFirstLook = (page: string): string => page.replace(EMPTY_LOOK, () => EMPTY_LOOK.replace("><", () => `>${lookCss(looks()[0])}<`));
+
+const channels = (color: string) => (/^rgba?\(/.test(color) ? (color.match(/[\d.]+/g) ?? []).map(Number) : null);
+
+function luminance([red, green, blue]: number[]): number {
+  const part = (value: number) => (value / 255 <= 0.04 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue);
+}
+
+function contrast(one: number[], other: number[]): number {
+  const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** The solid colour behind an element, or null when a picture or a gradient is there. */
+function behind(element: Element, view: Window): number[] | null {
+  for (let at: Element | null = element; at; at = at.parentElement) {
+    const style = view.getComputedStyle(at);
+    if (style.backgroundImage !== "none") return null;
+    const color = channels(style.backgroundColor);
+    if (color && (color[3] ?? 1) > 0.5) return color;
+  }
+  return null;
+}
+
+const SHAPES = "svg text, svg path, svg line, svg polyline, svg polygon, svg rect, svg circle, svg ellipse";
+/** Enough of a page to know. */
+const LOOKED_AT = 400;
+/** Below this, text is as good as invisible. */
+const MIN_CONTRAST = 1.7;
+
+/** Whether some text, or a drawing on a dark page, has nearly the colour of what is behind it. */
+function isUnreadable(page: Document, view: Window, dark: boolean): boolean {
+  const hides = (element: Element, color: string) => {
+    const paint = channels(color);
+    const back = paint && (paint[3] ?? 1) > 0.5 ? behind(element, view) : null;
+    return paint !== null && back !== null && contrast(paint, back) < MIN_CONTRAST;
+  };
+  const texts = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
+  for (let seen = 0; seen < LOOKED_AT && texts.nextNode(); seen++) {
+    const element = texts.currentNode.parentElement;
+    if (!element || !texts.currentNode.nodeValue?.trim() || element.closest("style, svg") || element.getClientRects().length === 0) continue;
+    if (hides(element, view.getComputedStyle(element).color)) return true;
+  }
+  if (!dark) return false;
+  return [...page.querySelectorAll(SHAPES)].slice(0, LOOKED_AT).some((shape) => {
+    const { fill, stroke } = view.getComputedStyle(shape);
+    // A line has the default fill too, which nobody sees.
+    return hides(shape.closest("svg")!, fill === "none" || shape.localName === "line" ? stroke : fill);
+  });
+}
+
+/** Gives the page its first colours. Most pages are written for black text on white, so one that cannot be read in the
+ * app's colours gets the other ones. */
+export function paintDrawing(page: Document): void {
+  const sheet = page.getElementById(LOOK_ID);
+  const view = page.defaultView;
+  if (!sheet || !view) return;
+  const [app, other] = looks();
+  for (const look of [app, other, app]) {
+    sheet.textContent = lookCss(look);
+    if (!isUnreadable(page, view, look.dark)) return;
+  }
+}
+
+/** What a page that fills whatever height it is given gets. */
+const FILLING_PX = 320;
+
+/** How tall the page is by itself: in a frame with no height, so that one sized by its frame does not grow for ever. */
+export function drawingHeight(frame: HTMLIFrameElement): number {
+  const root = frame.contentDocument?.documentElement;
+  if (!root) return 0;
+  const shown = frame.style.height;
+  frame.style.height = "0px";
+  let height = root.scrollHeight;
+  if (height < 40) {
+    frame.style.height = `${FILLING_PX}px`;
+    if (root.scrollHeight >= FILLING_PX && root.querySelector("body > *")) height = Math.max(height, root.querySelector("body")!.scrollHeight);
+  }
+  frame.style.height = shown;
+  return height;
+}

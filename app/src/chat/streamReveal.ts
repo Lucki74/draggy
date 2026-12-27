@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
+import { rawPages } from "./rawHtml";
 import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a streamed reply is shown: a word at a time, at a pace set by how much is waiting.
@@ -135,8 +136,11 @@ export function blockStarts(source: string, previous?: { source: string; starts:
     kept = previous.starts.slice(0, -2);
   }
 
-  const tree = blockParser.parse(source.slice(base));
-  const found = tree.children.map((child) => base + (child.position?.start.offset ?? 0));
+  const rest = source.slice(base);
+  const { children } = blockParser.parse(rest);
+  // A page written as HTML is one block, blank lines and all.
+  const inside = new Set<unknown>(rawPages(children, rest, true).flatMap(([first, last]) => children.slice(first + 1, last + 1)));
+  const found = children.filter((child) => !inside.has(child)).map((child) => base + (child.position?.start.offset ?? 0));
 
   const starts = [...kept, ...found];
   if (starts.length === 0 || starts[0] !== 0) starts.unshift(0);

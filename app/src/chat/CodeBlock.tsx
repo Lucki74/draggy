@@ -1,7 +1,8 @@
-import { Fragment, isValidElement, memo, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MermaidBlock } from "./MermaidBlock";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import ChunkedCode, { type HighlightedCode } from "./ChunkedCode";
+import { fenceLanguage, readFence } from "./codeFence";
 import { SYNTAX_THEME } from "./syntaxTheme";
 import { Icon } from "../ui";
 import { copyText } from "../utils";
@@ -16,6 +17,10 @@ interface CodeBlockProps {
   value: string;
   /** More code is still coming. */
   live?: boolean;
+  /** More buttons, before Copy. */
+  actions?: ReactNode;
+  /** What is shown in place of the code. Copying gives the code all the same. */
+  drawn?: ReactNode;
 }
 
 const CODE_STYLE = {
@@ -24,6 +29,9 @@ const CODE_STYLE = {
   background: "transparent",
   overflowX: "auto",
 } as const;
+
+export const HEADER_BUTTON =
+  "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised";
 
 /** How many lines are coloured together while code is still arriving. */
 const LIVE_CHUNK_LINES = 40;
@@ -76,7 +84,7 @@ function LiveCode({ language, value }: CodeBlockProps) {
   );
 }
 
-export const CodeBlock = memo(function CodeBlock({ language, value, live }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ language, value, live, actions, drawn }: CodeBlockProps) {
   const [isCopied, setIsCopied] = useState(false);
   const lang = typeof document !== "undefined" ? document.documentElement.lang || "en" : "en";
   const t = (key: string) => translate(lang, key);
@@ -95,7 +103,7 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
   const grammar = MARKUP.has(language) ? "markup" : language;
 
   return (
-    <div dir="ltr" data-code={language} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
+    <div dir="ltr" data-code={language} data-source={drawn ? value : undefined} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
       <div data-copy-skip className="flex items-center justify-between h-9 ps-4 pe-2 border-b border-rule">
         <span className="font-mono text-[0.75rem] text-text-secondary">{language}</span>
         <div className="flex items-center gap-1">
@@ -107,23 +115,22 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
               if (event.isTrusted) requestPrefill({ command: value, shell: runShell });
             }}
             title={t("runInTerminal")}
-            className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+            className={HEADER_BUTTON}
           >
             <Icon name="terminal-window" size={14} />
             <span>{t("runInTerminal")}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={copyCode}
-          className="flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
-        >
+        {actions}
+        <button type="button" onClick={copyCode} className={HEADER_BUTTON}>
           <Icon name={isCopied ? "check" : "copy"} size={14} />
           <span>{isCopied ? t("codeCopied") : t("copyCode")}</span>
         </button>
         </div>
       </div>
-      {live ? (
+      {drawn ? (
+        drawn
+      ) : live ? (
         <LiveCode language={grammar} value={value} />
       ) : isLongCode(value) ? (
         <SyntaxHighlighter
@@ -146,63 +153,25 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live }: Code
   );
 });
 
-interface CodeProps {
-  className?: string;
-  children?: React.ReactNode;
-}
-
-const LANGUAGE_ALIASES: Record<string, string> = {
-  ts: "typescript",
-  js: "javascript",
-  py: "python",
-  rs: "rust",
-  cs: "csharp",
-  sh: "bash",
-  zsh: "bash",
-  ps1: "powershell",
-  yml: "yaml",
-  docker: "dockerfile",
-};
-
-function normalizePrismLanguage(raw: string): string {
-  const lower = String(raw || "").toLowerCase();
-  return LANGUAGE_ALIASES[lower] ?? lower;
-}
-
-/** The language class markdown gives a fence, read the same way for one that is still open. */
-function fenceLanguage(className: string): string | undefined {
-  return /language-([A-Za-z0-9_#-]+)/.exec(className)?.[1];
-}
-
 /** A fence still being written. It skips markdown, which would read all of its code again for every new word. */
 export function OpenCodeFence({ language, code }: { language: string; code: string }) {
-  const known = fenceLanguage(`language-${language}`);
   return (
     <pre>
-      <CodeBlock language={known ? normalizePrismLanguage(known) : "text"} value={code.replace(/\n$/, "")} live />
+      <CodeBlock language={fenceLanguage(`language-${language}`)} value={code.replace(/\n$/, "")} live />
     </pre>
   );
 }
 
 /** Markdown puts every block of code in a <pre>: fenced with or without a language, or indented.
  * So the <pre> makes the block, and a <code> outside one is inline. */
-export function MarkdownPre({ children }: CodeProps) {
-  const code = isValidElement<CodeProps>(children) ? children.props : null;
-  const text = code?.children ?? "";
+export function MarkdownPre({ children }: { children?: ReactNode }) {
+  const fence = readFence(children);
   // A <pre> written in HTML with markup inside stays as written.
-  if (!code || typeof text !== "string") return <pre>{children}</pre>;
-
-  const value = text.replace(/\n$/, "");
-  const language = fenceLanguage(code.className || "");
-  if (language === "mermaid") return <pre><MermaidBlock source={value} /></pre>;
-  return (
-    <pre>
-      <CodeBlock language={language ? normalizePrismLanguage(language) : "text"} value={value} />
-    </pre>
-  );
+  if (!fence) return <pre>{children}</pre>;
+  return <pre>{fence.language === "mermaid" ? <MermaidBlock source={fence.value} /> : <CodeBlock {...fence} />}</pre>;
 }
 
-export function MarkdownCode({ children }: CodeProps) {
+export function MarkdownCode({ children }: { className?: string; children?: ReactNode }) {
   return (
     <code className="bg-surface-raised px-1.5 py-0.5 rounded-xs text-[0.875em] font-mono">
       {children}

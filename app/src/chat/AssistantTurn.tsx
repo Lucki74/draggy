@@ -27,6 +27,7 @@ import { continuesBody } from "./continuation";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
+  REPLY_COMPONENTS,
   REMARK_PLUGINS,
 } from "./markdown";
 import type {
@@ -209,10 +210,10 @@ export function AssistantTurn({
               source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
               streaming={isGenerating && !step.isComplete}
               animateOnMount={isGenerating && !step.isComplete}
-              components={MARKDOWN_COMPONENTS}
+              components={REPLY_COMPONENTS}
             />
           ) : (
-            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={MARKDOWN_COMPONENTS} />
+            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={REPLY_COMPONENTS} />
           )}
         </div>
       );
@@ -454,10 +455,10 @@ export function AssistantTurn({
                   source={withImageTokens(withoutControlChars(text), isGenerating)}
                   streaming={isGenerating}
                   animateOnMount={false}
-                  components={MARKDOWN_COMPONENTS}
+                  components={REPLY_COMPONENTS}
                 />
               ) : (
-                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={MARKDOWN_COMPONENTS} />
+                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={REPLY_COMPONENTS} />
               )}
             </div>
           ) : null,
