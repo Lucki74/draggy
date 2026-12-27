@@ -81,11 +81,10 @@ const en = translations.en;
 
 describe("Sidebar chat menu", () => {
   it("keeps the row menu short: one Export item and one Move item", () => {
-    const items = within(openMenu({ onImportSession: () => {} })).getAllByRole("menuitem").map((item) => item.textContent);
+    const items = within(openMenu()).getAllByRole("menuitem").map((item) => item.textContent);
     expect(items).toHaveLength(3);
     expect(items.slice(0, 2)).toEqual([en.exportEllipsis, en.moveToGroupEllipsis]);
     expect(items[2]).toContain(en.delete);
-    expect(items).not.toContain(en.importSession);
     expect(items).not.toContain(en.newGroup);
   });
 
@@ -100,14 +99,6 @@ describe("Sidebar chat menu", () => {
     ]);
     fireEvent.click(views[2]);
     expect(onChangeChatView).toHaveBeenCalledWith("s1", "verbose");
-  });
-
-  it("puts Import beside the view options, not in the row menu", () => {
-    const onImportSession = vi.fn();
-    openMenu({ onImportSession });
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
-    expect(onImportSession).toHaveBeenCalledTimes(1);
   });
 
   it("has no exportSessionHint text left in any language", () => {
@@ -227,32 +218,6 @@ describe("copying an export from the chat menu in the app", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: en.save }));
     const saved = (bridge.exportChat as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(saved).toMatchObject({ ext, content: copied });
-  });
-
-  it("imports a picked session as a new chat beside the old ones and opens it", async () => {
-    const imported: ChatSession = {
-      id: "c2",
-      title: "Imported plan",
-      messages: [{ id: "m1", role: "user", content: "plan the move" }],
-      updatedAt: 2,
-      isGenerating: false,
-    };
-    bridge.importSession = vi.fn(async () => ({ imported: true, chat: imported }));
-    render(<App />);
-    await screen.findByText("Refactor", {}, FIRST_LOAD);
-    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
-    await waitFor(() => expect(bridge.importSession).toHaveBeenCalledWith({ workspaceId: expect.any(String) }));
-    expect((await screen.findAllByText("Imported plan")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Refactor").length).toBeGreaterThan(0);
-    expect(await screen.findByText("plan the move")).toBeTruthy();
-  });
-
-  it("says why a refused session was not imported", async () => {
-    bridge.importSession = vi.fn(async () => ({ imported: false, reason: "newer" }));
-    render(<App />);
-    await screen.findByText("Refactor", {}, FIRST_LOAD);
-    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
-    expect(await screen.findByText(en.importSessionNewer)).toBeTruthy();
   });
 
   it("still exports the session through the save dialog", async () => {

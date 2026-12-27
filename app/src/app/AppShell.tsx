@@ -99,7 +99,7 @@ import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, Workspace } from "../types";
 import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
@@ -114,15 +114,7 @@ import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
-import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
-
-/** The toast for each reason an archive was refused. */
-const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
-  newer: "importSessionNewer",
-  "too-large": "importSessionTooLarge",
-  invalid: "importSessionInvalid",
-};
 
 export type ViewMode = "chat" | "files" | "talk" | "settings";
 
@@ -1688,20 +1680,6 @@ export default function AppShell({
             const pending = format === "session" ? sessionJson : session.unloaded ? transcript(format) : undefined;
             const copied = pending ? copyPendingText(pending) : format === "session" ? Promise.resolve(false) : copyText(transcriptText(session, format, choices));
             void copied.then((done) => setViewToast(done ? t("exportCopied") : t("exportCopyFailed")));
-          }}
-          onImportSession={() => {
-            window.draggy
-              ?.importSession({ workspaceId: active.id })
-              ?.then((result) => {
-                if (result.imported && result.chat) {
-                  store.addSession(settleSession(result.chat));
-                  selectChat(result.chat.id);
-                } else if (result.reason) setViewToast(t(IMPORT_REFUSAL[result.reason]));
-              })
-              .catch((error: unknown) => {
-                logSwallow("chat", error, "the session archive was not imported");
-                store.setStorageWarning(backendError(error));
-              });
           }}
           onViewTalk={() => {
             setSelectedChatId(generateId());

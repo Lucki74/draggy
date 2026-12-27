@@ -10,7 +10,6 @@ import { Kbd } from "../ui/Kbd";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { ConfirmDialog } from "../settings/Controls";
 import { SessionViewMenu } from "./SessionViewMenu";
-import { IconButton } from "../ui/IconButton";
 import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
 import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
 import { isDefault, workspaceLabel } from "../workspaces";
@@ -48,7 +47,6 @@ export interface SidebarProps {
   onChangeChatView?: (id: string, view: TranscriptView) => void;
   onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
   onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
-  onImportSession?: () => void;
   onViewTalk?: () => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onSelectWorkspace: (id: string) => void;
@@ -128,7 +126,6 @@ export function Sidebar({
   onChangeChatView,
   onExportChat,
   onCopyChat,
-  onImportSession,
   onViewTalk,
   onOpenSettings,
   onSelectWorkspace,
@@ -252,17 +249,14 @@ export function Sidebar({
   );
 
   const viewMenu = (
-    <span className="inline-flex items-center">
-      {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
-      <SessionViewMenu
-        groupBy={view.groupBy}
-        sortBy={view.sortBy}
-        onGroupBy={view.setGroupBy}
-        onSortBy={view.setSortBy}
-        byFolder={mode === "code"}
-        t={t}
-      />
-    </span>
+    <SessionViewMenu
+      groupBy={view.groupBy}
+      sortBy={view.sortBy}
+      onGroupBy={view.setGroupBy}
+      onSortBy={view.setSortBy}
+      byFolder={mode === "code"}
+      t={t}
+    />
   );
 
   const saveRename = (id: string) => {

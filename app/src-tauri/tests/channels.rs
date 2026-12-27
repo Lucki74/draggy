@@ -72,16 +72,6 @@ fn a_channel_is_not_both_registered_and_pending() {
 }
 
 #[test]
-fn the_session_import_channel_is_served_and_called() {
-    assert!(
-        Registry::build()
-            .channels()
-            .contains(&"chat:import-session")
-    );
-    assert!(renderer_channels().contains("chat:import-session"));
-}
-
-#[test]
 fn the_agent_and_memory_channels_are_served_and_called() {
     let registered = Registry::build().channels();
     let called = renderer_channels();
