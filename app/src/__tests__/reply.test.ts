@@ -8,7 +8,7 @@ import {
   searchQuery,
   summariseResults,
 } from "../voice/reply";
-import { VOICE_FIRST_WORD_MS, VOICE_MAX_CHARS } from "../voice/constants";
+import { VOICE_FIRST_WORD_MS, VOICE_MAX_CHARS, VOICE_MAX_WRITTEN_CHARS } from "../voice/constants";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -159,6 +159,26 @@ describe("keeping a model's reasoning out of the speaker", () => {
     expect(through(["<think>a</think>One. <think>b</think>Two."])).toBe(
       "One. Two.",
     );
+  });
+
+  it("drops Mistral's bracketed reasoning, however it is cut up", () => {
+    expect(through(["[THINK]weighing it up[/THINK]Four hours."])).toBe("Four hours.");
+    expect(through([" [TH", "INK]weighing", " it up[/TH", "INK]Four hours."]).trim()).toBe("Four hours.");
+  });
+
+  it("starts the answer behind a lone closing tag and says no tag", () => {
+    expect(through(["weighing it up</think>Four hours."])).toBe("Four hours.");
+    expect(through(["weighing it up", "\n</thi", "nk>\n", "Four hours."])).toBe("weighing it up\n\nFour hours.");
+    expect(through(["weighing it up[/THINK]", "Four hours."])).toBe("Four hours.");
+    expect(through(["Done. ", "</think>", " Four hours."])).toBe("Done.  Four hours.");
+  });
+
+  it("says nothing of a thought that opens inside a sentence and is still open", () => {
+    expect(through(["Right. ", "<think>", "hmm", " more"])).toBe("Right. ");
+  });
+
+  it("keeps brackets that are part of the answer", () => {
+    expect(through(["[The", " answer] is four."])).toBe("[The answer] is four.");
   });
 });
 
@@ -360,6 +380,28 @@ describe("a model that reasons whatever it is told", () => {
     expect(reply.end.reason).toBe("cut");
   });
 
+  it("is cut by the length of what it says, not of what it thinks between tags", async () => {
+    vi.stubGlobal("window", undefined);
+    installChat([["<think>", ...Array.from({ length: 60 }, () => "x".repeat(50)), "</think>", "Paris is the capital."]]);
+    const reply = await ask("talker");
+    expect(reply.spoken).toBe("Paris is the capital.");
+    expect(reply.end.reason).toBe("stop");
+  });
+
+  it("is ended when it never stops thinking between tags", async () => {
+    vi.stubGlobal("window", undefined);
+    installChat([["<think>", ...Array.from({ length: 50 }, () => "x".repeat(1000)), "</think>", "Too late."]]);
+    const reply = await ask("talker");
+    expect(VOICE_MAX_WRITTEN_CHARS).toBeLessThan(50_000);
+    expect(reply).toMatchObject({ spoken: "", end: { reason: "cut" } });
+  });
+
+  it("says a tag that is part of the answer when the reasoning came apart", async () => {
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(events({ reasoning_content: "Hmm." }, { content: "It ends at\n" }, { content: "</think> there." }) + ending("stop", 9))));
+    await expect(ask("talker")).resolves.toMatchObject({ spoken: "It ends at\n</think> there." });
+  });
+
   it("is given up when no word comes in time, but not once it speaks", async () => {
     vi.stubGlobal("window", undefined);
     vi.useFakeTimers();
@@ -383,6 +425,11 @@ describe("a model that reasons whatever it is told", () => {
       const silent = ask("talker");
       await vi.advanceTimersByTimeAsync(VOICE_FIRST_WORD_MS);
       await expect(silent).resolves.toMatchObject({ spoken: "", end: { reason: "timeout" } });
+
+      vi.stubGlobal("fetch", hang(events({ content: "<think>Hmm." })));
+      const thinking = ask("talker");
+      await vi.advanceTimersByTimeAsync(VOICE_FIRST_WORD_MS);
+      await expect(thinking).resolves.toMatchObject({ spoken: "", end: { reason: "timeout" } });
 
       vi.stubGlobal("fetch", hang(events({ content: "It is sunny." })));
       const slow = ask("talker");

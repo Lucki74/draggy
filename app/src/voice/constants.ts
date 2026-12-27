@@ -65,8 +65,11 @@ export const KEEP_ALIVE = "30m";
 /** Some models always reason, and their reasoning counts towards this limit too. A spoken answer needs far less. */
 export const VOICE_MAX_TOKENS = 4096;
 
-/** A spoken reply ends here, about 200 tokens in, however much room its reasoning was given. */
+/** A spoken reply ends after this many characters said, about 200 tokens. Its reasoning does not count. */
 export const VOICE_MAX_CHARS = 1000;
+
+/** Everything a reply may write, its reasoning included. More than VOICE_MAX_TOKENS holds, for a server that ignores it. */
+export const VOICE_MAX_WRITTEN_CHARS = 40_000;
 
 /** Nobody waits on a call longer than this for the first word. A big local model can need a minute to read the chat. */
 export const VOICE_FIRST_WORD_MS = 120_000;
