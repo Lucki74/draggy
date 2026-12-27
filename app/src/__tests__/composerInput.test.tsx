@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { bareCommand } from "../chat/slashCommands";
 import { useChatSession } from "../chat/useChatSession";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import type { AppSettings, ChatSession } from "../types";
@@ -44,6 +45,21 @@ describe("a built-in command", () => {
     act(() => void session().runSlashCommand("new"));
     expect(session().input).toBe(left);
     expect(onNewChat).toHaveBeenCalledOnce();
+  });
+});
+
+describe("/permissions in Code", () => {
+  it.each([false, true])("opens the permission menu, during a reply: %s", (generating) => {
+    render(<ComposerPreview generating={generating} slashMatches={[{ id: "permissions", label: "permissionMode" }]} />);
+    const picker = () => screen.getByTestId("permission-shield").closest("button")!.getAttribute("aria-expanded");
+    expect(picker()).toBe("false");
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(picker()).toBe("true");
+  });
+
+  it("is not a command in Chat", () => {
+    expect(bareCommand("/permissions", "code")).toBe("permissions");
+    expect(bareCommand("/permissions", "chat")).toBeNull();
   });
 });
 
