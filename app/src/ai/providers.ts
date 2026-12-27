@@ -94,6 +94,8 @@ export interface ModelGroup {
   kind: ProviderInstance["kind"];
   /** The catalog id, which names its logo. */
   type: string;
+  /** It answered just now and has the key it needs, so a message to it would get through. */
+  ready: boolean;
   models: ProviderModel[];
 }
 
@@ -107,10 +109,11 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
     instances.map(async (instance) => {
       const answer = await api.models(instance.id).catch(swallowed("ai", "the main process already logged this call", null));
       const listed = answer?.success ? answer.models : [];
+      const ready = Boolean(answer?.success) && (instance.hasKey || !instance.needsKey);
       // Setup offers a keyed provider's chat models before any is ticked, so its picker is never empty.
       if (options.listedWhenNoneTicked && instance.pinnedModels.length === 0) {
         const models = listed.filter((model) => !model.noise);
-        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
       }
       const models = instance.pinnedModels.map(
         (id) =>
@@ -126,7 +129,7 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
             override: null,
           },
       );
-      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
     }),
   );
 }
