@@ -395,7 +395,7 @@ describe("context window settings", () => {
   it("offers Automatic, Max, and bucket sizes", async () => {
     const { onUpdate } = renderSettings("models");
 
-    const trigger = screen.getByRole("button", { name: "Context window" });
+    const trigger = screen.getByRole("combobox", { name: "Context window" });
     await act(async () => trigger.click());
 
     const options = screen.getAllByRole("option");

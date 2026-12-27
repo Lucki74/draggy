@@ -37,7 +37,7 @@ describe("KnowledgeStackPanel", () => {
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /Vector store/ }));
+    fireEvent.click(screen.getByRole("combobox", { name: /Vector store/ }));
     fireEvent.click(await screen.findByRole("option", { name: /Qdrant/ }));
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "secret" } });
     fireEvent.click(save);

@@ -160,7 +160,7 @@ describe("the local API setting", () => {
     current = ON;
     await show();
 
-    const choice = screen.getByRole("button", { name: t("apiServerMode") });
+    const choice = screen.getByRole("combobox", { name: t("apiServerMode") });
     expect(choice.textContent).toContain(t("apiServerModeAgent"));
 
     fireEvent.click(choice);
@@ -169,7 +169,7 @@ describe("the local API setting", () => {
     });
 
     expect(configure).toHaveBeenCalledWith({ mode: "model" });
-    expect(screen.getByRole("button", { name: t("apiServerMode") }).textContent).toContain(t("apiServerModeModel"));
+    expect(screen.getByRole("combobox", { name: t("apiServerMode") }).textContent).toContain(t("apiServerModeModel"));
   });
 
   it("saves a server number on Enter and clamps it", async () => {
