@@ -26,6 +26,9 @@ export const MAX_WORD_CHARS = 24;
 const isSpace = (code: number) =>
   code === 32 || code === 10 || code === 9 || code === 13 || code === 12 || code === 0xa0;
 
+/** A line that is only a dash so far. Until a word follows, Markdown makes the line above it a heading. */
+const LONE_DASH = /^[ \t>]*[-=]+[ \t]+$/;
+
 /** Where the next word ends, trailing spaces included, or `from` itself when none is ready yet. A
  * word still arriving at the end of a live stream waits for the rest of it. */
 export function nextWordEnd(text: string, from: number, streaming: boolean): number {
@@ -40,6 +43,10 @@ export function nextWordEnd(text: string, from: number, streaming: boolean): num
   if (!isSpace(text.charCodeAt(index))) return index;
 
   while (index < text.length && isSpace(text.charCodeAt(index))) index++;
+  if (streaming && LONE_DASH.test(text.slice(text.lastIndexOf("\n", start) + 1, index))) {
+    const next = nextWordEnd(text, index, streaming);
+    return next > index ? next : from;
+  }
   return index;
 }
 
@@ -182,25 +189,30 @@ export function rehypeCaret() {
   };
 }
 
-/** Wraps each word in a span that fades in when it is added. A word already on screen keeps its
- * place in the tree, so its fade never starts over. Code and maths keep their own markup. */
-export function rehypeWordFade() {
+/** Wraps each word in a `stream-word`, which fades it in and knows where in the reply it stands.
+ * `start` is where this block starts. Code and maths keep their own markup. */
+export function rehypeWordFade({ start }: { start: number }) {
+  let source = "";
+  let read = 0;
   const wrap = (parent: Root | Element) => {
     const children: (typeof parent.children)[number][] = [];
     for (const child of parent.children) {
       if (child.type === "text") {
+        // Text a plugin has split has no position of its own, so its words are looked up in the source.
+        read = child.position?.start.offset ?? read;
         for (const piece of child.value.split(/(\s+)/)) {
           if (!piece) continue;
-          children.push(
-            /^\s+$/.test(piece)
-              ? { type: "text", value: piece }
-              : {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["stream-word"] },
-                  children: [{ type: "text", value: piece }],
-                },
-          );
+          const text = { type: "text" as const, value: piece };
+          if (/^\s+$/.test(piece)) {
+            children.push(text);
+            read += piece.length;
+            continue;
+          }
+          // A word with an escape in it looks different in the source. It is the next run of letters there.
+          const found = source.indexOf(piece, read);
+          const at = found < 0 ? read : found;
+          children.push({ type: "element", tagName: "stream-word", properties: { at: start + at }, children: [text] });
+          read = found < 0 ? at + source.slice(at).search(/\s|$/) : at + piece.length;
         }
         continue;
       }
@@ -215,5 +227,9 @@ export function rehypeWordFade() {
     }
     parent.children = children;
   };
-  return (tree: Root) => wrap(tree);
+  return (tree: Root, file: { value: unknown }) => {
+    source = String(file.value);
+    read = 0;
+    wrap(tree);
+  };
 }

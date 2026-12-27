@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MermaidStreamingContext } from "./mermaidStreaming";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
@@ -62,15 +62,29 @@ interface StreamingMarkdownProps {
   components?: Components;
 }
 
+/** How much of the reply was on screen before the latest render. */
+const SeenContext = createContext<RefObject<number>>({ current: 0 });
+
+/** One word. It fades in unless it was on screen before: text after it can move it into a new
+ * element, as when a list gets space between its items or a line becomes a table's header. */
+function StreamWord({ at, children }: { at: number; children?: ReactNode }) {
+  const seen = useContext(SeenContext);
+  const [fades] = useState(() => at >= seen.current);
+  return fades ? <span className="stream-word">{children}</span> : children;
+}
+
 /** One top-level block. A finished one renders once; only the one being written renders again. */
 const MarkdownBlock = memo(function MarkdownBlock({
   source,
+  start,
   unfinished,
   caret,
   fade,
   components,
 }: {
   source: string;
+  /** Where the block starts in the reply. */
+  start: number;
   /** More of this block is still to be shown. */
   unfinished: boolean;
   /** The block being written, which carries the ember caret. */
@@ -84,9 +98,9 @@ const MarkdownBlock = memo(function MarkdownBlock({
     () => [
       ...(REHYPE_PLUGINS as unknown[]),
       ...(caret ? [rehypeCaret] : []),
-      ...(fade ? [rehypeWordFade] : []),
+      ...(fade ? [[rehypeWordFade, { start }]] : []),
     ],
-    [caret, fade],
+    [caret, fade, start],
   );
 
   return (
@@ -112,8 +126,9 @@ export default function StreamingMarkdown({
   source: latest,
   streaming,
   animateOnMount,
-  components = PLAIN_COMPONENTS,
+  components: given = PLAIN_COMPONENTS,
 }: StreamingMarkdownProps) {
+  const components = useMemo(() => ({ ...given, "stream-word": StreamWord }), [given]);
   const [parsed, setParsed] = useState<Blocks>(() => ({ source: latest, starts: blockStarts(latest) }));
   const tailStart = parsed.starts.at(-1) ?? 0;
   const tail = latest.length - tailStart;
@@ -249,6 +264,11 @@ export default function StreamingMarkdown({
   }, [source, streaming]);
 
   const end = long ? source.length : view.position;
+  const seen = useRef(0);
+  useLayoutEffect(() => {
+    seen.current = end;
+  }, [end]);
+
   const parts: { start: number; end: number }[] = [];
   for (let index = 0; index < blocks.starts.length && blocks.starts[index] < end; index++) {
     parts.push({
@@ -260,7 +280,7 @@ export default function StreamingMarkdown({
   const growing = streaming || end < source.length;
 
   return (
-    <>
+    <SeenContext.Provider value={seen}>
       {parts.map((part, index) => {
         const isLast = index === parts.length - 1;
         const block = source.slice(part.start, part.end);
@@ -275,6 +295,7 @@ export default function StreamingMarkdown({
             ) : (
               <MarkdownBlock
                 source={block}
+                start={part.start}
                 unfinished={growing && isLast}
                 caret={streaming && isLast}
                 fade={animate && index >= parts.length - 2 && block.length <= FADE_MAX_CHARS}
@@ -284,6 +305,6 @@ export default function StreamingMarkdown({
           </MermaidStreamingContext.Provider>
         );
       })}
-    </>
+    </SeenContext.Provider>
   );
 }
