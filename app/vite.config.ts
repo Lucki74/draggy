@@ -5,6 +5,7 @@ import type { PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
 import { loadRnnoiseWasm } from "./scripts/rnnoiseWasm";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 // onnxruntime-web may be nested under transformers.js or hoisted, so check both. The .mjs glue and
@@ -103,7 +104,7 @@ function rendererLicenses(): PluginOption {
 }
 
 export default defineConfig({
-  plugins: [react(), settingsRows(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
+  plugins: [react(), settingsRows(), pageScript(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
   base: "./",
   /** One React copy for every window. The splash and the main window load different entry URLs, and
    * a late re-optimization gives them different pre-bundle hashes, which is an "Invalid hook call". */

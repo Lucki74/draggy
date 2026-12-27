@@ -190,7 +190,9 @@ describe("the height of a page", () => {
     const { window, told } = open("<p>x</p>", {}, { ResizeObserver, innerWidth: 0, innerHeight: 0 });
     let height = 1721;
     const root = window.document.documentElement;
-    Object.defineProperty(root, "scrollHeight", { get: () => Math.max(height, window.innerHeight) });
+    // The bar for scrolling makes the page narrower, and one of its lines breaks.
+    const isNarrower = () => height > window.innerHeight && root.style.overflow !== "hidden";
+    Object.defineProperty(root, "scrollHeight", { get: () => Math.max(height + (isNarrower() ? 22 : 0), window.innerHeight) });
     root.getBoundingClientRect = () => ({ height }) as DOMRect;
     const heights = () => told.filter(({ type }) => type === "resize").map((message) => (message as { height?: number }).height);
     const size = (innerWidth: number, own: number, innerHeight = 320) => {

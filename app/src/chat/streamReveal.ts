@@ -2,6 +2,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Element, Root } from "hast";
+import type { VFile } from "vfile";
 import { visit } from "unist-util-visit";
 import { rawPages } from "./rawHtml";
 import { remarkDollarMath, remarkTexMath, remarkUnfinishedCode } from "./texMath";
@@ -113,6 +114,20 @@ export function readOpenFence(block: string): OpenFence | null {
   return { language: opening[2].trim().split(/\s/)[0], code: block.slice(opening[0].length) };
 }
 
+export interface WholeFence extends OpenFence {
+  isOpen: boolean;
+}
+
+/** The code in a block that is only a fence, closed or not, or null for anything else. */
+export function readFenceBlock(block: string): WholeFence | null {
+  const open = readOpenFence(block);
+  if (open) return { ...open, isOpen: true };
+  const opening = FENCE_OPENING.exec(block);
+  if (!opening) return null;
+  const code = block.slice(opening[0].length).trimEnd();
+  return { language: opening[2].trim().split(/\s/)[0], code: code.slice(0, code.lastIndexOf("\n") + 1), isOpen: false };
+}
+
 const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkDollarMath).use(remarkTexMath);
 const unfinishedParser = blockParser().use(remarkUnfinishedCode);
 
@@ -188,6 +203,21 @@ export function rehypeCaret() {
       tagName: "span",
       properties: { className: ["ember-caret"], ariaHidden: "true" },
       children: [],
+    });
+  };
+}
+
+/** The last line of a fence that is closed, in a list or a quote as well. */
+const FENCE_END = /\n[>\s]*(?:`{3,}|~{3,})\s*$/;
+
+/** Marks each fence in a growing block that is closed already, whatever comes after it. */
+export function rehypeClosedFences() {
+  return (tree: Root, file: VFile) => {
+    const source = String(file);
+    visit(tree, "element", (element: Element) => {
+      const code = element.tagName === "pre" ? element.children[0] : null;
+      const [from, to] = [element.position?.start.offset, element.position?.end.offset];
+      if (code?.type === "element" && from !== undefined && to !== undefined && FENCE_END.test(source.slice(from, to))) code.properties.dataClosed = "";
     });
   };
 }

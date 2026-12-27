@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 // These replace `window`, or need the Float32Array, Error or module loader that a VM context does not share.
@@ -19,7 +20,7 @@ const isolatedTests = [
 ];
 
 export default defineConfig({
-  plugins: [settingsRows()],
+  plugins: [settingsRows(), pageScript()],
   test: {
     // Component tests carry their own `@vitest-environment jsdom` docblock,
     // so the logic suite keeps running in plain Node with nothing stubbed.

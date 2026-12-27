@@ -67,6 +67,39 @@ describe("a whole reply", () => {
     expect(taken.filter((node) => node.contains(block))).toEqual([]);
     expect(view.container.querySelector(tag)).toBe(block);
   });
+
+  it("finds the address of a link and a footnote anywhere in it once the next message is sent", () => {
+    const text = "See [the manual][1] and this.[^a]\n\nMore.\n\n[1]: https://example.com/manual\n\n[^a]: A note.";
+    const message: Message = { id: "a1", role: "assistant", content: text };
+    const turn = (isLast: boolean) => (
+      <AssistantTurn msg={message} displayMsg={message} idx={1} text={text} live={isLast} isGenerating={false} steps={[]}
+        isLast={isLast} onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
+        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
+    );
+    const { container, rerender } = render(turn(true));
+    rerender(turn(false));
+    expect(container.querySelector('a[href="https://example.com/manual"]')?.textContent).toBe("the manual");
+    expect(container.textContent).not.toContain("[^a]");
+  });
+
+  it("is all there at once when it is not the last message any more, and stays there", () => {
+    const text = `Start. ${"One more sentence. ".repeat(40)}The end.`;
+    const turn = (written: string, live: boolean, isGenerating = live) => {
+      const message: Message = { id: "a1", role: "assistant", content: written };
+      return (
+        <AssistantTurn msg={message} displayMsg={message} idx={1} text={written} live={live} isGenerating={isGenerating} steps={[]}
+          isLast={live} onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
+          settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
+      );
+    };
+    const { container, rerender } = render(turn("Start. ", true));
+    rerender(turn(text, true, false));
+    expect(container.textContent).not.toContain("The end.");
+    rerender(turn(text, false));
+    expect(container.textContent).toContain("The end.");
+    rerender(turn(text, true, false));
+    expect(container.textContent).toContain("The end.");
+  });
 });
 
 describe("math marks in code", () => {

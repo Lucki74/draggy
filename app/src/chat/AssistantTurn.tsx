@@ -27,6 +27,7 @@ import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
 import { awaitsApproval } from "../agent/allSteps";
+import { mayHoldDrawing } from "./rawHtml";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
@@ -115,6 +116,21 @@ export interface AssistantTurnProps {
   onFork?: (index: number) => void;
   forkDisabled?: boolean;
   t: (key: string) => string;
+}
+
+/** Text of a reply. Once another message follows it is read as a whole, so a link finds its address anywhere in it. Only a
+ * reply with a drawing keeps the blocks it was written in, or the drawing would start again. */
+function ReplyText({ text, live, streaming, animateOnMount }: { text: string; live: boolean; streaming: boolean; animateOnMount: boolean }) {
+  const [wasLive, setWasLive] = useState(live);
+  if (live && !wasLive) setWasLive(true);
+  const isStreaming = live && streaming;
+  // Models often begin with blank lines, and the finished text has none. Its blocks are known by where they start.
+  const source = withImageTokens(withoutControlChars(text).trimStart(), isStreaming);
+  return live || (wasLive && mayHoldDrawing(source)) ? (
+    <StreamingMarkdown source={source} streaming={isStreaming} animateOnMount={live && animateOnMount} whole={!live} components={REPLY_COMPONENTS} drawsPages />
+  ) : (
+    <SettledMarkdown source={source} components={REPLY_COMPONENTS} />
+  );
 }
 
 // Assistant reply containing thoughts, tool steps, streamed markdown, actions and fold status.
@@ -210,16 +226,7 @@ export function AssistantTurn({
 
       return (
         <div key={writtenTexts.find((written) => written.id === step.id)?.key ?? `prose-${step.id}`} dir="auto" className="mb-4">
-          {live ? (
-            <StreamingMarkdown
-              source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
-              streaming={isGenerating && !step.isComplete}
-              animateOnMount={isGenerating && !step.isComplete}
-              components={REPLY_COMPONENTS}
-            />
-          ) : (
-            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={REPLY_COMPONENTS} />
-          )}
+          <ReplyText text={step.content} live={live} streaming={isGenerating && !step.isComplete} animateOnMount={isGenerating && !step.isComplete} />
         </div>
       );
     }
@@ -437,16 +444,7 @@ export function AssistantTurn({
           ...segments.map(drawSegment),
           drawsBody ? (
             <div key={bodyKey} dir="auto" className={isFailed ? "mb-3" : undefined}>
-              {live ? (
-                <StreamingMarkdown
-                  source={withImageTokens(withoutControlChars(text), isGenerating)}
-                  streaming={isGenerating}
-                  animateOnMount={false}
-                  components={REPLY_COMPONENTS}
-                />
-              ) : (
-                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={REPLY_COMPONENTS} />
-              )}
+              <ReplyText text={text} live={live} streaming={isGenerating} animateOnMount={false} />
             </div>
           ) : null,
           // After the reply text: before it, React would move the text past this once it is no longer a step.

@@ -2,7 +2,8 @@ import { useContext } from "react";
 import type { AppSettings } from "../../types";
 import { ProjectRootContext } from "../openFileContext";
 import { TurnSettingsContext } from "../turnSettings";
-import type { HtmlDrawing } from "../htmlDrawing";
+import { MAX_CHARS, type HtmlDrawing } from "../htmlDrawing";
+import { hasOwnLook, mayGetLook } from "../rawHtml";
 
 /** Whether the scripts of a drawing in the chat run. */
 
@@ -24,10 +25,28 @@ export const runsDrawingScripts = (settings: Pick<AppSettings, "drawingScripts">
 
 export const useDrawingScripts = (): boolean => runsDrawingScripts(useContext(TurnSettingsContext));
 
-/** Whether a page shows itself before its code. What is left of one without its scripts looks broken, and one from a
- * project may need the files next to it. */
+/** Whether a page shows itself before its code. One with scripts from a project may need the files next to it, and one
+ * whose scripts may not run is shown if there is something to see without them. */
 export function useStartsDrawn(): (drawing: HtmlDrawing | null) => boolean {
   const runs = useDrawingScripts();
   const isInProject = useContext(ProjectRootContext) !== null;
-  return (drawing) => Boolean(drawing && (drawing.hasScripts ? runs && !isInProject && drawing.hasOwnLook : drawing.isFinished));
+  return (drawing) => Boolean(drawing && (drawing.showsWithoutScripts || (runs && drawing.hasOwnLook)) && !(drawing.hasScripts && isInProject));
+}
+
+/** Nothing yet but comments and a part of the first tag. */
+const BEFORE_FIRST_TAG = /^\s*(?:<!--(?:(?!-->)[^])*-->\s*)*(?:<(?:!--(?:(?!-->)[^])*|(?!!--)(?:"[^"]*"|'[^']*'|[^'">])*(?:"[^"]*|'[^']*)?))?$/;
+
+/** `nothing` for the moment before the first tag is there. `outline`: something is coming, but it may turn out to be
+ * code. */
+export type Showing = "nothing" | "outline" | "drawing" | "code";
+
+/** How a page shows while it is written. One from a project shows its code until it is whole. */
+export function useShowsWhileWriting(): (source: string) => Showing {
+  const isInProject = useContext(ProjectRootContext) !== null;
+  return (source) => {
+    if (isInProject || source.length > MAX_CHARS) return "code";
+    if (hasOwnLook(source)) return "drawing";
+    if (BEFORE_FIRST_TAG.test(source)) return "nothing";
+    return mayGetLook(source) ? "outline" : "code";
+  };
 }

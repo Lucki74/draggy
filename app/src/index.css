@@ -497,6 +497,11 @@ body.dark .spark-dot::after,
     will-change: opacity;
 }
 
+/* A drawing says itself what is being made. */
+pre:has([data-arriving]) + .ember-caret {
+    display: none;
+}
+
 /* Each streamed word fades and sharpens in. Backwards fill leaves no filter behind once it lands. */
 @keyframes stream-word-in {
     from {

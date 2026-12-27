@@ -132,8 +132,8 @@ describe("a file preview loads nothing from outside", () => {
   });
 
   it.each([
-    ["an unknown tag", `<center><p><img src="${OUTSIDE}"></p></center>`],
-    ["unknown tags in each other", `<center><font><img src="${OUTSIDE}" onerror="x()"></font></center>`],
+    ["an unknown tag", `<dialog><p><img src="${OUTSIDE}"></p></dialog>`],
+    ["unknown tags in each other", `<dialog><font><img src="${OUTSIDE}" onerror="x()"></font></dialog>`],
     ["a style in a drawing", `<svg><style>&lt;img src="${OUTSIDE}"&gt;</style></svg>`],
   ])("from a picture in %s", (_, html) => {
     const page = document.createElement("div");
@@ -145,7 +145,7 @@ describe("a file preview loads nothing from outside", () => {
     "children", "childNodes", "attributes", "tagName", "firstChild", "lastElementChild", "classList", "content",
     "remove", "removeAttribute", "replaceWith", "append", "appendChild", "querySelectorAll", "matches", "innerHTML",
   ];
-  const PARTS = `<iframe srcdoc="<p>in a frame</p>"></iframe><script>x()</script><center><p onclick="x()">x</p></center>`;
+  const PARTS = `<iframe srcdoc="<p>in a frame</p>"></iframe><script>x()</script><dialog><p onclick="x()">x</p></dialog>`;
 
   it.each(FIELD_NAMES)("from a form with a field named %s, writing or not", (name) => {
     // As in a browser: a form answers with its own field before the DOM's member. jsdom leaves that out.
@@ -166,7 +166,7 @@ describe("a file preview loads nothing from outside", () => {
         for (const allowStyles of [false, true]) {
           const page = document.createElement("div");
           page.innerHTML = sanitizeHtml(`<form onsubmit="x()">${field}<div>${field}</div>${PARTS}</form>`, isWriting, allowStyles);
-          expect(page.querySelector("iframe, script, center, [srcdoc], [onclick], [onsubmit]")).toBeNull();
+          expect(page.querySelector("iframe, script, dialog, [srcdoc], [onclick], [onsubmit]")).toBeNull();
           expect(page.querySelector("p")?.textContent).toBe("x");
           expect(page.querySelectorAll(".ember-caret")).toHaveLength(isWriting ? 1 : 0);
         }
@@ -178,7 +178,7 @@ describe("a file preview loads nothing from outside", () => {
     for (const named of [`<img name="${name}">`, `<form name="${name}"></form>`]) {
       const page = document.createElement("div");
       page.innerHTML = sanitizeHtml(`<style>p{color:red}</style>${named}${PARTS}`, true, true);
-      expect(page.querySelector("iframe, script, center, [srcdoc], [onclick]")).toBeNull();
+      expect(page.querySelector("iframe, script, dialog, [srcdoc], [onclick]")).toBeNull();
       expect(page.querySelector("p")?.textContent).toBe("x");
       expect(page.querySelector("style")).not.toBeNull();
     }
@@ -199,7 +199,7 @@ describe("a file preview loads nothing from outside", () => {
 
   it.each([
     "<table><style>p{color:red}</style><p>x</p></table>",
-    "<p><center><p>x</p></center></p>",
+    "<p><dialog><p>x</p></dialog></p>",
     "<svg><p>x</p></svg>",
     "<ul><li>x<li>y</ul><form><form><p>x</form>",
   ])("as what it writes for %s reads back as itself", (html) => {
