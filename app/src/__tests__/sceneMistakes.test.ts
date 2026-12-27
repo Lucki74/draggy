@@ -75,7 +75,7 @@ describe("shapes that are never closed", () => {
 
 describe("a tag of a page inside a scene", () => {
   const written = `<a-scene><a-box label="A"></a-box><label>Speed</label><div>`;
-  const endOf = (page: string) => mendPage(page, true).replace(/<!--[^]*?-->/, "").indexOf("</a-scene>");
+  const endOf = (page: string) => mendPage(page, true).split(/<!--[^]*?-->/).join("").indexOf("</a-scene>");
   it("ends the scene only when no more shapes come after it", () => {
     expect(endOf(written)).toBe(written.indexOf("<label>"));
     const later = `${written}</div><a-sphere></a-sphere>`;
