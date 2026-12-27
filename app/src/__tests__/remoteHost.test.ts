@@ -140,6 +140,8 @@ describe("requests from a paired device", () => {
     );
     const context = runs.setChatContext.mock.calls[0][1];
     expect(context.permission).toBeUndefined();
+    // A drawing on the phone is a still picture, so the model must not count on its scripts.
+    expect(context.environment.drawingScripts).toBe(false);
     expect(context.getPermission().mode).toBe("ask");
     expect(runs.send).toHaveBeenCalledWith("c1", "Run it", [], undefined, undefined, "phone");
   });

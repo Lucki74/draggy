@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AppFrame from "../chat/AppFrame";
-import { MAX_WIDGET_HEIGHT } from "../chat/widget";
+import { MAX_WIDGET_SOURCE, MAX_WIDGET_HEIGHT } from "../chat/widget";
 import { translations } from "../translations";
 
 /** The widget as it appears in a reply. Nothing about it is put into this document: the markup goes
@@ -22,13 +22,15 @@ const send = async (source: unknown, data: unknown) => {
   });
 };
 
-const stage = vi.fn(async () => ({
+const stage = vi.fn(async (_html: string, _nonce: string) => ({
   success: true,
   token: "abc123",
   url: "widget://abc123/",
 }));
 const release = vi.fn(async () => ({ success: true }));
 
+/** The first widget loads what builds its page. A busy computer needs longer for it than a test waits. */
+beforeAll(() => Promise.all([import("../chat/framePage"), import("../chat/widgetFonts")]), 60_000);
 beforeEach(() => {
   stage.mockClear();
   release.mockClear();
@@ -43,10 +45,13 @@ afterEach(() => {
 });
 
 /** Renders and lets the staging promise settle. */
-const show = async (props: Parameters<typeof AppFrame>[0]) => {
+const show = async (props: Parameters<typeof AppFrame>[0], isRefused = false) => {
   await act(async () => {
     render(<AppFrame {...props} />);
   });
+  // The page is built by code that loads with the first widget.
+  if (!isRefused) await waitFor(() => expect(stage).toHaveBeenCalled());
+  await act(async () => {});
 };
 
 describe("a widget in the timeline", () => {
@@ -60,7 +65,9 @@ describe("a widget in the timeline", () => {
   it("hands the markup to the main process rather than the page", async () => {
     await show({ serverId: "github", html: "<p>hi</p>", t });
 
-    expect(stage).toHaveBeenCalledWith("<p>hi</p>");
+    const [html, nonce] = stage.mock.calls[0];
+    expect(html).toContain("<body><p>hi</p></body>");
+    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(document.body.innerHTML).not.toContain("<p>hi</p>");
     expect(frameOf()?.getAttribute("srcdoc")).toBeFalsy();
   });
@@ -71,25 +78,53 @@ describe("a widget in the timeline", () => {
     expect(frameOf()?.getAttribute("src")).toBe("widget://abc123/");
   });
 
-  it("keeps the widget on its own origin and nothing more", async () => {
+  it("lets the widget run scripts and nothing more, so it shares an origin with nobody", async () => {
     await show({ serverId: "github", html: "<p>hi</p>", t });
 
-    const sandbox = frameOf()?.getAttribute("sandbox") ?? "";
-
-    expect(sandbox).toContain("allow-scripts");
-    expect(sandbox).toContain("allow-same-origin");
-    expect(sandbox).not.toContain("allow-popups");
-    expect(sandbox).not.toContain("allow-top-navigation");
-    expect(sandbox).not.toContain("allow-forms");
-    expect(sandbox).not.toContain("allow-downloads");
+    expect(frameOf()?.getAttribute("sandbox")).toBe("allow-scripts");
   });
 
-  it("shows no frame at all when staging fails", async () => {
-    stage.mockResolvedValueOnce({ success: false } as never);
+  it.each([
+    [undefined, translations.en.widgetFailed],
+    ["too large", translations.en.widgetTooLarge],
+  ])("shows no frame when staging fails, and says so: %s", async (reason, line) => {
+    stage.mockResolvedValueOnce({ success: false, reason } as never);
 
     await show({ serverId: "github", html: "<p>hi</p>", t });
 
     expect(frameOf()).toBeNull();
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it("takes a large widget by what was written, whatever its finished page adds, and says when it is too large", async () => {
+    const script = "f(()=>1);".repeat(22_000);
+    await show({ serverId: "github", html: `<script>${script}</script>`, t });
+    expect(stage.mock.calls[0][0].length).toBeGreaterThan(MAX_WIDGET_SOURCE);
+    expect(frameOf()).toBeTruthy();
+    cleanup();
+    stage.mockClear();
+
+    await show({ serverId: "github", html: "x".repeat(MAX_WIDGET_SOURCE + 1), t }, true);
+    expect(stage).not.toHaveBeenCalled();
+    expect(screen.getByText(translations.en.widgetTooLarge)).toBeTruthy();
+  });
+
+  it("says when it was stopped", async () => {
+    await show({ serverId: "github", html: "<p>hi</p>", t });
+
+    await send(frameOf()!.contentWindow, { type: "trouble", isSlow: true });
+
+    expect(screen.getByText(translations.en.htmlTooSlow)).toBeTruthy();
+  });
+
+  it("says when code it made from text was refused, and keeps quiet about an error of its own", async () => {
+    await show({ serverId: "github", html: "<p>hi</p>", t });
+
+    await send(frameOf()!.contentWindow, { type: "trouble", text: "x is not defined" });
+    expect(screen.queryByText(translations.en.htmlTrouble)).toBeNull();
+
+    await send(frameOf()!.contentWindow, { type: "trouble", text: "A loop cannot be made from text here.", isRefused: true });
+    expect(screen.getByText(translations.en.htmlTrouble)).toBeTruthy();
   });
 
   it("forgets the widget when the reply goes away", async () => {

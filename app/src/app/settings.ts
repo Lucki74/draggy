@@ -42,6 +42,7 @@ export const defaultSettings: AppSettings = {
   colibriLossy: false,
   webMode: "on",
   browserActions: true,
+  drawingScripts: true,
   agentRuntime: "web",
   voiceName: "",
   voiceModel: "",

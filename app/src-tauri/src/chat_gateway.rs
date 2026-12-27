@@ -169,8 +169,13 @@ pub fn start(listener: Listener, engine_port: EnginePort, serve: Serve) -> ChatG
 
 /// Tells the renderer where the gateway is and the token it must present. Only the main window may call it.
 #[tauri::command]
-pub fn gateway_info(gateway: tauri::State<'_, ChatGateway>) -> GatewayInfo {
-    gateway.info().clone()
+pub fn gateway_info(
+    webview: tauri::Webview,
+    page: Option<String>,
+    gateway: tauri::State<'_, ChatGateway>,
+) -> Result<GatewayInfo, String> {
+    crate::ipc::check_page(webview.app_handle(), webview.label(), page.as_deref())?;
+    Ok(gateway.info().clone())
 }
 
 /// The HTTP side: checks the bearer token, reads the body and streams the gateway's answer back.

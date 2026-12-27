@@ -414,7 +414,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     const tracked = !runs.keepDevices;
     runs.setChatContext(chatId, {
       workspaceId: workspace.id,
-      environment: { ...environmentFor(environment, workspace, code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)), webMode: own.webMode },
+      environment: { ...environmentFor(environment, workspace, code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)), webMode: own.webMode, drawingScripts: false },
       getPermission: () => {
         const currentDeps = deps();
         const current = currentDeps.workspaces.find((one) => one.id === workspace.id) ?? workspace;

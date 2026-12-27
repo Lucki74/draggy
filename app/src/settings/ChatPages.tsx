@@ -21,6 +21,7 @@ import { modelKey, modelOptions, resolveChoice, splitModelKey, voiceOptions, typ
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
 import { logSwallow } from "../logger";
+import { canRunDrawingScripts } from "../chat/drawing/scripts";
 
 type Translate = (key: string) => string;
 
@@ -90,6 +91,11 @@ export function ChatPreferencesPage({
             onChange={(webMode) => onUpdate({ webMode })}
           />
         </Row>
+        {canRunDrawingScripts() && (
+          <Row label={t("drawingScripts")} description={t("drawingScriptsHint")}>
+            <Toggle label={t("drawingScripts")} checked={settings.drawingScripts !== false} onChange={(drawingScripts) => onUpdate({ drawingScripts })} />
+          </Row>
+        )}
       </Group>
 
       <Group title={t("customInstructions")}>

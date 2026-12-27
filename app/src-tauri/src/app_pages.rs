@@ -1,6 +1,7 @@
 //! Which pages the app's own windows may load. The asset host answers any unknown path with index.html typed by
 //! the path's extension, so a link to `plane.svg` would replace the app with a page the web view cannot read.
 
+use crate::ipc::widgets;
 use tauri::Url;
 
 /// The query that opens the main window on first-run setup.
@@ -11,7 +12,7 @@ pub(crate) const SETUP_QUERY: &str = "onboarding=true";
 pub(crate) enum Destination {
     /// The app's own page, or an empty about page: it loads in the window.
     Window,
-    /// The app's own host but not its page: nothing is there to show, in any browser.
+    /// The app's own host but not its page, or a widget: nothing is there to show, in any browser.
     Nowhere,
     /// Everything else: the Browser pane, which decides what it opens.
     BrowserPane,
@@ -20,16 +21,26 @@ pub(crate) enum Destination {
 pub(crate) fn destination(url: &Url) -> Destination {
     if is_main_page(url) || url.scheme() == "about" {
         Destination::Window
-    } else if is_dev_host(url) || is_asset_host(url) {
+    } else if is_dev_host(url) || is_asset_host(url) || widgets::is_widget_address(url) {
         Destination::Nowhere
     } else {
         Destination::BrowserPane
     }
 }
 
+/// Where an address goes that the main window is about to load. WebKit asks about the frame of a widget here as well,
+/// so that comes first: its address loads once, and goes nowhere after that.
+pub(crate) fn load_target(url: &Url) -> Destination {
+    if widgets::open_once(url.as_str()) {
+        Destination::Window
+    } else {
+        destination(url)
+    }
+}
+
 /// index.html, by name or as the root, with first-run setup's query or none. The dev server's queries are free,
 /// for the gallery.
-fn is_main_page(url: &Url) -> bool {
+pub(crate) fn is_main_page(url: &Url) -> bool {
     let known_query = matches!(url.query(), None | Some("" | SETUP_QUERY));
     // The asset host's address without a file has an empty path on macOS and Linux.
     matches!(url.path(), "" | "/" | "/index.html")
@@ -117,6 +128,32 @@ mod tests {
                 "{address}"
             );
         }
+    }
+
+    #[test]
+    fn a_widget_loads_once_in_its_frame_and_never_reaches_a_browser() {
+        let staged = widgets::stage("<p>One</p>", &"0".repeat(32)).expect("a widget");
+        let address = url(&staged.url);
+        assert_eq!(destination(&address), Destination::Nowhere);
+        let first = if cfg!(windows) {
+            Destination::Nowhere
+        } else {
+            Destination::Window
+        };
+        assert_eq!(load_target(&address), first);
+        assert_eq!(load_target(&address), Destination::Nowhere);
+        widgets::release(&staged.token);
+        assert_eq!(load_target(&address), Destination::Nowhere);
+        assert_eq!(load_target(&url("tauri://localhost/")), Destination::Window);
+        for unknown in ["widget://x/", "http://widget.localhost/x"] {
+            assert_eq!(
+                load_target(&url(unknown)),
+                Destination::Nowhere,
+                "{unknown}"
+            );
+        }
+        let web = url("https://example.com/");
+        assert_eq!(load_target(&web), Destination::BrowserPane);
     }
 
     #[test]

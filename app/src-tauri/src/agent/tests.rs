@@ -312,6 +312,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             sandbox_network: false,
             sandbox_tools: Vec::new(),
             browser_absence: None,
+            drawing_scripts: false,
         },
         tools: registry(None, root).definitions(),
         prompt_tools: Vec::new(),

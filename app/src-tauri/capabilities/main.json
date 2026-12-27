@@ -1,27 +1,25 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the main webview may call. Matched by webview label only, so the browser pane webviews never get it.",
+  "description": "What the main webview may call. Matched by webview label only, so the browser pane webviews never get it. The plugin commands are the title bar's and the zoom keys'. Everything else is a channel of ipc_invoke.",
   "webviews": ["main"],
   "permissions": [
-    "core:default",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "allow-ipc-open",
     "allow-ipc-invoke",
     "allow-ipc-send",
     "allow-ipc-stage",
     "allow-gateway-info",
-    "opener:default",
-    "dialog:default",
     "notification:allow-is-permission-granted",
     "core:window:allow-minimize",
-    "core:window:allow-maximize",
-    "core:window:allow-unmaximize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
+    "core:window:allow-is-fullscreen",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
-    "core:webview:allow-set-webview-zoom"
+    "core:webview:allow-set-webview-zoom",
+    "core:webview:allow-internal-toggle-devtools"
   ]
 }

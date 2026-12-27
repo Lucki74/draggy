@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ipc-open"
+description = "Enables the ipc_open command without any pre-configured scope."
+commands.allow = ["ipc_open"]
+
+[[permission]]
+identifier = "deny-ipc-open"
+description = "Denies the ipc_open command without any pre-configured scope."
+commands.deny = ["ipc_open"]
