@@ -3,10 +3,12 @@
 
 use std::io::Cursor;
 use std::panic::catch_unwind;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use image_webp::WebPDecoder;
+use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
 /// How base64 starts for the pictures every engine reads: JPEG, PNG, GIF and BMP.
@@ -16,6 +18,8 @@ const WEBP: &str = "UklGR";
 const MOST_PIXELS: u64 = 40_000_000;
 /// The longest side of the PNG, as for a picture the page redraws.
 const LONGEST_SIDE: u32 = 2048;
+/// How much base64 of finished PNGs is kept: about 25 photos.
+const KEPT_BYTES: usize = 64 * 1024 * 1024;
 /// What llama-server says about a picture it cannot read. Its status depends on the build, 400 or 500.
 pub(super) const REFUSAL: &str = "Failed to load image";
 /// Read by the model alone.
@@ -36,14 +40,50 @@ pub(super) fn webp_as_png(body: &str) -> Option<String> {
         return None;
     }
     with_pictures(body, |data| {
-        let bytes = data
+        let url = data
             .starts_with(WEBP)
-            .then(|| STANDARD.decode(data).ok())??;
-        // The decoder reports most damage. What it trips over must not end the chat either.
-        let png = catch_unwind(|| to_png(&bytes)).ok()??;
-        let url = format!("data:image/png;base64,{}", STANDARD.encode(png));
-        Some(json!({ "type": "image_url", "image_url": { "url": url } }))
+            .then(|| once(&KEPT, data, png_address))??;
+        Some(json!({ "type": "image_url", "image_url": { "url": &*url } }))
     })
+}
+
+/// What became of a WebP: the data URL of its PNG, or None when it could not be read.
+type Made = Option<Arc<str>>;
+/// Finished pictures by the hash of their WebP, the last used at the end.
+type Kept = Vec<([u8; 32], Made)>;
+
+/// A chat sends its pictures with every message, and a photo takes a third of a second.
+static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+
+/// What `make` made of a WebP, now or for an earlier message. Beyond `KEPT_BYTES` the longest unused are dropped.
+fn once(kept: &Mutex<Kept>, webp: &str, make: impl FnOnce(&str) -> Made) -> Made {
+    let mut key = [0; 32];
+    key.copy_from_slice(digest(&SHA256, webp.as_bytes()).as_ref());
+    let lock = || kept.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = |kept: &Kept| kept.iter().position(|(one, _)| *one == key);
+    let made = {
+        let mut kept = lock();
+        known(&kept).map(|at| kept.remove(at).1)
+    };
+    // Made without the lock, so other chats go on meanwhile.
+    let made = made.unwrap_or_else(|| make(webp));
+    let mut kept = lock();
+    if known(&kept).is_none() {
+        kept.push((key, made.clone()));
+    }
+    let size = |(_, made): &([u8; 32], Made)| made.as_ref().map_or(0, |url| url.len());
+    let mut total: usize = kept.iter().map(size).sum();
+    while total > KEPT_BYTES {
+        total -= size(&kept.remove(0));
+    }
+    made
+}
+
+fn png_address(webp: &str) -> Made {
+    let bytes = STANDARD.decode(webp).ok()?;
+    // The decoder reports most damage. What it trips over must not end the chat either.
+    let png = catch_unwind(|| to_png(&bytes)).ok()??;
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(png)).into())
 }
 
 /// A WebP as a PNG on white, of an animation the first picture.
@@ -161,6 +201,29 @@ mod tests {
         let row = [[255, 0, 0].repeat(3), [0, 0, 255].repeat(3)].concat();
         assert_eq!(png_in(&sent), (6, 4, row.repeat(4)));
         assert_eq!(webp_as_png(&chat(RED_BLUE)), Some(sent));
+    }
+
+    #[test]
+    fn a_picture_is_made_once_until_others_take_its_place() {
+        let kept = Mutex::new(Vec::new());
+        let made = std::cell::RefCell::new(Vec::new());
+        let ask = |name: &str, bytes: usize| {
+            once(&kept, name, |webp| {
+                made.borrow_mut().push(webp.to_owned());
+                (bytes > 0).then(|| "x".repeat(bytes).into())
+            })
+        };
+        let third = KEPT_BYTES / 3;
+        for (name, bytes) in [("a", third), ("b", third), ("damaged", 0), ("a", third)] {
+            assert_eq!(ask(name, bytes).map_or(0, |url| url.len()), bytes);
+        }
+        assert_eq!(ask("damaged", 0), None);
+        assert_eq!(made.take(), ["a", "b", "damaged"]);
+        // Room for c is made by b, which was not used for longer than a.
+        for name in ["c", "d", "a", "b"] {
+            ask(name, third);
+        }
+        assert_eq!(made.take(), ["c", "d", "b"]);
     }
 
     #[test]
