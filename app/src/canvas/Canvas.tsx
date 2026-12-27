@@ -24,6 +24,7 @@ import {
 import type { CanvasState, FileChange } from "./drafts";
 import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
 import { backendError } from "../backendErrors";
+import { copyText } from "../utils";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
@@ -74,6 +75,7 @@ export default function Canvas({
 }: CanvasProps) {
   const [state, setState] = useState<CanvasState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [copyProblem, setCopyProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
   const openOutside = useContext(OpenOutsideContext);
@@ -290,6 +292,15 @@ export default function Canvas({
     return () => window.clearTimeout(timer);
   }, [canAutosave, state?.draft]);
 
+  const copy = async (text: string) => setCopyProblem((await copyText(text)) ? null : t("exportCopyFailed"));
+
+  /** Writes what the editor shows, unsaved edits included. The open file stays the one being edited. */
+  const saveAs = async (text: string) => {
+    if (!api) return;
+    const result = await api.saveCopy(baseName(path), text);
+    setCopyProblem(result.success ? null : t("canvasCopyNotSaved").replace("{reason}", () => backendError(result.error)));
+  };
+
   const menuItems: MenuEntry[] = [
     ...(isMarkdown || isSvg
       ? ([
@@ -328,6 +339,22 @@ export default function Canvas({
             label: t("openFile"),
             icon: <Icon name="arrow-square-out" size={16} />,
             onSelect: () => openOutside(path, workspaceId),
+          } as MenuEntry,
+        ]
+      : []),
+    ...(state && (!isImage || isSvg) && !isMedia
+      ? [
+          {
+            id: "copy",
+            label: t("copy"),
+            icon: <Icon name="copy" size={16} />,
+            onSelect: () => void copy(state.draft),
+          } as MenuEntry,
+          {
+            id: "save-as",
+            label: t("canvasSaveAs"),
+            icon: <Icon name="floppy-disk" size={16} />,
+            onSelect: () => void saveAs(state.draft),
           } as MenuEntry,
         ]
       : []),
@@ -466,6 +493,7 @@ export default function Canvas({
       )}
 
       {problem && <p className="px-3 py-2 text-xs text-danger">{problem}</p>}
+      {copyProblem && <p className="px-3 py-2 text-xs text-danger">{copyProblem}</p>}
 
       {isPdf ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 bg-surface-base text-text-secondary">

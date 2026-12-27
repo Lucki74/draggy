@@ -225,6 +225,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       read: (workspaceId, path) => ipc.invoke("fs:read", workspaceId, path),
       write: (workspaceId, path, contents, chatId) =>
         ipc.invoke("fs:write", workspaceId, path, contents, chatId),
+      saveCopy: (name, text) => ipc.invoke("fs:saveCopy", name, text),
       edit: (workspaceId, path, find, replace, expected, chatId) =>
         ipc.invoke("fs:edit", workspaceId, path, find, replace, expected, chatId),
       move: (workspaceId, from, to, chatId) =>

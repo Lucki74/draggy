@@ -149,11 +149,11 @@ pub(super) async fn pick_save_path(
         return Some(path);
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_file_name(suggested)
-        .add_filter(label, &[ext]);
+    let mut dialog = app.dialog().file().set_file_name(suggested);
+    // A name such as LICENSE has no ending to filter by.
+    if !ext.is_empty() {
+        dialog = dialog.add_filter(label, &[ext]);
+    }
     if let Ok(documents) = app.path().document_dir() {
         dialog = dialog.set_directory(documents);
     }

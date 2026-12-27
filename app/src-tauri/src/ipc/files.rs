@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
+use super::documents::{pick_save_path, safe_name};
 use super::pdf_writer;
 use super::{IpcError, Registry};
 use crate::AppState;
@@ -246,6 +247,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "fs:read" => fs_read);
     register!(registry, "fs:reveal" => fs_reveal);
     register!(registry, "fs:write" => fs_write);
+    register!(registry, "fs:saveCopy" => fs_save_copy);
     register!(registry, "fs:edit" => fs_edit);
     register!(registry, "fs:move" => fs_move);
     register!(registry, "fs:delete" => fs_delete);
@@ -634,6 +636,29 @@ fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String
             "bytes": opened.bytes,
         }),
     })
+}
+
+/// Writes the text the editor shows to a file the user picks. The open file and its workspace play no part in it.
+async fn fs_save_copy(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let name = safe_name(&arg_text(args.first()));
+    let text = arg_text(args.get(1));
+    let ext = Path::new(&name)
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let picked = pick_save_path(&app, &name, &ext.to_uppercase(), &ext).await;
+    run(&app, "save-copy", move |_| {
+        answer(write_copy(picked.as_deref(), &text))
+    })
+    .await
+}
+
+/// Takes the picked path as it is: the dialog asked about replacing that file and no other.
+fn write_copy(picked: Option<&Path>, text: &str) -> Result<Value, String> {
+    if let Some(path) = picked {
+        fs::write(path, text).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "success": true, "saved": picked.is_some() }))
 }
 
 async fn fs_reveal(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1505,6 +1530,30 @@ async fn delete_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_holds_the_text_as_it_is_under_the_name_the_user_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("notes.md"), "mine").unwrap();
+        let picked = dir.path().join("notes");
+        let text = "data:text/plain;base64,eA==\r\né\n";
+        let done = write_copy(Some(&picked), text).unwrap();
+        assert_eq!(done, json!({ "success": true, "saved": true }));
+        assert_eq!(fs::read_to_string(&picked).unwrap(), text);
+        // The user was not asked about this one.
+        assert_eq!(
+            fs::read_to_string(dir.path().join("notes.md")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_copy_is_no_failure_and_a_refused_one_says_why() {
+        let done = write_copy(None, "text").unwrap();
+        assert_eq!(done, json!({ "success": true, "saved": false }));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_copy(Some(&dir.path().join("gone/a.txt")), "text").is_err());
+    }
 
     #[cfg(windows)]
     #[test]
