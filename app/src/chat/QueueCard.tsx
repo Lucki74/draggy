@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon, IconButton, Kbd } from "../ui";
 import type { QueuedMessage } from "../types";
+import { fileNames } from "./pastedText";
 import { composing, keyLabel } from "../ui/shortcuts";
+
+/** What a waiting message brings along. */
+const filesOf = (item: QueuedMessage, t: (key: string) => string): string => fileNames(item.attachments ?? [], t);
 
 export interface QueueCardProps {
     queue: QueuedMessage[];
@@ -88,7 +92,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         }}
                         onDragEnd={() => setDragId(null)}
                         tabIndex={0}
-                        aria-label={`${index + 1}. ${item.content}`}
+                        aria-label={`${index + 1}. ${[item.content, filesOf(item, t)].filter(Boolean).join(", ")}`}
                         onKeyDown={(e) => {
                             if (e.target !== e.currentTarget || !e.altKey) return;
                             const offset = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -122,7 +126,15 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                 className="min-w-0 flex-1 resize-none bg-transparent py-1.5 focus:outline-none"
                             />
                         ) : (
-                            <span className="min-w-0 flex-1 truncate py-1.5">{item.content}</span>
+                            <span className="flex min-w-0 flex-1 items-center gap-2 py-1.5">
+                                {item.content && <span className="min-w-0 truncate">{item.content}</span>}
+                                {filesOf(item, t) && (
+                                    <span className="flex min-w-16 items-center gap-1 text-text-secondary">
+                                        <Icon name="file-text" size={14} className="shrink-0" />
+                                        <span className="truncate">{filesOf(item, t)}</span>
+                                    </span>
+                                )}
+                            </span>
                         )}
                         {editing?.id !== item.id && (
                             <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-120 group-hover:opacity-100 group-focus-within:opacity-100">

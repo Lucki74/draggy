@@ -3,6 +3,8 @@ import { withoutControlChars } from "../utils";
 import { Button, Icon, IconButton, Lightbox } from "../ui";
 import { looksLikeImage } from "./attachments";
 import { VideoTurnCard } from "./VideoAttachment";
+import { PastedCard } from "./PastedCard";
+import { isPasted } from "./pastedText";
 import { videoRefOf } from "./videoRef";
 import { VersionSwitch } from "./VersionSwitch";
 import type { Attachment, Message } from "../types";
@@ -68,6 +70,7 @@ export function UserTurn({
           {attachments.map((file, fIdx) => {
             const video = videoRefOf(file);
             if (video) return <VideoTurnCard key={fIdx} video={video} t={t} />;
+            if (isPasted(file)) return <PastedCard key={fIdx} file={file} t={t} />;
             return file.type.startsWith("image/") || (looksLikeImage({ ...file, size: 0 }) && file.content.startsWith("data:image")) ? (
               <button
                 key={fIdx}

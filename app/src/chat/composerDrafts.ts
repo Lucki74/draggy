@@ -2,9 +2,10 @@ import { useCallback, useEffect, useSyncExternalStore, type SetStateAction } fro
 import type { Attachment, ChatSession } from "../types";
 import { logSwallow } from "../logger";
 import { writeLocalStorage } from "../utils";
+import { isPasted } from "./pastedText";
 
 /** What the user has typed and attached but not sent. It belongs to a chat, not to the composer on screen,
- * so it stays put when another chat opens. The text survives a restart, the attachments do not. */
+ * so it stays put when another chat opens. Typed and pasted text survives a restart, other attachments do not. */
 
 export interface Draft {
   text: string;
@@ -35,10 +36,48 @@ function storedText(key: string): string {
   }
 }
 
+const PASTED_SUFFIX = "_pasted";
+const pastedKey = (key: string) => `${key}${PASTED_SUFFIX}`;
+
+/** What the pasted text of all drafts together may take. The app's settings and typed drafts share the same few megabytes. */
+export const MOST_SAVED_PASTE_CHARS = 1_000_000;
+
+function storedPastes(key: string): Attachment[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(pastedKey(key)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((file): file is Attachment => typeof file?.content === "string" && isPasted(file)) : [];
+  } catch (error) {
+    logSwallow("chat", error, "a pasted text that cannot be read is left out of the draft");
+    return [];
+  }
+}
+
+/** The characters that the pasted text of the other drafts takes. */
+function savedElsewhere(key: string): number {
+  let total = 0;
+  for (let index = 0; index < localStorage.length; index++) {
+    const other = localStorage.key(index)!;
+    if (other.endsWith(PASTED_SUFFIX) && other !== pastedKey(key)) total += localStorage.getItem(other)!.length;
+  }
+  return total;
+}
+
+function savePastes(key: string, files: Attachment[]): void {
+  const pasted = files.filter(isPasted);
+  const saved = JSON.stringify(pasted);
+  try {
+    if (pasted.length > 0 && savedElsewhere(key) + saved.length <= MOST_SAVED_PASTE_CHARS && writeLocalStorage(pastedKey(key), saved)) return;
+    // Also when there was no room: the entry from before would bring back a card that is outdated.
+    localStorage.removeItem(pastedKey(key));
+  } catch (error) {
+    logSwallow("chat", error, "without storage no pasted text was saved either");
+  }
+}
+
 export function readDraft(key: string): Draft {
   let draft = drafts.get(key);
   if (!draft) {
-    draft = { text: storedText(key), files: [] };
+    draft = { text: storedText(key), files: storedPastes(key) };
     drafts.set(key, draft);
   }
   return draft;
@@ -68,6 +107,7 @@ export function updateDraft(key: string, change: (draft: Draft) => Partial<Draft
     if (after.text) pendingSaves.set(key, setTimeout(() => saveText(key), SAVE_DELAY_MS));
     else saveText(key);
   }
+  if (after.files !== before.files) savePastes(key, after.files);
   for (const listener of [...listeners]) listener();
 }
 

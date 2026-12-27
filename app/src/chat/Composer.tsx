@@ -28,6 +28,9 @@ import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../
 import { QueueCard } from "./QueueCard";
 import { ComposerQueueContext } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
+import { PastedCard } from "./PastedCard";
+import { isPasted } from "./pastedText";
+import { replaceSelection } from "./replaceSelection";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
@@ -404,6 +407,20 @@ export function Composer({
         else queued.sendNow(content, attachedFiles);
         setInput("");
         clearAttachments();
+    };
+
+    const removePasted = (file: Attachment) => {
+        removeFile(attachedFiles.indexOf(file));
+        inputRef.current?.focus();
+    };
+
+    /** Writes a card's text where the caret is. A selection made since stays: the text goes after it. */
+    const putBackPasted = (file: Attachment) => {
+        removePasted(file);
+        const field = inputRef.current;
+        if (!field) return;
+        field.setSelectionRange(field.selectionEnd, field.selectionEnd);
+        replaceSelection(field, file.content);
     };
 
     const saveEdit = () => {
@@ -814,7 +831,9 @@ export function Composer({
                                         ))}
                                         {attachedFiles
                                             .filter((file) => !isTile(file))
-                                            .map((file, idx) => (
+                                            .map((file, idx) => isPasted(file) ? (
+                                                <PastedCard key={`non-img-${idx}`} file={file} t={t} onPutBack={() => putBackPasted(file)} onRemove={() => removePasted(file)} />
+                                            ) : (
                                                 <Chip
                                                     key={`non-img-${idx}`}
                                                     size="dense"
