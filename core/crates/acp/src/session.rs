@@ -54,7 +54,7 @@ use draggy_web::search::{Search, SystemClock};
 use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
-use crate::hooks::{Hooks, hook_set};
+use crate::hooks::{Guards, Hooks, guards, unreadable_notice};
 use crate::host::{Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs};
 use crate::mcp;
 use crate::model::{self, HttpModel, Sampling};
@@ -129,8 +129,6 @@ pub struct Session {
     /// Where commands run, when the sandbox VM is set up.
     vm: Option<sandbox::Vm>,
     pub notices: Notices,
-    /// The app's "Never allow" rules, which hold here too.
-    rules: Vec<PermissionRule>,
     /// Variables commands and servers never inherit: the keys this run read.
     keys: Vec<String>,
     /// Whether `run_command` is mounted: offered, and somewhere to run.
@@ -349,6 +347,16 @@ impl Notices {
     }
 }
 
+/// Marks a saved reply whose hooks could not be read.
+pub const HOOKS_UNREAD: &str = "hooksUnread";
+
+/// Whether no reply so far could read the hooks. The loop starts a session on its first message only, so the
+/// session-start hooks are still owed then.
+fn owes_session_start(history: &[Message]) -> bool {
+    let mut replies = history.iter().filter(|message| message.role == "assistant");
+    !history.is_empty() && replies.all(|reply| reply.extra.contains_key(HOOKS_UNREAD))
+}
+
 /// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
 pub struct Turn {
     pub session_id: String,
@@ -426,7 +434,6 @@ impl Session {
             None
         };
         let keys = vec!["DRAGGY_API_KEY".to_owned(), connected.key_variable.clone()];
-        let rules = never_allow_rules(&cwd);
         let mut session = Self {
             options: options.clone(),
             connected,
@@ -437,7 +444,6 @@ impl Session {
             runtime,
             vm,
             notices,
-            rules,
             keys,
             commands,
             tasks,
@@ -606,7 +612,15 @@ impl Session {
         } else {
             Vec::new()
         };
-        let request = turn_request(
+        let (hooks, rules) = match guards(&self.cwd) {
+            Ok(Guards { hooks, rules }) => (Ok(HookRunner::new(hooks)), rules),
+            Err(error) => {
+                let error = error.to_string();
+                self.notices.line(&unreadable_notice(&error));
+                (Err(error), Vec::new())
+            }
+        };
+        let mut request = turn_request(
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
@@ -617,7 +631,7 @@ impl Session {
             &turn.history,
             &turn.prompt,
             turn.grants.clone(),
-            self.rules.clone(),
+            rules,
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
         let mut client = HttpModel {
@@ -645,8 +659,9 @@ impl Session {
         } else {
             "on this computer"
         };
-        let hooks = Hooks {
-            runner: HookRunner::new(hook_set(&self.cwd)),
+        let hooks_unread = hooks.is_err();
+        let mut hooks = Hooks {
+            runner: hooks,
             runtime: self.runtime.clone(),
             session_id: turn.session_id.clone(),
             cwd: self.cwd.clone(),
@@ -655,6 +670,14 @@ impl Session {
             cancel: halt.cancel.clone(),
             notices: self.notices.clone(),
         };
+        let start_context = if !hooks_unread && owes_session_start(&turn.history) {
+            hooks.start_session()
+        } else {
+            None
+        };
+        if let Some(prompt) = request.messages.last_mut() {
+            prompt.start_context.clone_from(&start_context);
+        }
         let mut host = Host::new(
             Rc::clone(&sink),
             asker,
@@ -666,7 +689,7 @@ impl Session {
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
-            start_context: None,
+            start_context,
         };
         let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
@@ -689,6 +712,7 @@ impl Session {
         );
         Summary {
             start_context: observer.start_context,
+            hooks_unread,
             ..summarize(result, halt, &sink)
         }
     }
@@ -716,21 +740,10 @@ fn command_place(in_vm: bool, macos: bool) -> CommandSandbox {
 }
 
 /// The "Never allow" rules saved in the app that hold outside any project, with a relative path read from `cwd`.
-/// Missing or unreadable settings give none.
-fn never_allow_rules(cwd: &Path) -> Vec<PermissionRule> {
-    let Ok(data) = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")) else {
-        return Vec::new();
-    };
-    let Some(settings) = draggy_storage::read_value(&data, "draggy_settings") else {
-        return Vec::new();
-    };
-    rules_from_settings(&settings, cwd)
-}
-
-fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
-    let rules = serde_json::from_str::<serde_json::Value>(settings)
-        .ok()
-        .and_then(|value| value.get("permissionRules").cloned())
+pub fn rules_from_settings(settings: &serde_json::Value, cwd: &Path) -> Vec<PermissionRule> {
+    let rules = settings
+        .get("permissionRules")
+        .cloned()
         .and_then(|value| serde_json::from_value::<Vec<serde_json::Value>>(value).ok())
         .unwrap_or_default();
     rules
@@ -972,6 +985,7 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
         text,
         error: error.filter(|_| stop_reason == Outcome::Failed),
         start_context: None,
+        hooks_unread: false,
         steps,
         tool_results,
     }

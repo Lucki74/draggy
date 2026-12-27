@@ -100,6 +100,53 @@ describe("useRemote", () => {
     expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open"]);
   });
 
+  describe("with updates that build on each other", () => {
+    const whole = (revision: number, content: string) => ({ ...patch("c1", ["a"], ["a"], content), revision });
+    const added = (base: number, append: string) => ({
+      chat: { id: "c1" },
+      messages: [],
+      deltas: [["a", { fields: [["content", { append }]], removed: [] }]],
+      base,
+      revision: base + 1,
+    });
+    const opens = (call: { mock: { calls: unknown[][] } }) => call.mock.calls.filter(([name]) => name === "chats.open").length;
+
+    it("reads the chat again when one was lost, and leaves the rest alone", async () => {
+      const answers: Record<string, unknown> = { start: { state, chats: [] }, "chats.open": whole(1, "One") };
+      const remote = link(answers);
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      expect(remote.call).toHaveBeenCalledWith("chats.open", { chatId: "c1", deltas: true });
+      await act(async () => remote.emit("chat", added(1, " two")));
+      expect(result.current.chat?.messages[0].content).toBe("One two");
+      expect(opens(remote.call)).toBe(1);
+      answers["chats.open"] = whole(5, "One two three four");
+      await act(async () => {
+        remote.emit("chat", added(3, " four"));
+        remote.emit("chat", added(4, " five"));
+      });
+      expect(result.current.chat?.messages[0].content).toBe("One two three four");
+      expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open", "chats.open"]);
+    });
+
+    it("keeps updates that overtake the chat they build on", async () => {
+      const remote = link({ start: { state, chats: [] } });
+      let answer = (_value: unknown) => {};
+      remote.call.mockImplementation((name) =>
+        name === "chats.open" ? new Promise((resolve) => void (answer = resolve)) : Promise.resolve({ state, chats: [] }),
+      );
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      await act(async () => {
+        remote.emit("chat", added(1, " old"));
+        remote.emit("chat", added(4, " two"));
+        remote.emit("chat", added(5, " three"));
+      });
+      expect(result.current.chat).toBeNull();
+      await act(async () => answer(whole(4, "One")));
+      expect(result.current.chat?.messages[0].content).toBe("One two three");
+      expect(opens(remote.call)).toBe(1);
+    });
+  });
+
   it("reports a deleted chat as missing instead of as an error", async () => {
     const onError = vi.fn();
     const remote = link({ start: { state, chats: [] }, "chats.open": new Error("not_found") });

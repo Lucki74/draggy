@@ -1299,6 +1299,7 @@ dependencies = [
  "draggy-tools",
  "draggy-web",
  "hex",
+ "hyper-util",
  "reqwest",
  "serde",
  "serde_json",

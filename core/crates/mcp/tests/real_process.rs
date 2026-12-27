@@ -33,7 +33,7 @@ done
 async fn a_real_server_survives_a_crash_and_a_stopped_call() {
     let seen = std::env::temp_dir().join(format!("draggy-mcp-seen-{}", std::process::id()));
     let _ = std::fs::remove_file(&seen);
-    let mut servers = Servers::new(
+    let servers = Servers::new(
         FakeHttp {
             fake: Fake::default(),
         },
