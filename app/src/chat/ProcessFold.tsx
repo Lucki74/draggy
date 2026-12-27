@@ -85,6 +85,13 @@ interface SummaryLineProps {
   t: (key: string) => string;
 }
 
+/** What became of the last approval. A call still running is not summed up yet, so its approval can be all there is. */
+function approvalLine(steps: SearchStep[], t: (key: string) => string) {
+  const answer = steps.findLast((step) => step.type === "approval")?.answer;
+  if (!answer) return t("approvalNeeded");
+  return t(answer === "no" ? "approvalDeclined" : "approvalAllowed");
+}
+
 /** What a stretch of steps did, or the last thought when it only thought. */
 function SummaryLine({ steps, open, onToggle, language, t }: SummaryLineProps) {
   const work = useMemo(() => steps.filter(isWorkStep), [steps]);
@@ -109,7 +116,7 @@ function SummaryLine({ steps, open, onToggle, language, t }: SummaryLineProps) {
       {done && <span className="min-w-0 truncate">{done}</span>}
       {done && failure && <span aria-hidden="true" className="text-text-tertiary">·</span>}
       {failure && <span className="whitespace-nowrap text-danger">{failure}</span>}
-      {!done && !failure && <span dir="auto" className="min-w-0 truncate">{thoughts.length > 0 ? thought : t("approvalDeclined")}</span>}
+      {!done && !failure && <span dir="auto" className="min-w-0 truncate">{thoughts.length > 0 ? thought : approvalLine(steps, t)}</span>}
       {!open && edited && (totals.added > 0 || totals.removed > 0) && (
         <span className="ms-1 whitespace-nowrap font-mono text-[0.75rem] tabular-nums">
           <span className="text-ok">+{totals.added}</span> <span className="text-danger">−{totals.removed}</span>

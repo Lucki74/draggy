@@ -37,13 +37,14 @@ function saveChats(workspaceId: string) {
 
 let api: FakeApi;
 let openShell: ReturnType<typeof vi.fn>;
+/** Goes on across restarts, so a tab of an earlier run never fits a new shell. */
+let shells = 0;
 
 function install() {
   api = installFakeDraggyApi();
   api.workspaces = [{ ...place, id: "default", kind: "chat", rootPath: null }, project];
   const bridge = (window as unknown as { draggy: Record<string, Record<string, unknown> | undefined> }).draggy;
   bridge.db = undefined;
-  let shells = 0;
   openShell = vi.fn(async () => ({ success: true, id: `shell-${++shells}`, shell: "bash" }));
   bridge.shell!.open = openShell;
   Object.assign(bridge.git!, { log: async () => ({ success: true, commits: [] }), diff: async () => ({ success: true, diff: "" }), branches: async () => ({ success: true, branches: [] }) });
@@ -72,8 +73,9 @@ async function open(mode: "chat" | "code") {
   await screen.findAllByText("Yes.", undefined, FIRST_LOAD);
 }
 
-/** Quits the app and starts it again. Only what was saved is left. */
+/** Quits the app once its saves have landed, and starts it again. Only what was saved is left. */
 async function restart(mode: "chat" | "code") {
+  await act(() => flushSessionSaves());
   cleanup();
   await flushSessionSaves();
   resetSessions();
@@ -207,6 +209,20 @@ describe("the panes", () => {
     expect(pane(text.browser)).toBeTruthy();
     await restart("code");
     expect(pane(text.browser)).toBeNull();
+  });
+
+  it("keep a terminal that was closed and opened again, in a chat that still has the closed one's tab", async () => {
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    await goTo("Chat second");
+    await paneShows(text.terminal);
+    await act(async () => pane(text.terminal)!.click());
+    await press("T");
+    await paneShows(text.terminal);
+    await goTo("Chat first");
+    await paneShows(text.terminal);
+    expect(loadSettings().openPanes).toEqual(["terminal"]);
   });
 
   it("forget a terminal that cannot start, so it is said once", async () => {
