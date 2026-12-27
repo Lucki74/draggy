@@ -247,8 +247,8 @@ describe("the app after a reload", () => {
     const before = open();
     fireEvent.click(await row("Older"));
     await screen.findByText("words of Older");
-    const file = { id: "f", name: "plan.txt", type: "text/plain", size: 4, data: "plan" };
-    act(() => updateDraft("draft_old", () => ({ files: [file as never] })));
+    const file = { name: "plan.txt", type: "text/plain", content: "plan" };
+    act(() => updateDraft("draft_old", () => ({ files: [file] })));
     // The page's memory is gone once it loads, so only what is saved by then comes back.
     let saved: string[] = [];
     load.mockImplementation(() => (saved = Object.values({ ...localStorage })));
