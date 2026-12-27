@@ -8,7 +8,7 @@ import { keyLabel } from "../ui/shortcuts";
 /** Length of the Ignition sequence; index.css times the cells, the flare and the spark inside it. */
 export const IGNITION_MS = 720;
 const CAP_NOTE_MS = 6000;
-/** The five cells, bottom to top. Off is no cell lit. */
+/** The cells, start to end. Off is no cell lit. */
 const CELLS = EFFORT_ORDER.slice(1);
 /** Ember tone per cell: the two lowest, the two middle, then Max. */
 const TONES = [1, 1, 2, 2, 3];
@@ -18,11 +18,9 @@ export const BURST_MS = 900;
 const EMBERS = [
     [-6, 12], [5, 16], [-1, 10], [7, 18], [-4, 14], [2, 11], [-7, 17], [4, 13],
 ] as const;
-/** Gauge padding and the height each cell takes, in px, to place embers on the top lit cell. */
+/** Gauge padding and the width each cell takes, in px, to place embers on the last lit cell. */
 const GAUGE_PAD = 6;
 const CELL_STEP = 9;
-/** Half the height of the level chip, to centre it on the top lit cell. */
-const LABEL_HALF = 10;
 /** How long the chip naming a new level stays up. */
 export const LABEL_MS = 2000;
 
@@ -50,7 +48,7 @@ interface Drag {
 
 const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
 
-/** The rail's effort control: five cells that fill from the bottom, Off to Max. */
+/** The composer's effort control: a row of cells that fill from the start, Off to Max. */
 export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
@@ -172,12 +170,14 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
             onEnableThinking(value === "off" ? "low" : clampDown(value));
             return;
         }
+        // The cells fill from the start, which is on the right in a mirrored layout.
+        const right = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
         const keys: Record<string, () => void> = {
             ArrowUp: () => step(1),
-            ArrowRight: () => step(1),
+            ArrowRight: () => step(right),
             PageUp: () => step(1),
             ArrowDown: () => step(-1),
-            ArrowLeft: () => step(-1),
+            ArrowLeft: () => step(-right),
             PageDown: () => step(-1),
             Home: () => commit("off"),
             End: () => commit(allowed[allowed.length - 1]),
@@ -204,7 +204,6 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                     data-testid="effort-label"
                     className="effort-label"
                     data-level={shown}
-                    style={{ bottom: `${GAUGE_PAD + (shownAt - 1) * CELL_STEP + 4.5 - LABEL_HALF}px` }}
                 >
                     {t(EFFORT_LABELS[shown])}
                 </span>
@@ -213,7 +212,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                 role="slider"
                 tabIndex={disabled && !canAsk ? -1 : 0}
                 aria-label={t("effort")}
-                aria-orientation="vertical"
+                aria-orientation="horizontal"
                 aria-valuemin={0}
                 aria-valuemax={EFFORT_ORDER.length - 1}
                 aria-valuenow={indexOf(value)}
@@ -222,7 +221,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                 title={title}
                 onKeyDown={onKeyDown}
                 data-testid="effort-gauge"
-                className={`effort-gauge flex flex-col-reverse items-center rounded-[10px] px-[7px] py-1.5 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${
+                className={`effort-gauge flex h-8 rounded-[10px] px-1.5 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary ${
                     disabled && !canAsk ? "cursor-not-allowed" : "cursor-pointer"
                 } ${disabled ? "opacity-60" : ""} ${igniting ? "is-igniting" : ""}`}
             >
@@ -253,7 +252,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                             onPointerOver={() => {
                                 if (drag && drag.current !== level) setDrag({ ...drag, current: level, moved: true });
                             }}
-                            className="flex py-[1.5px]"
+                            className="flex items-center px-[1.5px]"
                         >
                             <span
                                 className="effort-cell"
@@ -275,7 +274,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                     aria-hidden="true"
                     data-testid="effort-embers"
                     className="gauge-embers"
-                    style={{ bottom: `${GAUGE_PAD + burst.to * CELL_STEP - 2}px` }}
+                    style={{ insetInlineStart: `${GAUGE_PAD + (burst.to - 0.5) * CELL_STEP}px` }}
                 >
                     {EMBERS.slice(0, burst.to * 2).map(([x, rise], i) => (
                         <span
@@ -290,7 +289,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
             {capNote && (
                 <div
                     role="status"
-                    className="absolute bottom-0 start-full z-30 ms-3 w-56 rounded-sm border border-rule bg-surface-base px-2.5 py-2 text-[0.75rem] leading-5 text-text-secondary shadow-elev-1 float-in"
+                    className="absolute bottom-full start-0 z-30 mb-2 w-56 rounded-sm border border-rule bg-surface-base px-2.5 py-2 text-[0.75rem] leading-5 text-text-secondary shadow-elev-1 float-in"
                 >
                     {t("effortMaxOffInChat")}{" "}
                     <button

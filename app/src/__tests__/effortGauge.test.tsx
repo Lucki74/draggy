@@ -60,11 +60,11 @@ function click(level: EffortLevel) {
 }
 
 describe("the effort gauge", () => {
-  it("lights the cells up to the level, bottom first, and names it", () => {
+  it("lights the cells up to the level, first to last, and names it", () => {
     renderGauge({ value: "medium" });
     expect(lit()).toEqual(["low", "medium"]);
     expect(gauge().getAttribute("aria-valuetext")).toBe("Medium");
-    expect(gauge().getAttribute("aria-orientation")).toBe("vertical");
+    expect(gauge().getAttribute("aria-orientation")).toBe("horizontal");
   });
 
   it("names the level and its shortcut in the tooltip, with no flyout", () => {
@@ -74,17 +74,15 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("title")).toMatch(/Medium/);
   });
 
-  it("names a new level in a chip level with the top lit cell, then takes it away", () => {
+  it("names a new level in a chip beside the gauge, then takes it away", () => {
     renderGauge({ value: "off" });
     expect(screen.queryByTestId("effort-label")).toBeNull();
     click("low");
     const label = screen.getByTestId("effort-label");
     expect(label.textContent).toBe("Low");
-    expect(label.style.bottom).toBe("0.5px");
     act(() => vi.advanceTimersByTime(LABEL_MS - 1));
     click("high");
     expect(label.textContent).toBe("High");
-    expect(label.style.bottom).toBe("18.5px");
     expect(label.dataset.level).toBe("high");
     act(() => vi.advanceTimersByTime(LABEL_MS - 1));
     expect(screen.getByTestId("effort-label")).toBeTruthy();
@@ -151,10 +149,29 @@ describe("the effort gauge", () => {
     expect(onChange).toHaveBeenLastCalledWith("high");
     fireEvent.keyDown(gauge(), { key: "ArrowDown" });
     expect(onChange).toHaveBeenLastCalledWith("medium");
+    fireEvent.keyDown(gauge(), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("high");
+    fireEvent.keyDown(gauge(), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("medium");
     fireEvent.keyDown(gauge(), { key: "Home" });
     expect(onChange).toHaveBeenLastCalledWith("off");
     fireEvent.keyDown(gauge(), { key: "End" });
     expect(onChange).toHaveBeenLastCalledWith("max");
+  });
+
+  it("raises the level with the arrow that points the way the cells fill in a right-to-left layout", () => {
+    const { onChange } = renderGauge({ value: "medium" });
+    gauge().style.direction = "rtl";
+    fireEvent.keyDown(gauge(), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("high");
+    fireEvent.keyDown(gauge(), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("medium");
+  });
+
+  it("starts the embers at the last lit cell, from the start of the row", () => {
+    renderGauge({ value: "low" });
+    click("high");
+    expect(screen.getByTestId("effort-embers").style.insetInlineStart).toBe("28.5px");
   });
 
   it("takes no input and lights nothing when the model cannot think", () => {

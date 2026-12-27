@@ -1258,13 +1258,13 @@ main h2:focus {
   .img-inline, .img-thumb.reveal img { animation: none; }
 }
 
-/* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
-/* The level chip crosses the line between the button rail and the message box, level with the top lit cell.
-   The line is 9px past the gauge's edge; the chip starts 4px after the gauge so it never covers a cell. */
+/* Effort gauge. Cells fill from the start of the row; a cell going out fades over 150ms. */
+/* The level chip stands beside the gauge, so it covers neither a cell nor the text above the row. */
 .effort-label {
     position: absolute;
     z-index: 10;
     inset-inline-start: calc(100% + 4px);
+    top: calc(50% - 10px);
     height: 20px;
     padding-inline: 6px;
     border-radius: 2px;
@@ -1277,9 +1277,7 @@ main h2:focus {
     text-transform: uppercase;
     color: #14161a;
     background-color: var(--ember-2);
-    transition:
-        bottom 150ms steps(3, end),
-        background-color 150ms steps(3, end);
+    transition: background-color 150ms steps(3, end);
     pointer-events: none;
     white-space: nowrap;
 }
@@ -1297,8 +1295,8 @@ main h2:focus {
 .effort-cell {
     position: relative;
     display: block;
-    width: 18px;
-    height: 6px;
+    width: 6px;
+    height: 18px;
     border-radius: 2px;
     background-color: var(--gauge-off);
     background-size: 2px 2px;
@@ -1346,7 +1344,7 @@ main h2:focus {
     pointer-events: none;
 }
 
-/* Ignition, 720ms: cells light bottom-up 70ms apart, Max flares at 280ms, a spark rises from 300ms. */
+/* Ignition, 720ms: cells light one after another 70ms apart, Max flares at 280ms, a spark rises from 300ms. */
 .effort-gauge.is-igniting .effort-cell[data-lit] {
     animation: gauge-light 120ms cubic-bezier(0.23, 1, 0.32, 1) calc(var(--cell) * 70ms) both;
 }
@@ -1358,7 +1356,7 @@ main h2:focus {
 .effort-gauge.is-igniting .effort-cell[data-lit][data-level="max"]::after {
     animation: gauge-spark 380ms steps(6, end) 300ms both;
 }
-/* A rise below Max: each new cell dithers in, 50% then 75% of its pixels, 60ms after the one under it. */
+/* A rise below Max: each new cell dithers in, 50% then 75% of its pixels, 60ms after the one before it. */
 .effort-gauge:not(.is-igniting) .effort-cell[data-lit][data-fresh] {
     animation: gauge-dither 210ms steps(1, end) calc((var(--cell) - var(--from)) * 60ms) both;
 }
@@ -1380,10 +1378,10 @@ main h2:focus {
         background-image: none;
     }
 }
-/* Embers: 2px pixels off the top lit cell, two per level, rising in pixel steps and blinking out. */
+/* Embers: 2px pixels off the last lit cell, two per level, rising in pixel steps and blinking out. */
 .gauge-embers {
     position: absolute;
-    left: 50%;
+    bottom: 25px;
     width: 0;
     height: 0;
     pointer-events: none;
