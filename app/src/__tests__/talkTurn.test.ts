@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SpeechStageError } from "../speechPipeline";
 import { failureReply } from "../shownFailure";
 import { workerFailure } from "../i18n";
+import { translations } from "../translations";
 import type { ConversationConfig, ConversationView } from "../voice/conversation";
 import type { GateEvents } from "../voice/gate";
 
@@ -12,6 +13,7 @@ import type { GateEvents } from "../voice/gate";
 let events: GateEvents;
 const transcribeSamples = vi.fn();
 const generateReply = vi.fn();
+const say = vi.fn();
 
 vi.mock("../speech", () => ({
   prepareSpeech: async () => {},
@@ -47,7 +49,7 @@ vi.mock("../voice/speaker", () => ({
   createSpeaker: () => ({
     push() {},
     flush() {},
-    say() {},
+    say: (text: string) => say(text),
     cancel() {},
     duck() {},
     resume() {},
@@ -113,6 +115,18 @@ describe("talk turn", () => {
     const turns = generateReply.mock.calls[0][0].turns;
     expect(turns.at(-1)).toEqual({ role: "user", content: "what is the weather today" });
     expect(views.every((view) => view.error === "")).toBe(true);
+  });
+
+  it("says that a reply had no words", async () => {
+    transcribeSamples.mockResolvedValue("what is the weather today");
+    generateReply.mockResolvedValue({ spoken: "", searched: null, end: { reason: "length", tokens: 200, reasoningChars: 900 } });
+    const views = await open();
+
+    events.onSpeechEnd(sample, 1000);
+
+    await vi.waitFor(() => expect(views.at(-1)?.error).toBe(translations.en.voiceNoAnswer));
+    expect(say).toHaveBeenCalledWith(translations.en.voiceNoAnswer);
+    expect(views.at(-1)?.activity).toBe("listening");
   });
 
   it("does not reply to an empty transcript", async () => {

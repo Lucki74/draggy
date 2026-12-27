@@ -127,6 +127,7 @@ fn passes_the_engine_through_unchanged_at_whichever_port_it_is_on() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let body = "{\"model\":\"m.gguf\"}";
     let reply = gateway.handle(&request(
@@ -179,6 +180,7 @@ fn completions_go_to_the_engine_route_and_refuse_cloud_models() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let local = "{\"model\":\"m.gguf\"}";
     assert!(
@@ -243,6 +245,7 @@ fn an_unreachable_engine_is_a_network_failure_for_the_renderer() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     assert!(
         gateway
@@ -274,6 +277,7 @@ fn refuses_a_foreign_origin_and_answers_only_its_own_endpoint() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let refused = gateway.handle(&request(
         "POST",
@@ -469,6 +473,7 @@ fn the_engine_is_read_chunk_by_chunk_and_stopped_when_the_reader_goes() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut reader = Reader {
         accept: 2,
@@ -506,6 +511,7 @@ fn the_engine_gets_the_content_type_the_renderer_sent() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut sent = request("POST", "draggy-ai://chat", None, "{\"model\":\"m\"}");
     sent.content_type = Some("text/plain;charset=UTF-8".to_owned());
@@ -541,6 +547,7 @@ fn a_remote_stream_is_written_as_it_arrives_and_stops_the_provider_when_the_read
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut reader = Reader {
         accept: 2,
@@ -638,6 +645,7 @@ fn a_retry_is_not_sent_when_the_reader_goes_during_its_wait() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut reader = Reader {
         accept: usize::MAX,
@@ -680,6 +688,7 @@ fn a_retry_is_not_waited_for_when_the_reader_goes_at_its_frame() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut reader = Reader {
         accept: 0,
@@ -716,6 +725,7 @@ fn an_account_runtime_stops_its_turn_when_the_reader_goes() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let mut reader = Reader {
         accept: 1,
@@ -777,6 +787,7 @@ fn a_collected_account_tool_call_drops_its_index() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let body = format!("{{\"model\":\"@{id}/gpt\"}}");
     let reply = gateway
@@ -804,6 +815,7 @@ fn a_chat_address_with_a_port_is_not_the_chat_endpoint() {
         allowed_origin: &allowed,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let reply = gateway.handle(&request("POST", "draggy-ai://chat:8080/", None, "{}"));
     assert_eq!(reply.map(|r| r.status), Ok(404));
@@ -835,6 +847,7 @@ fn ask_a_silent_server(
         allowed_origin: &|_| true,
         engine_port: &|| 9,
         clock: &|| 0,
+        learned: RefCell::default(),
     };
     let body = json!({ "model": model, "stream": true, "messages": [] }).to_string();
     let reply = gateway.handle(&request("POST", "draggy-ai://chat", None, &body));
@@ -869,4 +882,157 @@ fn a_users_own_server_may_stay_silent_for_longer_than_a_cloud_service() {
 fn the_built_in_engine_may_stay_silent_for_as_long_as_it_needs() {
     let (_, waits) = ask_a_silent_server(&registry(), "m.gguf");
     assert_eq!(waits, [None]);
+}
+
+/// vLLM serving a model with a Mistral tokenizer, which refuses every template switch and any level but its own.
+#[derive(Default)]
+struct MistralTokenizer {
+    sent: RefCell<Vec<Value>>,
+}
+
+impl HttpClient for MistralTokenizer {
+    fn send(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        Err(TransportError {
+            message: "not buffered".to_owned(),
+            cause_message: None,
+            code: None,
+        })
+    }
+
+    fn open(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
+        let body: Value =
+            serde_json::from_str(request.body.as_deref().unwrap_or("")).unwrap_or_default();
+        let level = body.get("reasoning_effort").and_then(Value::as_str);
+        let refusal = if body.get("chat_template_kwargs").is_some() {
+            Some("chat_template is not supported for Mistral tokenizers.")
+        } else if level.is_some_and(|level| !["low", "high", "max"].contains(&level)) {
+            Some("reasoning_effort should be one of ['low', 'high', 'max']")
+        } else {
+            None
+        };
+        self.sent.borrow_mut().push(body);
+        let (status, text) = match refusal {
+            Some(message) => (400, json!({ "message": message, "code": 400 }).to_string()),
+            None => (200, SPOKEN.to_owned()),
+        };
+        let body = Chunked {
+            chunks: VecDeque::from([text.into_bytes()]),
+            pulls: Rc::default(),
+            cancelled: Rc::default(),
+        };
+        let headers = BTreeMap::new();
+        Ok((HttpHead { status, headers }, Box::new(body)))
+    }
+}
+
+const SPOKEN: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+/// The answer to a call's request for `model`, sent at `now`, and what it taught.
+fn talk(
+    registry: &Registry<Kv, Vault>,
+    net: &impl HttpClient,
+    model: &str,
+    now: u64,
+) -> (String, Vec<Learned>) {
+    let switch = json!({ "chat_template_kwargs": { "enable_thinking": false } });
+    ask(registry, net, model, now, switch)
+}
+
+fn ask(
+    registry: &Registry<Kv, Vault>,
+    net: &impl HttpClient,
+    model: &str,
+    now: u64,
+    thinking: Value,
+) -> (String, Vec<Learned>) {
+    let mut body = json!({
+        "model": model, "stream": true, "max_tokens": 4096,
+        "messages": [{ "role": "user", "content": "The capital of France?" }],
+    });
+    for (field, value) in thinking.as_object().into_iter().flatten() {
+        body[field] = value.clone();
+    }
+    let gateway = Gateway {
+        registry,
+        http: net,
+        sleeper: &Immediate,
+        accounts: &[],
+        allowed_origin: &|_| true,
+        engine_port: &|| 9,
+        clock: &|| now,
+        learned: RefCell::default(),
+    };
+    let reply = gateway
+        .handle(&request(
+            "POST",
+            "draggy-ai://chat",
+            None,
+            &body.to_string(),
+        ))
+        .expect("the gateway answers");
+    (reply.body, gateway.learned.into_inner())
+}
+
+#[test]
+fn a_server_that_refuses_the_thinking_switch_is_asked_once_more_without_it() {
+    let (mut registry, id) = enabled("vllm");
+    let model = format!("@{id}/mistral-5-nano");
+    let net = MistralTokenizer::default();
+
+    let (reply, learned) = talk(&registry, &net, &model, 0);
+    assert!(reply.contains("Paris."), "{reply}");
+    assert!(!reply.contains("error"), "{reply}");
+    assert_eq!(net.sent.borrow().len(), 2);
+    assert_eq!(net.sent.borrow()[1]["max_tokens"], 4096);
+
+    registry.learn(learned, 0);
+    let (reply, learned) = talk(&registry, &net, &model, 1000);
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!(net.sent.borrow().len(), 3, "the refusal is remembered");
+    assert_eq!(learned, []);
+
+    let other = format!("@{id}/other");
+    talk(&registry, &net, &other, 1000);
+    assert_eq!(net.sent.borrow().len(), 5, "for that model only");
+    let on = json!({ "chat_template_kwargs": { "enable_thinking": true } });
+    ask(&registry, &net, &model, 1000, on);
+    assert_eq!(net.sent.borrow().len(), 7, "for that wish only");
+    talk(&registry, &net, &model, 25 * 60 * 60 * 1000);
+    assert_eq!(net.sent.borrow().len(), 9, "and for a day");
+}
+
+#[test]
+fn a_server_draggy_does_not_know_gets_no_thinking_switch() {
+    let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let net = MistralTokenizer::default();
+    let (reply, learned) = talk(&registry, &net, &format!("@{id}/mistral-5-nano"), 0);
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!((net.sent.borrow().len(), learned.len()), (1, 0));
+}
+
+#[test]
+fn a_refusal_that_is_not_about_a_field_is_not_asked_again() {
+    let too_long = "{\"message\":\"This model's maximum context length is 4096 tokens.\"}";
+    for (status, body) in [(400, too_long), (401, "{}"), (404, "{}")] {
+        let (registry, id) = enabled("vllm");
+        let net = Replies::default();
+        net.queue.borrow_mut().push_back((status, body.to_owned()));
+        let (reply, learned) = talk(&registry, &net, &format!("@{id}/m"), 0);
+        assert!(reply.contains("error"), "{reply}");
+        assert_eq!((net.sent.get(), learned.len()), (1, 0), "{status}");
+    }
+}
+
+#[test]
+fn a_request_refused_for_something_else_teaches_nothing() {
+    let (registry, id) = enabled("vllm");
+    let net = Replies::default();
+    let refusal = || (400, "{\"message\":\"bad request\"}".to_owned());
+    net.queue.borrow_mut().extend([refusal(), refusal()]);
+    let (reply, learned) = talk(&registry, &net, &format!("@{id}/m"), 0);
+    assert!(reply.contains("error"), "{reply}");
+    assert_eq!((net.sent.get(), learned.len()), (2, 0));
 }

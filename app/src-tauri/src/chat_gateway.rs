@@ -2,6 +2,7 @@
 //! behind a bearer token made at launch. The answers come from
 //! `draggy_providers::gateway`. A reply streams from a blocking task, and a reader that leaves stops the engine.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
@@ -393,7 +394,7 @@ pub fn production_serve(app: AppHandle) -> Serve {
                 code: None,
             });
         };
-        let registry = Registry::new(
+        let mut registry = Registry::new(
             AppKv {
                 storage: state.storage.handle(),
                 diag: Some(Arc::clone(&state.diag)),
@@ -424,8 +425,14 @@ pub fn production_serve(app: AppHandle) -> Serve {
             allowed_origin: &allowed,
             engine_port: &engine,
             clock: &clock,
+            learned: RefCell::default(),
         };
-        gateway.serve(request, sink)
+        let served = gateway.serve(request, sink);
+        let learned = gateway.learned.into_inner();
+        if !learned.is_empty() {
+            registry.learn(learned, clock());
+        }
+        served
     })
 }
 
