@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cloud-only: exit immediately on a laptop
 if [ "$CLAUDE_CODE_REMOTE" != "true" ]; then exit 0; fi
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+cd "${CLAUDE_PROJECT_DIR:-.}/app" || exit 0
 echo "cloud_setup: node $(node -v 2>&1)" >&2
 if [ ! -d node_modules ]; then
   # --ignore-scripts: postinstall binary downloads (onnxruntime-node) are blocked or
