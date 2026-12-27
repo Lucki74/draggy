@@ -83,6 +83,16 @@ describe("a canvas that is drawn by a script", () => {
     expect(canvas.width).toBe(100);
   });
 
+  it("is not the picture of a 3D scene", () => {
+    const replay = recordCanvases();
+    const scene = document.createElement("a-scene");
+    const canvas = addCanvas();
+    scene.append(canvas);
+    document.body.append(scene);
+    contextOf(canvas).fillRect(0, 0, 9, 9);
+    expect(replay.stop()).toEqual([]);
+  });
+
   it("draws itself again in the same order, spread over the time", () => {
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => now);

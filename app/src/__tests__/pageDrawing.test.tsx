@@ -413,6 +413,6 @@ describe("the finished page", () => {
     await tell({ type: "resize", height: 210 });
     expect(live()!.className).not.toContain("opacity-0");
     expect(frames()).toHaveLength(1);
-    expect(posted).not.toHaveBeenCalledWith({ type: "go" }, "*");
+    expect(posted).not.toHaveBeenCalledWith(expect.objectContaining({ type: "go" }), "*");
   });
 });

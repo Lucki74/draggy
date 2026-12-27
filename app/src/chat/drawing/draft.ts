@@ -4,7 +4,11 @@ import { PLAIN_MEDIA, clean, pageCss } from "../htmlPreview";
 import { labelOf } from "./labels";
 import { createMoves } from "./moves";
 import { isEmpty, placeOf } from "./places";
-import { readPage, type UnfinishedPage } from "./unfinished";
+import type { SceneState } from "./scene";
+import { sceneCss } from "./sceneFrame";
+import { createSceneLayer, type SceneLayer } from "./sceneLayer";
+import { mayGoOn, readPage, type UnfinishedPage } from "./unfinished";
+import { unstackScenes } from "./unstackScenes";
 
 /** The picture of a page while it is written. It stands in a frame that runs nothing, and the app puts each part in
  * when it is whole. What is there stays where it is and is never made again. */
@@ -40,6 +44,8 @@ export interface Draft {
   /** Puts in what has been written since. Gives the key of the label for it. */
   write(source: string, isWriting: boolean): string;
   height(): number;
+  /** Stops its scenes once everything in them has arrived, and says where they are. */
+  holdScenes(): Promise<SceneState[]>;
   /** Gives it the colours and the text size the app has by now. */
   repaint(): void;
   /** The finished page shows now. Only the grey places are left, and fade. */
@@ -48,6 +54,8 @@ export interface Draft {
 }
 
 interface DraftOptions {
+  /** Lies over the frame. The scenes are drawn in it. */
+  layer: HTMLElement;
   isStill: boolean;
   /** The page asks for another height. */
   onHeight: () => void;
@@ -85,7 +93,7 @@ function copy(node: Element, isDeep: boolean): Element | null {
   return clone.parentNode === holder ? clone : null;
 }
 
-export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: DraftOptions): Draft {
+export function createDraft(frame: HTMLIFrameElement, { layer, isStill, onHeight }: DraftOptions): Draft {
   const page = frame.contentDocument!;
   const view = frame.contentWindow as Window & typeof globalThis;
   const body = bodyOf(page);
@@ -93,6 +101,9 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
   const own = sheet(page, "draggy-own", "");
   sheet(page, "draggy-draft", DRAFT_CSS);
   const shown = new Set<string>();
+  /** What stood in each scene that was never closed, by the key of its place. */
+  const unclosed = new Map<string, string>();
+  let scenes: SceneLayer | undefined;
   let styles = "";
   let isWindowTall = false;
   let paints = 0;
@@ -132,6 +143,34 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
     };
   };
 
+  /** Takes out all that follows this place in its container. */
+  const takeBack = (place: Element, key: string) => {
+    while (place.nextSibling) place.nextSibling.remove();
+    const way = key.slice(0, key.lastIndexOf("/") + 1);
+    const indexOf = (other: string) => parseInt(other.slice(way.length));
+    for (const other of shown) if (other.startsWith(way) && indexOf(other) > indexOf(key)) shown.delete(other);
+  };
+
+  /** A scene has an empty place in the page. It is read for as long as it is written. */
+  const addScene = (node: Element, to: Element, key: string, isOpen: boolean) => {
+    let place = to.querySelector<HTMLElement>(`:scope > [${KEY}="${key}"]`);
+    if (!place) {
+      const made = copy(node, false);
+      if (!made) return;
+      place = page.importNode(made, false) as HTMLElement;
+      place.setAttribute(KEY, key);
+      to.append(place);
+    }
+    const isUnclosed = mayGoOn(node);
+    if (isUnclosed) node.lastChild!.remove();
+    // More of the scene came after all, so what was put below it belongs to the scene or comes again.
+    if (unclosed.has(key) && unclosed.get(key) !== node.innerHTML) takeBack(place, key);
+    if (isUnclosed) unclosed.set(key, node.innerHTML);
+    else unclosed.delete(key);
+    if (!isOpen) shown.add(key);
+    scenes!.read(place, node, isOpen);
+  };
+
   /** Puts in what is new below this element, and collects it. */
   const add = (reading: UnfinishedPage, from: Element, to: Element, way: string, columns: number, fresh: Element[]) => {
     nodesOf(from).forEach((node, index) => {
@@ -150,7 +189,9 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
       }
       if (!(node instanceof Element) || /^(style|script|link|meta|title|iframe|template)$/.test(node.localName) || shown.has(key)) return;
 
-      if (node.children.length > 0 && !node.matches(WHOLE)) {
+      if (node.localName === "a-scene") return addScene(node, to, key, isOpen);
+      const hasScene = scenes !== undefined && node.querySelector("a-scene") !== null;
+      if (hasScene || (node.children.length > 0 && !node.matches(WHOLE))) {
         let container = to.querySelector(`:scope > [${KEY}="${key}"]`) as HTMLElement | null;
         if (!container) {
           const made = copy(node, false);
@@ -160,7 +201,7 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
           to.append(container);
           const isPicture = container.closest("svg") !== null;
           const hold = isPicture ? null : holdOf(container);
-          if (isOpen && hold?.waits && node.innerHTML.length < LONGEST_ROW_CHARS) return container.remove();
+          if (isOpen && !hasScene && hold?.waits && node.innerHTML.length < LONGEST_ROW_CHARS) return container.remove();
           if (isOpen && hold?.startsAtTop) {
             container.setAttribute(FROM_TOP, "");
             container.style.alignItems = "start";
@@ -193,6 +234,7 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
   /** What stands there glides to its new place when something new needs room. */
   const glide = (before: Map<Element, DOMRect>) => {
     for (const [part, from] of before) {
+      if (!part.isConnected) continue;
       const to = part.getBoundingClientRect();
       const around = part.parentElement?.closest(`[${KEY}]`);
       const [aroundFrom, aroundTo] = [around && before.get(around), around?.getBoundingClientRect()];
@@ -206,6 +248,10 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
     const reading = readPage(source, isWriting);
     // The next word comes soon, and with it a place that can be read.
     if (!reading) return label;
+    if (!scenes && reading.page.querySelector("a-scene")) {
+      page.getElementById("draggy-own")!.before(Object.assign(page.createElement("style"), { textContent: sceneCss() }));
+      scenes = createSceneLayer(layer, isStill);
+    }
     const written = bodyOf(reading.page);
     isWindowTall = WINDOW_TALL.test(source);
     const css = stylesOf(reading);
@@ -219,11 +265,14 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
 
     const fresh: Element[] = [];
     add(reading, written, body, "", written.querySelectorAll("thead tr:first-child > *").length, fresh);
+    if (scenes) unstackScenes(page);
     if (fresh.length > 0 && (isRestyled || paints < MOST_PAINTS)) {
       paints += 1;
       paintDrawing(page);
+      scenes?.repaint();
     }
     glide(before);
+    scenes?.follow();
     if (!isStill) {
       const gap = Math.min(50, 340 / Math.max(1, fresh.length));
       fresh.forEach((part, index) => {
@@ -236,7 +285,11 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
   };
 
   // The page can change its height by itself, when its font has come for example.
-  const observer = new ResizeObserver(onHeight);
+  const observer = new ResizeObserver(() => {
+    // A size changed in here would be told a picture late, which the engine calls an error.
+    requestAnimationFrame(() => scenes?.follow());
+    onHeight();
+  });
   observer.observe(body);
 
   return {
@@ -246,7 +299,11 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
       // A page as tall as its window has to be measured in one.
       return isWindowTall ? drawingHeight(frame) : Math.ceil(rootOf(page).getBoundingClientRect().height);
     },
-    repaint: () => paintDrawing(page),
+    holdScenes: async () => (await scenes?.hold()) ?? [],
+    repaint() {
+      paintDrawing(page);
+      scenes?.repaint();
+    },
     leave() {
       moves.finish();
       rootOf(page).classList.add("draft-over");
@@ -257,6 +314,9 @@ export function createDraft(frame: HTMLIFrameElement, { isStill, onHeight }: Dra
         place.animate([{ opacity: isBox ? 1 : 0.8 }, { opacity: 0 }], { duration: isStill ? 0 : isBox ? 320 : 120, delay: isStill ? 0 : delay, easing: "linear", fill: "both" });
       }
     },
-    end: () => observer.disconnect(),
+    end() {
+      observer.disconnect();
+      scenes?.end();
+    },
   };
 }

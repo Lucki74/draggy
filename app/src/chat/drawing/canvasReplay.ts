@@ -114,7 +114,8 @@ export function recordCanvases(milliseconds = 1700): CanvasReplay {
     for (const [owner, name, original] of originals) Object.defineProperty(owner, name, original);
     const drawings: Drawing[] = [];
     for (const [{ canvas }, calls] of recorded) {
-      if (!canvas.isConnected || !canvas.width || !calls.some(isDraw)) continue;
+      // A 3D scene draws itself, and its picture was there already while it was written.
+      if (!canvas.isConnected || !canvas.width || !calls.some(isDraw) || canvas.closest("a-scene")) continue;
       const place = canvas.getBoundingClientRect();
       const start = calls.slice(0, -2).findLastIndex((call) => wipesAll(call, canvas, place));
       drawings.push({ canvas, cover: makeCover(canvas, place), calls, start: Math.max(0, start) });

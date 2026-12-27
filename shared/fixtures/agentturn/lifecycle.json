@@ -224,7 +224,7 @@
           "approvals": [],
           "grants": [],
           "spent": {
-            "promptTokens": 1854,
+            "promptTokens": 1947,
             "responseTokens": 2
           }
         },

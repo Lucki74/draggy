@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HEADER_BUTTON } from "../CodeBlock";
 import type { HtmlDrawing } from "../htmlDrawing";
 import { restoreToComposer } from "../mentions";
-import { DraftFrame } from "./DraftFrame";
+import { DraftFrame, type DraftHandle } from "./DraftFrame";
 import { DrawingBox } from "./DrawingBox";
 import type { Trouble } from "./frameMessages";
 import { capHeight, placeInChat, rememberPlace } from "./heights";
@@ -52,7 +52,9 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
   const [problem, setProblem] = useState<{ source: string; failure?: NoScripts; trouble?: Trouble }>();
   const { failure, trouble } = problem && problem.source === final?.source ? problem : {};
   const box = useRef<HTMLDivElement>(null);
-  const isLive = Boolean(final?.drawing.hasScripts) && runs && !failure;
+  const draft = useRef<DraftHandle>(null);
+  // The sliders of a scene move it in the page only.
+  const isLive = Boolean(final?.drawing.hasScripts || final?.drawing.hasScene) && runs && !failure;
   const isArriving = phase !== "done";
   const isShown = phase === "leaving" || phase === "done";
 
@@ -108,6 +110,10 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
     return () => clearTimeout(timer);
   }, [phase, isStill, finish]);
 
+  const holdScenes = useCallback(async () => (await draft.current?.holdScenes()) ?? [], []);
+  const [hasLeft, setHasLeft] = useState(false);
+  const onLeft = useCallback(() => setHasLeft(true), []);
+  const isClear = hasLeft || phase === "done";
   const onShown = useCallback(() => setPhase((last) => (last === "finishing" ? "leaving" : last)), []);
   const say = useCallback(
     (next: string) => {
@@ -147,9 +153,12 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
             key={final.source}
             source={final.source}
             arrival={arrives ? { isStill } : undefined}
+            isStill={isStill}
             height={tall}
             isHidden={!isShown}
+            isClear={isClear}
             onHeight={onHeight}
+            holdScenes={holdScenes}
             onShown={onShown}
             onTouched={finish}
             onTrouble={(next) => setProblem({ source: final.source, trouble: next })}
@@ -157,10 +166,10 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
             t={t}
           />
         ) : (
-          <StillFrame key="still" page={final.drawing.page} height={tall} isHidden={!isShown} onHeight={onHeight} onShown={onShown} t={t} />
+          <StillFrame key={final.source} source={final.source} drawing={final.drawing} isStill={isStill} height={tall} isHidden={!isShown} isClear={isClear} onHeight={onHeight} holdScenes={holdScenes} onShown={onShown} t={t} />
         )}
         {isArriving ? (
-          <DraftFrame source={source} isWriting={!drawing} isLeaving={isShown} isStill={isStill} height={drafted} onHeight={grow} onLabel={say} />
+          <DraftFrame ref={draft} source={source} isWriting={!drawing} isLeaving={isShown} hasLeft={hasLeft} onLeft={onLeft} isStill={isStill} height={drafted} onHeight={grow} onLabel={say} />
         ) : null}
       </DrawingBox>
     </div>

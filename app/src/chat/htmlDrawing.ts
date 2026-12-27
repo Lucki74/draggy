@@ -1,5 +1,7 @@
 import { attributesOf, bodyOf, dropAttribute, nodesOf, rootOf, tagOf } from "./domMembers";
+import { mendPage } from "./drawing/mending";
 import { sanitizeHtml } from "./htmlPreview";
+import { hasScene, sceneCss } from "./drawing/sceneFrame";
 import { hasOwnLook } from "./rawHtml";
 import { widgetLooks, type WidgetLook } from "./widgetLook";
 
@@ -17,6 +19,8 @@ export interface HtmlDrawing {
   page: string;
   /** The code has scripts, and the drawing goes without them. */
   hasScripts: boolean;
+  /** It has a 3D scene, which stands empty in the page. */
+  hasScene: boolean;
   /** The code says how it looks. If not, it is an example of code. */
   hasOwnLook: boolean;
   /** Something is there to see without scripts, with a look of its own. If not, the code says more than the drawing. */
@@ -61,26 +65,30 @@ function bodyAttributes(page: Document): string {
   return clean.startsWith(open) && clean.endsWith(close) ? clean.slice(open.length, -close.length) : "";
 }
 
-const pageOf = (attributes: string, body: string) =>
-  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style></head><body${attributes}>${body}</body></html>`;
+const pageOf = (attributes: string, body: string, css = "") =>
+  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style>${css && `<style>${css}</style>`}</head><body${attributes}>${body}</body></html>`;
 
 /** A page with the app's look and nothing in it yet. */
 export const emptyPage = (): string => pageOf("", "");
 
 export function drawHtml(source: string): HtmlDrawing | null {
   if (source.length > MAX_CHARS) return null;
-  const written = new DOMParser().parseFromString(source, "text/html");
+  const isScene = hasScene(source);
+  const mended = mendPage(source, false);
+  const written = new DOMParser().parseFromString(mended, "text/html");
   // With its body opened first, or a style at the start would end up in the head.
-  const body = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html"));
+  const body = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(mended, false, true)}`, "text/html"));
   dropTraps(body);
+  for (const scene of body.querySelectorAll("a-scene")) scene.replaceChildren();
   const hasText = [...body.querySelectorAll("*"), body].some(
     (element) => tagOf(element) !== "style" && nodesOf(element).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
   );
-  const isVisible = hasText || body.querySelector("svg, img, hr, input, button, textarea, select, [style]:not(canvas)") !== null;
+  const isVisible = hasText || body.querySelector("svg, a-scene, img, hr, input, button, textarea, select, [style]:not(canvas)") !== null;
 
   return {
-    page: pageOf(bodyAttributes(written), body.innerHTML),
+    page: pageOf(bodyAttributes(written), body.innerHTML, isScene ? sceneCss() : ""),
     hasScripts: runsScripts(written),
+    hasScene: isScene,
     hasOwnLook: hasOwnLook(source),
     showsWithoutScripts: isVisible && hasOwnLook(source),
   };

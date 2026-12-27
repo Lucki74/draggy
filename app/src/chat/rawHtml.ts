@@ -20,7 +20,7 @@ const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?![\w:-])((?:"[^"]*"|'[^
 const FIRST_TAG = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(!doctype\s+html|[a-z][\w:-]*)/i;
 
 /** Whether HTML says how it looks. Plain tags are an example of code, or text the app already shows well. */
-export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\b|<svg\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
+export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\b|<svg\b|<a-scene\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
 
 const FENCED_PAGE = /(?:`{3}|~{3})\s*(?:html|svg)\b/i;
 
@@ -61,6 +61,24 @@ function count(text: string, tag: string) {
 const from = (node: Nodes) => node.position?.start.offset ?? 0;
 const to = (node: Nodes) => node.position?.end.offset ?? 0;
 
+/** The start of a shape, of a comment, or of a tag that is still written. */
+const IN_SCENE = /^\s*(?:<\/?a-|<!--|<\/?a?$)/;
+
+/** The last child of a scene that is open at this one. One that is never closed ends before the first ordinary text. */
+function sceneEnd(children: Nodes[], at: number, source: string, open: number): { last: number; isClosed: boolean } {
+  let last = at;
+  let left = open;
+  let isInside = true;
+  for (let index = at + 1; index < children.length; index++) {
+    const text = source.slice(from(children[index]), to(children[index]));
+    left += count(text, "a-scene").left;
+    if (left <= 0) return { last: index, isClosed: true };
+    isInside &&= IN_SCENE.test(text);
+    if (isInside) last = index;
+  }
+  return { last, isClosed: false };
+}
+
 /** The last child of the page that starts at this one, or -1 when none starts here. A blank line ends a piece of HTML in
  * Markdown, so the rest of a page is in the children after it. */
 function pageEnd(children: Nodes[], at: number, source: string, unfinished: boolean): number {
@@ -72,11 +90,17 @@ function pageEnd(children: Nodes[], at: number, source: string, unfinished: bool
 
   let opened = 0;
   let left = 0;
+  let scenes = 0;
+  let scene = { last: at, isClosed: true };
   for (let index = at; index < children.length; index++) {
     const text = source.slice(from(children[index]), to(children[index]));
     const found = count(text, tag);
     opened += found.opened;
     left += found.left;
+    scenes += count(text, "a-scene").left;
+    if (scenes > 0 && index >= scene.last) scene = sceneEnd(children, index, source, scenes);
+    if (index < scene.last) continue;
+    if (!scene.isClosed) return looks(index);
     if (opened === 0 || left > 0) continue;
     if (node.type === "paragraph" && !text.trimEnd().endsWith(">")) return -1;
 
