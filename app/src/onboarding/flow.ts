@@ -3,10 +3,15 @@
 
 import { ggufLadder } from "../modelRecommendations";
 
-export type StepId = "welcome" | "appearance" | "source" | "local" | "provider" | "preferences" | "browser" | "ready";
+export type StepId = "welcome" | "appearance" | "source" | "account" | "local" | "provider" | "preferences" | "browser" | "ready";
 
 /** How the user chose to run the AI, on the where-the-AI-runs step. */
-export type SetupPath = "local" | "provider" | "both";
+export type SetupPath = "account" | "local" | "provider" | "both";
+
+/** These paths open the app on someone else's model, so none of Draggy's own is downloaded. */
+export function withoutOwnModel(path: SetupPath | undefined): path is "account" | "provider" {
+  return path === "account" || path === "provider";
+}
 
 /** `agentBrowser`: Chrome for Testing has a build for this computer and is not installed, so it gets its own step. */
 export function stepsFor(path: SetupPath, agentBrowser = false): StepId[] {
@@ -62,11 +67,12 @@ export function canContinue(step: StepId, state: FlowState): boolean {
     case "local":
       if (!state.choice) return false;
       return Boolean(state.choice.installed) || (state.choice.fitsOnDisk && state.online === true);
+    case "account":
     case "provider":
       return Boolean(state.providerModel);
     case "ready":
       // A provider's model answers at once; the engine it still sets up only serves the Library.
-      if (state.path === "provider") return Boolean(state.providerModel);
+      if (withoutOwnModel(state.path)) return Boolean(state.providerModel);
       // The app can be entered while both are still arriving; it waits for them itself.
       return (state.modelOnDisk || state.modelUnderWay === true) && (state.engineReady || state.engineUnderWay === true);
   }
