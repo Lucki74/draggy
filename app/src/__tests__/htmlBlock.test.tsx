@@ -20,6 +20,8 @@ const show = (source: string, components = REPLY_COMPONENTS) => render(<SettledM
 const frames = () => [...document.querySelectorAll("iframe")];
 /** The page in the frame, read the way a browser reads it. */
 const page = (at = 0) => new DOMParser().parseFromString(frames()[at].srcdoc, "text/html");
+/** What a click on Preview does, for a page with scripts. */
+const draw = () => fireEvent.click(screen.getByRole("button", { name: en.preview }));
 const code = () => [...document.querySelectorAll("[data-code] code")].map((element) => element.textContent);
 
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
@@ -82,9 +84,11 @@ describe("an HTML block in a finished reply", () => {
     expect(frames()).toHaveLength(0);
   });
 
-  it("says that scripts are off when it has some, and only then", () => {
+  it("starts with the code when it has scripts, and says that they are off when drawn all the same", () => {
     for (const source of [`${CARD}<script>alert(1)</script>`, '<button style="color:red" onclick="go()">x</button>', '<a style="color:red" href="javascript:go()">x</a>']) {
       show(fenced(source));
+      expect(frames()).toHaveLength(0);
+      draw();
       expect(screen.getByText(en.htmlScriptsOff)).toBeTruthy();
       expect(frames()[0].srcdoc).not.toMatch(/<script|onclick|javascript:/i);
       cleanup();
@@ -103,6 +107,7 @@ describe("an HTML block in a finished reply", () => {
 
   it("keeps the style and class a page gives its body", () => {
     show(fenced('<!doctype html><html><head><style>.night{color:#fff}</style></head><body class="night" style="background:#111" onload="go()"><p>x</p></body></html>'));
+    draw();
     expect(page().body.className).toBe("night");
     expect(page().body.getAttribute("style")).toBe("background:#111");
     expect(page().body.hasAttribute("onload")).toBe(false);
@@ -137,6 +142,7 @@ describe("a whole reply with HTML", () => {
 describe("the frame of an HTML block", () => {
   it("may run no script, whatever the page holds", () => {
     show(fenced(`${CARD}<script>x()</script>`));
+    draw();
     expect(frames()[0].getAttribute("sandbox")).toBe("allow-same-origin");
     expect(frames()[0].hasAttribute("src")).toBe(false);
   });
