@@ -2125,81 +2125,94 @@ fn every_stored_shape_either_keeps_every_field_through_a_send_or_is_refused_unto
         "v127-written.db",
         "rust-written.db",
     ];
-    let (mut kept, mut refused) = (0, Vec::new());
-    for (file, value) in fixture_chats() {
-        let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
-            continue;
-        };
-        let harness = Harness::new(vec![text_reply("Answer.")]);
-        let Some(id) = chat.id.clone() else {
-            continue;
-        };
-        if harness.storage.save_chat(&chat).is_err() {
-            continue;
-        }
-        let chat = harness
-            .storage
-            .load_chat(&id)
-            .expect("read")
-            .expect("stored");
-        let before = serde_json::to_value(&chat).expect("json");
-        // Reading a chat into the owner's types and back loses nothing.
-        if let Ok(session) = session_of(&chat) {
-            let back = serde_json::to_value(chat_of(&session).expect("back")).expect("json");
-            assert_eq!(comparable(&back), comparable(&before), "{file} {id}");
-        }
-        let sent = harness.turns.command(TaskCommand::Send {
-            chat_id: id.clone(),
-            content: "Next".to_owned(),
-            attachments: None,
-            typed_text: None,
-            agent: None,
-            title: String::new(),
-        });
-        if sent.is_err() {
-            assert!(
-                !app_written.contains(&file.as_str()),
-                "{file} {id}: {sent:?}"
-            );
+    let (kept, refused) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let chats = Mutex::new(fixture_chats().into_iter());
+    let next_chat = || chats.lock().unwrap().next();
+    let check_chats = || {
+        while let Some((file, value)) = next_chat() {
+            let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
+                continue;
+            };
+            let harness = Harness::new(vec![text_reply("Answer.")]);
+            let Some(id) = chat.id.clone() else {
+                continue;
+            };
+            if harness.storage.save_chat(&chat).is_err() {
+                continue;
+            }
+            let chat = harness
+                .storage
+                .load_chat(&id)
+                .expect("read")
+                .expect("stored");
+            let before = serde_json::to_value(&chat).expect("json");
+            // Reading a chat into the owner's types and back loses nothing.
+            if let Ok(session) = session_of(&chat) {
+                let back = serde_json::to_value(chat_of(&session).expect("back")).expect("json");
+                assert_eq!(comparable(&back), comparable(&before), "{file} {id}");
+            }
+            let sent = harness.turns.command(TaskCommand::Send {
+                chat_id: id.clone(),
+                content: "Next".to_owned(),
+                attachments: None,
+                typed_text: None,
+                agent: None,
+                title: String::new(),
+            });
+            if sent.is_err() {
+                assert!(
+                    !app_written.contains(&file.as_str()),
+                    "{file} {id}: {sent:?}"
+                );
+                harness.turns.flush();
+                assert_eq!(stored_json(&harness.storage, &id).as_ref(), Some(&before));
+                refused.lock().unwrap().push(format!("{file} {id}"));
+                continue;
+            }
+            harness.ended(1);
             harness.turns.flush();
-            assert_eq!(stored_json(&harness.storage, &id).as_ref(), Some(&before));
-            refused.push(format!("{file} {id}"));
-            continue;
+            let after = stored_json(&harness.storage, &id).expect("stored");
+            // What the person sees of the earlier messages is the chat as loaded and settled, as the window settles it.
+            let settled = session_of(&chat)
+                .map(settle_session)
+                .and_then(|session| chat_of(&session));
+            let settled =
+                comparable(&serde_json::to_value(settled.expect("settled")).expect("json"));
+            let earlier = settled["messages"].as_array().cloned().unwrap_or_default();
+            let now = comparable(&after)["messages"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(now.len(), earlier.len() + 2, "{file} {id}");
+            for (old, new) in earlier.iter().zip(&now) {
+                assert_eq!(old, new, "{file} {id}");
+            }
+            for key in [
+                "title",
+                "workspaceId",
+                "plan",
+                "pinned",
+                "view",
+                "generation",
+            ] {
+                assert_eq!(before.get(key), after.get(key), "{file} {id} {key}");
+            }
+            assert_eq!(
+                numbers_as_floats(&before["compaction"]),
+                numbers_as_floats(&after["compaction"]),
+                "{file} {id}"
+            );
+            kept.fetch_add(1, Ordering::SeqCst);
         }
-        harness.ended(1);
-        harness.turns.flush();
-        let after = stored_json(&harness.storage, &id).expect("stored");
-        // What the person sees of the earlier messages is the chat as loaded and settled, as the window settles it.
-        let settled = session_of(&chat)
-            .map(settle_session)
-            .and_then(|session| chat_of(&session));
-        let settled = comparable(&serde_json::to_value(settled.expect("settled")).expect("json"));
-        let earlier = settled["messages"].as_array().cloned().unwrap_or_default();
-        let now = comparable(&after)["messages"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        assert_eq!(now.len(), earlier.len() + 2, "{file} {id}");
-        for (old, new) in earlier.iter().zip(&now) {
-            assert_eq!(old, new, "{file} {id}");
+    };
+    // Every chat needs a database of its own, which is slow to make on Windows, so the chats share out the cores.
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+            scope.spawn(check_chats);
         }
-        for key in [
-            "title",
-            "workspaceId",
-            "plan",
-            "pinned",
-            "view",
-            "generation",
-        ] {
-            assert_eq!(before.get(key), after.get(key), "{file} {id} {key}");
-        }
-        assert_eq!(
-            numbers_as_floats(&before["compaction"]),
-            numbers_as_floats(&after["compaction"]),
-            "{file} {id}"
-        );
-        kept += 1;
-    }
+    });
+    let (kept, mut refused) = (kept.into_inner(), refused.into_inner().unwrap());
+    refused.sort();
     assert!(kept > 100, "only {kept} chats kept");
     println!("{kept} chats kept every field; refused untouched: {refused:?}");
 }
