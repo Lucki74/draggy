@@ -15855,6 +15855,116 @@
         "folder": "/p"
       },
       "expected": false
+    },
+    {
+      "name": "names a blocked file, from C:/p: cat //nas/work/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\nas\\work\\secret.txt'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\nas\\work\\secret.txt'",
+        "rule": "\\\\nas\\work\\secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\?\\UNC\\nas\\work\\secret.txt'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\?\\UNC\\nas\\work\\secret.txt'",
+        "rule": "\\\\nas\\work\\secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: cat //nas/work/*.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/*.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: cd //nas/work && cat secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cd //nas/work && cat secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: rm -rf //nas/work",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "rm -rf //nas/work",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from //nas/work: cat //nas/work/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "//nas/work"
+      },
+      "expected": true
+    },
+    {
+      "name": "leaves a file on a share free, from C:/p: cat //nas/other/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/other/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "leaves a file on a share free, from //nas/work: cat //nas/work/open.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/open.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "//nas/work"
+      },
+      "expected": false
+    },
+    {
+      "name": "names a blocked file, from /p: cat //home/me/.ssh/id",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //home/me/.ssh/id",
+        "rule": "/home/me/.ssh",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\.\\C:\\Users\\me\\.ssh\\id'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\.\\C:\\Users\\me\\.ssh\\id'",
+        "rule": "C:\\Users\\me\\.ssh",
+        "folder": "C:/p"
+      },
+      "expected": true
     }
   ]
 }
