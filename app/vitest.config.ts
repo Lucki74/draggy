@@ -1,17 +1,14 @@
 import { defineConfig } from "vitest/config";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
-// These fail in a Node VM context, which lacks some globals, has its own Float32Array and locks `window`.
-// The denoise tests only run about five times slower there, close to the timeout.
+// These replace `window`, or need the Float32Array, Error or module loader that a VM context does not share.
+// The denoise tests pass in one, but take about five times as long. liveContext needs a clock that is already past
+// its first 250 ms, and a VM context starts a new one for each file.
 const isolatedTests = [
-  "src/__tests__/coreSetup.test.ts",
   "src/__tests__/denoise.test.ts",
   "src/__tests__/extensions.test.tsx",
-  "src/__tests__/hooksPage.test.tsx",
   "src/__tests__/importTab.test.tsx",
   "src/__tests__/liveContext.test.ts",
-  "src/__tests__/projectHooks.test.ts",
-  "src/__tests__/remoteClientConfirm.test.ts",
   "src/__tests__/replyLoadsNothing.test.tsx",
   "src/__tests__/researchFollowUp.test.tsx",
   "src/__tests__/retry.test.ts",
