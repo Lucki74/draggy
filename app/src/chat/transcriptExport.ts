@@ -570,6 +570,7 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   body { background: #fff; } main { margin: 0; max-width: none; border-radius: 0; }
   details > :not(summary) { display: block; }
   .ev { break-inside: avoid-page; } pre { max-height: none; }
+  pre, .prose table { overflow: visible; }
 }
 `;
 
