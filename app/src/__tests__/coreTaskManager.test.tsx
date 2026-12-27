@@ -593,6 +593,7 @@ describe("the queue card under core", () => {
     // Bound as AppShell binds it; the preview composer shows the queue of its own chat id.
     const queue = (tm: TaskManager): ComposerQueue => ({
       chatId: "preview",
+      running: true,
       queue: tm.queues()["chat-1"] ?? [],
       pendingSteers: tm.pendingSteers()["chat-1"] ?? [],
       enqueue: (content, attachments) => tm.enqueue("chat-1", content, attachments),

@@ -25,7 +25,7 @@ import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer,
 import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
-import { QueueCard } from "./QueueCard";
+import { QueueCard, type SendMode } from "./QueueCard";
 import { ComposerQueueContext, typedLine } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
@@ -396,7 +396,7 @@ export function Composer({
     };
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
-    const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
+    const sendWhileGenerating = (mode: SendMode) => {
         if (needsImageModel) return;
         if (!queued) {
             onStopGeneration();
@@ -410,6 +410,12 @@ export function Composer({
         else queued.steer(content);
         setInput("");
         clearAttachments();
+    };
+
+    // The button goes dead once the text is sent, which would leave the focus nowhere.
+    const sendFromButton = (mode: SendMode) => {
+        sendWhileGenerating(mode);
+        inputRef.current?.focus();
     };
 
     const saveEdit = () => {
@@ -563,7 +569,8 @@ export function Composer({
         <Logo className="w-4 h-4" />
     );
 
-    const canSend = (input.trim() !== "" || attachedFiles.length > 0) && !unavailable;
+    const hasDraft = input.trim() !== "" || attachedFiles.length > 0;
+    const canSend = hasDraft && !unavailable;
 
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
@@ -571,6 +578,10 @@ export function Composer({
         const text = steers[index];
         if (text === undefined || !unsteer?.(index)) return;
         restoreToComposer(text);
+    };
+    const sendSteerNow = (index: number) => {
+        const text = steers[index];
+        if (text !== undefined && unsteer?.(index)) queued?.sendNow(text);
     };
     // Reasons the tab turns to a warning, besides the sandbox, which the tab reads itself.
     const tabWarnings = [unavailable, toolsUnavailable ? t("needsToolModel") : undefined].filter((reason): reason is string => Boolean(reason));
@@ -764,7 +775,7 @@ export function Composer({
                             <StarNotice generating={chat.isGenerating} t={t} />
                         </div>
 
-                        {queued && (queue.length > 0 || steers.length > 0 || chat.isGenerating) && (
+                        {queued && (queue.length > 0 || steers.length > 0 || queued.running) && (
                             <QueueCard
                                 queue={queue}
                                 editing={editing}
@@ -778,8 +789,11 @@ export function Composer({
                                     queued.onCleared?.(queue);
                                 }}
                                 steers={steers}
-                                onUnsteer={unsteer ? takeBackSteer : undefined}
-                                generating={chat.isGenerating}
+                                onUnsteer={unsteer && takeBackSteer}
+                                onSendSteerNow={unsteer && sendSteerNow}
+                                onRemoveSteer={unsteer}
+                                canSend={hasDraft && !needsImageModel}
+                                onSend={queued.running ? sendFromButton : undefined}
                                 t={t}
                             />
                         )}
