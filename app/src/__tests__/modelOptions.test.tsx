@@ -27,7 +27,7 @@ describe("the preferences' model options", () => {
     const onChange = vi.fn();
     const options = [{ id: "", label: "Same as Chat" }, ...withProviderModels(engine, [openai], "Draggy engine")];
     render(<Select label="Model" value="" options={options} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
     const list = screen.getByRole("listbox").textContent ?? "";
     expect(list.indexOf("Draggy engine")).toBeLessThan(list.indexOf("a.gguf"));
     expect(list.indexOf("OpenAI")).toBeLessThan(list.indexOf("gpt-x"));
@@ -39,7 +39,7 @@ describe("the preferences' model options", () => {
   it("show each model's logo before its name, and keep a row without one in line", () => {
     const options = [{ id: "", label: "Same as Chat" }, ...withProviderModels([{ id: "qwen4.gguf", label: "qwen4", model: "qwen4.gguf" }], [openai], "Draggy engine")];
     render(<Select label="Model" value="@openai/gpt-x" options={options} onChange={() => {}} />);
-    const button = screen.getByRole("button", { name: "Model" });
+    const button = screen.getByRole("combobox", { name: "Model" });
     expect(button.querySelector('[data-icon="openai"]')).not.toBeNull();
     fireEvent.click(button);
     const lead = (name: string) => screen.getByRole("option", { name }).firstElementChild!;
@@ -83,6 +83,6 @@ describe("the preferences' model options", () => {
 
   it("show the saved value while the options are still loading", () => {
     render(<Select label="Model" value="@relay/a" options={[]} onChange={() => {}} />);
-    expect(screen.getByRole("button", { name: "Model" }).textContent).toContain("@relay/a");
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toContain("@relay/a");
   });
 });

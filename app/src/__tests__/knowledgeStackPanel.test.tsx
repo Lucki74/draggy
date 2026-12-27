@@ -37,7 +37,7 @@ describe("KnowledgeStackPanel", () => {
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /Vector store/ }));
+    fireEvent.click(screen.getByRole("combobox", { name: /Vector store/ }));
     fireEvent.click(await screen.findByRole("option", { name: /Qdrant/ }));
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "secret" } });
     fireEvent.click(save);
@@ -58,10 +58,10 @@ describe("KnowledgeStackPanel", () => {
       library: { stack: async () => null, setStack: vi.fn(), onProgress: () => () => {} },
     };
     const { rerender } = render(<KnowledgeStackPanel manager={manager} embedModel="" t={t} />);
-    expect(screen.getByRole("button", { name: "Vector store" }).textContent).toBe("SQLite");
-    expect(screen.getByRole("button", { name: "Embedding model" }).textContent).toBe("Bekko Embedding A8M");
+    expect(screen.getByRole("combobox", { name: "Vector store" }).textContent).toBe("SQLite");
+    expect(screen.getByRole("combobox", { name: "Embedding model" }).textContent).toBe("Bekko Embedding A8M");
 
     rerender(<KnowledgeStackPanel manager={manager} embedModel="nomic-embed-text" t={t} />);
-    expect(screen.getByRole("button", { name: "Embedding model" }).textContent).toBe("nomic-embed-text");
+    expect(screen.getByRole("combobox", { name: "Embedding model" }).textContent).toBe("nomic-embed-text");
   });
 });

@@ -253,6 +253,7 @@ export function Select({
 }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   useDismiss(open, [boxRef], () => setOpen(false));
 
   const listed =
@@ -268,9 +269,12 @@ export function Select({
     <div className={`relative ${className}`} ref={boxRef}>
       <button
         type="button"
+        // On a plain button the label replaces the text inside; a combobox has the text as its value beside the label.
+        role="combobox"
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
@@ -284,7 +288,7 @@ export function Select({
       </button>
 
       {open && (
-        <div role="listbox" aria-label={label} className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}>
+        <div id={listId} role="listbox" aria-label={label} className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}>
           {listed.length === 0 ? (
             <p className="px-3 py-1.5 text-text-tertiary">{placeholder}</p>
           ) : (

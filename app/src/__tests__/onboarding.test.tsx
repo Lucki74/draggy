@@ -409,7 +409,7 @@ describe("the preferences step", () => {
 
     for (let step = 0; step < 4; step++) fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
     await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
-    fireEvent.click(screen.getByRole("button", { name: en("language") }));
+    fireEvent.click(screen.getByRole("combobox", { name: en("language") }));
     fireEvent.click(screen.getByRole("option", { name: "Français" }));
     for (const heading of ["onbSourceTitle", "onbModelTitle", "onbPrefsTitle", "onbReadyTitle"]) {
       await waitFor(() => expect(continueButton(fr).disabled).toBe(false));
