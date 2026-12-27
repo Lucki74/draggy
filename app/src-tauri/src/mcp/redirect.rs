@@ -6,13 +6,17 @@ use std::time::Duration;
 use base64::Engine;
 use draggy_mcp::ports::BoxFuture;
 use draggy_mcp::signin::{Callback, Redirect};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 /// How long a sign-in may wait for the browser to come back.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How long one connection may take to send its request, and how many bytes of it are read.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 type Answer = Result<Callback, String>;
 
@@ -69,23 +73,41 @@ impl Redirect for LoopbackRedirect {
     }
 }
 
-/// Takes the first request, answers it, and reports what it carried.
+/// Takes the first request, answers it, and reports what it carried. A connection that sends none is passed over.
 async fn serve(listener: TcpListener, sender: oneshot::Sender<Answer>) {
-    let answer = match listener.accept().await {
-        Ok((stream, _)) => respond(stream).await,
-        Err(error) => Err(error.to_string()),
+    let answer = loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                if let Some(answer) = respond(stream).await {
+                    break answer;
+                }
+            }
+            Err(error) => break Err(error.to_string()),
+        }
     };
     let _ = sender.send(answer);
 }
 
-async fn respond(stream: TcpStream) -> Answer {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    let read = reader.read_line(&mut line).await;
-    let answer = match read {
-        Ok(_) => parse_request_line(&line),
-        Err(error) => Err(error.to_string()),
+/// Reads a request to the end of its headers, or as much as the limits allow. Closing a connection with bytes unread
+/// resets it, and the browser can then lose the page.
+async fn read_request(stream: &mut TcpStream) -> Vec<u8> {
+    let mut request = Vec::with_capacity(4096);
+    let read = async {
+        let ended = |request: &[u8]| request.windows(4).any(|end| end == b"\r\n\r\n");
+        while request.len() < MAX_REQUEST_BYTES && !ended(&request) {
+            if !matches!(stream.read_buf(&mut request).await, Ok(1..)) {
+                break;
+            }
+        }
     };
+    let _ = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
+    request
+}
+
+async fn respond(mut stream: TcpStream) -> Option<Answer> {
+    let request = String::from_utf8_lossy(&read_request(&mut stream).await).into_owned();
+    let (line, _) = request.split_once('\n')?;
+    let answer = parse_request_line(line);
     let body = match &answer {
         Ok(_) => "Signed in. You can close this tab and go back to Draggy.",
         Err(_) => "Draggy did not receive a sign-in code. You can close this tab.",
@@ -94,10 +116,9 @@ async fn respond(stream: TcpStream) -> Answer {
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    let mut stream = reader.into_inner();
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.shutdown().await;
-    answer
+    Some(answer)
 }
 
 /// Reads `code`, `state` and `error` from a request line such as `GET /callback?code=x HTTP/1.1`.
@@ -171,6 +192,66 @@ pub fn random_token(bytes: usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sign-in waiting for its browser, and a way to connect to it.
+    async fn waiting() -> (LoopbackRedirect, impl AsyncFn() -> TcpStream) {
+        // Lets the paused clock advance in small steps only, so it never runs ahead of the sockets.
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let redirect = LoopbackRedirect::default();
+        let address = redirect.listen().await.unwrap();
+        let host = address.split('/').nth(2).unwrap().to_owned();
+        (redirect, async move || {
+            TcpStream::connect(&host).await.unwrap()
+        })
+    }
+
+    const REQUEST: &[u8] = b"GET /callback?code=abc HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_with_large_headers_is_answered_after_the_last_one() {
+        let (redirect, connect) = waiting().await;
+        let mut browser = connect().await;
+        browser.write_all(REQUEST).await.unwrap();
+        let cookie = format!("Cookie: {}", "c".repeat(20_000));
+        browser.write_all(cookie.as_bytes()).await.unwrap();
+
+        let mut page = String::new();
+        let early = tokio::time::timeout(Duration::from_secs(1), browser.read_to_string(&mut page));
+        assert!(early.await.is_err(), "answered with headers still to come");
+        browser.write_all(b"\r\n\r\n").await.unwrap();
+        browser.read_to_string(&mut page).await.unwrap();
+
+        assert!(page.contains("Signed in."), "{page}");
+        assert_eq!(redirect.callback().await.unwrap().code, "abc");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_sends_no_request_is_passed_over() {
+        let (redirect, connect) = waiting().await;
+        drop(connect().await);
+        let _silent = connect().await;
+        let mut browser = connect().await;
+        browser.write_all(REQUEST).await.unwrap();
+        browser.write_all(b"\r\n").await.unwrap();
+
+        assert_eq!(redirect.callback().await.unwrap().code, "abc");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn headers_without_an_end_are_read_only_up_to_the_limit() {
+        let (redirect, connect) = waiting().await;
+        let started = tokio::time::Instant::now();
+        let mut browser = connect().await;
+        browser.write_all(REQUEST).await.unwrap();
+        browser.write_all(&[b'c'; MAX_REQUEST_BYTES]).await.unwrap();
+
+        assert_eq!(redirect.callback().await.unwrap().code, "abc");
+        assert!(started.elapsed() < REQUEST_TIMEOUT);
+    }
 
     #[test]
     fn a_code_and_state_come_back_decoded() {
