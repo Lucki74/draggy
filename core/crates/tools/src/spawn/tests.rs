@@ -241,6 +241,31 @@ async fn kill_tree_sigkills_a_group_that_ignores_sigterm_at_once() {
     );
 }
 
+/// A shell that starts children without a pause is almost always inside a fork when the kill comes.
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_tree_leaves_no_child_forked_during_the_kill() {
+    for round in 0..60 {
+        let script = "echo ready; while :; do sleep 20 & done";
+        let mut child = spawn_hidden("sh", &["-c", script], |_| {}).expect("sh starts");
+        let pid = child.id().expect("pid is known before the wait");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut ready = [0u8; 6];
+        stdout.read_exact(&mut ready).await.expect("sh is ready");
+        tokio::time::sleep(Duration::from_micros(round * 50)).await;
+        kill_tree(pid, false).await;
+        // Every child holds the pipe, so it reaches its end only when none of them is left.
+        let mut rest = Vec::new();
+        let ended =
+            tokio::time::timeout(Duration::from_secs(5), stdout.read_to_end(&mut rest)).await;
+        if ended.is_err() {
+            let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        }
+        assert!(ended.is_ok(), "a child outlived the kill in round {round}");
+        child.wait().await.expect("the shell is reaped");
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn kill_tree_after_the_exit_sends_nothing() {
