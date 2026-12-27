@@ -12,6 +12,7 @@ import { RemoteApproval } from "../remote/ui/RemoteApproval";
 import { RemoteComposer } from "../remote/ui/RemoteComposer";
 import { RemoteContext, type RemoteTools } from "../remote/ui/remoteContext";
 import { useRoute } from "../remote/ui/route";
+import { Session } from "../remote/ui/Session";
 import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
@@ -332,6 +333,54 @@ describe("RemoteComposer with a model detected without tools", () => {
     fireEvent.click(screen.getByText("answerNo"));
     expect(connection.call).not.toHaveBeenCalled();
     expect(screen.queryByText("forceToolsTitle")).toBeNull();
+  });
+});
+
+describe("Enter on the phone's page", () => {
+  /** The page with one question in it: its message box and the box that edits the question, both with a text to send. */
+  function boxes(mouse: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: mouse && query === "(hover: hover)", addEventListener: ignore, removeEventListener: ignore }));
+    const { connection, call } = link({ "chats.edit": null });
+    const chat = { id: "c1", title: "Trip", workspaceId: "default", running: false, queue: [], messages: [{ id: "m1", role: "user", content: "A week in Portugal" }] };
+    const tools = {
+      connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false, language: "en", showMetrics: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail: ignore,
+    } as unknown as RemoteTools;
+    const onSend = vi.fn();
+    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, wide: false, widest: false };
+    render(
+      <RemoteContext.Provider value={tools}>
+        <Session {...(props as unknown as Parameters<typeof Session>[0])} onRetry={ignore} onDraft={ignore} onSend={onSend} onBack={ignore} />
+      </RemoteContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    return { message: screen.getByLabelText("composerReply"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts a new line in the message box and in an edited question on a touch screen", () => {
+    const { message, edit, onSend, call } = boxes(false);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+      expect(box.getAttribute("enterkeyhint")).toBe("enter");
+    }
+    expect(onSend).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalledWith("chats.edit", expect.anything());
+  });
+
+  it("sends from both with a mouse", () => {
+    const { message, edit, onSend, call } = boxes(true);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+      expect(box.getAttribute("enterkeyhint")).toBe("send");
+    }
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledWith("chats.edit", { chatId: "c1", messageId: "m1", text: "A week in Portugal" });
   });
 });
 

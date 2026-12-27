@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
 import { Button, IconButton, Lightbox } from "../ui";
 import { composing, modHeld } from "../ui/shortcuts";
 import { AttachedFile } from "./AttachedFile";
 import { looksLikeImage } from "./attachments";
+import { EnterSendsContext } from "./enterSendsContext";
 import { VideoTurnCard } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import { VersionSwitch } from "./VersionSwitch";
@@ -53,6 +54,7 @@ export function UserTurn({
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const cancelled = useRef(false);
+  const enterSends = useContext(EnterSendsContext);
   const attachments = msg.attachments ?? [];
   const typed = msg.typedText ?? msg.content;
   const emptyEdit = !editContent.trim() && attachments.length === 0;
@@ -72,7 +74,7 @@ export function UserTurn({
     editButtonRef.current?.focus();
   }, [isEditing]);
 
-  // The same keys as the message box. On a touch screen Enter stays a new line, as it does there.
+  // The same keys as the message box of the page it is on.
   const onEditKeyDown = (event: KeyboardEvent) => {
     if (composing(event)) return;
     if (event.key === "Escape") {
@@ -81,8 +83,8 @@ export function UserTurn({
       cancelEdit();
       return;
     }
-    if (event.key !== "Enter" || event.shiftKey || (event.ctrlKey && !modHeld(event))) return;
-    if (window.matchMedia("(hover: none)").matches) return;
+    if (event.key !== "Enter" || !enterSends) return;
+    if (!modHeld(event) && (event.shiftKey || event.ctrlKey)) return;
     event.preventDefault();
     if (!event.repeat) sendEdit();
   };
@@ -133,6 +135,7 @@ export function UserTurn({
             onChange={(e) => setEditContent(e.target.value)}
             onKeyDown={onEditKeyDown}
             aria-label={t("edit")}
+            enterKeyHint={enterSends ? "send" : "enter"}
             dir="auto"
             autoFocus
             className="w-full bg-transparent outline-none resize-none overflow-hidden text-text-primary leading-6"

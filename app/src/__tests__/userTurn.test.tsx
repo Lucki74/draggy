@@ -99,12 +99,18 @@ describe("UserTurn", () => {
       expect(onEditMessage).not.toHaveBeenCalled();
     });
 
-    it("starts a new line with Enter on a touch screen", () => {
-      const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(hover: none)" }) as MediaQueryList);
+    it("sends with Enter where no mouse is found, as the message box does", () => {
+      const noMouse = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(hover: none)" }) as MediaQueryList);
       const onEditMessage = vi.fn();
-      expect(fireEvent.keyDown(edit(onEditMessage), { key: "Enter" })).toBe(true);
-      expect(onEditMessage).not.toHaveBeenCalled();
-      touch.mockRestore();
+      expect(fireEvent.keyDown(edit(onEditMessage), { key: "Enter" })).toBe(false);
+      noMouse.mockRestore();
+      expect(onEditMessage).toHaveBeenCalledExactlyOnceWith(3, "changed");
+    });
+
+    it("sends with Ctrl+Shift+Enter, as the message box does", () => {
+      const onEditMessage = vi.fn();
+      fireEvent.keyDown(edit(onEditMessage), { key: "Enter", ctrlKey: true, shiftKey: true });
+      expect(onEditMessage).toHaveBeenCalledExactlyOnceWith(3, "changed");
     });
 
     it("cancels with Escape, keeps the key from stopping a reply, and goes back to the Edit button", () => {
