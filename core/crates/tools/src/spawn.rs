@@ -913,5 +913,20 @@ pub fn die_with_parent(parent: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether a variable called `name` is one of `names`. Windows takes a variable's name in any case.
+pub fn is_variable_in(name: &OsStr, names: &[String]) -> bool {
+    is_named(name, names, cfg!(windows))
+}
+
+fn is_named(name: &OsStr, names: &[String], any_case: bool) -> bool {
+    names.iter().any(|known| {
+        if any_case {
+            name.eq_ignore_ascii_case(known)
+        } else {
+            name == known.as_str()
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests;

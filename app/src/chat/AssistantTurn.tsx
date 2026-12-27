@@ -325,6 +325,7 @@ export function AssistantTurn({
   const candidate = processFoldLength(segments);
   const foldedSegments = segments.slice(0, candidate);
   const foldLength = foldedSegments.some((segment) => isWork(segment[0])) ? candidate : 0;
+  const foldedSteps = foldedSegments.flat();
   // Outside the chain, finished reasoning draws nothing in the normal view.
   const rest = segments
     .slice(foldLength)
@@ -432,8 +433,8 @@ export function AssistantTurn({
             ? [
                 <ProcessFold
                   key="process"
-                  steps={foldedSegments.flat()}
-                  entries={toEntries(foldedSegments.flat(), true)}
+                  steps={foldedSteps}
+                  entries={toEntries(foldedSteps, true)}
                   live={runningNow}
                   durationMs={displayMsg.metrics?.totalMs}
                   turnId={msg.id}

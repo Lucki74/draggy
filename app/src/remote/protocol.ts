@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import type { AppMode } from "../app/modes";
 import type { ForcedCapability } from "../llama";
+import type { Delta } from "./delta";
 
 /** What a paired phone or laptop may ask of the app, and what it gets back. Anything not named here is refused,
  * so settings, API keys and lasting approvals have no way in. */
@@ -62,8 +63,15 @@ export interface RemoteChatMeta {
 /** An open chat: its whole order, with only the messages the device does not hold yet. */
 export interface RemoteChatPatch {
   chat: RemoteChatMeta;
-  order: string[];
+  /** Left out when it is the order the device already has. */
+  order?: string[];
   messages: Message[];
+  /** Changes to messages the device holds, by message id. */
+  deltas?: [string, Delta][];
+  /** Numbers what a device that takes deltas is sent. */
+  revision?: number;
+  /** The revision this one builds on. Without it, the patch is the whole chat. */
+  base?: number;
 }
 
 export interface RemoteModel {
@@ -108,7 +116,8 @@ export interface RemoteGitStatus {
 /** Each request with its arguments and its answer. */
 export interface RemoteApi {
   start: { args: Record<string, never>; result: { state: RemoteState; chats: RemoteChatSummary[] } };
-  "chats.open": { args: { chatId: string }; result: RemoteChatPatch };
+  /** `deltas` says the device can take them. An interface from before they existed gets whole messages. */
+  "chats.open": { args: { chatId: string; deltas?: boolean }; result: RemoteChatPatch };
   "chats.close": { args: Record<string, never>; result: null };
   "chats.create": { args: { workspaceId: string; text: string; attachments: Attachment[] }; result: { chatId: string } };
   "chats.send": { args: { chatId: string; text: string; attachments: Attachment[] }; result: null };
