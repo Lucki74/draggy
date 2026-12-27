@@ -1006,7 +1006,8 @@ mod tests {
         spawn::write_program(&script, &body);
         #[cfg(not(unix))]
         fs::write(&script, body).expect("script writes");
-        (marker, shell_path(&script))
+        // Git hands this to a shell, which would split a path with a space in it.
+        (marker, format!("\"{}\"", shell_path(&script)))
     }
 
     #[tokio::test]
