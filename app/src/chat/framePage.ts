@@ -1,5 +1,6 @@
 import { HANDLER, guardScript } from "./drawing/loopGuard";
 import { bodyOf } from "./domMembers";
+import { sceneCss } from "./drawing/sceneFrame";
 import PAGE from "./drawing/pageScript.ts?page";
 import { markPlaces } from "./drawing/places";
 import type { PageSetup } from "./drawing/pageScript";
@@ -32,6 +33,8 @@ export interface FrameSetup {
   passwordNote?: string;
   /** The page takes the place of its draft: what its scripts filled in arrives. */
   arrival?: PageSetup;
+  /** For a page with 3D scenes: our script that draws them. */
+  scenes?: { script: string; isStill: boolean };
 }
 
 /** Tags that load something or open another page by being there. A tag's name follows its "<" at once, so no other
@@ -92,7 +95,7 @@ function loopingHandlers(page: Document): string {
     .join(",");
 }
 
-export function buildFramePage(source: string, { looks = frameLooks(), fonts, passwordNote, arrival }: FrameSetup = {}): FramePage {
+export function buildFramePage(source: string, { looks = frameLooks(), fonts, passwordNote, arrival, scenes }: FrameSetup = {}): FramePage {
   const nonce = newNonce();
   let isUnread = false;
   let left = 0;
@@ -110,7 +113,8 @@ export function buildFramePage(source: string, { looks = frameLooks(), fonts, pa
     // A file from outside is never loaded, and a map or rules for loading could change what the page may load. One that
     // does not run now would still run later, with whatever the page puts in it.
     const isIdle = !(script instanceof HTMLScriptElement) || !script.text.trim() || script.hasAttribute("nomodule");
-    if (script.hasAttribute("src") || NEEDS_LIBRARY.test(type)) left += 1;
+    // The library for scenes is not missed where ours draws them.
+    if ((script.hasAttribute("src") && !(scenes && /a-?frame/i.test(script.getAttribute("src")!))) || NEEDS_LIBRARY.test(type)) left += 1;
     if (isIdle || script.hasAttribute("src") || type === "importmap" || type === "speculationrules") {
       script.remove();
       continue;
@@ -149,10 +153,9 @@ export function buildFramePage(source: string, { looks = frameLooks(), fonts, pa
   const setup = JSON.stringify({ looks, armed: ARMED, passwordNote, handler: HANDLER }).replace(/</g, "\\u003c");
   const first: Element[] = [charset, look, script(`(() => {${START}\nstartFramePage(${setup});})()`)];
   if (fonts) first.splice(1, 0, style(fonts));
-  if (arrival) {
-    markPlaces(bodyOf(page));
-    first.push(script(`(() => {${PAGE}\ndraggyPage.startPage(${JSON.stringify(arrival)});})()`));
-  }
+  if (arrival) markPlaces(bodyOf(page));
+  if (scenes) first.push(style(sceneCss()), script(`(() => {${scenes.script}\ndraggyPage.startPage(${JSON.stringify({ isStill: scenes.isStill, arrives: Boolean(arrival) })});})()`));
+  else if (arrival) first.push(script(`(() => {${PAGE}\ndraggyPage.startPage(${JSON.stringify(arrival)});})()`));
   const hasHandlers = [...page.querySelectorAll("*")].some((element) => element.getAttributeNames().some((name) => name.startsWith("on")));
   const isMissingScripts = isUnread || (left > 0 && running === 0 && !hasHandlers);
   const handlers = loopingHandlers(page);

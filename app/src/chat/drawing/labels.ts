@@ -11,6 +11,7 @@ const NAMES: [RegExp, string][] = [
   [/^(ul|ol|li)$/, "htmlMakesList"],
   [/^h[1-6]$/, "htmlMakesHeading"],
   [/^(svg|canvas|path|rect|g|line|circle|ellipse|polyline|polygon|text)$/, "htmlMakesDrawing"],
+  [/^a-/, "htmlMakesScene"],
   [/^p$/, "htmlMakesText"],
 ];
 /** A box or a word in between says less than what came before it. */
