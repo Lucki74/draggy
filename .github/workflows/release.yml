@@ -1,6 +1,6 @@
 name: Release
 
-# Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
+# Run from the Actions tab on main, or on patch/build-20 for a stable build only. Builds Windows, macOS and Linux as 3.0.N, where N is one more
 # than the highest b-N tag, then publishes a release named build-N with the installers, the signed
 # Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the draggy-acp archives, the sandbox files
 # and SHA256SUMS.txt.
@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main' || inputs.dry_run
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/patch/build-20' || inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -757,7 +757,7 @@ jobs:
   # release that installed apps would pick up.
   publish:
     needs: [prepare, windows, macos, linux, sandbox-pins]
-    if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
+    if: ${{ (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/patch/build-20' && needs.prepare.outputs.channel == 'stable')) && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
