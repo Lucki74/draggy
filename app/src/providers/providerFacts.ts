@@ -24,6 +24,9 @@ export const hostOf = (baseUrl: string) => {
   }
 };
 
+/** The host two addresses of one server share: `localhost` is what a certificate names, 127.0.0.1 what a scan finds. */
+export const serverOf = (baseUrl: string) => hostOf(baseUrl).replace(/^localhost(?=:|$)/, "127.0.0.1");
+
 /** Plain http to anything but this computer: readable by whoever is on the network in between. */
 export function isUnencrypted(baseUrl: string): boolean {
   try {

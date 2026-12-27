@@ -53,13 +53,13 @@ export async function setRoutingMode(instanceId: string, model: string, mode: Ro
 export type ScanState =
   | { phase: "idle" }
   | { phase: "scanning"; progress: ScanProgress | null }
-  | { phase: "done"; checked: number; found: number }
+  | { phase: "done"; checked: number; found: number; silent: number[] }
   | { phase: "failed" };
 
 export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: false; error: ProviderFailure };
 
 /** The providers the user set up, the catalog to add from, and the servers found on this computer.
- * `scanOnOpen` probes loopback once, when the page opens: never in the background. */
+ * `scanOnOpen` asks this computer's ports once, when the page opens: never in the background. */
 export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {}) {
   const [instances, setInstances] = useState<ProviderInstance[]>([]);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
@@ -83,7 +83,7 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     stop?.();
     if (answer?.success) {
       setServers(answer.servers);
-      setScanState({ phase: "done", checked: answer.checked, found: answer.servers.length });
+      setScanState({ phase: "done", checked: answer.checked, found: answer.servers.length, silent: answer.silent ?? [] });
     } else {
       setScanState({ phase: "failed" });
     }
