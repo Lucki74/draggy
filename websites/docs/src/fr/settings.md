@@ -10,9 +10,8 @@ Trois groupes. **Application** concerne Draggy dans son ensemble, **Chat** et **
 
 | Page | Contient |
 | --- | --- |
-| Général | Langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp) |
+| Général | Langue de l'interface (anglais, français, espagnol ou russe), la ligne de vitesse et mémoire sous chaque réponse, et sur macOS et dans l'AppImage Linux, l'outil en ligne de commande, qui crée le lien `draggy` pour [`draggy acp`](doc:acp). Sous **Mises à jour** : la version de Draggy et de ses composants, **Rechercher des mises à jour**, **Mise à jour automatique au démarrage**, et le **Canal** : **Versions publiées**, ou **Main (versions de développement)** pour la dernière build de développement dès sa sortie |
 | Apparence | Thème, couleur d'accent et taille du texte : voir [Apparence](doc:appearance) |
-| Mises à jour | La version de Draggy et de ses composants, **Rechercher des mises à jour**, **Mise à jour automatique au démarrage**, et le **Canal** : **Versions publiées**, ou **Main (versions de développement)** pour la dernière build de développement dès sa sortie |
 | Modèles | Chaque modèle installé, le navigateur Hugging Face pour en ajouter, [la fenêtre de contexte](doc:glossary#context-window), [la limite de compactage](doc:glossary#compaction) et un bouton Décharger, ainsi que le modèle d'image (local ou cloud), la taille des images et le **Modèle annexe** |
 | Fournisseurs | Serveurs sur cet ordinateur, clés d'API et connexions avec un abonnement |
 | Recherche web | Automatique, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo ou Startpage |

@@ -323,12 +323,32 @@ describe("the update indicator in the title bar", () => {
     expect(indicator()).toBeNull();
   });
 
-  it("shows an available update and opens Settings on the Updates tab", async () => {
+  it("shows an available update and lands on Updates in General", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
     api.updaterState = available("3.0.19");
     render(<App />);
     const button = await screen.findByRole("button", { name: "Update to latest version" });
     await act(async () => button.click());
-    expect(await screen.findByRole("switch", { name: "Auto-update at startup" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Updates"));
+    expect(scrolled).toContain(document.activeElement);
+    expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install and restart" })).toBeTruthy();
+  });
+
+  it("lands there from the command palette, also with General already open and an update downloading", async () => {
+    render(<App />);
+    await screen.findAllByText("Appearance");
+    await act(async () => api.updater.emit({ ...available("3.0.19"), status: "downloading", percent: 40 }));
+    for (let round = 0; round < 2; round++) {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      fireEvent.change(await screen.findByRole("combobox", { name: translations.en.commandPalettePlaceholder }), { target: { value: `${translations.en.settings}: ${translations.en.settingsUpdates}` } });
+      await act(async () => screen.getAllByRole("option")[0].click());
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Updates"));
+      expect(screen.getByText(/40/)).toBeTruthy();
+    }
   });
 
   it("hides after Later for that version, and comes back for a newer one", async () => {

@@ -7,6 +7,9 @@ import type { SettingResult } from "./search";
 const SETTLE_MS = 1000;
 const HIGHLIGHT_MS = 2000;
 
+/** Where to land: a search result, or a setting another part of the app sends the user to. */
+type Landing = Pick<SettingResult, "name" | "card" | "isPage">;
+
 /** The name of the setting being looked for, for a part of a page that is folded away. */
 export const SoughtSetting = createContext<{ name: string } | null>(null);
 
@@ -62,8 +65,8 @@ function highlight(element: HTMLElement) {
 
 /** Scrolls to the setting last asked for once its page shows it, or to the nearest place there is.
  * `missing` names the setting when it could not be shown. */
-export function useReveal(page: RefObject<HTMLElement | null>) {
-  const [sought, setSought] = useState<SettingResult | null>(null);
+export function useReveal(page: RefObject<HTMLElement | null>, first: Landing | null = null) {
+  const [sought, setSought] = useState<Landing | null>(first);
   const [missing, setMissing] = useState<string | null>(null);
 
   useEffect(() => {
@@ -106,9 +109,9 @@ export function useReveal(page: RefObject<HTMLElement | null>) {
   return {
     sought,
     missing,
-    reveal(result: SettingResult) {
+    reveal(result: Landing) {
       setMissing(null);
-      // A copy, so choosing the same result twice goes there twice.
+      // A copy, so choosing the same place twice goes there twice.
       setSought({ ...result });
     },
     forget() {

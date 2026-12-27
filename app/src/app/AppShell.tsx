@@ -279,10 +279,12 @@ export default function AppShell({
 
   const updateOffer = useUpdateOffer();
 
-  const openSettings = useCallback((tab: SettingsTab) => {
-    setSettingsRequest((current) => ({ tab, id: current.id + 1 }));
+  const openSettings = useCallback((tab: SettingsTab, setting?: string) => {
+    setSettingsRequest((current) => ({ tab, setting, id: current.id + 1 }));
     setViewMode("settings");
   }, []);
+
+  const openUpdates = useCallback(() => openSettings("general", "settingsUpdates"), [openSettings]);
 
   const closeSettings = useCallback(() => {
     setViewMode("chat");
@@ -1512,6 +1514,16 @@ export default function AppShell({
         });
       }
     }
+    items.push({
+      id: "settings-updates",
+      label: `${t("settings")}: ${t("settingsUpdates")}`,
+      category: t("paletteSectionSettings"),
+      icon: "arrow-clockwise",
+      onSelect: () => {
+        setPaletteOpen(false);
+        openUpdates();
+      },
+    });
 
     for (const s of store.sessions) {
       items.push({
@@ -1570,6 +1582,7 @@ export default function AppShell({
     updateDockLayout,
     currentDockLayout,
     openSettings,
+    openUpdates,
     store.sessions,
     openChat,
     projects,
@@ -1586,7 +1599,7 @@ export default function AppShell({
     <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
         t={t}
-        onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
+        onOpenUpdate={updateOffer ? openUpdates : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
         dockOpen={dockOpen}

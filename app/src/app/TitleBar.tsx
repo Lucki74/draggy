@@ -7,7 +7,7 @@ import { keyLabel } from "../ui/shortcuts";
 
 export interface TitleBarProps {
   t: (key: string) => string;
-  /** Given only while a newer Draggy is available and not put off; opens the Updates tab. */
+  /** Given only while a newer Draggy is available and not put off; opens Updates in Settings. */
   onOpenUpdate?: () => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
