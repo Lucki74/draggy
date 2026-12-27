@@ -7,6 +7,7 @@ import {
     extensionOf,
     looksLikeImage,
     looksLikeVideo,
+    MAX_PASTED_VIDEO_BYTES,
     planAttachment,
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
@@ -61,8 +62,6 @@ import type {
 import { logRendererError, logSwallow, swallowed } from "../logger";
 
 const MEASURE_DELAY_MS = 400;
-/** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
-const MAX_PASTED_VIDEO_BYTES = 200 * 1024 * 1024;
 
 export type MicState = "idle" | "starting" | "recording" | "loading" | "transcribing";
 

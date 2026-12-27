@@ -202,3 +202,14 @@ export function titleFromContent(content: string, fallback: string): string {
 
   return head.trimEnd() + "...";
 }
+
+/** The bytes a call may spread onto the stack at once. */
+const BYTES_PER_CALL = 8192;
+
+export function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += BYTES_PER_CALL) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(start, start + BYTES_PER_CALL) as unknown as number[]);
+  }
+  return btoa(binary);
+}
