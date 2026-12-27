@@ -4,12 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::lang;
 
@@ -107,11 +108,12 @@ impl RepoIndex {
         Self::with(root, Connection::open_in_memory()?)
     }
 
-    fn with(root: &Path, conn: Connection) -> Result<Self> {
+    fn with(root: &Path, mut conn: Connection) -> Result<Self> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
-             CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL,
+                 defs_from INTEGER, defs_to INTEGER, chunks_from INTEGER, chunks_to INTEGER);
              CREATE TABLE IF NOT EXISTS defs (path TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                  line INTEGER NOT NULL, sig TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS defs_path ON defs(path);
@@ -121,6 +123,7 @@ impl RepoIndex {
              CREATE VIRTUAL TABLE IF NOT EXISTS defs_fts USING fts5(words, path UNINDEXED, line UNINDEXED);
              CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, words, path UNINDEXED, line UNINDEXED);",
         )?;
+        add_row_ranges(&mut conn)?;
         Ok(Self {
             root: root.to_path_buf(),
             kept_out: None,
@@ -157,7 +160,10 @@ impl RepoIndex {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         for path in paths {
-            if let Some(relative) = self.relative(path.as_ref()) {
+            // The walk never enters these folders, so nothing in them can be indexed.
+            if let Some(relative) = self.relative(path.as_ref())
+                && !in_skipped_dir(&relative)
+            {
                 state.dirty.insert(relative);
             }
         }
@@ -272,10 +278,13 @@ impl RepoIndex {
                 _ => {
                     // A folder that went away takes its files with it.
                     forget(&transaction, &path)?;
-                    let prefix = format!("{}/%", path.trim_end_matches('/'));
+                    // `0` follows `/` in ASCII, so this range is every path that starts with `folder/`.
+                    let folder = path.trim_end_matches('/');
                     let inside: Vec<String> = transaction
-                        .prepare("SELECT path FROM files WHERE path LIKE ?1")?
-                        .query_map([&prefix], |row| row.get(0))?
+                        .prepare_cached("SELECT path FROM files WHERE path >= ?1 AND path < ?2")?
+                        .query_map([format!("{folder}/"), format!("{folder}0")], |row| {
+                            row.get(0)
+                        })?
                         .collect::<rusqlite::Result<_>>()?;
                     for path in inside {
                         if !self.root.join(&path).exists() {
@@ -390,12 +399,14 @@ pub(crate) fn symbol(row: &rusqlite::Row<'_>) -> rusqlite::Result<Symbol> {
     })
 }
 
+fn in_skipped_dir(path: &str) -> bool {
+    path.split('/').any(|part| SKIP_DIRS.contains(&part))
+}
+
 /// Whether a path is worth reading at all, by its name.
 fn wanted(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if path.split('/').any(|part| SKIP_DIRS.contains(&part))
-        || GENERATED.iter().any(|mark| name.contains(mark))
-    {
+    if in_skipped_dir(path) || GENERATED.iter().any(|mark| name.contains(mark)) {
         return false;
     }
     lang::grammar_of(path).is_some() || text_like(name)
@@ -446,11 +457,82 @@ fn stamp(path: &Path) -> Option<(i64, i64)> {
     Some((mtime, metadata.len() as i64))
 }
 
+/// Gives an index from an older version the row ranges `forget` deletes by, in one pass over its search tables.
+fn add_row_ranges(conn: &mut Connection) -> Result<()> {
+    let ranged = |conn: &Connection| {
+        conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('files') WHERE name = 'chunks_to'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|columns| columns > 0)
+    };
+    if ranged(conn)? {
+        return Ok(());
+    }
+    // Checked again under the write lock: another process may be opening the same index.
+    let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !ranged(&transaction)? {
+        transaction.execute_batch(
+            "ALTER TABLE files ADD COLUMN defs_from INTEGER;
+             ALTER TABLE files ADD COLUMN defs_to INTEGER;
+             ALTER TABLE files ADD COLUMN chunks_from INTEGER;
+             ALTER TABLE files ADD COLUMN chunks_to INTEGER;
+             UPDATE files SET defs_from = 0, defs_to = 0, chunks_from = 0, chunks_to = 0;
+             UPDATE files SET defs_from = found.first, defs_to = found.last + 1
+                 FROM (SELECT path, min(rowid) AS first, max(rowid) AS last FROM defs_fts GROUP BY path) AS found
+                 WHERE files.path = found.path;
+             UPDATE files SET chunks_from = found.first, chunks_to = found.last + 1
+                 FROM (SELECT path, min(rowid) AS first, max(rowid) AS last FROM chunks_fts GROUP BY path) AS found
+                 WHERE files.path = found.path;",
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Drops everything the index holds of one file. Every indexed file has a row in `files`, so without one there is
+/// nothing to drop.
 fn forget(transaction: &rusqlite::Transaction<'_>, path: &str) -> Result<()> {
-    for table in ["files", "defs", "refs", "defs_fts", "chunks_fts"] {
-        transaction.execute(&format!("DELETE FROM {table} WHERE path = ?1"), [path])?;
+    type Rows = Option<Range<i64>>;
+    let range = |row: &rusqlite::Row<'_>, from: usize| -> rusqlite::Result<Rows> {
+        let bounds: (Option<i64>, Option<i64>) = (row.get(from)?, row.get(from + 1)?);
+        Ok(bounds.0.zip(bounds.1).map(|(from, to)| from..to))
+    };
+    let known: Option<(Rows, Rows)> = transaction
+        .prepare_cached(
+            "SELECT defs_from, defs_to, chunks_from, chunks_to FROM files WHERE path = ?1",
+        )?
+        .query_row([path], |row| Ok((range(row, 0)?, range(row, 2)?)))
+        .optional()?;
+    let Some((defs, chunks)) = known else {
+        return Ok(());
+    };
+    for (table, rows) in [("defs_fts", defs), ("chunks_fts", chunks)] {
+        // FTS5 has no index on `path`. Only a row an older version wrote lacks its range and needs the scan.
+        match rows {
+            Some(rows) => transaction
+                .prepare_cached(&format!(
+                    "DELETE FROM {table} WHERE rowid >= ?1 AND rowid < ?2"
+                ))?
+                .execute([rows.start, rows.end])?,
+            None => transaction.execute(&format!("DELETE FROM {table} WHERE path = ?1"), [path])?,
+        };
+    }
+    for table in ["files", "defs", "refs"] {
+        transaction
+            .prepare_cached(&format!("DELETE FROM {table} WHERE path = ?1"))?
+            .execute([path])?;
     }
     Ok(())
+}
+
+/// Grows the range of rows a file owns by the row just written. One transaction writes them, so they are consecutive.
+fn own(rows: &mut Range<i64>, rowid: i64) {
+    if rows.is_empty() {
+        rows.start = rowid;
+    }
+    rows.end = rowid + 1;
 }
 
 /// Reads one file into the index. A file that turns out to be binary or minified is recorded with no content, so it
@@ -463,10 +545,12 @@ fn index_file(
     size: i64,
 ) -> Result<bool> {
     forget(transaction, path)?;
-    transaction.execute(
-        "INSERT INTO files (path, mtime, size) VALUES (?1, ?2, ?3)",
-        params![path, mtime, size],
-    )?;
+    transaction
+        .prepare_cached(
+            "INSERT INTO files (path, mtime, size, defs_from, defs_to, chunks_from, chunks_to)
+             VALUES (?1, ?2, ?3, 0, 0, 0, 0)",
+        )?
+        .execute(params![path, mtime, size])?;
     let Ok(bytes) = fs::read(root.join(path)) else {
         return Ok(false);
     };
@@ -480,6 +564,7 @@ fn index_file(
     }
     let tags = lang::extract(path, &text);
     let mut uses: HashMap<&str, i64> = HashMap::new();
+    let (mut def_rows, mut chunk_rows) = (0..0, 0..0);
     {
         let mut def = transaction.prepare_cached(
             "INSERT INTO defs (path, name, kind, line, sig) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -505,6 +590,7 @@ fn index_file(
                 path,
                 tag.line
             ])?;
+            own(&mut def_rows, transaction.last_insert_rowid());
         }
         let mut reference = transaction
             .prepare_cached("INSERT INTO refs (path, name, count) VALUES (?1, ?2, ?3)")?;
@@ -525,8 +611,20 @@ fn index_file(
                 path,
                 (index * CHUNK_LINES + 1) as i64
             ])?;
+            own(&mut chunk_rows, transaction.last_insert_rowid());
         }
     }
+    transaction
+        .prepare_cached(
+            "UPDATE files SET defs_from = ?2, defs_to = ?3, chunks_from = ?4, chunks_to = ?5 WHERE path = ?1",
+        )?
+        .execute(params![
+            path,
+            def_rows.start,
+            def_rows.end,
+            chunk_rows.start,
+            chunk_rows.end
+        ])?;
     Ok(true)
 }
 
@@ -604,5 +702,290 @@ mod tests {
         assert!(!wanted("dist/app.min.js"));
         assert!(!wanted("types/index.d.ts"));
         assert!(!wanted("assets/logo.png"));
+    }
+
+    fn write(root: &Path, path: &str, text: &str) {
+        let full = root.join(path);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, text).unwrap();
+    }
+
+    fn code(name: &str) -> String {
+        format!("pub fn {name}() {{\n    helper_call();\n}}\n").repeat(30)
+    }
+
+    fn project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, name) in [
+            ("foo/one.rs", "first_thing"),
+            ("foo/deep/two.rs", "second_thing"),
+            ("foobar/three.rs", "third_thing"),
+            ("foo.d/four.rs", "fourth_thing"),
+            ("foo0/five.rs", "fifth_thing"),
+            ("f_o/six.rs", "sixth_thing"),
+        ] {
+            write(dir.path(), path, &code(name));
+        }
+        write(
+            dir.path(),
+            "notes.md",
+            "The refund window is thirty days.\n",
+        );
+        write(dir.path(), "empty.txt", "");
+        write(dir.path(), "binary.txt", "\0\0");
+        dir
+    }
+
+    /// Every row of the five tables, sorted, without the row ids the order of indexing decides.
+    fn tables(index: &RepoIndex) -> Vec<String> {
+        let conn = index.conn.lock().unwrap();
+        let mut rows = Vec::new();
+        for (table, columns) in [
+            ("files", "path, mtime, size"),
+            ("defs", "path, name, kind, line, sig"),
+            ("refs", "path, name, count"),
+            ("defs_fts", "path, line, words"),
+            ("chunks_fts", "path, line, text, words"),
+        ] {
+            let mut statement = conn
+                .prepare(&format!("SELECT json_array({columns}) FROM {table}"))
+                .unwrap();
+            rows.extend(
+                statement
+                    .query_map([], |row| {
+                        Ok(format!("{table} {}", row.get::<_, String>(0)?))
+                    })
+                    .unwrap()
+                    .map(|row| row.unwrap()),
+            );
+        }
+        rows.sort();
+        rows
+    }
+
+    /// The index holds what a new one of the same tree would, and its search tables are sound.
+    fn assert_like_new(index: &RepoIndex) {
+        let new = RepoIndex::in_memory(index.root()).unwrap();
+        new.refresh().unwrap();
+        assert_eq!(tables(index), tables(&new));
+        let conn = index.conn.lock().unwrap();
+        conn.execute_batch(
+            "INSERT INTO defs_fts(defs_fts) VALUES ('integrity-check');
+             INSERT INTO chunks_fts(chunks_fts) VALUES ('integrity-check');",
+        )
+        .unwrap();
+    }
+
+    fn update(index: &RepoIndex, paths: &[&str]) {
+        index.mark_dirty(paths);
+        index.ensure_fresh().unwrap();
+    }
+
+    fn search_paths(index: &RepoIndex, query: &str) -> Vec<String> {
+        let hits = index.search(query, 20, None).unwrap();
+        hits.into_iter().map(|hit| hit.path).collect()
+    }
+
+    #[test]
+    fn a_first_index_fills_every_table_and_a_second_walk_changes_nothing() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        assert_eq!(index.refresh().unwrap().files, 9);
+        let first = tables(&index);
+        for table in ["files ", "defs ", "refs ", "defs_fts ", "chunks_fts "] {
+            assert!(first.iter().any(|row| row.starts_with(table)), "{table}");
+        }
+        assert_eq!(index.refresh().unwrap().indexed, 0);
+        assert_eq!(tables(&index), first);
+    }
+
+    #[test]
+    fn an_edit_replaces_only_its_own_rows() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        // Shorter, longer, without content and back, so the rows move each time.
+        for text in [
+            "pub fn renamed_thing() {}\n".to_owned(),
+            code("renamed_thing").repeat(3),
+            "\0".to_owned(),
+            code("renamed_thing"),
+        ] {
+            write(dir.path(), "foo/one.rs", &text);
+            update(&index, &["foo/one.rs"]);
+            assert_like_new(&index);
+        }
+        assert!(index.find("first_thing", 5).unwrap().is_empty());
+        assert!(search_paths(&index, "first").is_empty());
+        assert_eq!(search_paths(&index, "renamed_thing")[0], "foo/one.rs");
+    }
+
+    #[test]
+    fn ignored_paths_leave_the_index_alone_and_do_not_wait_for_a_query() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        let before = tables(&index);
+        for path in [
+            "node_modules/dep/index.js",
+            ".git/index",
+            "target/debug/main.rs",
+            "foo/node_modules/dep/index.js",
+        ] {
+            write(dir.path(), path, "function hidden() {}\n");
+            index.mark_dirty([path]);
+            index.mark_dirty([dir.path().join(path)]);
+        }
+        assert!(index.state.lock().unwrap().dirty.is_empty());
+        update(&index, &["logo.png", "never/was/here.rs", "types/a.d.ts"]);
+        assert_eq!(tables(&index), before);
+
+        // Only whole folder names are skipped.
+        write(dir.path(), "targets/seven.rs", &code("seventh_thing"));
+        update(&index, &["targets/seven.rs"]);
+        assert_eq!(index.find("seventh_thing", 1).unwrap().len(), 1);
+        assert_like_new(&index);
+    }
+
+    #[test]
+    fn a_folder_renamed_to_an_ignored_name_leaves_the_index() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        fs::rename(dir.path().join("foo"), dir.path().join("build")).unwrap();
+        update(&index, &["foo", "build", "build/one.rs"]);
+        assert!(index.find("first_thing", 5).unwrap().is_empty());
+        assert_like_new(&index);
+    }
+
+    #[test]
+    fn rows_from_a_folder_ignored_since_go_with_the_first_query() {
+        let dir = project();
+        let db = dir.path().join(".cache/map.db");
+        let index = RepoIndex::open(dir.path(), &db).unwrap();
+        index.refresh().unwrap();
+        // As a version that did not skip this folder yet would have left it.
+        index
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE files SET path = 'vendor/one.rs' WHERE path = 'foo/one.rs';
+                 UPDATE defs SET path = 'vendor/one.rs' WHERE path = 'foo/one.rs';
+                 UPDATE refs SET path = 'vendor/one.rs' WHERE path = 'foo/one.rs';
+                 UPDATE defs_fts SET path = 'vendor/one.rs' WHERE path = 'foo/one.rs';
+                 UPDATE chunks_fts SET path = 'vendor/one.rs' WHERE path = 'foo/one.rs';",
+            )
+            .unwrap();
+        drop(index);
+        write(dir.path(), ".gitignore", "foobar/\n");
+        let again = RepoIndex::open(dir.path(), &db).unwrap();
+        update(&again, &["vendor/one.rs"]);
+        assert!(again.find_files("vendor", 5).unwrap().is_empty());
+        assert!(again.find_files("foobar", 5).unwrap().is_empty());
+        assert_like_new(&again);
+    }
+
+    #[test]
+    fn a_deleted_folder_takes_only_its_own_files() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        // A folder that still stands keeps its files, whatever the watcher says of it.
+        update(&index, &["foo"]);
+        assert_like_new(&index);
+
+        // A neighbour deleted without an event stays until it is named, or the range was too wide.
+        fs::remove_dir_all(dir.path().join("foo")).unwrap();
+        fs::remove_dir_all(dir.path().join("foo0")).unwrap();
+        update(&index, &["foo/"]);
+        assert_eq!(
+            index.find_files(".rs", 10).unwrap(),
+            [
+                "f_o/six.rs",
+                "foo0/five.rs",
+                "foo.d/four.rs",
+                "foobar/three.rs"
+            ]
+        );
+        update(&index, &["foo0"]);
+        fs::remove_file(dir.path().join("notes.md")).unwrap();
+        update(&index, &["notes.md"]);
+        assert!(search_paths(&index, "refund window").is_empty());
+        assert_like_new(&index);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_lost_its_target_is_dropped() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        std::os::unix::fs::symlink(dir.path().join("foo/one.rs"), dir.path().join("link.rs"))
+            .unwrap();
+        update(&index, &["link.rs"]);
+        assert_eq!(index.find_files("link.rs", 5).unwrap().len(), 1);
+        fs::remove_file(dir.path().join("foo/one.rs")).unwrap();
+        update(&index, &["link.rs", "foo/one.rs"]);
+        assert!(index.find("first_thing", 5).unwrap().is_empty());
+        assert_like_new(&index);
+    }
+
+    #[test]
+    fn an_index_from_an_older_version_keeps_its_rows() {
+        let dir = project();
+        let db = dir.path().join(".cache/map.db");
+        let index = RepoIndex::open(dir.path(), &db).unwrap();
+        index.refresh().unwrap();
+        let before = tables(&index);
+        drop(index);
+        let old = Connection::open(&db).unwrap();
+        for column in ["defs_from", "defs_to", "chunks_from", "chunks_to"] {
+            old.execute_batch(&format!("ALTER TABLE files DROP COLUMN {column}"))
+                .unwrap();
+        }
+        drop(old);
+
+        let index = RepoIndex::open(dir.path(), &db).unwrap();
+        assert_eq!(tables(&index), before);
+        assert_eq!(index.refresh().unwrap().indexed, 0);
+        let unranged: i64 = index
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM files WHERE defs_from IS NULL OR defs_to IS NULL
+                     OR chunks_from IS NULL OR chunks_to IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(unranged, 0);
+        write(dir.path(), "foo/one.rs", "pub fn renamed_thing() {}\n");
+        write(dir.path(), "empty.txt", "no longer empty\n");
+        fs::remove_dir_all(dir.path().join("foobar")).unwrap();
+        update(&index, &["foo/one.rs", "empty.txt", "foobar"]);
+        assert_like_new(&index);
+    }
+
+    #[test]
+    fn a_row_an_older_version_wrote_since_is_replaced_whole() {
+        let dir = project();
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        index.refresh().unwrap();
+        // An older version names only the first three columns, so the ranges it leaves are null.
+        index
+            .conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE files SET defs_from = NULL, defs_to = NULL, chunks_from = NULL, chunks_to = NULL
+                 WHERE path IN ('foo/one.rs', 'foobar/three.rs')",
+            )
+            .unwrap();
+        write(dir.path(), "foo/one.rs", "pub fn renamed_thing() {}\n");
+        fs::remove_file(dir.path().join("foobar/three.rs")).unwrap();
+        update(&index, &["foo/one.rs", "foobar/three.rs"]);
+        assert_like_new(&index);
     }
 }

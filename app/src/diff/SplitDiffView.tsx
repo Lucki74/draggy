@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { hunkToSplitRows, type DiffLine, type ParsedFileDiff } from "./diffParser";
 import { LINE_MARKS, LINE_TINTS, useDiffHighlight, type Segment } from "./diffHighlight";
 import { LineCode } from "./UnifiedDiffView";
@@ -18,7 +19,7 @@ function Side({ line, runs, end }: { line: DiffLine | null; runs?: Segment[]; en
 }
 
 /** Before and after side by side. Only used for files that have both sides. */
-export function SplitDiffView({ fileDiff }: SplitDiffViewProps) {
+export const SplitDiffView = memo(function SplitDiffView({ fileDiff }: SplitDiffViewProps) {
   const runs = useDiffHighlight(fileDiff);
 
   return (
@@ -40,4 +41,4 @@ export function SplitDiffView({ fileDiff }: SplitDiffViewProps) {
       ))}
     </div>
   );
-}
+});

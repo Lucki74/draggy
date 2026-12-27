@@ -172,7 +172,7 @@ describe("copying an export from the chat menu in the app", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
     installFakeDraggyApi();
     bridge = window.draggy as unknown as Record<string, unknown>;
-    Object.assign(bridge.db as object, { loadChats: async () => ({ success: true, chats: [chat] }), saveChat: async () => ({ success: true }) });
+    Object.assign(bridge.db as object, { loadChats: async () => ({ success: true, chats: [chat] }) });
     bridge.exportChat = vi.fn(async () => ({ saved: true }));
     bridge.exportSession = vi.fn(async () => ({ saved: true }));
     bridge.sessionJson = vi.fn(async () => '{"id":"c1","title":"Refactor","messages":[]}');
