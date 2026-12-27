@@ -116,7 +116,7 @@ fn rate(value: Option<&Value>) -> Option<f64> {
     let text = value?.as_str()?;
     let (num, den) = text.split_once('/').unwrap_or((text, "1"));
     let (num, den): (f64, f64) = (num.parse().ok()?, den.parse().ok()?);
-    (den > 0.0 && num > 0.0).then(|| num / den)
+    (den > 0.0 && num > 0.0).then_some(num / den)
 }
 
 /// Older files carry a `rotate` tag; newer ffprobe reports a display matrix in side data, counter-clockwise.
