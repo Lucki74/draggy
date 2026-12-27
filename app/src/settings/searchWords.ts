@@ -57,7 +57,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   imageResolution: ["image size, picture size, aspect ratio, landscape, portrait, 16:9", "taille des images, format, paysage, portrait, 16:9", "tamaño de imagen, proporción, horizontal, vertical, 16:9", "размер картинки, соотношение сторон, альбомная, портретная, 16:9"],
   fixedContextSize: ["context length, context size, num_ctx, long chats, how much it remembers, KV cache", "longueur du contexte, taille du contexte, longues discussions", "longitud del contexto, tamaño del contexto, chats largos", "длина контекста, размер контекста, длинные чаты"],
   compactLimitSetting: ["compact, shorten history, auto compact, summarize long chats, when to compact, old messages", "compacter, raccourcir l'historique, résumé automatique, quand compacter, anciens messages", "compactar, acortar el historial, resumen automático, cuándo compactar, mensajes antiguos", "сжатие истории, сократить историю, автосжатие, когда сжимать, старые сообщения"],
-  constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls", "appel de fonctions, grammaire, JSON, format des outils", "llamada a funciones, gramática, JSON, formato de herramientas", "вызов функций, грамматика, JSON, формат инструментов"],
+  constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls, constrained tool calls", "appel de fonctions, grammaire, JSON, format des outils, appels d'outils contraints", "llamada a funciones, gramática, JSON, formato de herramientas, llamadas restringidas", "вызов функций, грамматика, JSON, формат инструментов"],
 
   // Providers
   addProvider: ["API key, OpenAI key, Anthropic key, connect a provider, cloud model, sign in, add account", "clé API, clé OpenAI, clé Anthropic, connecter un fournisseur, modèle cloud, se connecter, ajouter un compte", "clave API, clave de OpenAI, clave de Anthropic, conectar un proveedor, modelo en la nube, iniciar sesión, añadir cuenta", "API-ключ, ключ OpenAI, ключ Anthropic, подключить провайдера, облачная модель, войти, добавить аккаунт"],
@@ -70,13 +70,13 @@ export const SEARCH_WORDS: Record<string, Words> = {
   openAlexKey: ["papers, academic, scholar, science", "articles scientifiques, universitaire", "artículos científicos, académico", "научные статьи, наука"],
   githubToken: ["GitHub search, code search, rate limit", "recherche GitHub, recherche de code", "búsqueda en GitHub, buscar código", "поиск по GitHub, поиск кода"],
   researchRunTitle: ["deep research, reports, sources", "recherche approfondie, rapports, sources", "investigación profunda, informes, fuentes", "глубокое исследование, отчёты, источники"],
-  researchModelStart: ["deep research on its own, automatic research", "recherche approfondie automatique", "investigación automática", "автоматическое исследование"],
-  researchMaxDepth: ["deep research, quick, standard, how thorough", "recherche approfondie, rapide, standard", "investigación profunda, rápida, estándar", "глубокое исследование, быстрое, стандартное"],
-  researchKeep: ["delete old research, reports, retention", "supprimer les anciennes recherches, durée de conservation", "borrar investigaciones antiguas, retención", "удалять старые исследования, срок хранения"],
+  researchModelStart: ["deep research on its own, automatic research, let the model start research, long search", "recherche approfondie automatique, lancer une recherche, recherche longue", "investigación automática, iniciar investigaciones, búsqueda larga", "автоматическое исследование, начинать исследование, долгий поиск"],
+  researchMaxDepth: ["deep research, quick, standard, how thorough, highest depth, deep, how many pages, how many minutes", "recherche approfondie, rapide, standard, profondeur, approfondie, combien de pages, combien de minutes", "investigación profunda, rápida, estándar, profundidad, a fondo, cuántas páginas, cuántos minutos", "глубокое исследование, быстрое, стандартное, глубина, сколько страниц, сколько минут"],
+  researchKeep: ["delete old research, reports, retention, keep research, research library", "supprimer les anciennes recherches, durée de conservation, conserver les recherches", "borrar investigaciones antiguas, retención, conservar las investigaciones", "удалять старые исследования, срок хранения, хранить исследования"],
 
   // Statistics
   budgetTitle: ["budget, spending cap, cost limit, too expensive", "budget, plafond de dépenses, limite de coût", "presupuesto, tope de gasto, límite de coste", "бюджет, предел расходов, лимит затрат"],
-  budgetEnable: ["turn on budget, stop at the limit, overspending, spend too much, block paid models", "activer le budget, bloquer à la limite, dépassement, dépenser trop", "activar el presupuesto, parar en el límite, gastar demasiado, no gastar más", "включить бюджет, остановить при лимите, не тратить больше, перерасход"],
+  budgetEnable: ["turn on budget, stop at the limit, overspending, spend too much, block paid models, enforce limits", "activer le budget, bloquer à la limite, dépassement, dépenser trop, appliquer les limites", "activar el presupuesto, parar en el límite, gastar demasiado, no gastar más, aplicar límites", "включить бюджет, остановить при лимите, не тратить больше, перерасход, соблюдать лимиты"],
   budgetDaily: ["daily budget, daily limit, each day", "budget quotidien, limite journalière", "presupuesto diario, límite diario", "дневной бюджет, лимит в день"],
   budgetMonthly: ["monthly budget, monthly limit, each month", "budget mensuel, limite mensuelle", "presupuesto mensual, límite mensual", "месячный бюджет, лимит в месяц"],
   priceAuto: ["model prices, token price", "prix des modèles, prix des tokens", "precio de los modelos, precio de los tokens", "цены моделей, цена токенов"],
@@ -134,9 +134,9 @@ export const SEARCH_WORDS: Record<string, Words> = {
 
   // Chat and Code preferences
   model: ["default model, switch model, change AI, which model", "modèle par défaut, changer de modèle, changer d'IA", "modelo predeterminado, cambiar de modelo, cambiar la IA", "модель по умолчанию, сменить модель, выбрать модель"],
-  thinking: ["reasoning, effort, think harder, thinking level, smarter", "réflexion, raisonnement, effort, niveau de réflexion", "pensamiento, razonamiento, esfuerzo, nivel de razonamiento", "размышление, рассуждение, усилие, уровень рассуждений, думать"],
+  effort: ["reasoning, effort, think harder, thinking level, smarter, thinking", "réflexion, raisonnement, effort, niveau de réflexion", "pensamiento, razonamiento, esfuerzo, nivel de razonamiento", "размышление, рассуждение, усилие, уровень рассуждений, думать"],
   allowMaxInChat: ["maximum effort, max thinking", "effort maximal, réflexion maximale", "esfuerzo máximo, máximo razonamiento", "максимальное усилие, максимум размышлений"],
-  newChatStart: ["new chat defaults, remember last model, last used", "nouvelle discussion, dernier modèle utilisé", "chat nuevo, último modelo usado", "новый чат, последняя модель"],
+  newChatStart: ["new chat defaults, remember last model, last used, new chats start at", "nouvelle discussion, dernier modèle utilisé, les nouvelles discussions démarrent", "chat nuevo, último modelo usado, los chats nuevos empiezan", "новый чат, последняя модель, новые чаты начинаются с"],
   webAccess: ["internet access, online, offline, go online, search the web, block internet", "accès internet, en ligne, hors ligne, chercher sur le web, bloquer internet", "acceso a internet, en línea, sin conexión, buscar en la web, bloquear internet", "интернет, онлайн, офлайн, искать в сети, запретить интернет"],
   agentBrowser: ["Chrome, set up browser, Chrome for Testing", "Chrome, installer le navigateur", "Chrome, instalar el navegador", "Chrome, установить браузер"],
   browserActions: ["click, scroll, control the browser, fill forms", "cliquer, défiler, contrôler le navigateur, remplir des formulaires", "hacer clic, desplazar, controlar el navegador, rellenar formularios", "клики, прокрутка, управлять браузером, заполнять формы"],
@@ -145,7 +145,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   subagentsTitle: ["helpers, parallel agents, multi-agent, delegate", "agents parallèles, multi-agent, déléguer", "agentes en paralelo, multiagente, delegar", "параллельные агенты, несколько агентов, делегировать"],
   subagentsToggle: ["turn off subagents", "désactiver les sous-agents", "desactivar subagentes", "отключить подагентов"],
   subagentConcurrency: ["how many agents at once, concurrency", "combien d'agents à la fois", "cuántos agentes a la vez", "сколько агентов сразу"],
-  subagentMaxPerTurn: ["subagent limit, how many subagents", "limite de sous-agents", "límite de subagentes", "лимит подагентов"],
+  subagentMaxPerTurn: ["subagent limit, how many subagents, child runs per turn", "limite de sous-agents", "límite de subagentes, subagentes por turno", "лимит подагентов"],
   subagentWorktreesToggle: ["git worktree, separate branch, isolation", "worktree git, branche séparée, isolation", "worktree de git, rama aparte, aislamiento", "git worktree, отдельная ветка, изоляция"],
   subagentModelWeak: ["cheap model, fast model", "modèle économique, modèle rapide", "modelo barato, modelo rápido", "дешёвая модель, быстрая модель"],
   subagentModelMedium: ["balanced model", "modèle équilibré", "modelo equilibrado", "сбалансированная модель"],
