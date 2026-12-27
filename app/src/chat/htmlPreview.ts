@@ -6,6 +6,8 @@
  * what the document will look like rather than what a browser would draw.
  */
 
+import { attributesOf, bodyOf, childrenOf, drop, dropAttribute, headOf, lastChildOf, tagOf, unwrap } from "./domMembers";
+
 const ALLOWED_TAGS = new Set([
   "a", "article", "aside", "b", "blockquote", "br", "button", "caption", "circle", "code",
   "col", "colgroup", "dd", "details", "div", "dl", "dt", "em", "figcaption", "figure",
@@ -31,6 +33,8 @@ const SAFE_SRC = /^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i;
 
 /** A style that fetches or scripts rather than styles. */
 const UNSAFE_STYLE = /url\s*\(|expression\s*\(|(?:javascript|data|vbscript):|@import/i;
+/** What the media list of a style may hold. It names a kind of screen, never a file. */
+const PLAIN_MEDIA = /^[\w\s(),:.<>=/-]*$/;
 
 function scopeCss(css: string): string {
   let cleanCss = css
@@ -40,6 +44,8 @@ function scopeCss(css: string): string {
     .replace(/(?:javascript|data|vbscript):/gi, "");
 
   cleanCss = cleanCss.replace(/(^|[\s,}])(body|html)\b/gi, "$1:scope");
+  // Last, whatever came before: no tag may start in here, or the style element could end early.
+  cleanCss = cleanCss.replace(/<(?=[a-z/!?])/gi, "< ");
   return `@scope (.chrome-html-canvas) {\n${cleanCss}\n}`;
 }
 
@@ -75,11 +81,11 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
   }
 
   const parsed = new DOMParser().parseFromString(preprocessed, "text/html");
-  const body = parsed.body;
+  const body = bodyOf(parsed);
   if (!body) return "";
 
-  if (allowStyles && parsed.head) {
-    const headStyles = Array.from(parsed.head.querySelectorAll("style"));
+  if (allowStyles) {
+    const headStyles = Array.from(headOf(parsed).querySelectorAll("style"));
     for (const styleEl of headStyles) {
       body.insertBefore(styleEl, body.firstChild);
     }
@@ -93,37 +99,41 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
   }
 
   const clean = (node: Element) => {
-    for (const child of [...node.children]) {
-      const tag = child.tagName.toLowerCase();
+    for (const child of childrenOf(node)) {
+      const tag = tagOf(child);
 
       if (tag === "style" && allowStyles) {
+        for (const attribute of attributesOf(child)) {
+          if (attribute.name !== "media" || !PLAIN_MEDIA.test(attribute.value)) dropAttribute(child, attribute.name);
+        }
         continue;
       }
 
       if (!ALLOWED_TAGS.has(tag)) {
         // A <div> wrapper is worth keeping the contents of; a <script> is not.
         if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
-          child.remove();
+          drop(child);
         } else {
-          child.replaceWith(...child.childNodes);
+          clean(child);
+          unwrap(child);
         }
         continue;
       }
 
-      for (const attribute of [...child.attributes]) {
+      for (const attribute of attributesOf(child)) {
         const name = attribute.name.toLowerCase();
 
         if (!ALLOWED_ATTRIBUTES.has(name)) {
-          child.removeAttribute(attribute.name);
+          dropAttribute(child, attribute.name);
           continue;
         }
         const value = attribute.value.trim();
         if ((name === "href" && !SAFE_URL.test(value)) || (name === "src" && !SAFE_SRC.test(value))) {
-          child.removeAttribute(attribute.name);
+          dropAttribute(child, attribute.name);
           continue;
         }
         if (name === "style" && UNSAFE_STYLE.test(attribute.value)) {
-          child.removeAttribute(attribute.name);
+          dropAttribute(child, attribute.name);
         }
       }
 
@@ -134,19 +144,20 @@ export function sanitizeHtml(html: string, injectCaret = false, allowStyles = fa
   clean(body);
 
   if (injectCaret) {
-    const caret = parsed.createElement("span");
+    // Called this way because a page can have a picture or a form named createElement.
+    const make = (tag: string) => Document.prototype.createElement.call(parsed, tag) as HTMLElement;
+    const caret = make("span");
     caret.className = "ember-caret";
     caret.setAttribute("aria-hidden", "true");
-    if (body.children.length === 0) {
-      const p = parsed.createElement("p");
+    let last = lastChildOf(body);
+    if (!last) {
+      const p = make("p");
       p.appendChild(caret);
       body.appendChild(p);
     } else {
       let target: Element = body;
-      while (target.lastElementChild && !target.lastElementChild.classList.contains("ember-caret")) {
-        target = target.lastElementChild;
-      }
-      target.appendChild(caret);
+      for (; last; last = lastChildOf(last)) target = last;
+      Element.prototype.append.call(target, caret);
     }
   }
 
