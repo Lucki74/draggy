@@ -15,6 +15,7 @@ import { useRoute } from "../remote/ui/route";
 import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
+import { translations } from "../translations";
 import type { SearchStep } from "../types";
 
 vi.mock("../remote/ui/photo", () => ({ photoAttachment: vi.fn() }));
@@ -192,6 +193,27 @@ describe("RemoteApp", () => {
     answers.start = { state, chats: [] };
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
     expect(screen.queryByRole("status")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a research plan that waits, and sends the answer", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
+    const composer = { model: "", effort: "medium", webMode: "off" };
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [], environment: {}, commandsOutside: false, composer: { chat: composer, code: composer } };
+    const summary = { id: "c1", title: "Sky", workspaceId: "default", updatedAt: 1, status: "waiting" };
+    const plan = { question: "Why is the sky blue?", subQuestions: ["Scattering"], depth: "quick", sources: ["web"] };
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const chat = {
+      chat: { ...summary, running: true, outOfContext: false, queue: [] },
+      order: ["m1", "m2"],
+      messages: [{ id: "m1", role: "user", content: "Sky?" }, { id: "m2", role: "assistant", content: "", steps: [step] }],
+    };
+    const remote = link({ start: { state, chats: [summary] }, "models.list": [], "chats.open": chat, "chats.answer": null });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByText("Sky")));
+    expect(screen.getByDisplayValue("Scattering")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.researchApprove })));
+    expect(remote.call).toHaveBeenCalledWith("chats.answer", { questionId: "p1", reply: { choices: ["approve"], text: expect.stringContaining("Scattering") } });
     vi.unstubAllGlobals();
   });
 });

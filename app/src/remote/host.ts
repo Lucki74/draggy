@@ -210,7 +210,7 @@ const batches = (paths: string[]) =>
   Array.from({ length: Math.ceil(paths.length / GIT_FILES) }, (_, at) => paths.slice(at * GIT_FILES, (at + 1) * GIT_FILES));
 
 const waitsForPerson = (step: SearchStep) =>
-  (step.type === "approval" && step.approval && !step.answer) || (step.type === "question" && step.question && !step.reply);
+  (step.type === "approval" && step.approval && !step.answer) || ((step.type === "question" || step.type === "research_plan") && step.question && !step.reply);
 
 export function chatStatus(session: ChatSession, running: boolean): ChatStatus {
   const last = session.messages.at(-1);
