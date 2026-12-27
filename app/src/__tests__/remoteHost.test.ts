@@ -173,6 +173,19 @@ describe("requests from a paired device", () => {
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "once");
   });
 
+  it("lets a device approve or turn down a research plan, and marks its chat as waiting", async () => {
+    const plan = { question: "Q?", subQuestions: ["One"], depth: "quick", sources: ["web"] } as const;
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const { call, runs } = setup([chat({ messages: [message({ steps: [step as never] })] })]);
+    runs.running = ["c1"];
+    expect((await call("start")).value).toMatchObject({ chats: [{ id: "c1", status: "waiting" }] });
+    const reply = { choices: ["approve"], text: JSON.stringify({ ...plan, depth: "standard" }) };
+    expect((await call("chats.answer", { questionId: "p1", reply })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", reply);
+    expect((await call("chats.answer", { questionId: "p1", reply: null })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", null);
+  });
+
   it("keeps running chats when offline but stops only the revoked device's turn", async () => {
     const { call, host, runs, shell } = setup();
     await call("chats.create", { workspaceId: "p1", text: "Hi", attachments: [] });
