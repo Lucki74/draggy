@@ -28,11 +28,14 @@ interface Told {
   isRefused?: boolean;
 }
 
+/** A value as code for a script in a page, as framePage.ts writes it. */
+const inScript = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+
 /** A page with the start script, and what it told the app. */
 function open(body: string, setup: Record<string, unknown> = {}, extra: Record<string, unknown> = {}, prepare?: (page: typeof globalThis) => void) {
   const told: Told[] = [];
   const heard: [string, Listen][] = [];
-  const settings = JSON.stringify({ looks: [{ dark: false, css: "" }], armed: ARMED, handler: HANDLER, ...setup });
+  const settings = inScript({ looks: [{ dark: false, css: "" }], armed: ARMED, handler: HANDLER, ...setup });
   const page = new JSDOM(`<!doctype html><head><style id="draggy-look"></style><script nonce="n1">(() => {${START}\nstartFramePage(${settings});})()</script></head><body>${body}</body>`, {
     runScripts: "dangerously",
     pretendToBeVisual: true,
@@ -247,7 +250,7 @@ describe("code made from text", () => {
     ["a comment", "/* do it */ 7 // for now", 7],
     ["a pattern", "('for'.match(/for|[/]while/) || []).length", 1],
   ])("may say the word in %s", (_, code, value) => {
-    const { window, troubles } = open(`<script>var said = eval(${JSON.stringify(code)})</script>`);
+    const { window, troubles } = open(`<script>var said = eval(${inScript(code)})</script>`);
     expect(troubles()).toEqual([]);
     expect(window.said).toBe(value);
   });
@@ -565,7 +568,7 @@ describe("what a page may not have", () => {
     ["a prefix that waits for the mark", `<a:link xmlns:a="http://www.w3.org/1999/xhtml" xmlns:x-a="http://www.w3.org/1999/xhtml"/>`],
     ["such a prefix with other letters", `<é:iframe xmlns:é="http://www.w3.org/1999/xhtml" xmlns:x-é="http://www.w3.org/1999/xhtml"/>`],
   ])("makes no link and no frame in XML with %s", (_, text) => {
-    const { window, troubles } = open(`<script>var TEXT = ${JSON.stringify(text)}; var made = ${IN_XML}</script>`);
+    const { window, troubles } = open(`<script>var TEXT = ${inScript(text)}; var made = ${IN_XML}</script>`);
     expect(troubles()).toEqual([]);
     expect((window.made as Element).localName).toMatch(/^x-(link|iframe)$/);
   });
