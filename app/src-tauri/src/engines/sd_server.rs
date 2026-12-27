@@ -177,6 +177,11 @@ impl SdServer {
         )
     }
 
+    /// The port it serves on, while it runs.
+    pub fn port(&self) -> Option<u16> {
+        locked(&self.served).as_ref().map(|(_, port)| *port)
+    }
+
     /// The engine's own description of itself, including its size limits. Null when it does not answer.
     pub async fn capabilities(&self) -> Value {
         match self.call(reqwest::Method::GET, sd::READY_PATH, None).await {

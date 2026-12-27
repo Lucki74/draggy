@@ -15,6 +15,7 @@ pub mod gateway;
 pub mod http;
 pub mod install_fs;
 pub mod js;
+pub mod listening;
 pub mod models;
 pub mod registry;
 pub mod remote_catalog;

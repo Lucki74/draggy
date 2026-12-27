@@ -11,11 +11,14 @@ use draggy_providers::adapters::{anthropic, gemini, ollama, openai};
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry, capabilities_for, problem_with};
 use draggy_providers::cost::{CostSource, PriceEntry, cost_of, cost_of_passes};
-use draggy_providers::discovery::{Discovery, ports};
+use draggy_providers::discovery::{Discovery, REFUSED, targets};
 use draggy_providers::errors::{
     from_network, from_response_text, from_response_value, is_retryable, retry_after_seconds,
 };
 use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
+use draggy_providers::listening::{
+    Listener, from_macos_netstat, from_proc_net_tcp, from_windows_netstat,
+};
 use draggy_providers::models::{AccountRuntime, ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, InstanceConnection, Keystore, KvStore, Patch, Registry};
 use draggy_providers::remote_catalog::{PUBLIC_KEY, merge, verified};
@@ -509,89 +512,126 @@ fn remote_case(input: &Value) -> Value {
     }
 }
 
-/// A fake of loopback for discovery: each port answers the paths it names, and counts every probe it gets.
+/// A fake of this computer for discovery. A server is keyed by its port, or by its origin when it is not plain HTTP on
+/// 127.0.0.1. Its `*` answers every path it does not name, and every probe a port gets is counted.
 #[derive(Clone)]
 struct LoopbackHttp {
-    servers: Arc<BTreeMap<u16, BTreeMap<String, Value>>>,
+    servers: Arc<Map<String, Value>>,
     probes: Arc<Mutex<BTreeMap<String, u64>>>,
 }
 
 impl HttpClient for LoopbackHttp {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         let url = url::Url::parse(&request.url).expect("a probe URL parses");
-        let port = url.port().unwrap_or_default();
-        *self
-            .probes
-            .lock()
-            .unwrap()
-            .entry(port.to_string())
-            .or_insert(0) += 1;
-        let Some(server) = self.servers.get(&port) else {
-            return Err(TransportError {
-                message: "fetch failed".to_owned(),
-                cause_message: Some("ECONNREFUSED".to_owned()),
-                code: None,
-            });
+        let port = url.port_or_known_default().unwrap_or_default().to_string();
+        *self.probes.lock().unwrap().entry(port.clone()).or_insert(0) += 1;
+        let host = url.host_str().unwrap_or_default();
+        let key = match (url.scheme(), host) {
+            ("http", "127.0.0.1") => port.clone(),
+            ("http", host) => format!("{host}:{port}"),
+            (scheme, host) => format!("{scheme}://{host}:{port}"),
         };
-        match server.get(url.path()) {
-            None => Ok(HttpResponse {
-                status: 404,
-                headers: BTreeMap::new(),
-                body: "not found".to_owned(),
-            }),
-            Some(Value::String(raw)) => Ok(HttpResponse {
-                status: 200,
-                headers: BTreeMap::new(),
-                body: raw.clone(),
-            }),
-            Some(value) => Ok(HttpResponse {
-                status: 200,
-                headers: BTreeMap::new(),
-                body: value.to_string(),
-            }),
-        }
+        let fails = |code: Option<&str>| TransportError {
+            message: "fetch failed".to_owned(),
+            cause_message: None,
+            code: code.map(str::to_owned),
+        };
+        let speaks_tls = |port: &str| {
+            let end = format!(":{port}");
+            self.servers
+                .keys()
+                .any(|key| key.starts_with("https:") && key.ends_with(&end))
+        };
+        let Some(server) = self.servers.get(&key) else {
+            let code = (!speaks_tls(&port)).then_some(REFUSED);
+            return Err(fails(code));
+        };
+        let answer = server.get(url.path()).or_else(|| server.get("*"));
+        let (status, headers, body) = match answer {
+            None => (404, BTreeMap::new(), json!("not found")),
+            Some(Value::String(word)) if word == "$silent" => {
+                return Err(TransportError::silent(
+                    request.timeout_ms.unwrap_or_default(),
+                ));
+            }
+            Some(Value::String(word)) if word == "$broken" => return Err(fails(None)),
+            Some(answer) => match answer.get("$status").and_then(Value::as_u64) {
+                None => (200, BTreeMap::new(), answer.clone()),
+                Some(status) => (
+                    status as u16,
+                    headers_of(answer.get("$headers")),
+                    answer["$body"].clone(),
+                ),
+            },
+        };
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: body
+                .as_str()
+                .map_or_else(|| body.to_string(), str::to_owned),
+        })
     }
 }
 
+/// Listening sockets written as `address:port`, as an address with a port reads in every system.
+fn listeners_of(value: &Value) -> Vec<Listener> {
+    let sockets = value.as_array().into_iter().flatten();
+    sockets
+        .map(|socket| {
+            let text = socket.as_str().expect("a socket is text");
+            let socket: std::net::SocketAddr = text.parse().expect("a socket parses");
+            Listener {
+                address: socket.ip(),
+                port: socket.port(),
+            }
+        })
+        .collect()
+}
+
 fn discovery_case(input: &Value) -> Value {
-    let servers: BTreeMap<u16, BTreeMap<String, Value>> = input
-        .get("servers")
-        .and_then(Value::as_object)
-        .map(|map| {
-            map.iter()
-                .map(|(port, paths)| {
-                    let paths = paths
-                        .as_object()
-                        .map(|p| p.clone().into_iter().collect())
-                        .unwrap_or_default();
-                    (port.parse().unwrap_or_default(), paths)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let excluded: Vec<u16> = input
-        .get("excludedPorts")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|p| p.as_u64().map(|n| n as u16))
-                .collect()
-        })
-        .unwrap_or_default();
-    let is_dev = input.get("isDev").and_then(Value::as_bool).unwrap_or(false);
+    let excluded: Vec<u16> =
+        serde_json::from_value(input["excludedPorts"].clone()).unwrap_or_default();
+    let is_dev = input["isDev"].as_bool().unwrap_or(false);
     let probes = Arc::new(Mutex::new(BTreeMap::new()));
     let http = LoopbackHttp {
-        servers: Arc::new(servers),
+        servers: Arc::new(input["servers"].as_object().cloned().unwrap_or_default()),
         probes: probes.clone(),
     };
     let catalog = Catalog::bundled();
-    let scanned_ports = ports(&catalog, &excluded, is_dev);
-    let found = Discovery::new(http).scan(&catalog, &scanned_ports, |_| {});
+    let asked = targets(
+        &catalog,
+        &listeners_of(&input["listening"]),
+        &excluded,
+        is_dev,
+    );
+    let scan = Discovery::new(http).scan(&catalog, &asked, |_| {});
     json!({
-        "ports": scanned_ports,
-        "found": found.iter().map(view_json).collect::<Vec<_>>(),
+        "ports": asked.iter().map(|target| target.port).collect::<Vec<_>>(),
+        "found": scan.servers.iter().map(view_json).collect::<Vec<_>>(),
+        "open": scan.open,
+        "silent": scan.silent,
         "probes": probes.lock().unwrap().clone(),
     })
+}
+
+/// The listening ports each system's own output names.
+fn listening_case(input: &Value) -> Value {
+    let lines: Vec<&str> = input["output"]
+        .as_array()
+        .map(|lines| lines.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let output = lines.join("\n");
+    let listeners = match input["system"].as_str().unwrap_or_default() {
+        "linux" => from_proc_net_tcp(&output),
+        "macos" => from_macos_netstat(&output),
+        "windows" => from_windows_netstat(&output.replace('\n', "\r\n")),
+        other => panic!("unknown system {other}"),
+    };
+    let sockets = listeners
+        .iter()
+        .map(|listener| std::net::SocketAddr::new(listener.address, listener.port).to_string());
+    json!(sockets.collect::<Vec<_>>())
 }
 
 /// Listing parsing and the helpers the listings file exercises.
@@ -925,6 +965,7 @@ fn run(area: &str, input: &Value) -> Value {
         "registry" => registry_case(input),
         "remote" => remote_case(input),
         "discovery" => discovery_case(input),
+        "listening" => listening_case(input),
         "usage" => usage_case(input),
         "routing" => routing_case(input),
         other => panic!("no runner for fixture area {other}"),

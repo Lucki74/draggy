@@ -247,6 +247,12 @@ fn take_pending(id: &str) -> Option<Pending> {
         .and_then(|map| map.remove(id))
 }
 
+/// The port the API server listens on, while it runs.
+pub(crate) fn running_port() -> Option<u16> {
+    let server = SERVER.lock().unwrap_or_else(|p| p.into_inner());
+    server.as_ref().map(|(port, _)| *port)
+}
+
 /// The status the renderer sees. The key is shown only while the server is on.
 fn status_value(app: &AppHandle) -> Value {
     let config = read_config(app);
