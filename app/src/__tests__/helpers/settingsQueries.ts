@@ -79,7 +79,7 @@ export const SETTINGS_QUERIES: SettingsQuery[] = [
     ["moteur de recherche", "web", "searchProvider"],
     ["budget mensuel", "usage", "budgetMonthly"],
     ["telephone", "remote", "remoteAccess"],
-    ["reflexion chat", "chat", "thinking"],
+    ["reflexion chat", "chat", "effort"],
     ["dark mode", "appearance", "theme"],
     ["temperture", "api", "apiTemperature"],
   ]),

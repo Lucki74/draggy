@@ -1,3 +1,4 @@
+import { DEPTH_IDS, DEPTHS } from "../research/run";
 import type { IconName } from "../ui/icons/Icon";
 
 /** Every settings page, in three groups: the app as a whole, Chat, and Code. Nothing on a Chat page
@@ -108,16 +109,22 @@ export const searchProviderOptions = (t: Translate) =>
     label: t(`provider_${id.replace(/-/g, "_")}`),
   }));
 
-export const researchDepthOptions = (t: Translate) => [
-  { id: "quick" as const, label: t("researchDepthQuick") },
-  { id: "standard" as const, label: t("researchDepthStandard") },
-  { id: "deep" as const, label: t("researchDepthDeep") },
-];
+const DEPTH_NAMES = { quick: "researchDepthQuick", standard: "researchDepthStandard", deep: "researchDepthDeep" } as const;
+
+/** Each depth with what it may use at most: "Quick: 2 min, 12 pages". */
+export const researchDepthOptions = (t: Translate) =>
+  DEPTH_IDS.map((id) => ({
+    id,
+    label: t("researchDepthLimit")
+      .replace("{depth}", t(DEPTH_NAMES[id]))
+      .replace("{minutes}", String(DEPTHS[id].wallMs / 60_000))
+      .replace("{pages}", String(DEPTHS[id].maxSources)),
+  }));
 
 export const researchKeepOptions = (t: Translate) => [
-  { id: "forever" as const, label: t("keepForever") },
-  { id: "90" as const, label: t("keep90") },
-  { id: "30" as const, label: t("keep30") },
+  { id: "forever" as const, label: t("deleteNever") },
+  { id: "90" as const, label: t("deleteAfter90") },
+  { id: "30" as const, label: t("deleteAfter30") },
 ];
 
 export const newChatStartOptions = (t: Translate) => [

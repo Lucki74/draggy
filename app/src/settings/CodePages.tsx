@@ -61,9 +61,9 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(codeModel) => onUpdate({ codeModel })}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.codeDefaultEffort}
             options={effortOptions(t)}
             onChange={(codeDefaultEffort) => onUpdate({ codeDefaultEffort, codeEffort: codeDefaultEffort })}
@@ -80,7 +80,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <Group title={t("subagentsTitle")}>
-        <Row label={t("subagentsToggle")}>
+        <Row label={t("subagentsToggle")} description={t("subagentsToggleHint")}>
           <Toggle
             checked={settings.subagents !== false}
             onChange={(subagents) => onUpdate({ subagents })}

@@ -13,14 +13,16 @@ export interface DepthSpec {
   minQuestions: number;
   maxQuestions: number;
   targetSources: number;
+  /** Reading stops here, however much time is left. */
+  maxSources: number;
   notesPerQuestion: number;
 }
 
 /** Wall clock is the main limit, so a slow local model takes fewer steps in the same time. */
 export const DEPTHS: Record<Depth, DepthSpec> = {
-  quick: { wallMs: 2 * 60_000, toolCalls: 20, minQuestions: 2, maxQuestions: 3, targetSources: 6, notesPerQuestion: 1 },
-  standard: { wallMs: 10 * 60_000, toolCalls: 80, minQuestions: 4, maxQuestions: 6, targetSources: 20, notesPerQuestion: 2 },
-  deep: { wallMs: 30 * 60_000, toolCalls: 200, minQuestions: 6, maxQuestions: 8, targetSources: 25, notesPerQuestion: 2 },
+  quick: { wallMs: 2 * 60_000, toolCalls: 20, minQuestions: 2, maxQuestions: 3, targetSources: 6, maxSources: 12, notesPerQuestion: 1 },
+  standard: { wallMs: 10 * 60_000, toolCalls: 80, minQuestions: 4, maxQuestions: 6, targetSources: 20, maxSources: 40, notesPerQuestion: 2 },
+  deep: { wallMs: 30 * 60_000, toolCalls: 200, minQuestions: 6, maxQuestions: 8, targetSources: 25, maxSources: 50, notesPerQuestion: 2 },
 };
 
 export const DEPTH_IDS = Object.keys(DEPTHS) as Depth[];
