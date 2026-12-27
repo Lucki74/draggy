@@ -23,7 +23,7 @@ getrandom = "0.4"
 hex = "0.4"
 pbkdf2 = "0.12"
 rusqlite = { version = "0.41", features = ["bundled"] }
-sha1 = "0.10"
+sha1 = "0.11"
 serde = { version = "1", features = ["derive"] }
 # Keeps object keys in insertion order. JavaScript lists array-index keys first, which metrics.rs follows (js::key_order).
 serde_json = { version = "1", features = ["preserve_order", "unbounded_depth"] }
