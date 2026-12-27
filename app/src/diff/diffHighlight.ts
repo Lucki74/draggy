@@ -22,6 +22,8 @@ interface Highlighter {
 }
 
 let loading: Promise<Highlighter> | null = null;
+/** Set once loaded, so that code opened later is drawn in colour at once and not a second time. */
+let ready: Highlighter | null = null;
 
 /** Refractor loads on first use, so the chat bundle does not carry it. */
 function loadHighlighter(): Promise<Highlighter> {
@@ -34,7 +36,8 @@ function loadHighlighter(): Promise<Highlighter> {
     import("refractor/docker"),
   ]).then(([core, ...languages]) => {
     for (const language of languages) core.refractor.register(language.default);
-    return core.refractor as unknown as Highlighter;
+    ready = core.refractor as unknown as Highlighter;
+    return ready;
   });
   return loading;
 }
@@ -90,11 +93,11 @@ export function segmentStyle(classes: string[]): CSSProperties | undefined {
 
 /** Token runs for some lines of a file's diff, or null while the highlighter loads or for plain text. */
 export function useDiffHighlight(path: string, lines: DiffLine[]): Map<DiffLine, Segment[]> | null {
-  const [highlighter, setHighlighter] = useState<Highlighter | null>(null);
+  const [highlighter, setHighlighter] = useState<Highlighter | null>(() => ready);
   const language = prismLanguageOf(path);
 
   useEffect(() => {
-    if (language === "text") return;
+    if (language === "text" || highlighter) return;
     let live = true;
     loadHighlighter().then(
       (loaded) => live && setHighlighter(() => loaded),
@@ -103,7 +106,7 @@ export function useDiffHighlight(path: string, lines: DiffLine[]): Map<DiffLine,
     return () => {
       live = false;
     };
-  }, [language]);
+  }, [language, highlighter]);
 
   return useMemo(() => {
     if (!highlighter || !highlighter.registered(language)) return null;

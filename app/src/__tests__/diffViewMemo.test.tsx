@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import DiffPane from "../diff/DiffPane";
 import { SplitDiffView } from "../diff/SplitDiffView";
 import { UnifiedDiffView } from "../diff/UnifiedDiffView";
@@ -51,6 +51,17 @@ describe.each([
   ["UnifiedDiffView", UnifiedDiffView],
   ["SplitDiffView", SplitDiffView],
 ])("%s", (_name, View) => {
+  it("draws code in colour at once when the highlighter is there already", async () => {
+    const [code] = parseDiff(diffTo("const word = 1;").replaceAll("notes.txt", "notes.ts"));
+    render(<View fileDiff={code} />);
+    await waitFor(() => expect(document.querySelector("span[style]")).toBeTruthy());
+    cleanup();
+    viewRenders.mockClear();
+    render(<View fileDiff={code} />);
+    expect(document.querySelector("span[style]")).toBeTruthy();
+    expect(viewRenders).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a parent render that keeps the same file diff", () => {
     const [fileDiff] = parseDiff(diffTo("new"));
     const parent = (tick: number) => (
