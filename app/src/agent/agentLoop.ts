@@ -86,6 +86,7 @@ import {
   availableTools,
   describeDeferredTools,
   describeToolsForPrompt,
+  fileChange,
   runTool,
   toolDefinitions,
   toolGroup,
@@ -1517,23 +1518,19 @@ async function runTurn(
       return signal.aborted ? refusalFor(name, verdict) : nobodyToAsk(name);
     }
 
-    pushStep({
+    const approval: SearchStep["approval"] = {
       id: stepId,
-      type: "approval",
-      content: host.t("approvalNeeded"),
-      isComplete: false,
-      approval: {
-        id: stepId,
-        tool: name,
-        target,
-        reason: verdict.reason,
-        kind,
-        allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
-        ...(verdict.concern ? { concern: verdict.concern } : {}),
-        ...(leftYolo ? { outside: true } : {}),
-        ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
-      },
-    });
+      tool: name,
+      target,
+      reason: verdict.reason,
+      kind,
+      allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+      ...(verdict.concern ? { concern: verdict.concern } : {}),
+      ...(leftYolo ? { outside: true } : {}),
+      ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
+    };
+    const change = fileChange(name, args, toolContext);
+    pushStep({ id: stepId, type: "approval", content: host.t("approvalNeeded"), isComplete: false, approval: { ...approval, ...(change ? { change } : {}) } });
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
@@ -1547,7 +1544,8 @@ async function runTurn(
       correlationId,
     );
 
-    patchStep(stepId, { answer, isComplete: true });
+    // The edit's own step keeps what changed, so the chat does not store it twice.
+    patchStep(stepId, { answer, isComplete: true, approval });
     syncSteps();
 
     if (answer === "no") return host.unattended ? nobodyToAsk(name) : deniedByUser(name);

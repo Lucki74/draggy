@@ -33,6 +33,8 @@ pub trait EditorFiles: Send + Sync {
 /// The app's own file channels, which take the path as the model wrote it and answer as `fs:read`, `fs:write` and
 /// `fs:edit` answer the window: `{success, path, ...}` or `{success: false, error}`.
 pub trait FileChannels: Send + Sync {
+    /// The workspace these channels write to, which the window needs to read a file from the same place.
+    fn workspace(&self) -> &str;
     fn read(&self, target: &str) -> Value;
     fn write(&self, target: &str, contents: &str) -> Value;
     /// `expected` is the count as the window sends it, `Number(expected) || 1`; the channel reads it as `fs:edit` does.
@@ -366,9 +368,7 @@ impl FilesGroup {
     fn edit_text(&self, target: &str, args: &Value) -> Result<Changed, String> {
         let find = &js::string(args.get("find"));
         let replace = &js::string_or_empty(args.get("replace"));
-        let expected = Some(js::number(args.get("expected")))
-            .filter(|count| *count != 0.0 && !count.is_nan())
-            .unwrap_or(1.0);
+        let expected = expected_count(args);
         if let Some(channels) = &self.channels {
             let edited = answered(channels.edit(target, find, replace, expected))?;
             return Ok(Changed {
@@ -485,6 +485,13 @@ fn editor_text(editor: &dyn EditorFiles, path: &Path) -> Result<String, String> 
     Ok(text)
 }
 
+/// `Number(args.expected) || 1`: how many places an edit means to change.
+fn expected_count(args: &Value) -> f64 {
+    Some(js::number(args.get("expected")))
+        .filter(|count| *count != 0.0 && !count.is_nan())
+        .unwrap_or(1.0)
+}
+
 impl ToolGroup for FilesGroup {
     fn group(&self) -> &'static str {
         "files"
@@ -492,6 +499,24 @@ impl ToolGroup for FilesGroup {
 
     fn specs(&self) -> &[ToolSpec] {
         &self.specs
+    }
+
+    /// As `change` on the tools in `src/tools/files.ts`.
+    fn file_change(&self, name: &str, args: &Value) -> Option<Value> {
+        let workspace = self.channels.as_ref()?.workspace();
+        match name {
+            "write_file" => Some(json!({
+                "workspaceId": workspace,
+                "text": js::string_or_empty(args.get("content")),
+            })),
+            "edit_file" => Some(json!({
+                "workspaceId": workspace,
+                "find": js::string(args.get("find")),
+                "text": js::string_or_empty(args.get("replace")),
+                "times": expected_count(args),
+            })),
+            _ => None,
+        }
     }
 
     fn run(

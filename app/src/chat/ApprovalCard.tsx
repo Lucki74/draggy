@@ -7,6 +7,8 @@ import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
 import { CONCERN_KEY } from "./concerns";
 import { MANY_LINES, plainly } from "./approvalDisplay";
+import { fileName, useShownChange } from "./askedChange";
+import DiffBlock from "./DiffBlock";
 
 export interface ApprovalCardProps {
   step: SearchStep;
@@ -71,6 +73,7 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const pending = Boolean(approval && !step.answer && onAnswer);
   // On a rail the node marks the answer, so the row drops its own icon.
   const onRail = useContext(RailContext);
+  const change = useShownChange(step.answer ? undefined : approval?.change, approval?.target ?? "");
   const approvalId = approval?.id;
   const firstChoice = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLParagraphElement>(null);
@@ -160,6 +163,15 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
           {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
+        </>
+      ) : change && target ? (
+        <>
+          {/* An edit is one either way. Whether a write creates or replaces waits a moment, so the words do not flicker. */}
+          <p className={`mt-2 text-[0.9375rem] font-medium text-text-primary wrap-anywhere ${change.waiting && change.title !== "askChangeFile" ? "invisible" : ""}`}>
+            {t(change.title).replace("{name}", () => fileName(target))}
+          </p>
+          {fileName(target) !== target && <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all">{target}</p>}
+          {!change.waiting && <DiffBlock before={change.before} after={change.after} asked={change} t={t} />}
         </>
       ) : (
         <>

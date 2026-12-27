@@ -601,6 +601,8 @@ struct FixtureTool {
     step: Option<String>,
     /// How long the tool works under its row, which it shows first and completes after.
     run_ms: Option<f64>,
+    /// What a call would write to a file, as the file tools say it.
+    file_change: Option<Value>,
 }
 
 struct FakeTools {
@@ -631,6 +633,10 @@ impl ToolRuntime for SharedTools {
             return ToolAnnotations::default();
         }
         self.inner.borrow().annotations(name)
+    }
+
+    fn file_change(&self, name: &str, _args: &Value) -> Option<Value> {
+        self.inner.borrow().tools.get(name)?.file_change.clone()
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
@@ -765,12 +771,22 @@ impl TurnHost for FakeHost {
         log.approvals.push(
             json!({"tool": request.tool, "target": request.target, "reason": request.reason}),
         );
-        log.events.push(json!({
+        let mut event = json!({
             "type": "approval",
             "tool": request.tool,
             "target": request.target,
             "reason": request.reason,
-        }));
+        });
+        // What the card on screen shows of the change while it waits.
+        let card = log
+            .shown
+            .steps
+            .last()
+            .and_then(|step| step.approval.as_ref());
+        if let Some(change) = card.and_then(|approval| approval.extra.get("change")) {
+            event["change"] = change.clone();
+        }
+        log.events.push(event);
         Some(
             self.state
                 .borrow_mut()
@@ -1251,7 +1267,7 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
-        for field in ["sandbox", "rerouted"] {
+        for field in ["sandbox", "rerouted", "change"] {
             if !approval[field].is_null() {
                 shape["approval"][field] = approval[field].clone();
             }
@@ -1542,6 +1558,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         abort_on_call: flag(tool, "abortOnCall"),
                         step: tool["step"].as_str().map(str::to_string),
                         run_ms: tool["runMs"].as_f64(),
+                        file_change: tool.get("fileChange").cloned(),
                     },
                 )
             })
