@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-li
 import { bareCommand } from "../chat/slashCommands";
 import { useChatSession } from "../chat/useChatSession";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
+import { translations } from "../translations";
 import type { AppSettings, ChatSession } from "../types";
 
 /** The message box keeps what was typed, and says so when something could not be added. */
@@ -14,12 +15,12 @@ vi.mock("../speech", () => ({ ...speech, isSpeechSupported: () => true }));
 const nothing = () => {};
 let nextId = 0;
 
-function open() {
+function open(t = (key: string) => key) {
   const chat = { id: `chat-${++nextId}`, title: "", messages: [{ id: "m", role: "user", content: "Hi" }], updatedAt: 0 } as unknown as ChatSession;
   const onNewChat = vi.fn();
   const settings = {} as AppSettings;
   const view = renderHook(() =>
-    useChatSession({ model: "", chat, surface: "chat", settings, skills: [], onNewChat, onOpenSettings: nothing, onPatchSettings: nothing, t: (key) => key }),
+    useChatSession({ model: "", chat, surface: "chat", settings, skills: [], onNewChat, onOpenSettings: nothing, onPatchSettings: nothing, t }),
   );
   return { ...view, session: () => view.result.current, onNewChat };
 }
@@ -141,6 +142,25 @@ describe("adding files", () => {
     await act(() => session().pickFiles());
     expect(session().attachedFiles.map((file) => file.name)).toEqual(["b.csv"]);
     expect(session().fileErrors).toEqual(["a.mp4 - unsupportedFile"]);
+  });
+
+  it("names the limit of a picked file whose bytes the picker left out, and takes the next one", async () => {
+    video.pick.mockResolvedValue({
+      success: true,
+      files: [
+        { path: "/scan.pdf", name: "scan.pdf", size: 31_000_000, data: null },
+        { path: "/film.mp4", name: "film.mp4", size: 5_000_000_000, data: null },
+        { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
+      ],
+    });
+    const { session } = open((key) => translations.en[key]);
+    await act(() => session().pickFiles());
+    expect(session().fileErrors).toEqual([
+      "scan.pdf is 31 MB, but a document can be at most 25 MB.",
+      "film.mp4 is 5 GB, but a video can be at most 4 GB.",
+    ]);
+    expect(video.import).not.toHaveBeenCalled();
+    expect(session().attachedFiles.map((file) => file.name)).toEqual(["b.csv"]);
   });
 });
 

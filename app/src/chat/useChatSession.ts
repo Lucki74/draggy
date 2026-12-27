@@ -6,10 +6,11 @@ import {
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
-    looksLikeVideo,
     planAttachment,
+    type FileFacts,
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
+import { refusalText } from "./attachmentRefusal";
 import { startVideoIndex } from "./videoStatus";
 import {
     foldWindow,
@@ -383,9 +384,9 @@ export function useChatSession({
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
-    const videoRefusal = (name: string, reply: { code?: string; error: string }) => {
+    const videoRefusal = (file: FileFacts, reply: { code?: string; error: string }) => {
         const key = videoErrorKey(reply.code);
-        return `${name} - ${key ? t(key) : reply.error || t("unsupportedFile")}`;
+        return key || !reply.error ? refusalText(file, key ?? "unsupportedFile", { visionSupported }, t) : `${file.name} - ${reply.error}`;
     };
 
     /** The attachment for an imported video; indexing starts now so it is likely done when a tool asks. */
@@ -415,7 +416,7 @@ export function useChatSession({
             const plan = planAttachment(file, { visionSupported });
 
             if (plan.kind === "reject") {
-                rejected.push(`${file.name} - ${t(plan.reason)}`);
+                rejected.push(refusalText(file, plan.reason, { visionSupported }, t));
                 continue;
             }
 
@@ -433,13 +434,13 @@ export function useChatSession({
                     }
                     const imported = await api.importBytes(file.name, new Uint8Array(await file.arrayBuffer()));
                     if (imported.success) accepted.push(videoAttachment(file.type, imported));
-                    else rejected.push(videoRefusal(file.name, imported));
+                    else rejected.push(videoRefusal(file, imported));
                     continue;
                 }
 
                 if (plan.kind === "image") {
                     if (!(await canDecodeImage(file))) {
-                        rejected.push(`${file.name} - ${t("unreadableImage")}`);
+                        rejected.push(refusalText(file, "unreadableImage", { visionSupported }, t));
                         continue;
                     }
 
@@ -517,15 +518,19 @@ export function useChatSession({
         const files: File[] = [];
         for (const entry of picked.files) {
             const facts = { name: entry.name, size: entry.size, type: "" };
-            if (looksLikeVideo(facts)) {
+            // The picker reads no file over the largest limit, so its size is judged before its bytes are missed.
+            const plan = planAttachment(facts, { visionSupported });
+            if (plan.kind === "reject") {
+                rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
+            } else if (plan.kind === "video") {
                 const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
                     logRendererError("chat", "video import failed", error, { size: entry.size });
                     return { success: false as const, error: "" };
                 });
                 if (imported.success) videos.push(videoAttachment("", imported));
-                else rejected.push(videoRefusal(entry.name, imported));
+                else rejected.push(videoRefusal(facts, imported));
             } else if (entry.data === null) {
-                rejected.push(`${entry.name} - ${t("fileTooLarge")}`);
+                rejected.push(`${entry.name} - ${t("unsupportedFile")}`);
             } else {
                 const bytes = Uint8Array.from(atob(entry.data), (char) => char.charCodeAt(0));
                 const type = looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "";
