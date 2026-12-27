@@ -93,7 +93,7 @@ export default function RemoteAccessPage({ t }: RemoteAccessPageProps) {
   const state = !enabled
     ? t("remoteOff")
     : status?.error
-      ? status.error
+      ? backendError(status.error)
       : status?.connected
         ? t("remoteConnected")
         : status?.running
