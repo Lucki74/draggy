@@ -66,6 +66,33 @@ describe("UserTurn", () => {
     expect(screen.getByText("hi")).toBeTruthy();
   });
 
+  describe("the version arrows", () => {
+    const turn = (totalVersions: number) =>
+      render(<UserTurn msg={{ id: "u1", role: "user", content: "hi" }} idx={0} text="hi" onEditMessage={vi.fn()} onSwitchVersion={vi.fn()} onRewind={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()} totalVersions={totalVersions} currentVersionIndex={totalVersions - 1} t={(key) => translations.en[key]} />);
+    /** What shows only under the pointer or with the focus. */
+    const waits = (node: HTMLElement) => node.closest(".opacity-0") !== null;
+
+    it("stay in sight at the end of the row, while the other buttons wait for the pointer", () => {
+      turn(2);
+      expect(waits(screen.getByText("2 / 2"))).toBe(false);
+      expect(["Copy", "Edit", "Rewind to here"].map((name) => waits(screen.getByRole("button", { name })))).toEqual([true, true, true]);
+      expect(screen.getAllByRole("button").at(-1)?.getAttribute("aria-label")).toBe("Next version");
+    });
+
+    it("say that the earlier versions are kept, in the tooltip and to a screen reader", () => {
+      turn(2);
+      const kept = "Earlier versions and their answers are kept";
+      expect(screen.getByText("2 / 2").title).toBe(kept);
+      for (const name of ["Previous version", "Next version"]) expect(screen.getByRole("button", { name, description: kept })).toBeTruthy();
+    });
+
+    it("are not there for a question that was never edited", () => {
+      turn(1);
+      expect(screen.queryByRole("button", { name: "Previous version" })).toBeNull();
+      expect(screen.queryByText("Earlier versions and their answers are kept")).toBeNull();
+    });
+  });
+
   describe("editing with the keyboard", () => {
     const edit = (onEditMessage: () => void, attachments?: Attachment[]) => {
       render(<UserTurn msg={{ id: "u1", role: "user", content: "hi", attachments }} idx={3} text="hi" onEditMessage={onEditMessage} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()} totalVersions={1} currentVersionIndex={0} t={(key) => translations.en[key]} />);

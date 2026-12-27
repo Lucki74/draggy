@@ -177,48 +177,51 @@ export function UserTurn({
       )}
 
       {!isEditing && (
-        <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
-          <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
-          {typed.trim() !== "" && (
-            <IconButton
-              name={copiedIndex === idx ? "check" : "copy"}
-              size="sm"
-              label={t("copy")}
-              onClick={() => copyToClipboard(typed, idx)}
-            />
-          )}
-          {onEditMessage && (
-            <IconButton
-              ref={editButtonRef}
-              name="pencil-simple"
-              label={forkDisabled ? t("editBusy") : t("edit")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => {
-                setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-                setEditingAt(totalVersions);
-                setEditContent(text);
-              }}
-            />
-          )}
-          {onFork && idx > 0 && (
-            <IconButton
-              name="git-branch"
-              label={forkDisabled ? t("forkBusy") : t("forkChat")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => onFork(idx)}
-            />
-          )}
-          {onRewind && (
-            <IconButton
-              name="arrow-counter-clockwise"
-              label={forkDisabled ? t("rewindBusy") : t("rewindChat")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => onRewind(idx)}
-            />
-          )}
+        <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
+            {typed.trim() !== "" && (
+              <IconButton
+                name={copiedIndex === idx ? "check" : "copy"}
+                size="sm"
+                label={t("copy")}
+                onClick={() => copyToClipboard(typed, idx)}
+              />
+            )}
+            {onEditMessage && (
+              <IconButton
+                ref={editButtonRef}
+                name="pencil-simple"
+                label={forkDisabled ? t("editBusy") : t("edit")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => {
+                  setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
+                  setEditingAt(totalVersions);
+                  setEditContent(text);
+                }}
+              />
+            )}
+            {onFork && idx > 0 && (
+              <IconButton
+                name="git-branch"
+                label={forkDisabled ? t("forkBusy") : t("forkChat")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => onFork(idx)}
+              />
+            )}
+            {onRewind && (
+              <IconButton
+                name="arrow-counter-clockwise"
+                label={forkDisabled ? t("rewindBusy") : t("rewindChat")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => onRewind(idx)}
+              />
+            )}
+          </div>
+          {/* Always in sight: after an edit it is the only sign that the earlier answers are still there. */}
+          <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} note={t("versionsKept")} t={t} />
         </div>
       )}
 
