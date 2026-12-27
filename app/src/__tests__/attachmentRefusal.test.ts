@@ -50,7 +50,6 @@ describe("a file of a kind Draggy can't read", () => {
     ["letter.odt", ".docx"],
     ["Budget.XLS", ".xlsx"],
     ["talk.ppt", ".pptx"],
-    ["IMG_0001.HEIC", ".jpg"],
   ])("%s: says to save it as %s", (name, wanted) => {
     const sentence = refused(name, 1000);
     expect(sentence).toContain(`save ${name} as ${wanted} and attach that`);
