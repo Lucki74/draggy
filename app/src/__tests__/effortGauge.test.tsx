@@ -233,3 +233,24 @@ describe("Ignition", () => {
     expect(screen.getByRole("slider", { name: "Thinking effort" }).classList.contains("is-igniting")).toBe(true);
   });
 });
+
+describe("a model whose provider takes tools only without thinking", () => {
+  it("shows no level as sent and says why when one is picked", () => {
+    const words = t("effortStopsWithTools");
+    render(<EffortGauge value="medium" sent="off" mode="code" allowMaxInChat toolsStopThinking onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />);
+    expect(gauge().getAttribute("aria-valuetext")).toContain(words);
+    expect(screen.queryByRole("status")).toBeNull();
+    click("high");
+    expect(screen.getByRole("status").textContent).toBe(words);
+  });
+
+  it("says so in the composer only while the model has tools", () => {
+    const words = t("effortStopsWithTools");
+    const modelInfo = { contextLength: 8192, capabilities: ["completion", "tools", "thinking"], parameterCount: null, quantization: null, toolsStopThinking: true };
+    render(<ComposerPreview modelInfo={modelInfo} effort="high" />);
+    expect(gauge().getAttribute("aria-valuetext")).toContain(words);
+    cleanup();
+    render(<ComposerPreview modelInfo={modelInfo} effort="high" toolsUnavailable />);
+    expect(gauge().getAttribute("aria-valuetext")).not.toContain(words);
+  });
+});

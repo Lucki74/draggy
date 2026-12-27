@@ -24,6 +24,8 @@ export interface ModelInfo {
   promptProfile?: PromptProfile;
   /** A provider's model that runs on someone else's servers, and is billed or counted there. */
   cloud?: boolean;
+  /** Its provider takes tools from it only with thinking off. */
+  toolsStopThinking?: boolean;
 }
 
 export interface GenerationMetrics {
@@ -212,7 +214,7 @@ export function getModelInfo(model: string): Promise<ModelInfo | null> {
     const remote = remoteModelInfo(model).then((found) => {
       if (!found) modelInfoCache.delete(model);
       return found
-        ? { contextLength: found.contextLength, capabilities: found.capabilities, parameterCount: null, quantization: null, promptProfile: found.promptProfile, cloud: found.cloud }
+        ? { contextLength: found.contextLength, capabilities: found.capabilities, parameterCount: null, quantization: null, promptProfile: found.promptProfile, cloud: found.cloud, toolsStopThinking: found.toolsStopThinking }
         : null;
     });
     modelInfoCache.set(model, remote);

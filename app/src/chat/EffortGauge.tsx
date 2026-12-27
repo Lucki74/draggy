@@ -26,12 +26,17 @@ const LABEL_HALF = 10;
 /** How long the chip naming a new level stays up. */
 export const LABEL_MS = 2000;
 
+const NOTE =
+    "absolute bottom-0 start-full z-30 ms-3 w-56 rounded-sm border border-rule bg-surface-base px-2.5 py-2 text-[0.75rem] leading-5 text-text-secondary shadow-elev-1 float-in";
+
 export interface EffortGaugeProps {
     value: EffortLevel;
     /** The level a turn actually sends; cells above it that did not run get an outline. */
     sent: EffortLevel;
     mode: AppMode;
     allowMaxInChat: boolean;
+    /** The provider takes tools from this model only with thinking off, so no level is sent. */
+    toolsStopThinking?: boolean;
     /** Why the model cannot think. The gauge then shows nothing lit and takes no input. */
     unavailable?: string;
     onChange: (level: EffortLevel) => void;
@@ -49,12 +54,13 @@ interface Drag {
 const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
 
 /** The rail's effort control: five cells that fill from the bottom, Off to Max. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
+export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinking, unavailable, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
     const [drag, setDrag] = useState<Drag | null>(null);
     const [capNote, setCapNote] = useState(false);
+    const [toolsNote, setToolsNote] = useState(false);
     const [announce, setAnnounce] = useState("");
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
@@ -110,6 +116,12 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
         return () => window.clearTimeout(timer);
     }, [capNote]);
 
+    useEffect(() => {
+        if (!toolsNote) return;
+        const timer = window.setTimeout(() => setToolsNote(false), CAP_NOTE_MS);
+        return () => window.clearTimeout(timer);
+    }, [toolsNote]);
+
     /** The highest allowed level at or under the given one. */
     const clampDown = (level: EffortLevel) => {
         let at = indexOf(level);
@@ -123,6 +135,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
             return;
         }
         setCapNote(false);
+        setToolsNote(Boolean(toolsStopThinking) && level !== "off");
         if (level !== value) onChange(level);
     };
 
@@ -185,7 +198,8 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
     const shownAt = disabled ? 0 : indexOf(shown);
     const sentAt = indexOf(sent);
     const label = t(EFFORT_LABELS[value]);
-    const sentNote = sent !== value ? ` · ${t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]))}` : "";
+    const why = toolsStopThinking ? t("effortStopsWithTools") : t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]));
+    const sentNote = sent !== value ? ` · ${why}` : "";
     const title = unavailable ?? `${t("effort")}: ${label} (${keyLabel("Mod+Shift+E")})${sentNote}`;
 
     return (
@@ -275,11 +289,13 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, unavailable, on
                     ))}
                 </span>
             )}
+            {toolsNote && toolsStopThinking && (
+                <div role="status" className={NOTE}>
+                    {t("effortStopsWithTools")}
+                </div>
+            )}
             {capNote && (
-                <div
-                    role="status"
-                    className="absolute bottom-0 start-full z-30 ms-3 w-56 rounded-sm border border-rule bg-surface-base px-2.5 py-2 text-[0.75rem] leading-5 text-text-secondary shadow-elev-1 float-in"
-                >
+                <div role="status" className={NOTE}>
                     {t("effortMaxOffInChat")}{" "}
                     <button
                         type="button"

@@ -10,6 +10,7 @@ use super::common::{
     either, function_tools, hosted, level_of, non_empty, output_limit, quirk, refusal,
     response_arguments_text, text_of, text_or_empty, think_of,
 };
+use crate::catalog::tools_stop_thinking;
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
 use crate::js::{json_text, to_string, truthy};
@@ -49,6 +50,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
             })
         })
         .collect();
+    let no_thinking = !tools.is_empty() && tools_stop_thinking(conn.entry.as_ref(), model);
     if !tools.is_empty() {
         payload.insert("tools".to_owned(), Value::Array(tools));
     }
@@ -70,7 +72,10 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
 
     // A reasoning model always reasons; "low" is the least the pill can ask, never an omitted default.
     let think = think_of(req);
-    if truthy(quirk(conn, "reasoningEffort"))
+    if no_thinking {
+        // Chat Completions takes this model's tools with no other level, and most default to medium.
+        payload.insert("reasoning_effort".to_owned(), json!("none"));
+    } else if truthy(quirk(conn, "reasoningEffort"))
         && let Some(on) = think
     {
         payload.insert(

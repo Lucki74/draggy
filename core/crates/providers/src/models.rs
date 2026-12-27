@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 use crate::adapters::common::ListedModel;
 use crate::adapters::{anthropic, gemini, ollama, openai};
 use crate::autopin::{PinPlan, is_noise, plan_pins};
-use crate::catalog::{CatalogEntry, capabilities_for};
+use crate::catalog::{CatalogEntry, capabilities_for, tools_stop_thinking};
 use crate::errors::{from_network, from_response_text};
 use crate::http::{HttpClient, HttpRequest, Method};
 use crate::js::{count_or_none, truthy};
@@ -59,6 +59,9 @@ pub struct ModelInfo {
     pub pinned: bool,
     /// Left unticked by a first look: not a chat model, or a dated snapshot of another listed id.
     pub noise: bool,
+    /// The provider takes tools from it only with thinking off, so a turn with tools does not think.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tools_stop_thinking: bool,
     #[serde(rename = "override")]
     pub override_flags: Option<ModelOverride>,
 }
@@ -444,6 +447,7 @@ fn describe(
         cloud: entry.is_none_or(|entry| entry.kind != "local") || model.cloud,
         pinned: instance.pinned_models.contains(&model.id),
         noise: is_noise(entry, &model.id, listed),
+        tools_stop_thinking: tools_stop_thinking(entry, &model.id),
         override_flags,
     }
 }

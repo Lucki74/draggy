@@ -36,7 +36,8 @@
     ],
     "quirks": {
       "maxTokensField": "max_completion_tokens",
-      "reasoningEffort": true
+      "reasoningEffort": true,
+      "toolsStopThinking": "^gpt-(5\\.[456]|6-(luna|sol))"
     },
     "vendor": "openai",
     "image": {
