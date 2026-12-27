@@ -644,6 +644,7 @@ fn environment() -> PromptEnvironment {
         sandbox_network: false,
         sandbox_tools: Vec::new(),
         browser_absence: None,
+        drawing_scripts: false,
     }
 }
 
@@ -1445,6 +1446,7 @@ fn continuing_a_truncated_answer_keeps_the_earlier_text_and_appends_to_it() {
         content: "Once upon a time".to_string(),
         text_content: "Once upon a time".to_string(),
         steps: Vec::new(),
+        ..Seed::default()
     });
     let result = run_ok(&mut h, &turn);
 
@@ -1906,6 +1908,7 @@ fn continuation(steps: Vec<SearchStep>) -> TurnRequest {
         content: "I have started the report".to_string(),
         text_content: "I have started the report".to_string(),
         steps,
+        ..Seed::default()
     });
     turn
 }
@@ -2024,6 +2027,7 @@ fn seam_turn() -> TurnRequest {
         content: CUT_OFF.to_string(),
         text_content: CUT_OFF.to_string(),
         steps: Vec::new(),
+        ..Seed::default()
     });
     turn
 }
@@ -4368,6 +4372,7 @@ fn a_model_without_tools_is_not_told_about_library_code_execution_or_skills() {
         sandbox_network: false,
         sandbox_tools: Vec::new(),
         browser_absence: None,
+        drawing_scripts: false,
     };
     let prepared = prepared(&turn, &mut skills);
     let system = &prepared.wire[0].content;

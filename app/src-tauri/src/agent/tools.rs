@@ -158,7 +158,10 @@ fn registry_for(
                     .with_workspace(setup.workspace_id.clone())
                     .with_chat(run.chat_id.clone())
                     .with_model_start(setup.research_model_start != Some(false))
-                    .with_approver(Arc::new(AppResearchApprover(run.clone())))
+                    .with_approver(Arc::new(AppResearchApprover {
+                        run: run.clone(),
+                        max_depth: setup.research_max_depth,
+                    }))
                     .with_prior_search(storage);
             if let Some(depth) = setup.research_max_depth {
                 research = research.with_max_depth(depth);
@@ -438,7 +441,11 @@ pub(crate) fn files_group(
 }
 
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.
-pub struct AppResearchApprover(pub RunContext);
+pub struct AppResearchApprover {
+    pub run: RunContext,
+    /// The deepest research the settings allow, so the card offers nothing above it.
+    pub max_depth: Option<Depth>,
+}
 
 /// Plain-text summary of a research plan, matching `planText` in `app/src/tools/research.ts`.
 fn research_plan_text(plan: &ResearchPlan) -> String {
@@ -459,7 +466,7 @@ fn research_plan_text(plan: &ResearchPlan) -> String {
 
 impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
     fn approve(&self, plan: &ResearchPlan) -> Option<ResearchPlan> {
-        let run = &self.0;
+        let run = &self.run;
         let id = format!("{}-plan-{}", run.run_id, plan_number());
         run.prompts
             .research_plan(&run.run_id, &id, &run.cancel, || {
@@ -476,7 +483,7 @@ impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> Option<ResearchPlan> {
-        let run = &self.0;
+        let run = &self.run;
         let id = ctx.new_id();
         let mut question_extra = serde_json::Map::new();
         question_extra.insert("id".to_owned(), json!(id));
@@ -484,6 +491,9 @@ impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
         question_extra.insert("multiple".to_owned(), json!(false));
         let mut step_extra = serde_json::Map::new();
         step_extra.insert("researchPlan".to_owned(), json!(plan));
+        if let Some(depth) = self.max_depth {
+            step_extra.insert("researchMaxDepth".to_owned(), json!(depth));
+        }
         ctx.steps.push(SearchStep {
             id: Some(id.clone()),
             kind: "research_plan".to_owned(),

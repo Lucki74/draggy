@@ -13,6 +13,11 @@ export function isEmbeddingModel(capabilities: string[] | undefined): boolean {
   return capabilities?.includes("embedding") ?? false;
 }
 
+/** Whether this model can look at a picture. */
+export function canSee(capabilities: string[] | undefined): boolean {
+  return capabilities?.includes("vision") ?? false;
+}
+
 /** Whether this model draws pictures. They have a folder of their own, and this keeps one that
  * strays out of every chat list anyway. */
 /** What the app cannot run yet, so a model that does only these is not offered for download. */

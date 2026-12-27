@@ -13,9 +13,9 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::{Discovery, Progress, ports};
+use draggy_providers::discovery::{Discovery, Progress, REFUSED, Target, targets};
 use draggy_providers::http::{
-    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, TransportError, read_text,
+    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, Method, TransportError, read_text,
 };
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
@@ -323,8 +323,8 @@ impl HttpClient for &Loopback {
         let url = url::Url::parse(&request.url).unwrap();
         let refused = TransportError {
             message: "fetch failed".to_owned(),
-            cause_message: Some("ECONNREFUSED".to_owned()),
-            code: None,
+            cause_message: None,
+            code: Some(REFUSED.to_owned()),
         };
         let listing = self.listings.get(&url.port().unwrap()).ok_or(refused)?;
         let (status, body) = match url.path() {
@@ -339,19 +339,37 @@ impl HttpClient for &Loopback {
     }
 }
 
+/// The usual ports of a scan that found nothing in the system's table.
+fn usual(catalog: &Catalog) -> Vec<Target> {
+    targets(catalog, &[], &[], false)
+}
+
+/// One usual port on 127.0.0.1.
+fn port(port: u16) -> [Target; 1] {
+    [Target {
+        port,
+        hosts: vec![std::net::Ipv4Addr::LOCALHOST.into()],
+        usual: true,
+    }]
+}
+
 #[test]
-fn a_probe_of_a_local_server_gives_up_within_its_400_millisecond_timeout() {
-    let net = Loopback::default();
+fn a_scan_sends_only_plain_gets_with_a_time_limit_and_no_headers() {
+    let net = Loopback {
+        listings: HashMap::from([(8000, "{}")]),
+        ..Loopback::default()
+    };
     let catalog = Catalog::bundled();
-    let found = Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
-    assert!(found.is_empty());
+    let scan = Discovery::new(&net).scan(&catalog, &usual(&catalog), |_| {});
+    assert!(scan.servers.is_empty());
     let requests = net.requests.lock().unwrap();
-    assert!(!requests.is_empty());
-    assert!(
-        requests
-            .iter()
-            .all(|r| r.timeout_ms == Some(400) && r.url.starts_with("http://127.0.0.1:"))
-    );
+    assert!(requests.len() > 30);
+    for request in requests.iter() {
+        assert_eq!(request.method, Method::Get);
+        assert!(request.url.starts_with("http://127.0.0.1:"));
+        assert!(request.headers.is_empty() && request.body.is_none());
+        assert!(request.timeout_ms.is_some_and(|limit| limit <= 5_000));
+    }
 }
 
 #[test]
@@ -362,12 +380,14 @@ fn a_scan_reports_each_port_as_it_is_checked_and_what_it_found() {
         ..Loopback::default()
     };
     let catalog = Catalog::bundled();
-    let scanned = ports(&catalog, &[], false);
+    let scanned = usual(&catalog);
     let total = scanned.len();
     let seen = Mutex::new(Vec::new());
-    let found = Discovery::new(&net).scan(&catalog, &scanned, |progress| {
-        seen.lock().unwrap().push(progress)
-    });
+    let found = Discovery::new(&net)
+        .scan(&catalog, &scanned, |progress| {
+            seen.lock().unwrap().push(progress)
+        })
+        .servers;
     let seen = seen.into_inner().unwrap();
     assert_eq!(found.len(), 2);
     assert_eq!(
@@ -394,7 +414,7 @@ fn a_scan_probes_ports_side_by_side() {
         ..Loopback::default()
     };
     let catalog = Catalog::bundled();
-    Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
+    Discovery::new(&net).scan(&catalog, &usual(&catalog), |_| {});
     assert!(
         net.most_open.load(Ordering::SeqCst) > 1,
         "ports are probed at the same time, not one after another"
@@ -403,7 +423,10 @@ fn a_scan_probes_ports_side_by_side() {
 
 #[test]
 fn draggys_own_ports_are_left_out_of_the_scan() {
-    let scanned = ports(&Catalog::bundled(), &[8080, 11500], true);
+    let scanned: Vec<u16> = targets(&Catalog::bundled(), &[], &[8080, 11500], true)
+        .iter()
+        .map(|target| target.port)
+        .collect();
     assert!(!scanned.contains(&8080));
     assert!(!scanned.contains(&5173));
     assert!(scanned.contains(&11434));
@@ -494,7 +517,9 @@ impl HttpClient for &StreamingNet {
 #[test]
 fn a_probe_stops_reading_a_body_past_one_mebibyte() {
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(4 * 1024 * 1024))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert!(found.is_empty(), "a cut-off listing is not a server");
     assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024);
 }
@@ -502,12 +527,16 @@ fn a_probe_stops_reading_a_body_past_one_mebibyte() {
 #[test]
 fn a_probe_reads_a_listing_of_one_mebibyte_but_not_one_byte_more() {
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].base_url, "http://127.0.0.1:3000/v1");
 
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024 + 1))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert!(found.is_empty());
 }
 
@@ -517,7 +546,9 @@ fn a_huge_metrics_page_does_not_hide_vllm_on_port_8000() {
         (":8000/metrics", vec![b'#'; 2 * 1024 * 1024]),
         (":8000/version", br#"{"version":"0.11.0"}"#.to_vec()),
     ]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[8000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(8000), |_| {})
+        .servers;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].server_type, "vllm");
     assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024 + 64);
@@ -730,6 +761,94 @@ fn a_multi_byte_character_split_across_reads_is_read_whole() {
     assert!(splitter.push(&euro[..1]).is_empty());
     assert_eq!(splitter.push(&euro[1..]).len(), 0);
     assert_eq!(splitter.push(b"\n"), vec!["€".to_owned()]);
+}
+
+/// Splits all the bytes at once, the answer any way of cutting them must give.
+fn lines_of(bytes: &[u8]) -> (Vec<String>, String) {
+    let mut lines: Vec<String> = bytes
+        .split(|byte| *byte == b'\n')
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
+    let rest = lines.pop().unwrap_or_default();
+    (lines, rest)
+}
+
+/// Pushes the pieces one by one and checks that each line comes out with the piece that ends it.
+fn assert_pieces_split_whole(pieces: &[&[u8]]) {
+    let mut splitter = LineSplitter::default();
+    let mut received = Vec::new();
+    let mut lines = Vec::new();
+    for piece in pieces {
+        received.extend_from_slice(piece);
+        lines.extend(splitter.push(piece));
+        assert_eq!(lines, lines_of(&received).0, "pieces: {pieces:?}");
+    }
+    let rest = lines_of(&received).1;
+    assert_eq!(splitter.take_rest(), rest, "pieces: {pieces:?}");
+    assert_eq!(splitter.take_rest(), "");
+}
+
+#[test]
+fn every_cut_of_a_stream_gives_the_same_lines() {
+    let stream = "data: €\r\n\r\ndata: a\rb\n\n\n😀\r".as_bytes();
+    let single_bytes: Vec<&[u8]> = stream.chunks(1).collect();
+    assert_pieces_split_whole(&single_bytes);
+    for first in 0..=stream.len() {
+        for second in first..=stream.len() {
+            assert_pieces_split_whole(&[
+                &stream[..first],
+                &stream[first..second],
+                &stream[second..],
+            ]);
+        }
+    }
+}
+
+#[test]
+fn random_streams_cut_at_random_give_the_same_lines() {
+    let parts: [&[u8]; 9] = [
+        b"\n",
+        b"\r\n",
+        b"\r",
+        b"\n\n",
+        b"data: {\"a\":1}",
+        "é€😀".as_bytes(),
+        b"\xff\xe2\x82",
+        b"data: [DONE]",
+        b"a longer run of text with no line end in it",
+    ];
+    let mut seed = 0x2545_f491_u32;
+    let mut random = move |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % limit
+    };
+    for _ in 0..2_000 {
+        let mut stream = Vec::new();
+        for _ in 0..random(24) {
+            stream.extend_from_slice(parts[random(parts.len())]);
+        }
+        let longest = 1 + random(40);
+        let mut pieces: Vec<&[u8]> = Vec::new();
+        let mut unread = stream.as_slice();
+        while !unread.is_empty() {
+            let (piece, later) = unread.split_at(random(longest + 1).min(unread.len()));
+            pieces.push(piece);
+            unread = later;
+        }
+        assert_pieces_split_whole(&pieces);
+    }
+}
+
+#[test]
+fn a_splitter_that_was_reset_or_emptied_starts_over() {
+    let mut splitter = LineSplitter::default();
+    assert!(splitter.push(b"a long partial line").is_empty());
+    splitter.reset();
+    assert_eq!(splitter.push(b"b\nc"), vec!["b".to_owned()]);
+    assert_eq!(splitter.take_rest(), "c");
+    assert_eq!(splitter.push(b"\nd\n"), vec![String::new(), "d".to_owned()]);
 }
 
 #[test]

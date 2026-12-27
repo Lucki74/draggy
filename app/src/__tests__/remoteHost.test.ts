@@ -140,6 +140,8 @@ describe("requests from a paired device", () => {
     );
     const context = runs.setChatContext.mock.calls[0][1];
     expect(context.permission).toBeUndefined();
+    // A drawing on the phone is a still picture, so the model must not count on its scripts.
+    expect(context.environment.drawingScripts).toBe(false);
     expect(context.getPermission().mode).toBe("ask");
     expect(runs.send).toHaveBeenCalledWith("c1", "Run it", [], undefined, undefined, "phone");
   });
@@ -171,6 +173,19 @@ describe("requests from a paired device", () => {
     const reply = await call("chats.approve", { approvalId: "a1", answer: "once" }, "second-device");
     expect(reply.error).toBeUndefined();
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "once");
+  });
+
+  it("lets a device approve or turn down a research plan, and marks its chat as waiting", async () => {
+    const plan = { question: "Q?", subQuestions: ["One"], depth: "quick", sources: ["web"] } as const;
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const { call, runs } = setup([chat({ messages: [message({ steps: [step as never] })] })]);
+    runs.running = ["c1"];
+    expect((await call("start")).value).toMatchObject({ chats: [{ id: "c1", status: "waiting" }] });
+    const reply = { choices: ["approve"], text: JSON.stringify({ ...plan, depth: "standard" }) };
+    expect((await call("chats.answer", { questionId: "p1", reply })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", reply);
+    expect((await call("chats.answer", { questionId: "p1", reply: null })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", null);
   });
 
   it("keeps running chats when offline but stops only the revoked device's turn", async () => {

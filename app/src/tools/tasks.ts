@@ -2,6 +2,7 @@ import { registerTools } from "./registry";
 import type { ToolEnvironment, ToolSpec } from "./registry";
 import type { BackgroundTask, TaskInboxItem } from "../types";
 import { NO_SANDBOX } from "../app/sandbox";
+import { toolFlags } from "../agent/permissions";
 
 /** The tools for commands that keep running in the background: read their output, wait for them, end
  * them, and type into one. A task belongs to the chat that started it. */
@@ -120,7 +121,7 @@ const taskOutput: ToolSpec = {
   },
   required: ["task_id"],
   usage: '{"task_id": "t1", "tail": 40} → the last 40 lines the task has printed',
-  annotations: { readOnly: true, readOnlyHint: true, idempotent: false, idempotentHint: false, destructive: false, destructiveHint: false, openWorld: false, openWorldHint: false },
+  annotations: toolFlags({ readOnly: true }),
   available,
   run: async (args, ctx) => {
     const tasks = api();
@@ -143,7 +144,7 @@ const taskList: ToolSpec = {
   parameters: {},
   required: [],
   usage: "{} → every background task in this chat",
-  annotations: { readOnly: true, readOnlyHint: true, idempotent: true, idempotentHint: true, destructive: false, destructiveHint: false, openWorld: false, openWorldHint: false },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available,
   run: async (_args, ctx) => {
     const tasks = api();
@@ -162,7 +163,7 @@ const taskStop: ToolSpec = {
   parameters: { task_id: taskId },
   required: ["task_id"],
   usage: '{"task_id": "t1"} → stops that task',
-  annotations: { sandboxed: true, destructive: false, destructiveHint: false, idempotent: true, idempotentHint: true, readOnly: false, readOnlyHint: false, openWorld: false, openWorldHint: false },
+  annotations: toolFlags({ sandboxed: true, idempotent: true }),
   available,
   run: async (args, ctx) => {
     const tasks = api();
@@ -191,7 +192,7 @@ const taskWait: ToolSpec = {
   },
   required: ["task_id"],
   usage: '{"task_id": "t1", "until": "ready on"} → returns once the server prints that, or after 30 seconds',
-  annotations: { readOnly: true, readOnlyHint: true, idempotent: false, idempotentHint: false, destructive: false, destructiveHint: false, openWorld: false, openWorldHint: false },
+  annotations: toolFlags({ readOnly: true }),
   available,
   run: async (args, ctx) => {
     const tasks = api();

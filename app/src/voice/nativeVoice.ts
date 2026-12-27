@@ -4,6 +4,7 @@ import { DUCK_GAIN } from "./voiceEngine";
 import playerUrl from "./playerWorklet.ts?worker&url";
 import { logRendererEvent, logSwallow } from "../logger";
 import { uiFill } from "../i18n";
+import { toBase64 } from "../utils";
 import type { ChunkLimits } from "./chunker";
 import type { Utterance } from "./conversation";
 import type { PlayerReport } from "./playerWorklet";
@@ -28,18 +29,9 @@ const SECONDS_PER_CHARACTER = 0.06;
 /** Rust splits sentences itself, so each is handed over the moment it is complete. */
 export const NATIVE_CHUNKS: ChunkLimits = { min: 0, max: 220 };
 
-/** The bytes a call may spread onto the stack at once. */
-const BYTES_PER_CALL = 8192;
-
-/** Little-endian float samples as base64. One 512-sample frame is a single call with no copy of the audio. */
-export function encodeFloat32Base64(frame: Float32Array): string {
-  const bytes = new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);
-  let binary = "";
-  for (let start = 0; start < bytes.length; start += BYTES_PER_CALL) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(start, start + BYTES_PER_CALL) as unknown as number[]);
-  }
-  return btoa(binary);
-}
+/** Little-endian float samples as base64, with no copy of the audio. */
+export const encodeFloat32Base64 = (frame: Float32Array): string =>
+  toBase64(new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength));
 
 /** Rust's 16-bit samples as the floats Web Audio plays. */
 export function pcmToFloat32(pcm: readonly number[]): Float32Array<ArrayBuffer> {

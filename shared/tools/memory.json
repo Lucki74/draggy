@@ -21,7 +21,7 @@
           },
           "title": {
             "type": "string",
-            "description": "A short title, such as \"Plays jazz guitar\". Needed for add."
+            "description": "A short title. Needed for add."
           },
           "text": {
             "type": "string",

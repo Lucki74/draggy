@@ -7,7 +7,6 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::http::{HttpClient, HttpError, HttpRequest, Method};
-use crate::js::{encode_uri_component, is_js_space, js_trim, to_js_string};
 use crate::policy::UrlPolicy;
 use crate::search::Status;
 
@@ -43,7 +42,7 @@ struct PaperFields {
 
 /// `text.trim()` for a whitespace run collapsed to one space, as `clip` and the tag reader use.
 fn flatten(text: &str) -> String {
-    text.split(is_js_space)
+    text.split(draggy_js::is_space)
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -53,7 +52,7 @@ fn flatten(text: &str) -> String {
 fn clip(text: &str, max: usize) -> String {
     let flat = flatten(text);
     if flat.encode_utf16().count() > max {
-        format!("{}…", crate::js::utf16_prefix(&flat, max - 1))
+        format!("{}…", draggy_js::utf16_prefix(&flat, max - 1))
     } else {
         flat
     }
@@ -80,7 +79,7 @@ fn strip_tags(text: &str) -> String {
 
 /// `normaliseDoi`: strips a doi.org URL or `doi:` prefix, lowercases, and keeps only a `10.NNNN/` shaped value.
 pub fn normalise_doi(value: &str) -> String {
-    let mut doi = js_trim(value);
+    let mut doi = draggy_js::trim(value);
     for prefix in [
         "https://doi.org/",
         "http://doi.org/",
@@ -121,7 +120,7 @@ fn is_doi_shape(doi: &str) -> bool {
 /// `authorLine`: up to three names joined, then `et al.` when there are more.
 fn author_line(names: impl Iterator<Item = String>) -> String {
     let list: Vec<String> = names
-        .map(|name| js_trim(&name).to_owned())
+        .map(|name| draggy_js::trim(&name).to_owned())
         .filter(|name| !name.is_empty())
         .collect();
     match list.len() {
@@ -177,7 +176,7 @@ fn year_of(value: &Value) -> Option<i64> {
 fn label_part(value: &Value) -> String {
     match value {
         Value::Null => "undefined".to_owned(),
-        other => to_js_string(other),
+        other => draggy_js::to_string(other),
     }
 }
 
@@ -407,7 +406,7 @@ pub fn parse_wiki_search(body: &str) -> Result<Vec<SourceResult>, serde_json::Er
                 title: title.to_owned(),
                 url: format!(
                     "https://en.wikipedia.org/wiki/{}",
-                    encode_uri_component(&title.replace(' ', "_"))
+                    draggy_js::encode_uri_component(&title.replace(' ', "_"))
                 ),
                 snippet: clip(&strip_tags(text(&row["snippet"])), SNIPPET_MAX),
                 source: "wikipedia",
@@ -461,7 +460,7 @@ pub fn parse_github(body: &str) -> Result<Vec<SourceResult>, serde_json::Error> 
             };
             let stars = match &row["stargazers_count"] {
                 Value::Null => "0".to_owned(),
-                count => to_js_string(count),
+                count => draggy_js::to_string(count),
             };
             SourceResult {
                 title: text(&row["full_name"]).to_owned(),
@@ -642,12 +641,15 @@ async fn openalex<H: HttpClient>(
     let key = if deps.keys.openalex.is_empty() {
         String::new()
     } else {
-        format!("&api_key={}", encode_uri_component(&deps.keys.openalex))
+        format!(
+            "&api_key={}",
+            draggy_js::encode_uri_component(&deps.keys.openalex)
+        )
     };
     let fields = "display_name,doi,id,publication_year,authorships,abstract_inverted_index,primary_location,open_access";
     let url = format!(
         "https://api.openalex.org/works?search={}&per-page={PER_PROVIDER}&select={fields}{key}",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "api.openalex.org", url, JSON_ACCEPT).await?,
@@ -661,7 +663,7 @@ async fn arxiv<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://export.arxiv.org/api/query?search_query=all:{}&max_results={PER_PROVIDER}",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     let body = request(deps, "export.arxiv.org", url, "application/atom+xml").await?;
     Ok(body.map_or_else(Vec::new, |xml| parse_arxiv(&xml)))
@@ -673,7 +675,7 @@ async fn crossref<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://api.crossref.org/works?query={}&rows={PER_PROVIDER}&select=DOI,title,author,issued,URL,abstract",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "api.crossref.org", url, JSON_ACCEPT).await?,
@@ -685,7 +687,7 @@ async fn crossref<H: HttpClient>(
 async fn with_summary<H: HttpClient>(deps: &Deps<'_, H>, row: SourceResult) -> SourceResult {
     let url = format!(
         "https://en.wikipedia.org/api/rest_v1/page/summary/{}",
-        encode_uri_component(&row.title.replace(' ', "_"))
+        draggy_js::encode_uri_component(&row.title.replace(' ', "_"))
     );
     let body = request(deps, "en.wikipedia.org", url, JSON_ACCEPT).await;
     match body.and_then(|body| parsed(body, parse_wiki_summary)) {
@@ -708,7 +710,7 @@ async fn wikipedia<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit={PER_PROVIDER}&format=json&origin=*",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     let mut found: Vec<SourceResult> = parsed(
         request(deps, "en.wikipedia.org", url, JSON_ACCEPT).await?,
@@ -730,7 +732,7 @@ async fn wikidata<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://www.wikidata.org/w/api.php?action=wbsearchentities&search={}&language=en&limit=4&format=json&origin=*",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "www.wikidata.org", url, JSON_ACCEPT).await?,
@@ -744,7 +746,7 @@ async fn github<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://api.github.com/search/repositories?q={}&per_page={PER_PROVIDER}",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "api.github.com", url, JSON_ACCEPT).await?,
@@ -755,7 +757,7 @@ async fn github<H: HttpClient>(
 async fn npm<H: HttpClient>(deps: &Deps<'_, H>, query: &str) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://registry.npmjs.org/-/v1/search?text={}&size=4",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "registry.npmjs.org", url, JSON_ACCEPT).await?,
@@ -779,7 +781,10 @@ async fn pypi<H: HttpClient>(deps: &Deps<'_, H>, query: &str) -> Result<Vec<Sour
     let Some(name) = pypi_name(query) else {
         return Ok(Vec::new());
     };
-    let url = format!("https://pypi.org/pypi/{}/json", encode_uri_component(&name));
+    let url = format!(
+        "https://pypi.org/pypi/{}/json",
+        draggy_js::encode_uri_component(&name)
+    );
     parsed(
         request(deps, "pypi.org", url, JSON_ACCEPT).await?,
         parse_pypi,
@@ -792,7 +797,7 @@ async fn crates<H: HttpClient>(
 ) -> Result<Vec<SourceResult>, String> {
     let url = format!(
         "https://crates.io/api/v1/crates?q={}&per_page=4",
-        encode_uri_component(query)
+        draggy_js::encode_uri_component(query)
     );
     parsed(
         request(deps, "crates.io", url, JSON_ACCEPT).await?,
@@ -901,107 +906,4 @@ pub async fn search_source<H: HttpClient>(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::future::{Future, ready};
-    use std::sync::Mutex;
-
-    use super::*;
-    use crate::http::HttpResponse;
-
-    #[test]
-    fn pypi_takes_only_exact_package_names() {
-        assert_eq!(pypi_name("  Requests "), Some("requests".to_owned()));
-        assert_eq!(
-            pypi_name("zope.interface"),
-            Some("zope.interface".to_owned())
-        );
-        assert_eq!(pypi_name("python tools"), None);
-        assert_eq!(pypi_name("-leading"), None);
-        assert_eq!(pypi_name(""), None);
-    }
-
-    /// GitHub answers one repository; every other service is rate limited. Records each request.
-    #[derive(Default)]
-    struct OnlyGithub(Mutex<Vec<HttpRequest>>);
-
-    impl HttpClient for OnlyGithub {
-        fn send(
-            &self,
-            request: HttpRequest,
-        ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
-            let github = request.url.starts_with("https://api.github.com/");
-            let final_url = request.url.clone();
-            self.0.lock().unwrap().push(request);
-            ready(Ok(if github {
-                HttpResponse {
-                    status: 200,
-                    body: r#"{"items":[{"full_name":"a/b","html_url":"https://github.com/a/b","description":"d","language":"Rust","stargazers_count":3}]}"#.to_owned(),
-                    final_url,
-                }
-            } else {
-                HttpResponse {
-                    status: 429,
-                    body: String::new(),
-                    final_url,
-                }
-            }))
-        }
-    }
-
-    #[test]
-    fn a_code_search_merges_what_answered_and_sends_the_github_key() {
-        let http = OnlyGithub::default();
-        let keys = SourceKeys {
-            openalex: String::new(),
-            github: "token".to_owned(),
-        };
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let outcome = runtime.block_on(search_source(&http, "code", "serde", "3.0.0", &keys));
-        assert_eq!(outcome.status, Status::Ok);
-        assert_eq!(outcome.provider, Some("code"));
-        assert_eq!(outcome.tried, ["github", "npm", "pypi", "crates"]);
-        assert_eq!(outcome.results[0].url, "https://github.com/a/b");
-        let sent = http.0.lock().unwrap();
-        let github = sent
-            .iter()
-            .find(|request| request.url.starts_with("https://api.github.com/"))
-            .unwrap();
-        assert!(
-            github
-                .headers
-                .contains(&("Authorization".to_owned(), "Bearer token".to_owned()))
-        );
-        assert!(github.headers.contains(&(
-            "User-Agent".to_owned(),
-            "Draggy/3.0.0 (+https://draggy.org)".to_owned()
-        )));
-    }
-
-    #[test]
-    fn every_service_down_is_unavailable_and_an_unknown_kind_is_empty() {
-        let http = OnlyGithub::default();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let papers = runtime.block_on(search_source(
-            &http,
-            "papers",
-            "q",
-            "1",
-            &SourceKeys::default(),
-        ));
-        assert_eq!(papers.status, Status::Unavailable);
-        assert!(papers.results.is_empty());
-        let other = runtime.block_on(search_source(
-            &http,
-            "maps",
-            "q",
-            "1",
-            &SourceKeys::default(),
-        ));
-        assert_eq!(other.status, Status::Empty);
-        assert!(other.tried.is_empty());
-    }
-}
+mod tests;

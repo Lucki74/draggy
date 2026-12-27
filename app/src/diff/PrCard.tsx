@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { ExternalLink } from "../ui/ExternalLink";
 import { logRendererError } from "../logger";
 import type { GithubCheck, GithubPrCard } from "../types";
+import { backendError } from "../backendErrors";
 
 interface PrCardProps {
   workspaceId: string;
@@ -55,10 +56,10 @@ export function PrCard({ workspaceId, branch, t, onSendMessage }: PrCardProps) {
       const reply = await github.ciLog(workspaceId, pr.number);
       if (reply.success && reply.log) {
         onSendMessage(t("githubFixPrompt").replace("{number}", String(pr.number)).replace("{log}", reply.log));
-      } else setProblem(reply.error || t("githubFailed"));
+      } else setProblem(backendError(reply.error) || t("githubFailed"));
     } catch (error) {
       logRendererError("diff", "CI log failed", error);
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(backendError(error));
     } finally {
       setBusy(false);
     }

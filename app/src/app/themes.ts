@@ -23,6 +23,7 @@ export const COLOR_THEMES = [
   { id: "plum", label: "themePlum", dark: true, canvas: "#170f1f", base: "#20162b", raised: "#2e213d", text: "#ede4f4" },
   { id: "wine", label: "themeWine", dark: true, canvas: "#1c0c11", base: "#281319", raised: "#391d25", text: "#f5e4e7" },
   { id: "cocoa", label: "themeCocoa", dark: true, canvas: "#1a130e", base: "#241b14", raised: "#33271e", text: "#f1e7dc" },
+  { id: "white", label: "themeWhite", dark: false, canvas: "#fafafa", base: "#ffffff", raised: "#ededed", text: "#1c1c1c" },
   { id: "paper", label: "themePaper", dark: false, canvas: "#f8f3e7", base: "#fffcf4", raised: "#ede6d5", text: "#2c2518" },
   { id: "sand", label: "themeSand", dark: false, canvas: "#f3e9dd", base: "#fcf6ee", raised: "#eadccb", text: "#33241a" },
   { id: "mint", label: "themeMint", dark: false, canvas: "#ebf6ef", base: "#fafefb", raised: "#d9ebdf", text: "#14291d" },

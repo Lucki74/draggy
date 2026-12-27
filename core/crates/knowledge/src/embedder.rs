@@ -35,11 +35,12 @@ impl CloudEmbedder {
 
     /// One vector per text, in order.
     pub async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
-        let http = client()?;
+        let endpoint = self.endpoint();
+        let http = client(&endpoint)?;
         let mut vectors = Vec::with_capacity(texts.len());
         for batch in texts.chunks(BATCH) {
             let mut request = http
-                .post(self.endpoint())
+                .post(&endpoint)
                 .json(&json!({ "model": self.model, "input": batch }));
             if let Some(key) = &self.key {
                 request = request.bearer_auth(key);

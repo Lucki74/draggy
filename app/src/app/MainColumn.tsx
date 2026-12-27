@@ -81,7 +81,7 @@ export interface MainColumnProps {
     onSelectModel: (name: string) => void;
     /** Opens the compare view, which sends one prompt to several models. */
     onCompare?: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onNewChat: () => void;
     /** Opens Talk from the empty chat's home. */
     onTalkTurn: (turn: Utterance) => void;

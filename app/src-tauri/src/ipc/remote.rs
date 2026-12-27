@@ -161,14 +161,17 @@ fn log(app: &AppHandle, message: &str, detail: Option<Value>) {
     }
 }
 
-/// The saved key, or a new one saved now.
-fn identity(app: &AppHandle) -> Identity {
-    if let Some(private) = decode::<32>(&keys::REMOTE.key(app)) {
-        return Identity::from_private(private);
+/// The saved key, or a new one saved now. After a failed read there is neither, as every device knows the saved one.
+fn identity(
+    saved: Result<String, String>,
+    save: impl FnOnce(&Identity),
+) -> Result<Identity, String> {
+    if let Some(private) = decode::<32>(&saved?) {
+        return Ok(Identity::from_private(private));
     }
     let identity = Identity::new();
-    save_identity(app, &identity);
-    identity
+    save(&identity);
+    Ok(identity)
 }
 
 fn save_identity(app: &AppHandle, identity: &Identity) {
@@ -395,9 +398,11 @@ fn start(app: &AppHandle) {
         lock(&INFO).error = message;
         return;
     }
-    let identity = identity(app);
-    let request = match room_request(&relay, &identity) {
-        Ok(request) => request,
+    let identity = identity(keys::REMOTE.saved(app), |new| save_identity(app, new));
+    let (identity, request) = match identity
+        .and_then(|identity| room_request(&relay, &identity).map(|request| (identity, request)))
+    {
+        Ok(ready) => ready,
         Err(message) => {
             lock(&INFO).error = message;
             return;
@@ -556,11 +561,10 @@ async fn pair_start(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     if lock(&LIVE).is_none() {
         start(&app);
     }
+    let reason = lock(&INFO).error.clone();
     let (host, relay) = {
         let live = lock(&LIVE);
-        let live = live.as_ref().ok_or_else(|| {
-            IpcError::Failed("The relay address must start with wss://.".to_owned())
-        })?;
+        let live = live.as_ref().ok_or(IpcError::Failed(reason))?;
         (Arc::clone(&live.host), live.relay.clone())
     };
     let now = now();
@@ -665,4 +669,27 @@ async fn push(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         value: input.get("value").cloned().unwrap_or(Value::Null),
     };
     tell(&text_of(&input, "deviceId"), &message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_key_that_could_not_be_read_is_never_replaced() {
+        let answer = identity(Err("held".to_owned()), |_| panic!("a new key was saved"));
+
+        assert_eq!(answer.err().as_deref(), Some("held"));
+    }
+
+    #[test]
+    fn a_key_is_made_and_saved_only_when_none_is_saved() {
+        let mut saved = String::new();
+        let made = identity(Ok(String::new()), |new| saved = encode(&new.private)).expect("a key");
+        assert_eq!(encode(&made.private), saved);
+
+        let again = identity(Ok(saved), |_| panic!("a new key was saved")).expect("the key");
+        assert_eq!(again.private, made.private);
+        assert_eq!(again.room, made.room);
+    }
 }

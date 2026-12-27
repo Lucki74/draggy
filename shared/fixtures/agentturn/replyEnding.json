@@ -733,7 +733,7 @@
                 "content": "Read a.txt.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -767,7 +767,7 @@
                 "toolName": "read_file"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -810,7 +810,7 @@
                 "content": "Please provide your final answer to the user based on your reasoning and the gathered information."
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           }
         ],

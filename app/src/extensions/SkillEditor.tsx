@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Button } from "../ui/Button";
 import { slugify, SKILL_NAME_MAX, type SkillDraft } from "../agent/skillDraft";
 import { logRendererError } from "../logger";
+import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 interface SkillEditorProps {
   initial: SkillDraft;
@@ -24,6 +26,8 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useUnfinished("text", name !== initial.name || description !== initial.description || body !== initial.body);
+
   const slug = existing ? name : slugify(name);
   const ready = slug.length > 0 && description.trim().length > 0 && body.trim().length > 0 && !busy;
 
@@ -35,7 +39,7 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
     try {
       const result = await api.save({ name: slug, description, body, overwrite: existing });
       if (result?.success) onSaved(result.id ?? slug);
-      else setError(result?.error || t("skillSaveFailed"));
+      else setError(backendError(result?.error) || t("skillSaveFailed"));
     } catch (failure) {
       logRendererError("extensions", "skill save failed", failure, { overwrite: existing });
       setError(t("skillSaveFailed"));

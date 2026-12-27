@@ -26,6 +26,7 @@ import { createDetector } from "./vad";
 import type { Capture } from "./capture";
 import type { Gate } from "./gate";
 import type { Speaker } from "./speaker";
+import { uiText } from "../i18n";
 import { logRendererEvent, logSwallow } from "../logger";
 import type { Detector, DetectorKind } from "./vad";
 import type { VoiceEngine, VoiceEngineId } from "./voiceEngine";
@@ -436,7 +437,7 @@ export async function openConversation(
     };
 
     try {
-      await generateReply(
+      const reply = await generateReply(
         {
           model: answering,
           system,
@@ -486,7 +487,9 @@ export async function openConversation(
         current.filed = true;
         file({ id: current.id, role: "assistant", text: said });
       } else {
-        publish({ turns: history });
+        logRendererEvent("renderer.voice", "WARN", "reply had no words", { turn: current.id, model: answering, ...reply.end });
+        publish({ turns: history, error: uiText("voiceNoAnswer") });
+        speaker?.say(uiText("voiceNoAnswer"));
       }
       settle();
     } catch (error) {

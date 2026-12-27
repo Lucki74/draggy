@@ -32,11 +32,12 @@
     ],
     "defaultModels": [
       "gpt-5.5",
-      "gpt-5-mini"
+      "gpt-6-luna"
     ],
     "quirks": {
       "maxTokensField": "max_completion_tokens",
-      "reasoningEffort": true
+      "reasoningEffort": true,
+      "toolsStopThinking": "^gpt-(5\\.[456]|6-(luna|sol))"
     },
     "vendor": "openai",
     "image": {
@@ -227,76 +228,6 @@
             "Sadaltager",
             "Sulafat"
           ]
-        },
-        {
-          "id": "gemini-3.1-flash-tts-preview",
-          "voices": [
-            "Zephyr",
-            "Puck",
-            "Charon",
-            "Kore",
-            "Fenrir",
-            "Leda",
-            "Orus",
-            "Aoede",
-            "Callirrhoe",
-            "Autonoe",
-            "Enceladus",
-            "Iapetus",
-            "Umbriel",
-            "Algieba",
-            "Despina",
-            "Erinome",
-            "Algenib",
-            "Rasalgethi",
-            "Laomedeia",
-            "Achernar",
-            "Alnilam",
-            "Schedar",
-            "Gacrux",
-            "Pulcherrima",
-            "Achird",
-            "Zubenelgenubi",
-            "Vindemiatrix",
-            "Sadachbia",
-            "Sadaltager",
-            "Sulafat"
-          ]
-        },
-        {
-          "id": "gemini-2.5-pro-preview-tts",
-          "voices": [
-            "Zephyr",
-            "Puck",
-            "Charon",
-            "Kore",
-            "Fenrir",
-            "Leda",
-            "Orus",
-            "Aoede",
-            "Callirrhoe",
-            "Autonoe",
-            "Enceladus",
-            "Iapetus",
-            "Umbriel",
-            "Algieba",
-            "Despina",
-            "Erinome",
-            "Algenib",
-            "Rasalgethi",
-            "Laomedeia",
-            "Achernar",
-            "Alnilam",
-            "Schedar",
-            "Gacrux",
-            "Pulcherrima",
-            "Achird",
-            "Zubenelgenubi",
-            "Vindemiatrix",
-            "Sadachbia",
-            "Sadaltager",
-            "Sulafat"
-          ]
         }
       ]
     }
@@ -368,8 +299,8 @@
       }
     ],
     "defaultModels": [
-      "deepseek-chat",
-      "deepseek-reasoner"
+      "deepseek-flash",
+      "deepseek-v4-pro"
     ],
     "quirks": {
       "reasoningContent": true
@@ -494,14 +425,7 @@
       }
     ],
     "defaultModels": [],
-    "quirks": {},
-    "image": {
-      "protocol": "flux",
-      "defaultModels": [
-        "black-forest-labs/FLUX.2-pro",
-        "openai/gpt-image-2"
-      ]
-    }
+    "quirks": {}
   },
   {
     "id": "fireworks",
@@ -546,7 +470,7 @@
       "protocol": "openrouter-images",
       "defaultModels": [
         "google/gemini-3.1-flash-image",
-        "openai/gpt-5-image"
+        "openai/gpt-5.4-image-2"
       ]
     }
   },

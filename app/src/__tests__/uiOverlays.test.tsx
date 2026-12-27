@@ -65,6 +65,19 @@ describe("Menu", () => {
         expect(document.activeElement).toBe(trigger);
     });
 
+    it("finds its place again when the window changes size", () => {
+        render(<Menu fitWindow label="More" items={[{ id: "one", label: "One", onSelect: vi.fn() }]} trigger={(props) => <button type="button" {...props}>More</button>} />);
+        fireEvent.click(screen.getByRole("button", { name: "More" }));
+        const height = () => parseFloat(screen.getByRole("menu").style.maxHeight);
+        const before = height();
+
+        vi.stubGlobal("innerHeight", window.innerHeight - 200);
+        fireEvent(window, new Event("resize"));
+        vi.unstubAllGlobals();
+
+        expect(height()).toBe(before - 200);
+    });
+
     it("closes on a press outside", () => {
         renderMenu();
         fireEvent.click(screen.getByRole("button", { name: "Mode" }));

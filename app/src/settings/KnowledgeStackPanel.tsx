@@ -5,6 +5,8 @@ import { planEmbedModel } from "../embedModel";
 import type { ModelManager } from "./useModelManager";
 import type { KnowledgeEmbedder, KnowledgeStack, KnowledgeStore, LibraryProgress } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 const INPUT =
   "h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
@@ -80,6 +82,9 @@ export default function KnowledgeStackPanel({ manager, embedModel, onChange, t }
     };
   }, [api]);
 
+  const dirty = JSON.stringify(saved) !== JSON.stringify(draft) || Boolean(keys.embedder || keys.store);
+  useUnfinished("text", dirty);
+
   if (!api) return null;
 
   const setEmbedder = (kind: string) =>
@@ -102,28 +107,27 @@ export default function KnowledgeStackPanel({ manager, embedModel, onChange, t }
   const editStore = (patch: { url?: string; collection?: string }) =>
     setDraft((stack) => (stack.store.kind === "embedded" ? stack : { ...stack, store: { ...stack.store, ...patch } as KnowledgeStore }));
 
-  const dirty = JSON.stringify(saved) !== JSON.stringify(draft) || Boolean(keys.embedder || keys.store);
+  const local = planEmbedModel({
+    override: embedModel,
+    installed: manager.installed.map((entry) => entry.name),
+    vram: manager.vram,
+  });
 
   const save = async () => {
     setBusy(true);
     setMessage("");
-    const model = planEmbedModel({
-      override: embedModel,
-      installed: manager.installed.map((entry) => entry.name),
-      vram: manager.vram,
-    }).model;
     const given = {
       ...(keys.embedder ? { embedder: keys.embedder } : {}),
       ...(keys.store ? { store: keys.store } : {}),
     };
-    const result = await api.setStack(draft, given, model).catch((error: unknown) => {
+    const result = await api.setStack(draft, given, local.model).catch((error: unknown) => {
       swallowed("settings", "the save shows as failed below")(error);
       return null;
     });
     setBusy(false);
     setProgress(null);
     if (!result?.success) {
-      setMessage(result?.error || t("indexingFailed"));
+      setMessage(backendError(result?.error) || t("indexingFailed"));
       return;
     }
     setSaved(draft);
@@ -144,7 +148,7 @@ export default function KnowledgeStackPanel({ manager, embedModel, onChange, t }
             value={draft.embedder.kind}
             className="w-full"
             options={[
-              { id: "local", label: t("knowledgeEmbedderLocal") },
+              { id: "local", label: local.tier?.label ?? local.model, hint: t("knowledgeEmbedderLocal") },
               { id: "cloud", label: t("knowledgeEmbedderCloud") },
             ]}
             onChange={setEmbedder}
@@ -156,7 +160,7 @@ export default function KnowledgeStackPanel({ manager, embedModel, onChange, t }
             value={draft.store.kind}
             className="w-full"
             options={[
-              { id: "embedded", label: t("knowledgeStoreEmbedded") },
+              { id: "embedded", label: "SQLite", hint: t("knowledgeStoreEmbedded") },
               { id: "qdrant", label: "Qdrant" },
               { id: "chroma", label: "Chroma" },
             ]}

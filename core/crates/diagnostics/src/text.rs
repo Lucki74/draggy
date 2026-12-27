@@ -23,29 +23,9 @@ pub(crate) fn sha8(text: &str) -> String {
         .collect()
 }
 
-/// The characters JavaScript's `\s` and `String.prototype.trim` take: Unicode spaces, tabs and line terminators.
-pub(crate) fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
-}
-
-/// `trim()` as JavaScript does it, which also removes the byte order mark that Rust's `trim` keeps.
-pub(crate) fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{cut16, is_js_space, js_len, js_trim, sha8};
+    use super::{cut16, js_len, sha8};
 
     #[test]
     fn counts_and_cuts_in_utf16_units() {
@@ -58,12 +38,5 @@ mod tests {
     #[test]
     fn hashes_the_empty_string_to_the_known_prefix() {
         assert_eq!(sha8(""), "e3b0c442");
-    }
-
-    #[test]
-    fn trim_removes_the_byte_order_mark_and_keeps_next_line() {
-        assert_eq!(js_trim("\u{FEFF} a \u{0085}"), "a \u{0085}");
-        assert!(is_js_space('\u{2028}'));
-        assert!(!is_js_space('\u{0085}'));
     }
 }

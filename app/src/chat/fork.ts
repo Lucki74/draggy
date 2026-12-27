@@ -1,5 +1,6 @@
 import type { ChatSession, Message, SearchStep } from "../types";
 import { shownMessage } from "../agent/turnHistory";
+import { shownQuestion } from "./shownQuestion";
 
 export interface Fork {
   session: ChatSession;
@@ -18,7 +19,7 @@ export function forkAt(session: ChatSession, index: number, id: string, title: s
   if (end <= 0) return null;
 
   const messages = session.messages.slice(0, end).map((message): Message => {
-    const shown = shownMessage(message);
+    const shown = message.role === "user" ? shownQuestion(message) : shownMessage(message);
     // A provider thread id belongs to one chat on the server, so the copy starts without it.
     const { versions: _v, currentVersionIndex: _c, tail: _t, provider_state: _p, ...rest } = shown;
     return { ...rest, id: newId(), ...(rest.steps ? { steps: withoutCheckpoints(rest.steps) } : {}) };

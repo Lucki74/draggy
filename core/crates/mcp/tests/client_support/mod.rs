@@ -3,7 +3,6 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,14 +12,14 @@ use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner};
 use draggy_mcp::process::{Event, Launcher, Process};
 use draggy_mcp::provision::InstallCommand;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 
 /// How the server answers one request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Result(Value),
     Error(String),
-    /// No answer at all, so the client's timer decides. Stdio only.
+    /// No answer at all, so the client's timer decides.
     Silent,
     /// The process exits instead of answering.
     Exit(i32),
@@ -149,6 +148,8 @@ pub struct Stream {
     pub status: u16,
     pub text: String,
     pub lasts: Duration,
+    /// Whether it ends in an error instead of a clean end.
+    pub breaks: bool,
 }
 
 #[derive(Default)]
@@ -292,8 +293,8 @@ pub struct ScriptedProcess {
 }
 
 impl Process for ScriptedProcess {
-    fn write_line(&self, line: String) -> impl Future<Output = bool> + Send {
-        ready(self.handle(&line))
+    fn write_line(&self, line: String) -> bool {
+        self.handle(&line)
     }
 
     async fn next_event(&self) -> Event {
@@ -386,6 +387,8 @@ pub struct ProvisionState {
     pub installs: Vec<Vec<String>>,
     /// Whether a successful install makes its package found. False models an install that leaves no entry point.
     pub adds_on_install: bool,
+    /// Keeps an install running until it is told.
+    pub hold: Option<Arc<Notify>>,
 }
 
 /// A provisioner the test scripts: which packages are on disk, whether npm exists, and how an install ends.
@@ -404,6 +407,7 @@ impl FakeProvisioner {
                 install_outcome: None,
                 installs: Vec::new(),
                 adds_on_install: true,
+                hold: None,
             })),
         }
     }
@@ -434,6 +438,14 @@ impl Provisioner for FakeProvisioner {
         let mut state = lock_provision(&self.state);
         state.installs.push(command.args.clone());
         let outcome = state.install_outcome.clone().unwrap_or(Ok(()));
+        if let Some(hold) = state.hold.clone() {
+            let (shared, package) = (Arc::clone(&self.state), command.args.get(1).cloned());
+            return Box::pin(async move {
+                hold.notified().await;
+                lock_provision(&shared).installed.extend(package);
+                outcome
+            });
+        }
         if let (Ok(()), true, Some(package)) = (
             &outcome,
             state.adds_on_install,
@@ -463,6 +475,7 @@ impl Clock for FixedClock {
 pub fn ports(provisioner: FakeProvisioner) -> Ports {
     Ports {
         vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(provisioner),
         clock: Arc::new(FixedClock(0.0)),
     }
@@ -475,8 +488,15 @@ pub struct FakeHttp {
 }
 
 impl Http for FakeHttp {
-    fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send {
-        ready(self.answer(request))
+    async fn send(&self, request: Request) -> Result<Response, NetError> {
+        let limit = request.timeout;
+        match self.answer(request) {
+            Some(outcome) => outcome,
+            None => {
+                tokio::time::sleep(limit).await;
+                Err(NetError::Timeout)
+            }
+        }
     }
 
     async fn listen(
@@ -496,18 +516,22 @@ impl Http for FakeHttp {
         let kind = ("content-type".to_owned(), "text/event-stream".to_owned());
         heard(&stream.text);
         tokio::time::sleep(stream.lasts).await;
+        if stream.breaks {
+            return Err(NetError::Failed("connection reset".to_owned()));
+        }
         Ok(response(stream.status, vec![kind], String::new()))
     }
 }
 
 impl FakeHttp {
-    fn answer(&self, request: Request) -> Result<Response, NetError> {
+    /// The scripted answer, or none for a server that stays silent.
+    fn answer(&self, request: Request) -> Option<Result<Response, NetError>> {
         let headers = key_headers(&request.headers);
 
         if request.method == Method::Delete {
             self.fake
                 .record(json!({"http": "DELETE", "headers": headers, "message": Value::Null}));
-            return Ok(response(200, Vec::new(), String::new()));
+            return Some(Ok(response(200, Vec::new(), String::new())));
         }
 
         let message: Value = request
@@ -527,14 +551,15 @@ impl FakeHttp {
             .record(json!({"http": "POST", "headers": headers, "message": message.clone()}));
 
         let Some(id) = message.get("id").cloned() else {
-            return Ok(response(202, Vec::new(), String::new()));
+            return Some(Ok(response(202, Vec::new(), String::new())));
         };
 
         let Some(reply) = self.fake.take_reply() else {
-            return Ok(response(500, Vec::new(), String::new()));
+            return Some(Ok(response(500, Vec::new(), String::new())));
         };
 
-        match reply.answer {
+        Some(match reply.answer {
+            Answer::Silent => return None,
             Answer::Result(result) if !reply.before.is_empty() => {
                 let answer = json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string();
                 let body = reply
@@ -557,10 +582,10 @@ impl FakeHttp {
             )),
             Answer::Status { status, body } => Ok(response(status, reply.headers, body)),
             Answer::Fail(message) => Err(NetError::Failed(message)),
-            Answer::Silent | Answer::Exit(_) | Answer::ProcessError(_) => {
+            Answer::Exit(_) | Answer::ProcessError(_) => {
                 Ok(response(500, Vec::new(), String::new()))
             }
-        }
+        })
     }
 }
 

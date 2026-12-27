@@ -162,8 +162,7 @@ async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": SAVE_FAILED }));
     }
     mcp::forget_owner(&app, &id);
-    mcp::forget_owner(&app, &draggy_mcp::signin::vault_key(&id));
-    host(&app).stop(&id).await;
+    host(&app).sign_out(&id).await;
     Ok(json!({ "success": true }))
 }
 
@@ -274,7 +273,7 @@ async fn call(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let server = config::text(arg(&args, 0));
     let tool = config::text(arg(&args, 1));
     let tool_args = arg(&args, 2)
-        .filter(|value| config::truthy(Some(value)))
+        .filter(|value| config::truthy(*value))
         .cloned()
         .unwrap_or_else(|| json!({}));
     let options = CallOptions {
@@ -313,9 +312,11 @@ pub fn adopt_stored_credentials(app: &AppHandle) {
     }
     // A failed keystore write keeps the config as it was, so no secret is lost.
     for (owner, fields) in &moved {
-        let mut all = mcp::owner_fields(app, owner);
-        all.extend(fields.clone());
-        if !mcp::replace_owner(app, owner, &all) {
+        let stored = mcp::saved_fields(app, owner).is_some_and(|mut all| {
+            all.extend(fields.clone());
+            mcp::replace_owner(app, owner, &all)
+        });
+        if !stored {
             state
                 .diag
                 .warn("mcp", "could not move credentials into the store", None);

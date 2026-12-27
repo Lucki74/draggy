@@ -51,18 +51,22 @@ import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
-import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
+import { colibriEngine, toolLoopLimit } from "../slowMode";
 import { effectiveEffort, isThinking, localBudget, type EffectiveEffort } from "../ai/effort";
 import type { PromptParts } from "./contextBreakdown";
 import {
+  FileStreamingArgsReader,
   MAX_TOOL_LOOPS,
   STREAM_UI_INTERVAL_MS,
+  TOOL_CLOSER_RE,
   TOOL_MARKER_OVERLAP,
   TOOL_MARKER_RE,
   detectToolCall,
-  extractFileStreamingArgs,
   extractThought,
+  THINK_CLOSER_RE,
+  THINK_TAG_RE,
   parseToolCall,
+  stripThought,
   stripToolSyntax,
 } from "../toolParsing";
 
@@ -301,10 +305,12 @@ ${work}`;
     if (results.length > 0) content += `\n\n${TOOL_RESULTS_HEADING}\n${results.join("\n\n")}`;
   }
 
+  // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+  const inText = (thought: string) => THINK_TAG_RE.test(message.content || "") && message.content.includes(thought);
   const thinking =
     keepThinking && message.role === "assistant"
       ? (message.steps ?? [])
-          .filter((step) => step.type === "thinking" && step.content.trim())
+          .filter((step) => step.type === "thinking" && step.content.trim() && !inText(step.content))
           .map((step) => step.content)
           .join("\n\n")
       : "";
@@ -763,6 +769,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     skillCount: skills.filter((skill) => skill.modelInvocable !== false).length,
   };
 
+  // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
+  const sendsThinkingBack = nativeThinking || isRemote(model);
   const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
   if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction) });
   // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
@@ -773,7 +781,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     pushStart(message);
     messageAt.set(wire.length, message);
     wire.push({
-      ...toWireMessage(message, nativeVision, nativeThinking, videos, !cannotUseTools),
+      ...toWireMessage(message, nativeVision, sendsThinkingBack, videos, !cannotUseTools),
       ...(refs[index] ? { draggy_ref: refs[index] } : {}),
     });
   });
@@ -1435,7 +1443,7 @@ async function runTurn(
     const aliasesOf = window.draggy?.files?.blockedAliases;
     if (blockedPaths.length > 0 && aliasesOf) {
       // Without an answer nothing says the call stays clear of them, so it is refused.
-      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
+      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths, environment.projectRoot).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
       if (signal.aborted) return CANCELLED_RESULT;
     }
     paths.push(...led);
@@ -1660,7 +1668,6 @@ async function runTurn(
   const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimit(toolContext, baseLimit);
-  const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
   let toolsText = nativeTools ? JSON.stringify(definitions) : "";
@@ -1741,11 +1748,14 @@ async function runTurn(
   let fullFinalContent = request.seed?.content ?? "";
   let fullFinalTextContent = request.seed?.textContent ?? "";
 
+  /** Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote. */
+  let thoughtApart = false;
+
   /** Trimming is right for a fresh reply and wrong for a continued one: that space is the only
    * thing keeping the joined words apart. Runaway repetition loops are trimmed first. */
   const cleanText = (raw: string): string => {
     const trimmed = stripWorkRecap(detectRepetition(raw).trimmedText);
-    const cleaned = cleanStream ? trimmed.trim() : stripToolSyntax(trimmed);
+    const cleaned = cleanStream ? (thoughtApart ? trimmed : stripThought(trimmed)).trim() : stripToolSyntax(trimmed, thoughtApart);
     if (!cleaned || !request.isContinuation) return cleaned;
     return /^\s/.test(raw) ? " " + cleaned : cleaned;
   };
@@ -2098,10 +2108,12 @@ async function runTurn(
       let rawChunk = "";
       let thinkingText = "";
       let currentThought = "";
+      const thoughtSoFar = () => (thoughtApart ? thinkingText : (extractThought(rawChunk) ?? currentThought));
       let textContent = "";
       let toolMatch: string | null = null;
       let maybeToolCall = false;
       let writesFile = false;
+      const fileArgs = new FileStreamingArgsReader();
       fileStepId = null;
       // One live row and one scanner per call index, so each chunk scans only the new text.
       const liveCalls = new Map<number, { stepId: string; scanner: PartialArgsScanner }>();
@@ -2168,6 +2180,7 @@ async function runTurn(
           }
           doneLoading();
           const added = parsed.message?.content || "";
+          let checkForCall = false;
           const thinkingAdded = parsed.message?.thinking || "";
           const toolDeltas = parsed.message?.tool_call_deltas;
           const streamingCalls = parsed.message?.streaming_tool_calls;
@@ -2192,16 +2205,17 @@ async function runTurn(
           if (thinkingAdded) {
             if (thinkStartTime === null) thinkStartTime = performance.now();
             thinkingText += thinkingAdded;
+            if (thinkingAdded.trim()) thoughtApart = true;
           }
           // A tool call ends the reasoning just as reply text does; the timer stops there.
-          if (toolAdded && nativeThinking && thinkStartTime !== null && thoughtTime === null) {
+          if (toolAdded && thinkStartTime !== null && thoughtTime === null) {
             thoughtTime = (performance.now() - thinkStartTime) / 1000;
           }
 
           if (added) {
             logStreamChunk(added, correlationId);
 
-            if (nativeThinking && thinkStartTime !== null && thoughtTime === null) {
+            if (thinkingText && thinkStartTime !== null && thoughtTime === null) {
               thoughtTime = (performance.now() - thinkStartTime) / 1000;
             }
 
@@ -2211,15 +2225,13 @@ async function runTurn(
             const scanned = rawChunk.slice(scanFrom);
             if (!writesFile && scanned.includes("create_file")) writesFile = true;
 
-            if (!nativeThinking) {
-              if (thinkStartTime === null && /<\/?think>/i.test(scanned)) {
-                thinkStartTime = performance.now();
+            if (!thoughtApart) {
+              const closes = THINK_CLOSER_RE.test(scanned);
+              if (thinkStartTime === null && THINK_TAG_RE.test(scanned)) {
+                // A closing tag alone ends reasoning that began with the reply.
+                thinkStartTime = closes ? firstTokenAt : performance.now();
               }
-              if (
-                thoughtTime === null &&
-                thinkStartTime !== null &&
-                scanned.includes("</think>")
-              ) {
+              if (thoughtTime === null && thinkStartTime !== null && closes) {
                 thoughtTime = (performance.now() - thinkStartTime) / 1000;
               }
             }
@@ -2230,7 +2242,10 @@ async function runTurn(
               TOOL_MARKER_RE.test(scanned)
             ) {
               maybeToolCall = true;
+              // Not every tool name is a marker, so the call may have closed before the marker showed.
+              checkForCall = true;
             }
+            if (maybeToolCall && TOOL_CLOSER_RE.test(added)) checkForCall = true;
 
             // Break degenerate model repetition loops before runaway output.
             const loopCheck = detectRepetition(rawChunk, added);
@@ -2251,7 +2266,7 @@ async function runTurn(
           }
 
           if (streamingCallStr) {
-            const { filename: sFn, content: sContent } = extractFileStreamingArgs(streamingCallStr);
+            const { filename: sFn, content: sContent } = fileArgs.read(streamingCallStr);
             if (sFn || sContent !== undefined) {
               const displayFn = sFn || host.t("untitledFile");
               if (fileStepId === null) {
@@ -2289,7 +2304,7 @@ async function runTurn(
             showLive(0, undefined, "");
           }
 
-          if (!nativeTools && maybeToolCall) {
+          if (checkForCall) {
             toolMatch = detectToolCall(rawChunk);
             if (toolMatch) {
               loopController.abort();
@@ -2311,9 +2326,7 @@ async function runTurn(
             lastUpdateTime = now;
             lastEmittedLength = emitted;
 
-            currentThought = nativeThinking
-              ? thinkingText
-              : (extractThought(rawChunk) ?? currentThought);
+            currentThought = thoughtSoFar();
             textContent = cleanText(rawChunk);
 
             patchStep(thinkStepId, {
@@ -2429,9 +2442,7 @@ async function runTurn(
       }
       fitRetries = 0;
 
-      currentThought = nativeThinking
-        ? thinkingText
-        : (extractThought(rawChunk) ?? currentThought);
+      currentThought = thoughtSoFar();
       if (!nativeTools && !toolMatch) toolMatch = detectToolCall(rawChunk);
       const postLoop = detectRepetition(rawChunk);
       if (postLoop.hasLoop) rawChunk = postLoop.trimmedText;
@@ -2538,7 +2549,7 @@ async function runTurn(
             fullFinalContent += rawChunk + "\n";
             host.onPatch(combine("", ""));
           }
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: nudge });
           continue;
@@ -2553,7 +2564,7 @@ async function runTurn(
           (thinkingText.trim() || toolsRan || wire.some((m) => m.role === "tool"))
         ) {
           answerAsked = true;
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({
             role: "user",
@@ -2576,7 +2587,7 @@ async function runTurn(
           fullFinalContent += rawChunk + "\n";
           host.onPatch(combine("", ""));
 
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
           wire.push({ role: "assistant", content: rawChunk, ...kept });
           wire.push({ role: "user", content: ACT_ON_ANNOUNCEMENT });
           continue;
@@ -2588,7 +2599,7 @@ async function runTurn(
         const stop = host.runLifecycleHook ? await host.runLifecycleHook("Stop", stopContinues > 0) : null;
         if (stop?.action === "deny" && canContinueStop(stopContinues)) {
           stopContinues += 1;
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: stop.message });
           continue;
@@ -2616,7 +2627,7 @@ async function runTurn(
 
       // The reasoning goes back with the call, since a model that cannot see
       // it reasoned before one stops reasoning before the next.
-      const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+      const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
 
       if (nativeTools) {
         const unreadable = (call: LlamaToolCall) => typeof call.function?.arguments === "string";
@@ -2765,10 +2776,6 @@ async function runTurn(
     if (colibri && !signal.aborted && metrics.tokensPerSecond > 0) {
       void window.draggy?.tier?.record?.({ tokPerSec: metrics.tokensPerSecond, tokens: metrics.responseTokens });
     }
-  }
-
-  if (!signal.aborted && shouldNotify(slow, Date.now() - turnStartedAt)) {
-    void window.draggy?.notifyDone?.(host.t("largeDoneTitle"), host.t("largeDoneBody"));
   }
 
   logAgentStep(

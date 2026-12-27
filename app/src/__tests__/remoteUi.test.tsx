@@ -12,9 +12,11 @@ import { RemoteApproval } from "../remote/ui/RemoteApproval";
 import { RemoteComposer } from "../remote/ui/RemoteComposer";
 import { RemoteContext, type RemoteTools } from "../remote/ui/remoteContext";
 import { useRoute } from "../remote/ui/route";
+import { Session } from "../remote/ui/Session";
 import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
+import { translations } from "../translations";
 import type { SearchStep } from "../types";
 
 vi.mock("../remote/ui/photo", () => ({ photoAttachment: vi.fn() }));
@@ -100,6 +102,53 @@ describe("useRemote", () => {
     expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open"]);
   });
 
+  describe("with updates that build on each other", () => {
+    const whole = (revision: number, content: string) => ({ ...patch("c1", ["a"], ["a"], content), revision });
+    const added = (base: number, append: string) => ({
+      chat: { id: "c1" },
+      messages: [],
+      deltas: [["a", { fields: [["content", { append }]], removed: [] }]],
+      base,
+      revision: base + 1,
+    });
+    const opens = (call: { mock: { calls: unknown[][] } }) => call.mock.calls.filter(([name]) => name === "chats.open").length;
+
+    it("reads the chat again when one was lost, and leaves the rest alone", async () => {
+      const answers: Record<string, unknown> = { start: { state, chats: [] }, "chats.open": whole(1, "One") };
+      const remote = link(answers);
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      expect(remote.call).toHaveBeenCalledWith("chats.open", { chatId: "c1", deltas: true });
+      await act(async () => remote.emit("chat", added(1, " two")));
+      expect(result.current.chat?.messages[0].content).toBe("One two");
+      expect(opens(remote.call)).toBe(1);
+      answers["chats.open"] = whole(5, "One two three four");
+      await act(async () => {
+        remote.emit("chat", added(3, " four"));
+        remote.emit("chat", added(4, " five"));
+      });
+      expect(result.current.chat?.messages[0].content).toBe("One two three four");
+      expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open", "chats.open"]);
+    });
+
+    it("keeps updates that overtake the chat they build on", async () => {
+      const remote = link({ start: { state, chats: [] } });
+      let answer = (_value: unknown) => {};
+      remote.call.mockImplementation((name) =>
+        name === "chats.open" ? new Promise((resolve) => void (answer = resolve)) : Promise.resolve({ state, chats: [] }),
+      );
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      await act(async () => {
+        remote.emit("chat", added(1, " old"));
+        remote.emit("chat", added(4, " two"));
+        remote.emit("chat", added(5, " three"));
+      });
+      expect(result.current.chat).toBeNull();
+      await act(async () => answer(whole(4, "One")));
+      expect(result.current.chat?.messages[0].content).toBe("One two three");
+      expect(opens(remote.call)).toBe(1);
+    });
+  });
+
   it("reports a deleted chat as missing instead of as an error", async () => {
     const onError = vi.fn();
     const remote = link({ start: { state, chats: [] }, "chats.open": new Error("not_found") });
@@ -145,6 +194,27 @@ describe("RemoteApp", () => {
     answers.start = { state, chats: [] };
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry" })));
     expect(screen.queryByRole("status")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows a research plan that waits, and sends the answer", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
+    const composer = { model: "", effort: "medium", webMode: "off" };
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [], environment: {}, commandsOutside: false, composer: { chat: composer, code: composer } };
+    const summary = { id: "c1", title: "Sky", workspaceId: "default", updatedAt: 1, status: "waiting" };
+    const plan = { question: "Why is the sky blue?", subQuestions: ["Scattering"], depth: "quick", sources: ["web"] };
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const chat = {
+      chat: { ...summary, running: true, outOfContext: false, queue: [] },
+      order: ["m1", "m2"],
+      messages: [{ id: "m1", role: "user", content: "Sky?" }, { id: "m2", role: "assistant", content: "", steps: [step] }],
+    };
+    const remote = link({ start: { state, chats: [summary] }, "models.list": [], "chats.open": chat, "chats.answer": null });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByText("Sky")));
+    expect(screen.getByDisplayValue("Scattering")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.researchApprove })));
+    expect(remote.call).toHaveBeenCalledWith("chats.answer", { questionId: "p1", reply: { choices: ["approve"], text: expect.stringContaining("Scattering") } });
     vi.unstubAllGlobals();
   });
 });
@@ -285,6 +355,54 @@ describe("RemoteComposer with a model detected without tools", () => {
     fireEvent.click(screen.getByText("answerNo"));
     expect(connection.call).not.toHaveBeenCalled();
     expect(screen.queryByText("forceToolsTitle")).toBeNull();
+  });
+});
+
+describe("Enter on the phone's page", () => {
+  /** The page with one question in it: its message box and the box that edits the question, both with a text to send. */
+  function boxes(mouse: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: mouse && query === "(hover: hover)", addEventListener: ignore, removeEventListener: ignore }));
+    const { connection, call } = link({ "chats.edit": null });
+    const chat = { id: "c1", title: "Trip", workspaceId: "default", running: false, queue: [], messages: [{ id: "m1", role: "user", content: "A week in Portugal" }] };
+    const tools = {
+      connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false, language: "en", showMetrics: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail: ignore,
+    } as unknown as RemoteTools;
+    const onSend = vi.fn();
+    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, wide: false, widest: false };
+    render(
+      <RemoteContext.Provider value={tools}>
+        <Session {...(props as unknown as Parameters<typeof Session>[0])} onRetry={ignore} onDraft={ignore} onSend={onSend} onBack={ignore} />
+      </RemoteContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    return { message: screen.getByLabelText("composerReply"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("starts a new line in the message box and in an edited question on a touch screen", () => {
+    const { message, edit, onSend, call } = boxes(false);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+      expect(box.getAttribute("enterkeyhint")).toBe("enter");
+    }
+    expect(onSend).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalledWith("chats.edit", expect.anything());
+  });
+
+  it("sends from both with a mouse", () => {
+    const { message, edit, onSend, call } = boxes(true);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+      expect(box.getAttribute("enterkeyhint")).toBe("send");
+    }
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledWith("chats.edit", { chatId: "c1", messageId: "m1", text: "A week in Portugal" });
   });
 });
 

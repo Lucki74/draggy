@@ -67,13 +67,8 @@ describe("planning what to do with a dropped file", () => {
     });
   });
 
-  it("refuses an image when the model cannot see", () => {
-    // Said before the size is looked at: telling someone their photo is too
-    // large when no size would have worked is the wrong message.
-    expect(planAttachment(file("photo.png", 999 ** 3), blind)).toEqual({
-      kind: "reject",
-      reason: "visionUnsupported",
-    });
+  it("keeps an image for a model that sees when this one cannot", () => {
+    expect(planAttachment(file("photo.png", 1000), blind)).toEqual({ kind: "image", extension: "png" });
   });
 
   it("refuses an image that is too large", () => {

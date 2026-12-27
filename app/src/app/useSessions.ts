@@ -11,6 +11,7 @@ import {
   queueSessionSave,
   storageBackend,
 } from "../storage";
+import { backendError } from "../backendErrors";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
 import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
@@ -26,7 +27,7 @@ export interface ChatStorageProblem {
 }
 
 export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
-  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => backendError(value)), t(key));
 }
 
 /** The setup shows the database's notice before its first step, so the app does not say it again after. */
@@ -134,15 +135,26 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const sessionsRef = useRef(sessions);
   const publishedAt = useRef(0);
+  const heldBack = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dropHeldBack = useCallback(() => {
+    clearTimeout(heldBack.current);
+    heldBack.current = undefined;
+  }, []);
+  useEffect(() => dropHeldBack, [dropHeldBack]);
   /** Puts a changed chat in the list. Text a stream adds goes to its own row, and to the whole window once a second. */
   const replaceSession = useCallback((before: ChatSession, after: ChatSession, grew = onlyGrew(before, after)) => {
     sessionsRef.current = sessionsRef.current.map((session) => (session.id === after.id ? after : session));
     setLiveSession(after);
-    const now = performance.now();
-    if (now - publishedAt.current < PUBLISH_MAX_MS && grew) return;
-    publishedAt.current = now;
-    setSessions(sessionsRef.current);
-  }, []);
+    const publish = () => {
+      dropHeldBack();
+      publishedAt.current = performance.now();
+      setSessions(sessionsRef.current);
+    };
+    const wait = publishedAt.current + PUBLISH_MAX_MS - performance.now();
+    if (!grew || wait <= 0) return publish();
+    // A command can print its last line and go quiet, so no later change would bring that line to the window.
+    heldBack.current ??= setTimeout(publish, wait);
+  }, [dropHeldBack]);
   useEffect(() => settleLiveSessions(sessions), [sessions]);
   /** The revision of each chat Rust last sent, so an older write that arrives late is dropped. */
   const revisions = useRef(new Map<string, number>());

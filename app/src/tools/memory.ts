@@ -8,6 +8,7 @@ import {
   type MemoryChange,
   type MemoryScope,
 } from "../project/autoMemory";
+import { toolFlags } from "../agent/permissions";
 
 /** The save_memory tool: keeps a short Markdown page across chats, about the user or the open project. */
 
@@ -48,7 +49,7 @@ const saveMemory: ToolSpec = {
     },
     title: {
       type: "string",
-      description: "A short title, such as \"Plays jazz guitar\". Needed for add.",
+      description: "A short title. Needed for add.",
     },
     text: {
       type: "string",
@@ -60,18 +61,9 @@ const saveMemory: ToolSpec = {
     },
   },
   required: ["scope", "action"],
-  usage: '{"scope": "user", "action": "add", "topic": "interests", "title": "Plays jazz guitar", "text": "Has played for ten years and is learning bebop."}',
+  usage: '{"scope": "user", "action": "add", "topic": "interests", "title": "<what to remember, in a few words>", "text": "<a line or two more about it>"}',
   available: (environment) => environment.memory !== false,
-  annotations: {
-    readOnly: false,
-    readOnlyHint: false,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: false,
-    idempotentHint: false,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({}),
   run: async (args, ctx) => {
     if (ctx.permissionMode === "plan") return "TOOL RESULT (save_memory): Plan mode does not save memories. Say what to save instead.";
 
@@ -127,16 +119,7 @@ export const searchChats: ToolSpec = {
   },
   required: ["query"],
   usage: '{"query": "ingress controller", "limit": 5}',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   run: async (args, ctx) => {
     const query = String(args.query ?? "").trim();
     if (!query) return "TOOL RESULT (search_chats): Give some words to search for.";

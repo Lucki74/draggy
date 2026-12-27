@@ -21,12 +21,14 @@ pub(crate) const QUEUE_SCHEMA: &str = r#"
   );
 "#;
 
-/// One queued message as stored. Attachments are not kept.
+/// One queued message as stored, with its files as the window sent them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredQueueItem {
     pub id: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +176,9 @@ mod tests {
         StoredQueueItem {
             id: id.into(),
             content: format!("say {id}"),
+            attachments: Some(vec![
+                json!({"name": "a.txt", "type": "text/plain", "content": id}),
+            ]),
             typed_text: None,
             agent: Some(json!({"mode": "code"})),
         }

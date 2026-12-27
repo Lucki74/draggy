@@ -22,10 +22,12 @@ describe("one measurement", () => {
     expect(regressions(measured(before), measured(after))).toEqual([]);
   });
 
-  it("counts a long task from 50 ms on, as the browser reports nothing shorter", () => {
-    const longest = (longestTaskMs: number) => ({ "500 messages": { longestTaskMs } });
-    expect(regressions(longest(0), longest(60))).toEqual([]);
-    expect(regressions(longest(0), longest(70))).toHaveLength(1);
+  it.each(["longestTaskMs", "longTaskTotalMs"])("counts %s from 50 ms on, as the browser reports no shorter task", (name) => {
+    const found = (before: number, after: number) => regressions({ "200 tokens/s": { [name]: before } }, { "200 tokens/s": { [name]: after } });
+    expect(found(0, 52)).toEqual([]);
+    expect(found(0, 60)).toEqual([]);
+    expect(found(0, 70)).toHaveLength(1);
+    expect(found(60, 200)).toEqual([{ scenario: "200 tokens/s", name, before: 60, after: 200 }]);
   });
 
   it("skips what only one of the two apps was measured for", () => {

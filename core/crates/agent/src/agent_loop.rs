@@ -26,8 +26,8 @@ use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::live_turn::LiveTurn;
 use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
-    ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought,
-    has_tool_marker_across, parse_tool_call,
+    ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought, has_think_closer,
+    has_think_tag, has_tool_marker_across, parse_tool_call, strip_thought,
 };
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
@@ -41,7 +41,10 @@ use crate::prompts::{
     describe_skills, describe_tools_for_prompt, render_memory,
 };
 use crate::repetition::find_repetition;
-use crate::resume::{SearchStep, StepApproval, build_resume_message, join_continuation};
+use crate::resume::{
+    SearchStep, StepApproval, WORK_RECAP_HEADING, build_resume_message, describe_completed_work,
+    join_continuation, strip_work_recap,
+};
 use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
@@ -420,6 +423,53 @@ pub fn describe_plan(items: &[PlanItem]) -> String {
 // Wire messages
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Marks a stopped reply in history, so the model treats it as abandoned and not as something to complete.
+const STOPPED_REPLY_NOTE: &str = "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
+
+/// Characters of earlier tool work kept per reply; the same text each turn keeps the cache prefix.
+const HISTORY_WORK_BUDGET: usize = 800;
+
+/// Steps that hold a result worth remembering; a bare "searching" label says nothing.
+const HISTORY_WORK_STEPS: [&str; 10] = [
+    "command",
+    "run_code",
+    "create_file",
+    "image",
+    "video",
+    "results",
+    "library",
+    "reading",
+    "loaded",
+    "scanned",
+];
+
+/// The tool output a past reply worked from, under its heading, so a later turn can still use it.
+fn tool_results_block(results: &[String]) -> Option<String> {
+    (!results.is_empty())
+        .then(|| format!("[Tool results this reply used]\n{}", results.join("\n\n")))
+}
+
+/// What a later turn is told about a past reply besides its text: that it was stopped, its work and its tool results.
+fn reply_notes(message: &Message) -> Vec<String> {
+    let steps: Vec<SearchStep> = message
+        .steps
+        .iter()
+        .flatten()
+        .filter(|step| HISTORY_WORK_STEPS.contains(&step.kind.as_str()))
+        .cloned()
+        .collect();
+    let stopped = message.stopped.unwrap_or(false);
+    let work = describe_completed_work(&steps, HISTORY_WORK_BUDGET);
+    [
+        stopped.then(|| STOPPED_REPLY_NOTE.to_string()),
+        work.map(|work| format!("{WORK_RECAP_HEADING}\n{work}")),
+        tool_results_block(message.tool_results.as_deref().unwrap_or_default()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// `toWireMessage`: one stored message as the model reads it. Images are sent as bare base64; anything the model
 /// cannot take is said in words, so it does not guess at what was attached.
 pub fn to_wire_message(message: &Message, allow_images: bool, keep_thinking: bool) -> WireMessage {
@@ -494,6 +544,16 @@ pub fn to_wire_message_with_videos(
         }
     }
 
+    if message.role == "assistant" {
+        for note in reply_notes(message) {
+            content.push_str("\n\n");
+            content.push_str(&note);
+        }
+    }
+
+    // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+    let in_text =
+        |thought: &str| message.content.contains(thought) && has_think_tag(&message.content);
     let thinking = if keep_thinking && message.role == "assistant" {
         let parts: Vec<&str> = message
             .steps
@@ -501,7 +561,7 @@ pub fn to_wire_message_with_videos(
             .flatten()
             .filter(|step| step.kind == "thinking")
             .filter_map(|step| step.content.as_deref())
-            .filter(|text| !trim_js(text).is_empty())
+            .filter(|text| !trim_js(text).is_empty() && !in_text(text))
             .collect();
         parts.join("\n\n")
     } else {
@@ -521,7 +581,7 @@ pub fn to_wire_message_with_videos(
         provider_state: message
             .provider_state
             .clone()
-            .filter(|state| is_truthy(state) && !signs_thinking(state)),
+            .filter(|state| draggy_js::truthy(state) && !signs_thinking(state)),
         ..WireMessage::default()
     }
 }
@@ -533,17 +593,6 @@ fn signs_thinking(tagged: &Value) -> bool {
         .get("state")
         .and_then(|state| state.get("blocks"))
         .is_some_and(Value::is_array)
-}
-
-/// `toWireMessage` keeps a provider state whenever it is truthy, of whatever shape the provider wrote.
-fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 /// `isBinary`: control characters and U+FFFD mark binary. Letters outside ASCII are ordinary text, and a data URL is
@@ -1462,7 +1511,8 @@ pub fn prepare_turn(
     let mut wire = build_wire(
         request,
         &system,
-        native_thinking,
+        // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
+        native_thinking || remote,
         remote,
         skill_tail.as_deref(),
         tail_notes,
@@ -1596,7 +1646,7 @@ fn without_tools(environment: &PromptEnvironment) -> PromptEnvironment {
 fn build_wire(
     request: &TurnRequest,
     system: &str,
-    native_thinking: bool,
+    sends_thinking_back: bool,
     remote: bool,
     skill_tail: Option<&str>,
     tail_notes: &mut TailNotes,
@@ -1643,8 +1693,12 @@ fn build_wire(
     let mut message_at: HashMap<usize, &Message> = HashMap::new();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
     for message in &carried {
-        let mut entry =
-            to_wire_message_with_videos(message, profile.native_vision, native_thinking, &videos);
+        let mut entry = to_wire_message_with_videos(
+            message,
+            profile.native_vision,
+            sends_thinking_back,
+            &videos,
+        );
         if remote {
             entry.draggy_ref = Some(refs.reference(message));
         }
@@ -1669,20 +1723,28 @@ fn build_wire(
             wire.extend(messages.last().and_then(start_of));
         }
         // Tool results only lived inside the cut-off turn, so what was done is rebuilt from the steps that survived.
-        if let Some(resume) = request
-            .seed
-            .as_ref()
-            .and_then(|seed| build_resume_message(&seed.steps))
-        {
-            wire.push(WireMessage::text("user", resume));
+        let seed = request.seed.as_ref();
+        let done: Vec<String> = [
+            seed.and_then(|seed| build_resume_message(&seed.steps)),
+            seed.and_then(|seed| tool_results_block(&seed.tool_results)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !done.is_empty() {
+            wire.push(WireMessage::text("user", done.join("\n\n")));
         }
-        wire.push(WireMessage::text("user", CONTINUE_PROMPT));
-        let prefill = request
-            .seed
-            .as_ref()
-            .map_or("", |seed| seed.text_content.as_str());
-        if !prefill.is_empty() {
-            wire.push(WireMessage::text("assistant", prefill));
+        let prefill = seed
+            .filter(|seed| !seed.text_content.is_empty())
+            .map(|seed| WireMessage::text("assistant", seed.text_content.as_str()));
+        let ask = WireMessage::text("user", CONTINUE_PROMPT);
+        // Hosted models refuse a request that ends on an assistant message, so there the partial reply goes first.
+        if remote {
+            wire.extend(prefill);
+            wire.push(ask);
+        } else {
+            wire.push(ask);
+            wire.extend(prefill);
         }
     }
 
@@ -1832,6 +1894,22 @@ struct Pass {
     last_emitted: Option<usize>,
 }
 
+impl Pass {
+    /// The reasoning so far: what came in its own field, else what the reply holds between tags.
+    fn read_thought(&mut self, thought_apart: bool) {
+        if thought_apart {
+            self.current_thought.clone_from(&self.thinking_text);
+        } else if let Some(thought) = extract_thought(&self.raw) {
+            self.current_thought = thought;
+        }
+    }
+
+    /// The reasoning that goes back with its reply, asked for or not: a server that takes none drops it.
+    fn kept_thinking(&self) -> Option<String> {
+        (!trim_js(&self.thinking_text).is_empty()).then(|| self.thinking_text.clone())
+    }
+}
+
 /// The state of one turn while it runs.
 struct Turn<'a> {
     model: String,
@@ -1843,6 +1921,8 @@ struct Turn<'a> {
     ports: Ports<'a>,
     parser: ToolParser,
     prepared: PreparedTurn,
+    /// Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote.
+    thought_apart: bool,
     /// The mode the turn started in, and the one that holds for the call being checked.
     start_mode: PermissionMode,
     mode: PermissionMode,
@@ -2105,6 +2185,7 @@ impl<'a> Turn<'a> {
             fixed_context: request.profile.fixed_context,
             wire: prepared.wire.clone(),
             prepared,
+            thought_apart: false,
             ports,
             parser,
             start_mode: mode,
@@ -2332,7 +2413,7 @@ impl<'a> Turn<'a> {
                 step.is_complete = Some(true);
             });
         }
-        let kept = self.kept_thinking(pass);
+        let kept = pass.kept_thinking();
         self.wire.push(WireMessage {
             role: "assistant".into(),
             content: if pass.raw.is_empty() {
@@ -2704,12 +2785,7 @@ impl<'a> Turn<'a> {
         }
         self.fit_retries = 0;
 
-        let current = if self.prepared.native_thinking {
-            pass.thinking_text.clone()
-        } else {
-            extract_thought(&pass.raw).map_or_else(|| pass.current_thought.clone(), str::to_string)
-        };
-        pass.current_thought = current;
+        pass.read_thought(self.thought_apart);
         if !self.prepared.native_tools && pass.tool_match.is_none() {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
@@ -2885,6 +2961,7 @@ impl<'a> Turn<'a> {
                     pass.think_start = Some(self.ports.clock.now_ms());
                 }
                 pass.thinking_text.push_str(&thinking_added);
+                self.thought_apart |= !trim_js(&thinking_added).is_empty();
             }
 
             if !added.is_empty() {
@@ -2897,15 +2974,15 @@ impl<'a> Turn<'a> {
                 pass.file_in_text = pass.file_in_text
                     || utf16_suffix(&pass.raw, added_len + FILE_TOOL.len() - 1).contains(FILE_TOOL);
 
-                if !self.prepared.native_thinking {
+                if !self.thought_apart {
                     let fresh = utf16_suffix(&pass.raw, added_len + "</think>".len() - 1);
-                    if pass.think_start.is_none() && contains_think_tag(fresh) {
-                        pass.think_start = Some(self.ports.clock.now_ms());
+                    let closes = has_think_closer(fresh);
+                    if pass.think_start.is_none() && has_think_tag(fresh) {
+                        // A closing tag alone ends reasoning that began with the reply.
+                        let began = pass.first_token_at.filter(|_| closes);
+                        pass.think_start = began.or_else(|| Some(self.ports.clock.now_ms()));
                     }
-                    if pass.thought_time.is_none()
-                        && pass.think_start.is_some()
-                        && fresh.contains("</think>")
-                    {
+                    if pass.thought_time.is_none() && pass.think_start.is_some() && closes {
                         pass.thought_time = pass
                             .think_start
                             .map(|started| (self.ports.clock.now_ms() - started) / 1000.0);
@@ -2963,12 +3040,7 @@ impl<'a> Turn<'a> {
             if pass.last_emitted != Some(emitted) {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
-                pass.current_thought = if self.prepared.native_thinking {
-                    pass.thinking_text.clone()
-                } else {
-                    extract_thought(&pass.raw)
-                        .map_or_else(|| pass.current_thought.clone(), str::to_string)
-                };
+                pass.read_thought(self.thought_apart);
                 pass.text_content = self.clean_text(&pass.raw);
                 let thought_time = pass
                     .thought_time
@@ -3176,7 +3248,7 @@ impl<'a> Turn<'a> {
                 self.full_content.push('\n');
                 self.patch_now();
             }
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: if pass.raw.is_empty() {
@@ -3200,7 +3272,7 @@ impl<'a> Turn<'a> {
                 || self.wire.iter().any(|entry| entry.role == "tool"))
         {
             self.answer_asked = true;
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: if pass.raw.is_empty() {
@@ -3234,7 +3306,7 @@ impl<'a> Turn<'a> {
             self.full_content.push_str(&pass.raw);
             self.full_content.push('\n');
             self.patch_now();
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: pass.raw.clone(),
@@ -3271,7 +3343,7 @@ impl<'a> Turn<'a> {
         self.full_content.push('\n');
         self.patch_now();
 
-        let kept = self.kept_thinking(pass);
+        let kept = pass.kept_thinking();
         if self.prepared.native_tools {
             let calls = pass.native_calls.clone();
             self.wire.push(WireMessage {
@@ -3707,7 +3779,11 @@ impl<'a> Turn<'a> {
             led_out(&paths, &allowed)
         };
         if !blocked.is_empty() && !paths.is_empty() {
-            paths.extend(blocked_aliases(&paths, &blocked).concat());
+            let root = self
+                .project_root
+                .as_ref()
+                .map(|root| root.to_string_lossy());
+            paths.extend(blocked_aliases(&paths, &blocked, root.as_deref()).concat());
         }
         paths.extend(led);
         let mut in_command = CommandPaths::default();
@@ -3970,7 +4046,8 @@ impl<'a> Turn<'a> {
             Some(root) if matches!(name, "code_search" | "repo_map") => {
                 without_blocked_files(output, &self.rules, |path, blocked| {
                     let mut names = in_folder(root, path.to_owned());
-                    names.extend(blocked_aliases(&names, blocked).concat());
+                    let root = root.to_string_lossy();
+                    names.extend(blocked_aliases(&names, blocked, Some(&root)).concat());
                     names
                 })
             }
@@ -4238,11 +4315,13 @@ impl<'a> Turn<'a> {
     /// its leading space, which is the only thing keeping the joined words apart.
     fn clean_text(&self, raw: &str) -> String {
         let looped = find_repetition(raw);
-        let trimmed = looped.as_ref().map_or(raw, |found| &found.trimmed_text);
-        let cleaned = if self.prepared.clean_stream {
-            trim_js(trimmed).to_string()
+        let trimmed = strip_work_recap(looped.as_ref().map_or(raw, |found| &found.trimmed_text));
+        let cleaned = if !self.prepared.clean_stream {
+            self.parser.strip(&trimmed, self.thought_apart)
+        } else if self.thought_apart {
+            trim_js(&trimmed).to_string()
         } else {
-            self.parser.strip(trimmed)
+            trim_js(&strip_thought(&trimmed)).to_string()
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;
@@ -4252,12 +4331,6 @@ impl<'a> Turn<'a> {
         } else {
             cleaned
         }
-    }
-
-    /// The reasoning a reply carries back to the model with its call, when the model reasons natively.
-    fn kept_thinking(&self, pass: &Pass) -> Option<String> {
-        (self.prepared.native_thinking && !trim_js(&pass.thinking_text).is_empty())
-            .then(|| pass.thinking_text.clone())
     }
 
     fn tool_chars(&self) -> i64 {
@@ -4820,12 +4893,6 @@ fn step_approval(
 
 fn non_empty(value: Option<&str>) -> bool {
     value.is_some_and(|text| !text.is_empty())
-}
-
-/// Whether the text carries a `<think>` or `</think>` tag, in any letter case.
-fn contains_think_tag(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("<think>") || lower.contains("</think>")
 }
 
 /// The first `units` UTF-16 code units, with a surrogate pair cut by the window left out.

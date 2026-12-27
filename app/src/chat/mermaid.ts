@@ -146,6 +146,24 @@ async function drawsFromWeb(mermaid: MermaidApi, source: string): Promise<boolea
   return nodes ? nodes.some((node) => Boolean(node.img)) : /@\{.*img/is.test(withoutEscapes(diagram.text).replace(/\s/g, ""));
 }
 
+interface BarChart {
+  yAxis: { title: string };
+  plots: { type: string; data: [unknown, number][] }[];
+}
+
+/** Mermaid starts a chart's scale at its smallest value, which leaves that value's bar with no height. A bar chart that
+ * names no range of its own gets one from zero, unless it has values below zero. */
+export async function withBarsFromZero(mermaid: Pick<MermaidApi, "mermaidAPI">, source: string): Promise<string> {
+  if (!/\bxychart/.test(source) || /^[ \t]*y-axis\b[^\n]*-->/m.test(source)) return source;
+  const { db } = await mermaid.mermaidAPI.getDiagramFromText(source);
+  const { plots = [], yAxis } = (db as { getXYChartData?: () => BarChart }).getXYChartData?.() ?? {};
+  const values = plots.flatMap((plot) => plot.data.map(([, value]) => value));
+  const top = Math.max(...values);
+  if (!plots.some((plot) => plot.type === "bar") || Math.min(...values) < 0 || !(top > 0)) return source;
+  // The last line about an axis counts, so it repeats the title an earlier one gave.
+  return `${source}\ny-axis "${yAxis?.title ?? ""}" 0 --> ${top}`;
+}
+
 const ADDRESSES = new Set(["background", "data", "href", "poster", "src", "srcset"]);
 /** A drawing refers to its own arrowheads and gradients by id. */
 const OWN_PARTS = /url\(\s*["']?#[^"')]*["']?\s*\)/gi;
@@ -267,7 +285,7 @@ async function renderOne(source: string, isCancelled: () => boolean): Promise<Me
       configured = theme;
     }
     if (await drawsFromWeb(mermaid, source)) throw new Error(uiText("mermaidLoadsFromWeb"));
-    const svg = withSvgSpelling(withLinkNames((await mermaid.render(id, source)).svg));
+    const svg = withSvgSpelling(withLinkNames((await mermaid.render(id, await withBarsFromZero(mermaid, source))).svg));
     if (!SVG_ROOT.test(svg)) throw new Error(uiText("mermaidUnsafe"));
     if (drawingLoads(svg)) throw new Error(uiText("mermaidLoadsFromWeb"));
     remember(key, svg);

@@ -3275,7 +3275,7 @@
               },
               {
                 "role": "assistant",
-                "content": "Both read."
+                "content": "Both read.\n\n[Tool results this reply used]\nTOOL RESULT (read_file): a\n\nTOOL RESULT (read_file): b"
               },
               {
                 "role": "user",

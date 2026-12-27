@@ -221,6 +221,10 @@ describe("keeping the registry in step with the running servers", () => {
     expect(allTools().map((spec) => spec.name)).toContain("github__create_issue");
   });
 
+  it("keeps the tools of a crashed server, which a call starts again", () => {
+    expect(syncMcpTools([server({ status: "idle" })], call)).toBe(1);
+  });
+
   it("ignores a server that is not ready", () => {
     expect(syncMcpTools([server({ status: "error" })], call)).toBe(0);
     expect(allTools()).toHaveLength(0);

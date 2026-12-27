@@ -232,13 +232,19 @@ pub struct LineSplitter {
 impl LineSplitter {
     /// The complete lines the bytes so far make up, without their newlines.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        // What was pending holds no newline, so only the new bytes are searched.
+        let mut unsearched = self.pending.len();
         self.pending.extend_from_slice(bytes);
         let mut lines = Vec::new();
         let mut start = 0;
-        while let Some(offset) = self.pending[start..].iter().position(|byte| *byte == b'\n') {
-            let end = start + offset;
+        while let Some(offset) = self.pending[unsearched..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+        {
+            let end = unsearched + offset;
             lines.push(String::from_utf8_lossy(&self.pending[start..end]).into_owned());
             start = end + 1;
+            unsearched = start;
         }
         self.pending.drain(..start);
         lines

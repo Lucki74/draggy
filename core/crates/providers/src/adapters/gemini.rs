@@ -127,9 +127,13 @@ fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>>
         config.insert("thinkingLevel".to_owned(), json!(level));
         config.insert("includeThoughts".to_owned(), json!(true));
     } else {
+        // None of these can stop thinking. "minimal" is refused by Pro and by Gemini 3.8 Flash and newer.
+        // Names without a version take it, such as `gemini-helium`, but `gemini-flash-latest` can be any Flash.
+        let unversioned = version >= 99.0 && family != "flash";
+        let takes_minimal = family != "pro" && (version < 3.8 || unversioned);
         config.insert(
             "thinkingLevel".to_owned(),
-            json!(if family == "pro" { "low" } else { "minimal" }),
+            json!(if takes_minimal { "minimal" } else { "low" }),
         );
     }
     Some(config)
@@ -460,19 +464,16 @@ fn read_chunk(
     }
     if let Some(reason) = json
         .pointer("/promptFeedback/blockReason")
-        .filter(|reason| truthy(Some(reason)))
+        .filter(|reason| truthy(*reason))
     {
         return Err(refusal_of(&to_string(reason)));
     }
-    if let Some(usage) = json
-        .get("usageMetadata")
-        .filter(|usage| truthy(Some(usage)))
-    {
+    if let Some(usage) = json.get("usageMetadata").filter(|usage| truthy(*usage)) {
         turn.usage = from_gemini(Some(usage));
     }
     let Some(candidate) = json
         .pointer("/candidates/0")
-        .filter(|candidate| truthy(Some(candidate)))
+        .filter(|candidate| truthy(*candidate))
     else {
         return Ok(());
     };
@@ -488,10 +489,10 @@ fn read_chunk(
         if truthy(part.get("codeExecutionResult")) {
             return Err(hosted("code_execution_result"));
         }
-        if let Some(call) = part.get("functionCall").filter(|call| truthy(Some(call))) {
+        if let Some(call) = part.get("functionCall").filter(|call| truthy(*call)) {
             let index = turn.calls.len();
             turn.calls.push(text_or_empty(part.get("thoughtSignature")));
-            let id = match call.get("id").filter(|id| truthy(Some(id))) {
+            let id = match call.get("id").filter(|id| truthy(*id)) {
                 Some(id) => to_string(id),
                 None => format!("call_{index}"),
             };

@@ -143,9 +143,9 @@ export default function Preferences({
             onChange={(showMetrics) => onUpdateSettings({ showMetrics, metricsChosen: true })}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.defaultEffort}
             options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
             onChange={(defaultEffort) =>

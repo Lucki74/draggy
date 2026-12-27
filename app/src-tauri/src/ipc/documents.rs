@@ -149,11 +149,11 @@ pub(super) async fn pick_save_path(
         return Some(path);
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_file_name(suggested)
-        .add_filter(label, &[ext]);
+    let mut dialog = app.dialog().file().set_file_name(suggested);
+    // A name such as LICENSE has no ending to filter by.
+    if !ext.is_empty() {
+        dialog = dialog.add_filter(label, &[ext]);
+    }
     if let Ok(documents) = app.path().document_dir() {
         dialog = dialog.set_directory(documents);
     }
@@ -396,13 +396,15 @@ pub(super) fn safe_name(raw: &str) -> String {
         .to_owned()
 }
 
-pub(super) fn with_extension(path: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
-    let text = path.to_string_lossy().into_owned();
+/// Adds an ending the user left out, unless that names an existing file: the dialog asked about replacing the picked
+/// one only, so then the picked name stays as it is.
+pub(super) fn with_extension(picked: std::path::PathBuf, ext: &str) -> std::path::PathBuf {
+    let text = picked.to_string_lossy().into_owned();
     if text.to_lowercase().ends_with(&format!(".{ext}")) {
-        path
-    } else {
-        std::path::PathBuf::from(format!("{text}.{ext}"))
+        return picked;
     }
+    let named = std::path::PathBuf::from(format!("{text}.{ext}"));
+    if named.exists() { picked } else { named }
 }
 
 #[cfg(test)]
@@ -478,11 +480,25 @@ mod tests {
     }
 
     #[test]
-    fn appends_extension_once() {
-        let md = with_extension(std::path::PathBuf::from("/tmp/x"), "md");
-        assert!(md.to_string_lossy().ends_with("x.md"));
-        let kept = with_extension(std::path::PathBuf::from("/tmp/x.MD"), "md");
-        assert!(kept.to_string_lossy().ends_with("x.MD"));
+    fn a_left_out_ending_is_added_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = |name: &str| with_extension(dir.path().join(name), "md");
+        assert_eq!(named("notes"), dir.path().join("notes.md"));
+        assert_eq!(named("notes.MD"), dir.path().join("notes.MD"));
+        // The dialog asked about this one, so it may be replaced.
+        std::fs::write(dir.path().join("plan.md"), "old").unwrap();
+        assert_eq!(named("plan.md"), dir.path().join("plan.md"));
+    }
+
+    #[test]
+    fn a_file_the_dialog_did_not_ask_about_is_never_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        for ext in ["md", SESSION_EXT, "draggy-recipe"] {
+            let other = dir.path().join(format!("notes.{ext}"));
+            std::fs::write(other, "another file").unwrap();
+            let picked = dir.path().join("notes");
+            assert_eq!(with_extension(picked.clone(), ext), picked);
+        }
     }
 
     #[test]

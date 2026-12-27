@@ -1,5 +1,6 @@
 import { diffLines } from "./diff";
 import { hostnameOf } from "../utils";
+import type { IconName } from "../ui";
 import type { SearchStep } from "../types";
 
 type Kind = "read" | "site" | "created" | "edited" | "memory" | "moved" | "deleted" | "ran" | "searched" | "browsed" | "image" | "other";
@@ -41,6 +42,49 @@ const KEY: Record<Kind, string> = {
   other: "Other",
 };
 
+const ICON: Record<Kind, IconName> = {
+  read: "file-text",
+  site: "globe-simple",
+  created: "pencil-simple",
+  edited: "pencil-simple",
+  memory: "book-open",
+  moved: "folder-simple",
+  deleted: "trash",
+  ran: "terminal",
+  searched: "magnifying-glass",
+  browsed: "cursor-click",
+  image: "image",
+  other: "gear-six",
+};
+
+/** Calls that show while their arguments are still being written, before they have a step of their own kind. */
+const TOOL_KIND: Record<string, Kind> = {
+  read_file: "read",
+  read_url: "site",
+  write_file: "edited",
+  edit_file: "edited",
+  run_command: "ran",
+  search_web: "searched",
+};
+
+const kindOf = (step: SearchStep): Kind => {
+  if (step.type === "reading" && step.url) return "site";
+  return step.change ?? KIND_OF[step.type] ?? TOOL_KIND[step.tool ?? ""] ?? "other";
+};
+
+const OWN_ICON: Partial<Record<SearchStep["type"], IconName>> = {
+  thinking: "brain",
+  question: "chat-circle",
+  approval: "shield-check",
+  create_file: "file-text",
+  subagent: "user",
+  loading: "clock",
+  research_run: "books",
+};
+
+/** The icon before a step's line. */
+export const stepIcon = (step: SearchStep): IconName => OWN_ICON[step.type] ?? ICON[kindOf(step)];
+
 /** Steps that fold into a work block. Prose, reasoning, questions for the user and written files
  * stay in the transcript on their own; an answered approval folds in with the call it allowed.
  * A generated picture is a step too: the answer shows it, so its step sits on the rail. */
@@ -48,6 +92,13 @@ export function isWorkStep(step: SearchStep) {
   if (step.type === "approval") return Boolean(step.answer);
   return !["text", "thinking", "create_file", "app", "research_run"].includes(step.type) &&
     !(step.type === "loading" && !step.isComplete);
+}
+
+/** 9s, 1m 05s: short enough to sit at the end of a line. */
+export function formatSpan(ms: number) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
 /** "Read 3 files, edited 2 files and ran 1 command", in the reader's language. */
@@ -71,7 +122,7 @@ export function summarizeWork(steps: SearchStep[], language: string, t: (key: st
       counts.set("site", (counts.get("site") ?? 0) + 1);
       continue;
     }
-    const kind = step.change ?? KIND_OF[step.type] ?? "other";
+    const kind = kindOf(step);
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
 
@@ -105,9 +156,19 @@ export function summarizeWork(steps: SearchStep[], language: string, t: (key: st
   return { text: listOf(parts), failed };
 }
 
+interface LineTotals {
+  readonly added: number;
+  readonly removed: number;
+}
+
+/** Totals already counted, with the texts they came from. A running reply asks for them on every update. */
+const countedTotals = new WeakMap<SearchStep, { before: string; after: string; totals: LineTotals }>();
+
 /** Lines added and removed by one file step, or null when it has no diff. */
-export function stepTotals(step: SearchStep) {
+export function stepTotals(step: SearchStep): LineTotals | null {
   if (step.type !== "edit_file" || step.before === undefined || step.after === undefined) return null;
+  const counted = countedTotals.get(step);
+  if (counted && counted.before === step.before && counted.after === step.after) return counted.totals;
   let added = 0;
   let removed = 0;
   for (const hunk of diffLines(step.before, step.after).hunks) {
@@ -116,7 +177,9 @@ export function stepTotals(step: SearchStep) {
       else if (line.kind === "removed") removed += 1;
     }
   }
-  return { added, removed };
+  const totals = { added, removed };
+  countedTotals.set(step, { before: step.before, after: step.after, totals });
+  return totals;
 }
 
 export function editTotals(steps: SearchStep[]) {
@@ -129,22 +192,4 @@ export function editTotals(steps: SearchStep[]) {
     removed += totals.removed;
   }
   return { added, removed };
-}
-
-/** How many leading segments of a turn fold under the summary row. Prose still being written,
- * approvals, questions and files stay out, and the first of them ends the fold. */
-export function processFoldLength(segments: SearchStep[][]): number {
-  let lastText = -1;
-  // Only prose still being written may be the reply, so finished prose stays on the rail.
-  segments.forEach((segment, index) => {
-    if (segment[0].type === "text" && !segment[0].isComplete) lastText = index;
-  });
-  const folds = (step: SearchStep) =>
-    step.type === "thinking" ||
-    step.type === "text" ||
-    step.type === "steer" ||
-    (isWorkStep(step) && step.type !== "question");
-  let length = 0;
-  while (length < segments.length && length !== lastText && segments[length].every(folds)) length += 1;
-  return length;
 }

@@ -2,6 +2,9 @@
 //! vault come in through traits, so tests answer with fakes and nothing opens a socket. The loopback listener itself is
 //! the host's to provide; its five-minute deadline and refusal text belong to it.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use serde_json::{Map, Value, json};
 
 use crate::http::loggable;
@@ -53,6 +56,40 @@ pub fn vault_key(id: &str) -> String {
     format!("oauth:{id}")
 }
 
+/// Counts the sign-outs of each server. A sign-in or a renewal that began before one saves nothing after it.
+#[derive(Debug, Default)]
+pub struct SignOuts {
+    counts: Mutex<HashMap<String, u64>>,
+}
+
+impl SignOuts {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn of(&self, id: &str) -> u64 {
+        self.lock().get(id).copied().unwrap_or_default()
+    }
+}
+
+/// Forgets a server's sign-in, and one that is still under way with it.
+pub fn forget_sign_in(ports: &Ports, id: &str) {
+    // Counted first: whatever is saved before this is removed below, and nothing older is saved after it.
+    *ports.sign_outs.lock().entry(id.to_owned()).or_default() += 1;
+    ports.vault.remove(&vault_key(id));
+}
+
+/// Saves a sign-in that began when the server had been signed out `sign_outs` times.
+fn save(ports: &Ports, id: &str, sign_outs: u64, record: Map<String, Value>) -> Result<(), String> {
+    // Held until the record is written, so that a sign-out comes either before this look or after the write.
+    let counts = ports.sign_outs.lock();
+    if counts.get(id).copied().unwrap_or_default() != sign_outs {
+        return Err("The server was signed out before this was finished.".to_owned());
+    }
+    ports.vault.set(&vault_key(id), Value::Object(record));
+    Ok(())
+}
+
 /// The access token a remote server is called with, if one is held.
 pub fn access_token(vault: &dyn Vault, id: &str) -> Option<String> {
     tokens_for(vault, id).and_then(|record| text_field(&record, "access_token"))
@@ -80,7 +117,10 @@ async fn attempt_sign_in<H: Http>(
     browser: &dyn Browser,
     request: SignInRequest<'_>,
 ) -> Result<(), String> {
+    let sign_outs = ports.sign_outs.of(request.id);
     let redirect_uri = redirect.listen().await?;
+    let guarded = http.for_sign_in(request.url).await?;
+    let http = guarded.as_ref().unwrap_or(http);
     let metadata = discover(http, request.url)
         .await
         .map_err(|error| error.to_string())?;
@@ -173,9 +213,7 @@ async fn attempt_sign_in<H: Http>(
     );
     record.insert("redirect_uri".to_owned(), json!(redirect_uri));
     record.insert("expiresAt".to_owned(), expires);
-    ports
-        .vault
-        .set(&vault_key(request.id), Value::Object(record));
+    save(ports, request.id, sign_outs, record)?;
 
     log.line(
         Level::Info,
@@ -195,6 +233,7 @@ pub async fn refresh_tokens<H: Http>(
     id: &str,
     url: &str,
 ) -> bool {
+    let sign_outs = ports.sign_outs.of(id);
     let Some(stored) = tokens_for(ports.vault.as_ref(), id) else {
         return false;
     };
@@ -202,9 +241,9 @@ pub async fn refresh_tokens<H: Http>(
         return false;
     };
 
-    match renew(http, url, &stored, &refresh_token, ports.clock.now_ms()).await {
-        Ok(record) => {
-            ports.vault.set(&vault_key(id), Value::Object(record));
+    let renewed = renew(http, url, &stored, &refresh_token, ports.clock.now_ms()).await;
+    match renewed.and_then(|record| save(ports, id, sign_outs, record)) {
+        Ok(()) => {
             log.line(
                 Level::Info,
                 &scope_for(id),
@@ -233,6 +272,8 @@ async fn renew<H: Http>(
     refresh_token: &str,
     now_ms: f64,
 ) -> Result<Map<String, Value>, String> {
+    let guarded = http.for_sign_in(url).await?;
+    let http = guarded.as_ref().unwrap_or(http);
     let metadata = discover(http, url)
         .await
         .map_err(|error| error.to_string())?;

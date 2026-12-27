@@ -13,17 +13,18 @@ Shortcuts work from anywhere in the window. <kbd>Ctrl</kbd>+<kbd>/</kbd> (<kbd>�
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>B</kbd> | Toggle sidebar |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd><kbd>N</kbd> | New chat or session |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd><kbd>,</kbd> | Open settings |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>D</kbd> | Open diff pane |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>B</kbd> | Open browser pane |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | <kbd>⌘</kbd><kbd>R</kbd> | Reload the page in the browser pane when that pane is in front, otherwise Draggy. If something would be cut off, Draggy asks first |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>D</kbd> | Open or hide the diff pane |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>B</kbd> | Open or hide the browser pane |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>T</kbd> | Open a new terminal tab (project open) |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>L</kbd> | Open plan pane (Code) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>L</kbd> | Open or hide the plan pane (Code) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>Space</kbd> | Enter Talk mode |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>M</kbd> | Select permission mode |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>I</kbd> | Select model |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>E</kbd> | Select reasoning effort |
 | <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd> | <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd> | Answer pending approval |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>X</kbd> | Switch between chat and code |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>F</kbd> | Project files |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | <kbd>⌘</kbd><kbd>Shift</kbd><kbd>F</kbd> | Open or hide the project files |
 | <kbd>Ctrl</kbd>+<kbd>\</kbd> | <kbd>⌘</kbd><kbd>\</kbd> | Close the active pane |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | <kbd>⌘</kbd><kbd>O</kbd> | Step through transcript detail: Normal, Thinking, Verbose |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> | Switch between recent sessions |

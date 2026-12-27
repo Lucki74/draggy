@@ -20,8 +20,9 @@ pub enum Event {
 
 /// One running server. Methods take `&self` so a reader task and the callers can share it.
 pub trait Process: Send + Sync + 'static {
-    /// Writes one line to stdin. False once stdin is closed or the process has ended.
-    fn write_line(&self, line: String) -> impl Future<Output = bool> + Send;
+    /// Queues one line for stdin without waiting for the server to read it. False once stdin is closed or the process
+    /// has ended.
+    fn write_line(&self, line: String) -> bool;
     /// The next event. After `Exited`, the reader stops asking.
     fn next_event(&self) -> impl Future<Output = Event> + Send;
     /// Ends stdin and stops the process tree. An `Exited` event follows.

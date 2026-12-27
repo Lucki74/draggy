@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { backendError } from "../backendErrors";
 import { Icon } from "../ui/icons/Icon";
-import { baseName, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
+import { baseName, foldersToReload, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
 import type { FileAction } from "./useFileAction";
 import { Button } from "../ui/Button";
 import { Menu, type MenuEntry } from "../ui/Menu";
@@ -24,6 +25,9 @@ interface FileTreeProps {
 }
 
 type Loaded = Record<string, DirectoryEntry[]>;
+
+/** The least time between two reloads while changes keep coming. */
+const RELOAD_INTERVAL_MS = 100;
 
 interface ContextMenuState {
   x: number;
@@ -180,36 +184,44 @@ export default function FileTree({
     setFailed((prev) => (prev.has(folder) ? new Map([...prev].filter(([path]) => path !== folder)) : prev));
   }, []);
 
-  /** The newest read of each folder. An older one that answers later is out of date. */
-  const reads = useRef(new Map<string, symbol>());
+  const lastRead = useRef(0);
+  /** The newest read of each folder that has answered. An older one that answers later is out of date. */
+  const answered = useRef(new Map<string, number>());
+  /** The project folder's real path, which the paths in a listing start with. */
+  const realRoot = useRef(root);
 
   const load = useCallback(
     async (folder: string) => {
       const api = window.draggy?.files;
       if (!api) return;
-      const read = Symbol(folder);
-      reads.current.set(folder, read);
+      const read = ++lastRead.current;
 
       const result = await api
         .list(workspaceId, folder)
-        .catch((error: unknown) => ({ success: false, entries: undefined, error: error instanceof Error ? error.message : String(error) }));
-      if (reads.current.get(folder) !== read) return;
+        .catch((error: unknown) => ({ success: false, path: undefined, entries: undefined, error: error instanceof Error ? error.message : String(error) }));
+      if (read < (answered.current.get(folder) ?? 0)) return;
+      answered.current.set(folder, read);
 
       if (!result.success || !result.entries) {
         setFailed((prev) => new Map(prev).set(folder, result.error ?? ""));
         return;
       }
       forgetFailure(folder);
+      if (folder === root && result.path) realRoot.current = result.path;
 
-      setCache((prev) => ({
-        revision,
-        dirs: {
-          ...(prev.revision === revision ? prev.dirs : {}),
-          [folder]: result.entries as DirectoryEntry[],
-        },
-      }));
+      setCache((prev) => {
+        // A read begun before the last revision must not put the tree back to it.
+        if (prev.revision > revision) return prev;
+        return {
+          revision,
+          dirs: {
+            ...(prev.revision === revision ? prev.dirs : {}),
+            [folder]: result.entries as DirectoryEntry[],
+          },
+        };
+      });
     },
-    [workspaceId, revision, forgetFailure],
+    [workspaceId, root, revision, forgetFailure],
   );
 
   // Reloads all open folders when the disk changed, since `load` is rebuilt per revision.
@@ -228,22 +240,33 @@ export default function FileTree({
     };
   }, [open, load]);
 
-  // Listens directly to file changes so the tree updates in real time.
+  // The first change shows at once. A burst after it, such as a checkout, is gathered into one reload per interval.
   useEffect(() => {
     const api = window.draggy?.files;
     if (!api) return;
 
-    const stop = api.onChanged?.((change: { workspaceId?: string }) => {
+    const due = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const reload = () => {
+      timer = undefined;
+      if (due.size === 0) return;
+      for (const folder of due) void load(folder);
+      due.clear();
+      timer = setTimeout(reload, RELOAD_INTERVAL_MS);
+    };
+
+    const stop = api.onChanged?.((change: { workspaceId?: string; path?: string; from?: string }) => {
       if (change.workspaceId && change.workspaceId !== workspaceId) return;
-      for (const folder of open) {
-        void load(folder);
-      }
+      for (const folder of foldersToReload(open, [root, realRoot.current], change)) due.add(folder);
+      if (timer === undefined) reload();
     });
 
     return () => {
+      clearTimeout(timer);
       stop?.();
     };
-  }, [workspaceId, open, load]);
+  }, [workspaceId, root, open, load]);
 
   const toggle = (folder: string) => {
     setOpen((prev) => {
@@ -266,7 +289,7 @@ export default function FileTree({
     if (!entries && reason !== undefined) {
       return (
         <div role="alert" className="flex flex-col items-start gap-1 py-1 pe-2 text-xs text-danger" style={{ paddingInlineStart: depth * 12 + 8 }}>
-          <span className="max-w-full wrap-anywhere">{t("folderNotRead").replace("{reason}", () => reason)}</span>
+          <span className="max-w-full wrap-anywhere">{t("folderNotRead").replace("{reason}", () => backendError(reason))}</span>
           <Button
             variant="secondary"
             size="dense"

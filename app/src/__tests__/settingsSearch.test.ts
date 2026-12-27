@@ -6,8 +6,8 @@ import entries from "virtual:settings-rows";
 import { readSettingsRows } from "../../scripts/settingsRows";
 import { translate } from "../i18n";
 import { SETTINGS_GROUPS } from "../settings/pages";
-import { markMatches, searchSettings, type SettingResult } from "../settings/search";
-import { SEARCH_WORDS } from "../settings/searchWords";
+import { markMatches, searchSettings, settingName, type SettingResult } from "../settings/search";
+import { OLD_PLACES, SEARCH_WORDS, wordsFor } from "../settings/searchWords";
 import { BLIND_QUERIES, SETTINGS_QUERIES, type SettingsQuery } from "./helpers/settingsQueries";
 
 const pages = SETTINGS_GROUPS.flatMap((group) => group.pages);
@@ -58,6 +58,41 @@ describe("what people type", () => {
   });
 });
 
+describe("a place that has moved", () => {
+  const languages = ["en", "fr", "es", "ru"] as const;
+
+  it.each(languages)("finds a page by its old name in %s", (language) => {
+    for (const page of pages) {
+      for (const old of wordsFor(OLD_PLACES, page.label, language)) {
+        const top = searchSettings(old, language).slice(0, 2);
+        expect(top.some((result) => result.isPage && result.page === page.id), `${old} -> ${page.id}`).toBe(true);
+      }
+    }
+  });
+
+  it.each(languages)("finds a row by its old page and its own name in %s", (language) => {
+    const missed: string[] = [];
+    for (const { page: id, kind, label } of entries) {
+      const page = pages.find((one) => one.id === id)!;
+      if (kind === "page" || !label) continue;
+      // "por mes" is only words the search leaves out, one of them French.
+      if (language === "es" && label === "budgetMonthly") continue;
+      const old = [page.label, label].flatMap((key) => wordsFor(OLD_PLACES, key, language));
+      for (const place of old) {
+        const query = `${place} ${settingName(language, label)}`;
+        if (!searchSettings(query, language).slice(0, 3).some((result) => result.id === `${id}/${label}`)) missed.push(query);
+      }
+    }
+    expect(missed).toEqual([]);
+  });
+
+  it("knows the pages of the old menu", () => {
+    const place = (query: string) => searchSettings(query, "en")[0]?.id;
+    expect(["Library", "Statistics", "Web search", "Updates"].map(place)).toEqual(["library/", "usage/", "web/", "general/settingsUpdates"]);
+    expect(ids(searchSettings("Preferences", "en")).slice(0, 2)).toEqual(["chat/", "code/"]);
+  });
+});
+
 describe("matching", () => {
   it("takes words in any order, unfinished, misspelled, unaccented and in capitals", () => {
     for (const query of ["text size", "size text", "tex siz", "TEXT SIZE", "txet size", "textsize"]) expect(first(query), query).toBe("appearance/textSize");
@@ -104,7 +139,7 @@ describe("the list of settings", () => {
 
   it("has no everyday words left over from a setting that is gone", () => {
     const names = new Set([...entries.map((entry) => entry.label), ...pages.map((page) => page.label)]);
-    expect(Object.keys(SEARCH_WORDS).filter((key) => !names.has(key))).toEqual([]);
+    expect([...Object.keys(SEARCH_WORDS), ...Object.keys(OLD_PLACES)].filter((key) => !names.has(key))).toEqual([]);
   });
 
   it("follows a new page however its parts are written, and reports a name it cannot read", () => {

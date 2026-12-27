@@ -6,27 +6,32 @@ import StreamingMarkdown from "./StreamingMarkdown";
 import { copyAsMarkdown } from "./copyMarkdown";
 import BrowserConsentCard from "./BrowserConsentCard";
 import ThinkingRow from "./ThinkingRow";
-import { showsTailMark } from "./indicator";
+import { showsTailMark, textAboveMark, useQuiet } from "./indicator";
 import WorkingStatus from "./WorkingStatus";
 import WorkBlock from "./WorkBlock";
 import Rail, { type RailEntry } from "./Rail";
 import { TaskChip } from "./TaskChip";
-import { isWorkStep, processFoldLength } from "./workSummary";
+import { isWorkStep, stepIcon } from "./workSummary";
 import ProcessFold from "./ProcessFold";
+import TurnTime from "./TurnTime";
 import { CitationContext, runOf } from "./citationContext";
 import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
 import SubagentChat from "./SubagentChat";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
+import MadeThings from "./MadeThings";
 import TurnActions from "./TurnActions";
 import SkillDraftCard from "./SkillDraftCard";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
+import { awaitsApproval } from "../agent/allSteps";
+import { mayHoldDrawing } from "./rawHtml";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
+  REPLY_COMPONENTS,
   REMARK_PLUGINS,
 } from "./markdown";
 import type {
@@ -101,7 +106,7 @@ export interface AssistantTurnProps {
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   settings: AppSettings;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
@@ -111,6 +116,21 @@ export interface AssistantTurnProps {
   onFork?: (index: number) => void;
   forkDisabled?: boolean;
   t: (key: string) => string;
+}
+
+/** Text of a reply. Once another message follows it is read as a whole, so a link finds its address anywhere in it. Only a
+ * reply with a drawing keeps the blocks it was written in, or the drawing would start again. */
+function ReplyText({ text, live, streaming, animateOnMount }: { text: string; live: boolean; streaming: boolean; animateOnMount: boolean }) {
+  const [wasLive, setWasLive] = useState(live);
+  if (live && !wasLive) setWasLive(true);
+  const isStreaming = live && streaming;
+  // Models often begin with blank lines, and the finished text has none. Its blocks are known by where they start.
+  const source = withImageTokens(withoutControlChars(text).trimStart(), isStreaming);
+  return live || (wasLive && mayHoldDrawing(source)) ? (
+    <StreamingMarkdown source={source} streaming={isStreaming} animateOnMount={live && animateOnMount} whole={!live} components={REPLY_COMPONENTS} drawsPages />
+  ) : (
+    <SettledMarkdown source={source} components={REPLY_COMPONENTS} />
+  );
 }
 
 // Assistant reply containing thoughts, tool steps, streamed markdown, actions and fold status.
@@ -182,6 +202,7 @@ export function AssistantTurn({
     if (undone) setReverted((prev) => new Set(prev).add(checkpointId));
   };
 
+  const quiet = useQuiet(textAboveMark(steps, text));
   // Prose being written stays in the timeline until complete, then becomes reply body.
   const lastStep = steps[steps.length - 1];
   const writingId =
@@ -190,30 +211,22 @@ export function AssistantTurn({
       : null;
   // A continued reply streams as one block in the timeline, so the old body would show twice.
   const bodyInStep = Boolean(writingId) && continuesBody(text, lastStep?.content ?? "");
-  const [proseId, setProseId] = useState<string | null>(null);
-  if (writingId && writingId !== proseId) setProseId(writingId);
-  const bodyKey =
-    proseId && !steps.some((step) => step.id === proseId)
-      ? `prose-${proseId}`
-      : "prose-body";
+  // The text being written keeps one key as it goes from a step to the body, and back when a stopped reply is continued.
+  const [writtenTexts, setWrittenTexts] = useState<{ id: string; key: string }[]>([]);
+  const latest = writtenTexts.at(-1);
+  const bodyKey = !latest ? "prose-body" : steps.some((step) => step.id === latest.id) ? `prose-after-${latest.id}` : latest.key;
+  if (writingId && writingId !== latest?.id && lastStep?.type === "text" && lastStep.content.trim()) {
+    setWrittenTexts([...writtenTexts, { id: writingId, key: bodyInStep ? bodyKey : `prose-${writingId}` }]);
+  }
 
-  const renderStep = (step: SearchStep, inChain = false) => {
+  const renderStep = (step: SearchStep) => {
     // Prose the model wrote before a tool call, rendered exactly like reply body.
     if (step.type === "text") {
       if (!step.content.trim()) return null;
 
       return (
-        <div key={`prose-${step.id}`} className="mb-4">
-          {live ? (
-            <StreamingMarkdown
-              source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
-              streaming={isGenerating && !step.isComplete}
-              animateOnMount={isGenerating && !step.isComplete}
-              components={MARKDOWN_COMPONENTS}
-            />
-          ) : (
-            <SettledMarkdown source={withImageTokens(withoutControlChars(step.content))} components={MARKDOWN_COMPONENTS} />
-          )}
+        <div key={writtenTexts.find((written) => written.id === step.id)?.key ?? `prose-${step.id}`} dir="auto" className="mb-4">
+          <ReplyText text={step.content} live={live} streaming={isGenerating && !step.isComplete} animateOnMount={isGenerating && !step.isComplete} />
         </div>
       );
     }
@@ -222,9 +235,7 @@ export function AssistantTurn({
       return (
         <ThinkingRow
           key={step.id}
-          inline={inChain}
           step={step}
-          live={live}
           isGenerating={isGenerating}
           t={t}
         />
@@ -238,7 +249,7 @@ export function AssistantTurn({
           <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
           <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
             <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
-            {step.content}
+            <bdi>{step.content}</bdi>
           </span>
         </div>
       );
@@ -265,10 +276,11 @@ export function AssistantTurn({
 
   // Steps that draw nothing never split a group.
   const invisible = (step: SearchStep) =>
-    (step.type === "text" && !step.content.trim()) || (step.type === "thinking" && !step.content);
+    (step.type === "text" && !step.content.trim()) || (step.type === "thinking" && !step.content && !step.hiddenTokens);
 
-  // Consecutive tool steps fold into one work block; prose, reasoning, notes and questions stand alone.
   const isWork = (step: SearchStep) => isWorkStep(step) && step.type !== "steer";
+  // Consecutive thoughts and tool steps share one rail; prose, notes and questions stand alone.
+  const chains = (step: SearchStep) => step.type === "thinking" || (isWork(step) && step.type !== "question");
   const segments: SearchStep[][] = [];
   // In a research reply the run block lists what was searched and read, so those rows stay out of the chain.
   const run = runOf(steps);
@@ -317,61 +329,59 @@ export function AssistantTurn({
       ? { ...entry, tookMs: before.tookMs }
       : entry;
     const last = segments[segments.length - 1];
-    if (isWork(step) && last && isWork(last[0])) last.push(step);
+    // A wait between two steps belongs with them; one before any step stands alone.
+    if ((chains(step) || step.type === "loading") && last && chains(last[0])) last.push(step);
     else segments.push([step]);
   }
 
-  // Reasoning and tool calls from the start of the turn go in one chain: open while it runs, folded under a summary after.
-  const candidate = processFoldLength(segments);
-  const foldedSegments = segments.slice(0, candidate);
-  const foldLength = foldedSegments.some((segment) => isWork(segment[0])) ? candidate : 0;
-  // Outside the chain, finished reasoning draws nothing in the normal view.
-  const rest = segments
-    .slice(foldLength)
-    .filter((segment) => !(segment[0].type === "thinking" && segment[0].isComplete && view === "normal"))
-    // Reasoning that drew nothing must not leave the rail in pieces, so the work on either side joins up again.
-    .reduce<SearchStep[][]>((joined, segment) => {
-      const last = joined[joined.length - 1];
-      if (last && isWork(last[0]) && isWork(segment[0])) joined[joined.length - 1] = [...last, ...segment];
-      else joined.push(segment);
-      return joined;
-    }, []);
+  const drawsBody = (!isFailed || hasGeneratedText) && !bodyInStep;
+  const drawnTexts = [...segments.flat().filter((step) => step.type === "text").map((step) => step.content), ...(drawsBody ? [text] : [])];
 
   // A yes to an approval shows as the call it allowed, so only the verbose view keeps the card.
   const drawsNothing = (step: SearchStep) =>
-    step.type === "approval" && Boolean(step.answer) && step.answer !== "no" && view !== "verbose";
-  const toEntries = (chain: SearchStep[], inChain: boolean): RailEntry[] =>
+    (step.type === "approval" && Boolean(step.answer) && step.answer !== "no" && view !== "verbose") ||
+    // A subagent has its own card, which follows its call.
+    (step.type === "tool_call" && step.tool === "run_subagent");
+  const drawsCard = (step: SearchStep) =>
+    step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !step.failed;
+  const toEntries = (chain: SearchStep[]): RailEntry[] =>
     chain
       .filter((step) => !drawsNothing(step))
       .map((step) => ({
         key: step.id,
+        icon: drawsCard(step) ? undefined : stepIcon(step),
         state: step.type === "error" || step.failed || step.image?.status === "error" ? "failed" : runningNow && !step.isComplete ? "live" : "done",
-        kind:
-          step.type === "thinking"
-            ? "think"
-            : step.type === "text" || step.type === "steer"
-              ? "prose"
-              : step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !step.failed
-                ? "card"
-                : "step",
+        waits: awaitsApproval([step]) || (step.type === "research_plan" && !step.isComplete),
         node:
           run && step.type === "reading" && step.retryUrl && !step.failed ? (
-            <ResearchReadRow key={step.id} step={step} run={run} verbose={view === "verbose"} t={t} />
+            <ResearchReadRow key={step.id} step={step} run={run} t={t} />
           ) : (
-            renderStep(step, inChain)
+            renderStep(step)
           ),
       }));
 
-  const drawsRail = (segment: SearchStep[]) =>
-    isWork(segment[0]) || segment[0].type === "create_file" || segment[0].type === "research_run";
-  const renderSegment = (segment: SearchStep[]) =>
-    segment[0].type === "research_run" ? (
-      <Rail key={segment[0].id} entries={toEntries(segment, true)} focus={view === "normal" && runLive} pinFirst running={runningNow} t={t} />
-    ) : drawsRail(segment) ? (
-      <Rail key={segment[0].id} entries={toEntries(segment, false)} running={runningNow} t={t} />
-    ) : (
-      renderStep(segment[0])
-    );
+  const drawsRail = (step: SearchStep) =>
+    isWork(step) || step.type === "create_file" || step.type === "research_run";
+  const drawSegment = (segment: SearchStep[], index: number) => {
+    const [first] = segment;
+    if (chains(first)) {
+      return (
+        <ProcessFold
+          // By place, since the first step of a stretch can still give way to another.
+          key={`work-${index}`}
+          steps={segment}
+          entries={toEntries(segment)}
+          live={runningNow && index === segments.length - 1}
+          view={view}
+          language={settings.language}
+          t={t}
+        />
+      );
+    }
+    if (!drawsRail(first)) return renderStep(first);
+    const isRun = first.type === "research_run";
+    return <Rail key={first.id} entries={toEntries(segment)} focus={isRun && view === "normal" && runLive} pinFirst={isRun} t={t} />;
+  };
 
   return (
     <CitationContext.Provider value={run}>
@@ -420,46 +430,27 @@ export function AssistantTurn({
         </div>
       )}
 
-      {/* wrap-anywhere, not break-words: only anywhere reduces min-content for long words. */}
+      {/* wrap-anywhere, not break-words: only anywhere reduces min-content for long words.
+          No direction here: the app's own words, such as "Worked 3s", come first and would decide it for the answer. */}
       <div
         className="leading-6 text-text-primary wrap-anywhere max-w-full markdown-body"
         style={{ fontSize: "var(--chat-font-size)" }}
-        dir="auto"
         onCopy={copyAsMarkdown}
       >
         {[
-          ...(foldLength > 0
-            ? [
-                <ProcessFold
-                  key="process"
-                  steps={foldedSegments.flat()}
-                  entries={toEntries(foldedSegments.flat(), true)}
-                  live={runningNow}
-                  durationMs={displayMsg.metrics?.totalMs}
-                  turnId={msg.id}
-                  view={view}
-                  language={settings.language}
-                  joinsNext={rest.length > 0 && drawsRail(rest[0])}
-                  t={t}
-                />,
-              ]
-            : []),
-          ...rest.map(renderSegment),
-          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
-          (!isFailed || hasGeneratedText) && !bodyInStep ? (
-            <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
-              {live ? (
-                <StreamingMarkdown
-                  source={withImageTokens(withoutControlChars(text), isGenerating)}
-                  streaming={isGenerating}
-                  animateOnMount={false}
-                  components={MARKDOWN_COMPONENTS}
-                />
-              ) : (
-                <SettledMarkdown source={withImageTokens(withoutControlChars(text))} components={MARKDOWN_COMPONENTS} />
-              )}
+          segments.some(([first]) => chains(first)) ? (
+            <TurnTime key="time" turnId={msg.id} running={runningNow} durationMs={displayMsg.metrics?.totalMs} t={t} />
+          ) : null,
+          ...segments.map(drawSegment),
+          drawsBody ? (
+            <div key={bodyKey} dir="auto" className={isFailed ? "mb-3" : undefined}>
+              <ReplyText text={text} live={live} streaming={isGenerating} animateOnMount={false} />
             </div>
           ) : null,
+          // After the reply text: before it, React would move the text past this once it is no longer a step.
+          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
+          // While the reply is written, its text may still place them.
+          runningNow ? null : <MadeThings key="made" messageId={msg.id} steps={steps} drawn={drawnTexts} />,
           isFailed ? (
             <div
               key="failure"
@@ -517,7 +508,7 @@ export function AssistantTurn({
           ) : null,
         ]}
 
-        {showsTailMark(steps, isGenerating, isLast) && <WorkingStatus language={settings.language} />}
+        {showsTailMark(steps, isGenerating, isLast) && quiet && <WorkingStatus language={settings.language} />}
       </div>
 
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}

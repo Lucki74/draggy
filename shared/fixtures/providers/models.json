@@ -58,6 +58,7 @@
             "cloud": true,
             "pinned": true,
             "noise": false,
+            "toolsStopThinking": true,
             "override": null
           },
           {
@@ -144,6 +145,7 @@
             "cloud": true,
             "pinned": true,
             "noise": false,
+            "toolsStopThinking": true,
             "override": null
           },
           {
@@ -580,7 +582,7 @@
               "completion"
             ],
             "cloud": true,
-            "pinned": true,
+            "pinned": false,
             "noise": false,
             "override": null
           }

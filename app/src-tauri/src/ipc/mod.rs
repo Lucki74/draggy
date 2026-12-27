@@ -51,6 +51,7 @@ pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
+pub mod page_key;
 pub mod pdf_writer;
 pub mod pending;
 mod pricing;
@@ -61,7 +62,7 @@ pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
 pub(crate) mod sd;
-mod shell;
+pub(crate) mod shell;
 pub(crate) mod skills;
 mod splash;
 mod staging;
@@ -222,15 +223,39 @@ async fn run(app: AppHandle, channel: String, args: Vec<Value>) -> Result<Value,
         .map_err(|error| error.to_string())
 }
 
+const NOT_THE_PAGE: &str = "only the page itself may call commands";
+
+/// Gives the main window's page the key its commands carry. The page asks as it loads, before it shows a frame.
+#[tauri::command]
+pub fn ipc_open(
+    webview: tauri::Webview,
+    keys: tauri::State<'_, page_key::PageKey>,
+) -> Result<String, String> {
+    is_main_window(webview.label())
+        .then(|| keys.take())
+        .flatten()
+        .ok_or_else(|| NOT_THE_PAGE.to_owned())
+}
+
+/// Refuses a command of the main window that does not carry its page's key.
+pub(crate) fn check_page(app: &AppHandle, label: &str, page: Option<&str>) -> Result<(), String> {
+    if !is_main_window(label) || app.state::<page_key::PageKey>().is_held_by(page) {
+        return Ok(());
+    }
+    Err(NOT_THE_PAGE.to_owned())
+}
+
 #[tauri::command]
 pub async fn ipc_invoke(
     app: AppHandle,
     webview: tauri::Webview,
+    page: Option<String>,
     channel: String,
     args: Vec<Value>,
     staged_id: Option<String>,
 ) -> Result<Value, String> {
     let label = webview.label().to_owned();
+    check_page(&app, &label, page.as_deref())?;
     let args = match staged_id {
         Some(id) => staging::take(&id)?,
         None => args,
@@ -285,6 +310,7 @@ fn refusal(label: &str, channel: &str) -> Option<&'static str> {
 #[tauri::command]
 pub fn ipc_stage(
     webview: tauri::Webview,
+    page: Option<String>,
     id: String,
     index: usize,
     total: usize,
@@ -293,6 +319,7 @@ pub fn ipc_stage(
     if !is_main_window(webview.label()) {
         return Err("ipc_stage is only accepted from the main window".to_owned());
     }
+    check_page(webview.app_handle(), webview.label(), page.as_deref())?;
     staging::stage(&id, index, total, chunk)
 }
 
@@ -301,12 +328,14 @@ pub fn ipc_stage(
 pub async fn ipc_send(
     app: AppHandle,
     webview: tauri::Webview,
+    page: Option<String>,
     channel: String,
     args: Vec<Value>,
 ) -> Result<(), String> {
     if !is_main_window(webview.label()) {
         return Err("ipc_send is only accepted from the main window".to_owned());
     }
+    check_page(&app, webview.label(), page.as_deref())?;
     run(app, channel, args).await.map(|_| ())
 }
 

@@ -6,6 +6,7 @@ import { Badge, ConfirmDialog } from "./Controls";
 import type { ImageModelEntry } from "../types";
 import { displayModelName, quantizationOf } from "../llama";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
+import { ModelIcon } from "../providers/ModelIcon";
 
 /** An installed image model. The engine that draws with it installs itself; see `useImageEngine`. */
 
@@ -43,16 +44,19 @@ export function ImageModelRow({
           aria-expanded={open}
           aria-controls={detailsId}
           aria-label={fill(t("showModelDetails"), { model: name })}
-          className="-mx-1 min-w-0 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="-mx-1 flex min-w-0 items-center gap-3 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
-            <span className="truncate">{title}</span>
-            <CapabilityIcons capabilities={["image-generation"]} t={t} />
-            <Icon name="caret-down" size={12} className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`} />
-          </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
-            <span className="tabular-nums">{[formatSize(entry.size), quantization].filter(Boolean).join(" · ")}</span>
-            {active && <Badge strong>{t("usedForImages")}</Badge>}
+          <ModelIcon model={entry.name} name={title} size="w-5 h-5" />
+          <span className="min-w-0">
+            <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
+              <span className="truncate">{title}</span>
+              <CapabilityIcons capabilities={["image-generation"]} t={t} />
+              <Icon name="caret-down" size={12} className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`} />
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
+              <span className="tabular-nums">{[formatSize(entry.size), quantization].filter(Boolean).join(" · ")}</span>
+              {active && <Badge strong>{t("usedForImages")}</Badge>}
+            </span>
           </span>
         </button>
         <button

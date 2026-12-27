@@ -195,7 +195,7 @@ pub fn is_remote(id: &str, config: &ServerConfig) -> bool {
 pub fn api_key_headers(env: &Map<String, Value>) -> Vec<(String, String)> {
     let key = ["COMPOSIO_API_KEY", "API_KEY", "MCP_API_KEY"]
         .into_iter()
-        .find_map(|name| env.get(name).filter(|value| truthy(Some(value))));
+        .find_map(|name| env.get(name).filter(|value| truthy(*value)));
 
     match key {
         Some(key) => {
@@ -411,6 +411,7 @@ mod tests {
         );
         let ports = Ports {
             vault: vault.clone() as Arc<dyn Vault>,
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NoPackages),
             clock: Arc::new(Zero),
         };

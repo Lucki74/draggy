@@ -35,7 +35,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "chat/RewindDialog.tsx", reason: "logged; the screen shows the check failure", literals: ['"checkpoint status unavailable"'] },
   { file: "chat/transcriptExport.ts", reason: "inside the exported transcript, which is English throughout", literals: ['"unknown error"'] },
-  { file: "chat/useChatSession.ts", reason: "caught; the screen shows unsupportedFile", literals: ['"Could not read file"'] },
+  { file: "chat/sendablePicture.ts", reason: "caught; the screen shows unreadableImage", literals: ['"Could not read file"', '"no canvas"'] },
   {
     file: "chat/widget.ts",
     reason: "the answer to a widget's call, not the screen",
@@ -58,7 +58,8 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
     reason: "logged",
     literals: ["`${due.length - imported} of ${due.length} chats were not written`", '"no result"'],
   },
-  { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"No data"', '"the index is unavailable"'] },
+  { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"the index is unavailable"'] },
+  { file: "tools/webTools.ts", reason: "a tool result for the model", literals: ['"No data"'] },
   { file: "tools/git.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
   { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
   { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with a title and text, or replace and remove with an id."'] },

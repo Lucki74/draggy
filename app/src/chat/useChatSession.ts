@@ -3,14 +3,18 @@ import {
     ACCEPTED_EXTENSIONS,
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
+    MAC_ONLY_EXTENSIONS,
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
-    looksLikeVideo,
+    MAX_PASTED_VIDEO_BYTES,
     planAttachment,
+    type FileFacts,
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
+import { refusalText } from "./attachmentRefusal";
 import { startVideoIndex } from "./videoStatus";
+import { sendablePicture } from "./sendablePicture";
 import {
     foldWindow,
     getModelInfo,
@@ -48,6 +52,7 @@ import {
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
+import { onMac } from "../ui/shortcuts";
 import { decodeText, isBinary } from "../utils";
 import { draftForgotten, draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
@@ -58,11 +63,10 @@ import type {
     InstalledSkill,
     VideoRef,
 } from "../types";
-import { logRendererError, logSwallow, swallowed } from "../logger";
+import { logRendererError, swallowed } from "../logger";
+import { useUnfinished } from "../reload/unfinished";
 
 const MEASURE_DELAY_MS = 400;
-/** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
-const MAX_PASTED_VIDEO_BYTES = 200 * 1024 * 1024;
 
 export type MicState = "idle" | "starting" | "recording" | "loading" | "transcribing";
 
@@ -75,7 +79,7 @@ export interface UseChatSessionOptions {
     seedDraft?: string;
     onSeedUsed?: () => void;
     onNewChat: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     onMeasureContext?: (
         draft: string,
@@ -87,27 +91,6 @@ export interface UseChatSessionOptions {
     onInitProject?: () => void;
     t: (key: string) => string;
 }
-
-const canDecodeImage = async (file: File): Promise<boolean> => {
-    if (file.size === 0) return false;
-    try {
-        const bitmap = await createImageBitmap(file);
-        const usable = bitmap.width > 0 && bitmap.height > 0;
-        bitmap.close();
-        return usable;
-    } catch (error) {
-        logSwallow("chat", error, "image cannot be decoded, rejected");
-        return false;
-    }
-};
-
-const readDataUrl = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target?.result as string);
-        reader.onerror = () => reject(new Error("Could not read file"));
-        reader.readAsDataURL(file);
-    });
 
 /* State coordinator for the draft, model telemetry, slash actions and mic input. */
 export function useChatSession({
@@ -167,6 +150,7 @@ export function useChatSession({
     const [fileErrors, setFileErrors] = useState<string[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
     const [micState, setMicState] = useState<MicState>("idle");
+    useUnfinished("dictation", micState !== "idle");
     const [micDetail, setMicDetail] = useState("");
     const [micAnalyser, setMicAnalyser] = useState<AnalyserNode | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);
@@ -300,6 +284,8 @@ export function useChatSession({
         else if (outcome === "failed") setFileErrors([t("compactFailed")]);
     };
 
+    const addFile = (file: Attachment) => setAttachedFiles((files) => [...files, file]);
+
     const clearAttachments = () => {
         setAttachedFiles([]);
         setFileErrors([]);
@@ -379,13 +365,13 @@ export function useChatSession({
         (extension) =>
             documentsSupported ||
             (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
-    ).concat(visionSupported ? IMAGE_EXTENSIONS : []);
+    ).concat(IMAGE_EXTENSIONS.filter((extension) => onMac() || !MAC_ONLY_EXTENSIONS.includes(extension)));
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
-    const videoRefusal = (name: string, reply: { code?: string; error: string }) => {
+    const videoRefusal = (file: FileFacts, reply: { code?: string; error: string }) => {
         const key = videoErrorKey(reply.code);
-        return `${name} - ${key ? t(key) : reply.error || t("unsupportedFile")}`;
+        return key || !reply.error ? refusalText(file, key ?? "unsupportedFile", { visionSupported }, t) : `${file.name} - ${reply.error}`;
     };
 
     /** The attachment for an imported video; indexing starts now so it is likely done when a tool asks. */
@@ -415,7 +401,7 @@ export function useChatSession({
             const plan = planAttachment(file, { visionSupported });
 
             if (plan.kind === "reject") {
-                rejected.push(`${file.name} - ${t(plan.reason)}`);
+                rejected.push(refusalText(file, plan.reason, { visionSupported }, t));
                 continue;
             }
 
@@ -433,21 +419,14 @@ export function useChatSession({
                     }
                     const imported = await api.importBytes(file.name, new Uint8Array(await file.arrayBuffer()));
                     if (imported.success) accepted.push(videoAttachment(file.type, imported));
-                    else rejected.push(videoRefusal(file.name, imported));
+                    else rejected.push(videoRefusal(file, imported));
                     continue;
                 }
 
                 if (plan.kind === "image") {
-                    if (!(await canDecodeImage(file))) {
-                        rejected.push(`${file.name} - ${t("unreadableImage")}`);
-                        continue;
-                    }
-
-                    accepted.push({
-                        name: file.name,
-                        type: file.type || `image/${plan.extension || "png"}`,
-                        content: await readDataUrl(file),
-                    });
+                    const picture = await sendablePicture(file);
+                    if (picture) accepted.push(picture);
+                    else rejected.push(refusalText(file, "unreadableImage", { visionSupported }, t));
                     continue;
                 }
 
@@ -517,15 +496,19 @@ export function useChatSession({
         const files: File[] = [];
         for (const entry of picked.files) {
             const facts = { name: entry.name, size: entry.size, type: "" };
-            if (looksLikeVideo(facts)) {
+            // The picker reads no file over the largest limit, so its size is judged before its bytes are missed.
+            const plan = planAttachment(facts, { visionSupported });
+            if (plan.kind === "reject") {
+                rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
+            } else if (plan.kind === "video") {
                 const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
                     logRendererError("chat", "video import failed", error, { size: entry.size });
                     return { success: false as const, error: "" };
                 });
                 if (imported.success) videos.push(videoAttachment("", imported));
-                else rejected.push(videoRefusal(entry.name, imported));
+                else rejected.push(videoRefusal(facts, imported));
             } else if (entry.data === null) {
-                rejected.push(`${entry.name} - ${t("fileTooLarge")}`);
+                rejected.push(`${entry.name} - ${t("unsupportedFile")}`);
             } else {
                 const bytes = Uint8Array.from(atob(entry.data), (char) => char.charCodeAt(0));
                 const type = looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "";
@@ -577,7 +560,7 @@ export function useChatSession({
         settings.webMode,
         chat.compaction?.throughIndex ?? -1,
     ].join("|");
-    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => file.name).join(",")}`;
+    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => `${file.name}:${file.content.length}`).join(",")}`;
 
     const [measured, setMeasured] = useState<{
         key: string;
@@ -697,6 +680,7 @@ export function useChatSession({
         setCompactLimit,
         clearAttachments,
         runSlashCommand,
+        addFile,
         removeFile,
         processFiles,
         pickFiles,

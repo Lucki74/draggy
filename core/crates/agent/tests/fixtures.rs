@@ -221,7 +221,7 @@ fn tool_parsing(input: &Value) -> Value {
             let parser = ToolParser::new(&names).expect("built-in tool patterns compile");
             match op(input) {
                 "detect" => json!(parser.detect(raw)),
-                "strip" => json!(parser.strip(raw)),
+                "strip" => json!(parser.strip(raw, input["thoughtApart"] == true)),
                 _ => match parser.detect(raw) {
                     Some(detected) => call_json(parse_tool_call(&detected)),
                     None => Value::Null,
@@ -810,6 +810,7 @@ fn prompts(input: &Value) -> Value {
                         _ => panic!("unknown browserAbsence {value}"),
                     },
                 },
+                drawing_scripts: flag(&input["environment"]["drawingScripts"]),
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {

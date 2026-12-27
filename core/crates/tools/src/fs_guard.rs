@@ -5,9 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use draggy_js::paths::elsewhere;
 use unicode_normalization::UnicodeNormalization;
-
-use crate::js;
 
 /// How much of a file is worth handing to a model in one go.
 pub const MAX_READ_BYTES: u64 = 2 * 1024 * 1024;
@@ -303,7 +302,7 @@ impl Guard {
         options: ResolveOptions,
     ) -> Result<PathBuf, Refusal> {
         let op = op_or_default(options.op);
-        let asked = js::trim(requested);
+        let asked = draggy_js::trim(requested);
         if asked.is_empty() {
             return Err(refuse(op, "empty", "No file was named."));
         }
@@ -332,6 +331,23 @@ impl Guard {
             first.join(asked)
         };
         let absolute = resolve_path(&joined);
+
+        // Decided by the text alone, before the disk is asked. A project that lies on a share keeps its own files.
+        let is_elsewhere =
+            elsewhere(asked).is_some() || elsewhere(&absolute.to_string_lossy()).is_some();
+        let in_own_folder = || {
+            folders.iter().any(|folder| {
+                is_inside(&resolve_path(folder), &absolute)
+                    || fs::canonicalize(folder).is_ok_and(|real| is_inside(&real, &absolute))
+            })
+        };
+        if is_elsewhere && !in_own_folder() {
+            return Err(refuse(
+                op,
+                "network-or-device",
+                "That path is outside the folder this conversation can reach.",
+            ));
+        }
 
         let exists = absolute.exists();
         if options.must_exist && !exists {
@@ -545,6 +561,35 @@ mod tests {
         assert!(is_denied_name(".KEYSTORE"));
         assert!(is_denied_name(".\u{212A}UBE"));
         assert!(!is_denied_name(".\u{212A}eyboard"));
+    }
+
+    #[test]
+    fn a_path_to_another_computer_is_refused_before_the_disk_is_asked_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().to_path_buf()];
+        for must_exist in [true, false] {
+            let options = ResolveOptions {
+                must_exist,
+                create_parents: !must_exist,
+                op: "read",
+            };
+            let refused = Guard::new([])
+                .resolve_within(&roots, "//host.invalid/share/a.png", options)
+                .unwrap_err();
+            // "There is no a.png." would mean that somebody looked.
+            assert!(refused.0.contains("outside the folder"), "{refused}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_named_with_two_slashes_keeps_its_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "").unwrap();
+        let project = PathBuf::from(format!("/{}", dir.path().display()));
+        let named = project.join("a.txt").to_string_lossy().into_owned();
+        let found = Guard::new([]).resolve_within(&[project], &named, ResolveOptions::default());
+        assert!(found.is_ok(), "{found:?}");
     }
 
     #[test]

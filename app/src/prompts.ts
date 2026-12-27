@@ -33,11 +33,17 @@ const BROWSER_CAPABILITY = "It can search the web, read pages, and control a bro
 /** In place of BROWSER_CAPABILITY when the browser tools are not offered, so the prompt never promises them. */
 const NO_BROWSER_CAPABILITY = "It can search the web and read pages.";
 
+/** What a drawing in the chat may be made of, where its scripts do not run. */
+const DRAWING_PARTS = "inline CSS and SVG, no scripts, no outside files";
+const DRAWING_PARTS_WITH_SCRIPTS = "inline CSS, SVG and scripts, no outside files";
+
 // What each side can do. Chat makes files and browses; Code works inside the user's project.
 const CHAT_CAPABILITIES = `<capabilities>
 Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. ${BROWSER_CAPABILITY} Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
 
 Never claim missing capabilities or pretend an action succeeded. On tool failures, state what failed and available alternatives. Format math with LaTeX: $...$ inline and $$...$$ for display.
+
+For a drawing, chart, card or layout the user wants in the chat, reply with one self-contained \`\`\`html block, not ASCII art: ${DRAWING_PARTS}. Draggy draws it right there. For 3D, put A-Frame's tags in an <a-scene>: the engine is there, no library needed. It adds a-gear (hole, rim), a-surface, a-bars, label, repeat with color="red|blue", on="#surface" (foot), fit="false", and slider: #id in an animation. Controls go below the scene, never over it. Set text and background colours together. Normal answers stay text.
 </capabilities>
 
 `;
@@ -364,7 +370,10 @@ export function buildSystemPrompt(
   const base = mode.noLimits ? withoutLimits(fullBase) : fullBase;
   const browserAbsent = settings.webMode !== "off" && environment.browserAbsence !== undefined;
   const parts = [
-    browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base,
+    (browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base).replace(
+      DRAWING_PARTS,
+      environment.drawingScripts ? DRAWING_PARTS_WITH_SCRIPTS : DRAWING_PARTS,
+    ),
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
   const identity = modelIdentityNote(model, cloud);

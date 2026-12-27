@@ -413,13 +413,17 @@ describe("preview mode", () => {
   });
 
   it("indents with two spaces on Tab key", async () => {
+    document.execCommand = (_command, _showUi, text = "") => {
+      editor().setRangeText(text, editor().selectionStart, editor().selectionEnd, "end");
+      return fireEvent.input(editor());
+    };
     await open();
 
-    editor().selectionStart = 0;
-    editor().selectionEnd = 0;
-    fireEvent.keyDown(editor(), { key: "Tab" });
+    editor().setSelectionRange(0, 0);
+    expect(fireEvent.keyDown(editor(), { key: "Tab" })).toBe(false);
 
     expect(editor().value).toBe("  first\n");
+    delete (document as Partial<Document>).execCommand;
   });
 
   it("windows rendering for large files to keep UI responsive", async () => {
@@ -495,3 +499,72 @@ describe("preview mode", () => {
   });
 });
 
+describe("copying the file or saving it elsewhere", () => {
+  const saveCopy = vi.fn();
+  const writeText = vi.fn();
+  const choose = async (label: string) => {
+    await openMenu();
+    await act(async () => {
+      fireEvent.click(screen.getByText(t(label)));
+    });
+  };
+
+  beforeEach(() => {
+    saveCopy.mockReset().mockResolvedValue({ success: true, saved: true });
+    writeText.mockReset().mockResolvedValue(undefined);
+    Object.assign(window.draggy!.files!, { saveCopy });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  });
+  afterEach(() => {
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  });
+
+  it("copies the text on screen, unsaved edits included", async () => {
+    await open();
+    fireEvent.change(editor(), { target: { value: "first\nnot saved yet\n" } });
+    await choose("copy");
+    expect(writeText).toHaveBeenCalledWith("first\nnot saved yet\n");
+  });
+
+  it("saves the text on screen as a copy and stays with the open file", async () => {
+    await open();
+    fireEvent.change(editor(), { target: { value: "unsaved\n" } });
+    await choose("canvasSaveAs");
+    expect(saveCopy).toHaveBeenCalledWith("notes.md", "unsaved\n");
+    expect(write).not.toHaveBeenCalled();
+
+    fireEvent.change(editor(), { target: { value: "unsaved, and more\n" } });
+    await act(async () => {
+      fireEvent.keyDown(editor(), { key: "s", ctrlKey: true });
+    });
+    expect(write).toHaveBeenCalledWith("w1", PATH, "unsaved, and more\n");
+    expect(saveCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a copy could not be saved, and nothing when the user cancels", async () => {
+    await open();
+    saveCopy.mockResolvedValueOnce({ success: false, error: "disk $& full" });
+    await choose("canvasSaveAs");
+    expect(screen.getByText(t("canvasCopyNotSaved").replace("{reason}", () => "disk $& full"))).toBeTruthy();
+
+    saveCopy.mockResolvedValueOnce({ success: true, saved: false });
+    await choose("canvasSaveAs");
+    expect(screen.queryByText(/The copy was not saved/)).toBeNull();
+  });
+
+  it("says when the clipboard refused the text", async () => {
+    await open();
+    writeText.mockRejectedValueOnce(new Error("refused"));
+    await choose("copy");
+    expect(screen.getByText(t("exportCopyFailed"))).toBeTruthy();
+  });
+
+  it("offers neither for a picture", async () => {
+    read.mockResolvedValueOnce({ success: true, path: "/p/a.png", text: "", isImage: true, dataUrl: "data:image/png;base64," } as never);
+    await open({ path: "/p/a.png", onRename: vi.fn() });
+    await openMenu();
+    expect(screen.getByText(t("rename"))).toBeTruthy();
+    expect(screen.queryByText(t("copy"))).toBeNull();
+    expect(screen.queryByText(t("canvasSaveAs"))).toBeNull();
+  });
+});

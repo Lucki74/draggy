@@ -99,6 +99,15 @@ describe("save_memory run", () => {
   });
 });
 
+describe("save_memory description", () => {
+  it("gives no made-up fact that a small model could save as the user's", () => {
+    const example = JSON.parse(tool.usage ?? "");
+    expect(example.title).toMatch(/^<.*>$/);
+    expect(example.text).toMatch(/^<.*>$/);
+    expect(tool.parameters.title.description).not.toContain('"');
+  });
+});
+
 describe("save_memory availability", () => {
   it("is offered unless memory is off", () => {
     expect(tool.available?.({} as never)).toBe(true);

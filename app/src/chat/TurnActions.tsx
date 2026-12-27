@@ -111,7 +111,7 @@ export interface TurnActionsProps {
   isGenerating: boolean;
   isLast: boolean;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   onRegenerate: (index: number) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   totalVersions: number;
@@ -170,7 +170,7 @@ export function TurnActions({
         name={copiedIndex === idx ? "check" : "copy"}
         size="sm"
         label={t("copyMessage")}
-        onClick={() => copyToClipboard(text, idx)}
+        onClick={() => copyToClipboard(text, idx, true)}
       />
       {isLast && !isFailed && (
         <IconButton name="arrow-clockwise" size="sm" label={t("regenerateFromScratch")} onClick={() => onRegenerate(idx)} />

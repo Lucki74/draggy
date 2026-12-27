@@ -43,7 +43,25 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
-/** Something the user has already agreed to. A grant with no target covers every call of that tool;
+type HintName = "readOnlyHint" | "destructiveHint" | "idempotentHint" | "openWorldHint";
+
+/** A tool's flags with the MCP-named hints filled in to match. A flag left out reads as false. */
+export function toolFlags(flags: Omit<ToolAnnotations, HintName>): ToolAnnotations {
+  const { readOnly = false, destructive = false, idempotent = false, openWorld = false, ...scope } = flags;
+  return {
+    ...scope,
+    readOnly,
+    readOnlyHint: readOnly,
+    destructive,
+    destructiveHint: destructive,
+    idempotent,
+    idempotentHint: idempotent,
+    openWorld,
+    openWorldHint: openWorld,
+  };
+}
+
+/** Something the user has already agreed to.A grant with no target covers every call of that tool;
  * one with a target covers that path or address and anything under it. */
 export interface Grant {
   tool: string;

@@ -1,6 +1,7 @@
 //! Handlers for the storage channels: chats, workspaces, key-value settings, metrics, checkpoints and
 //! first-run setup. They answer in the Electron-era shapes, since the renderer is unchanged.
 
+pub(crate) use draggy_js::truthy;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,16 +62,6 @@ pub(crate) fn refused(message: &str) -> Value {
 
 pub(crate) fn closed() -> Value {
     refused(CLOSED)
-}
-
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
-    }
 }
 
 /// JavaScript's `String(value)` for what a renderer call can send.
@@ -395,11 +386,23 @@ async fn db_search_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     .await
 }
 
+/// Removes research that chats deleted by an older build left behind, after the answer, since it can take seconds.
+fn sweep_research(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = with_storage(&app, "research", closed(), |storage| {
+            storage.drop_research_leftovers()?;
+            Ok(Value::Null)
+        })
+        .await;
+    });
+}
+
 async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     let dir = app.state::<AppState>().storage.chat_dir(&id);
     let owner = chat_owner(&app);
-    with_storage(&app, "db", closed(), move |storage| {
+    let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(
             owner.as_deref(),
             |session| session.id == id,
@@ -411,7 +414,9 @@ async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
         }
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -450,7 +455,7 @@ async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 async fn checkpoint_list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = args
         .first()
-        .filter(|value| truthy(value))
+        .filter(|value| truthy(*value))
         .map(|value| js_string(Some(value)))
         .unwrap_or_default();
     let empty = json!({ "success": true, "checkpoints": [] });
@@ -685,7 +690,7 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
     let owner = chat_owner(&app);
-    with_storage(&app, "workspace", closed(), move |storage| {
+    let answer = with_storage(&app, "workspace", closed(), move |storage| {
         let in_project =
             |session: &ChatSession| session.workspace_id.as_deref() == Some(id.as_str());
         let deleted = deleting(owner.as_deref(), in_project, || {
@@ -693,7 +698,9 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         })?;
         Ok(json!({ "success": true, "deleted": deleted }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

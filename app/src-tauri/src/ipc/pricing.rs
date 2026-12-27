@@ -1,6 +1,7 @@
 //! Handlers for the pricing channels. The table and rates live in the app data folder. The network is touched only
 //! by the refresher: on the schedule when the setting is on, or when the user asks for an update.
 
+use draggy_js::truthy;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,17 +68,6 @@ pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
-
-/// Zero, empty, null and false are off; anything else is on.
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(_) => true,
-    }
 }
 
 fn failure(error: &str) -> Value {

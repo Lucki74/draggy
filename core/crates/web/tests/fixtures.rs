@@ -11,7 +11,7 @@ use draggy_web::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method,
 use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{
     BlockKind, Hop, PageCache, PageSource, RawPage, ReadOutcome, extract_metadata, is_pdf_source,
-    is_script_shell, needs_render, page_note, split_pages,
+    is_script_shell, needs_render, page_note, split_pages, visible_text,
 };
 use draggy_web::policy::{
     Refusals, UrlPolicy, is_private_hostname, permission_granted, refusal_for,
@@ -962,8 +962,12 @@ fn run_page_extract(input: &Value) -> Value {
                 "canonical": meta.canonical,
             })
         }
-        "shell" => json!(is_script_shell(&text("html"))),
-        "needsRender" => json!(needs_render(&text("markdown"), &text("html"))),
+        "shell" => json!(is_script_shell(&text("html"), &visible_text(&text("html")))),
+        "needsRender" => json!(needs_render(
+            &text("markdown"),
+            &text("html"),
+            &visible_text(&text("html"))
+        )),
         "pdf" => json!(is_pdf_source(&text("contentType"), &text("url"))),
         "note" => {
             let number = |key: &str, default: usize| {

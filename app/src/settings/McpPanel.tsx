@@ -20,6 +20,8 @@ import type {
   McpServerConfig,
   McpServerState,
 } from "./../types";
+import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 /** The extensions panel. Turning a server on runs someone else's program with the credentials typed
  * into it, so every entry names the package it fetches. */
@@ -251,7 +253,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       ...(entry.url ? { url: entry.url, name: entry.name } : {}),
     });
     if (saved && !saved.success) {
-      setRegistryError(saved.error || t("couldNotAddServer"));
+      setRegistryError(backendError(saved.error) || t("couldNotAddServer"));
       return;
     }
     await reload();
@@ -270,7 +272,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       cwd: server.cwd,
     });
     if (saved && !saved.success) {
-      setLocalError(saved.error || t("couldNotAddServer"));
+      setLocalError(backendError(saved.error) || t("couldNotAddServer"));
       return;
     }
     await reload();
@@ -608,6 +610,7 @@ function LocalServerDialog({
   const [env, setEnv] = useState("");
   const [cwd, setCwd] = useState("");
   const ready = name.trim() !== "" && command.trim() !== "";
+  useUnfinished("text", open && [name, command, args, env, cwd].some((text) => text.trim() !== ""));
 
   return (
     <Dialog open={open} onClose={onClose} title={t("addLocalServer")} description={t("localServerHint")} closeLabel={t("closeDialog")} width={520}>

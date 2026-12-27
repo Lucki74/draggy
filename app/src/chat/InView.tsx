@@ -36,7 +36,8 @@ export default function InView({
         else startTransition(() => setIsInView(true));
       },
       leave: (measured) => {
-        if (measured > 0) setHeight(measured);
+        // The first report on a row that opens out of view is of its estimate.
+        if (measured > 0 && ref.current?.firstChild) setHeight(measured);
       },
       unmount: () => setIsInView(false),
     });
@@ -51,7 +52,8 @@ export default function InView({
       data-anchor={anchor}
       className={className}
       // An empty row has nothing to skip, and the browser checks every skippable one on each frame.
-      style={mounted ? { contentVisibility: "auto", containIntrinsicSize: `auto ${currentHeight}px` } : { minHeight: `${currentHeight}px` }}
+      // A new row is laid out while it is still out of view: skipped, it would grow to its height under the reader's eyes.
+      style={!mounted ? { minHeight: `${currentHeight}px` } : height === undefined ? undefined : { contentVisibility: "auto", containIntrinsicSize: `auto ${height}px` }}
     >
       {mounted ? children : null}
     </div>

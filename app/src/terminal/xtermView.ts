@@ -11,6 +11,8 @@ export interface TerminalView {
   fit: () => { cols: number; rows: number } | null;
   size: () => { cols: number; rows: number };
   selection: () => string;
+  /** The line the cursor is on, from its first column. */
+  cursorLine: () => string;
   dispose: () => void;
 }
 
@@ -67,6 +69,13 @@ export async function createTerminalView(container: HTMLElement, options: Termin
     },
     size: () => ({ cols: terminal.cols, rows: terminal.rows }),
     selection: () => terminal.getSelection(),
+    cursorLine: () => {
+      const buffer = terminal.buffer.active;
+      let row = buffer.baseY + buffer.cursorY;
+      let text = buffer.getLine(row)?.translateToString() ?? "";
+      while (buffer.getLine(row)?.isWrapped) text = (buffer.getLine(--row)?.translateToString() ?? "") + text;
+      return text;
+    },
     dispose: () => terminal.dispose(),
   };
 }

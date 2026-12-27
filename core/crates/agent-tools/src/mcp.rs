@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::permissions::ToolAnnotations;
@@ -42,10 +42,10 @@ struct ServerTool {
     raw: String,
 }
 
-/// The servers of one session. Calls take a handle out of the lock, so one slow tool never holds the others up.
+/// The servers of one session. One slow tool never holds the others up.
 pub struct McpSession {
     runtime: Handle,
-    servers: Mutex<HostServers>,
+    servers: HostServers,
     specs: Vec<ToolSpec>,
     tools: Vec<ServerTool>,
 }
@@ -76,11 +76,12 @@ impl McpSession {
         };
         let ports = Ports {
             vault: Arc::new(MemoryVault::default()),
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NoPackages),
             clock: Arc::new(SystemClock),
         };
         // Host servers name their own program, so the package launcher's program is never used.
-        let mut started = Servers::new(
+        let started = Servers::new(
             http,
             StdioLauncher::new(PathBuf::new()).without_env(scrub_keys.to_vec()),
             Arc::new(TracingLog),
@@ -104,7 +105,7 @@ impl McpSession {
         }
         let mut session = Self {
             runtime: runtime.clone(),
-            servers: Mutex::new(started),
+            servers: started,
             specs: Vec::new(),
             tools: Vec::new(),
         };
@@ -157,16 +158,6 @@ impl McpSession {
             return Err(format!("TOOL ERROR: There is no tool called \"{shown}\"."));
         };
         let ServerTool { server, raw } = &self.tools[at];
-        let link = self
-            .servers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .link(server);
-        let Some(link) = link else {
-            return Err(format!(
-                "TOOL RESULT ({shown}): The {server} server is unavailable."
-            ));
-        };
         let args = if args.is_object() {
             args.clone()
         } else {
@@ -178,8 +169,9 @@ impl McpSession {
                 cid: None,
                 widgets: false,
             };
+            let answer = async { self.servers.call_tool(server, raw, args, &options).await };
             tokio::select! {
-                outcome = link.call_tool(raw, args, &options) => Some(outcome),
+                outcome = answer => Some(outcome),
                 () = async {
                     while !stop.is_aborted() {
                         tokio::time::sleep(CANCEL_POLL).await;
@@ -204,11 +196,7 @@ impl McpSession {
 /// Every stdio child ends and every HTTP session says goodbye before the session is gone.
 impl Drop for McpSession {
     fn drop(&mut self) {
-        let servers = self
-            .servers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        block_on(&self.runtime, servers.stop_all());
+        block_on(&self.runtime, self.servers.stop_all());
     }
 }
 

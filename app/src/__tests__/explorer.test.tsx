@@ -155,4 +155,29 @@ describe("Explorer component", () => {
     fireEvent.change(screen.getByLabelText("main.ts"), { target: { value: "mine\n" } });
     await vi.waitFor(() => expect(files.write).toHaveBeenCalledWith(workspace.id, "C:\\project\\main.ts", "mine\n"), 3000);
   });
+
+  it.each(["Rename", "Delete"])("stays on a file opened while another one's %s is under way", async (action) => {
+    const files = window.draggy!.files as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    let finish: (result: { success: boolean }) => void = () => {};
+    files.move = files.remove = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    await act(async () => {
+      render(<Explorer settings={settings} workspace={workspace} initialPath={"C:\\project\\main.ts"} />);
+    });
+
+    fireEvent.click(screen.getByLabelText("More"));
+    fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    if (action === "Rename") {
+      const name = screen.getByDisplayValue("main.ts");
+      fireEvent.change(name, { target: { value: "other.ts" } });
+      await act(async () => fireEvent.keyDown(name, { key: "Enter" }));
+    } else {
+      await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })));
+    }
+    expect(files.move).toHaveBeenCalledOnce();
+    await act(async () => fireEvent.click(screen.getByText("LICENSE")));
+    await act(async () => finish({ success: true }));
+
+    expect(screen.getByLabelText<HTMLTextAreaElement>("LICENSE").value).toBe("MIT License\n");
+    expect(screen.queryByLabelText("other.ts")).toBeNull();
+  });
 });

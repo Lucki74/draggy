@@ -301,7 +301,7 @@ fn variant_at(chars: &[char], at: usize) -> ChipClass {
 }
 
 fn skip_space(chars: &[char], at: usize) -> usize {
-    skip_while(chars, at, is_js_space)
+    skip_while(chars, at, draggy_js::is_space)
 }
 
 fn skip_while(chars: &[char], at: usize, keep: impl Fn(char) -> bool) -> usize {
@@ -310,21 +310,6 @@ fn skip_while(chars: &[char], at: usize, keep: impl Fn(char) -> bool) -> usize {
         end += 1;
     }
     end
-}
-
-/// JavaScript's `\s`, which is wider than Rust's whitespace in one place and narrower in another.
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-    )
 }
 
 /// The ladder. It has one list, so `ladderFor` returns it for any target.

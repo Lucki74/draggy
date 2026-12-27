@@ -24,7 +24,7 @@ npm run tauri:dev
 npm run check
 ```
 
-Проверка типов, линтинг и тесты (`tsc -b`, `eslint .`, `vitest run`). CI запускает ту же команду, а также `cargo fmt --check`, `cargo clippy` и `cargo test` в `app/src-tauri/`. В Windows `npm run tauri:build` записывает установщик NSIS в `src-tauri/target/release/bundle/nsis/`. В macOS и Linux используйте `npx tauri build`.
+Проверка типов, линтинг и тесты (`tsc`, `eslint .`, `vitest run`). CI запускает ту же команду, а также `cargo fmt --check`, `cargo clippy` и `cargo test` в `app/src-tauri/`. В Windows `npm run tauri:build` записывает установщик NSIS в `src-tauri/target/release/bundle/nsis/`. В macOS и Linux используйте `npx tauri build`.
 
 ## Структура
 

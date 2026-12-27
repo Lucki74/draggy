@@ -18,6 +18,10 @@ export const ACTIVE_WORKSPACE_KEY = "draggy_workspace";
 export interface WorkspaceStore {
   workspaces: Workspace[];
   active: Workspace;
+  /** Whether the list has arrived. Until then the projects are missing from `workspaces`, and `active` is a stand-in. */
+  listed: boolean;
+  /** The project that opens, known before the list is read. `active` stands in for it until then. */
+  activeId: string;
   select: (id: string) => void;
   /** Asks for a folder, makes a project of it at the given permission mode, and switches to it. */
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
@@ -50,6 +54,16 @@ export function useWorkspaces(): WorkspaceStore {
   const [activeId, setActiveId] = useState<string>(
     () => localStorage.getItem(ACTIVE_WORKSPACE_KEY) || DEFAULT_WORKSPACE_ID,
   );
+  const [listed, setListed] = useState(() => !window.draggy?.workspaces);
+
+  /** Goes to the chats when the open project is gone, so its id is not kept as the open one. */
+  const leaveIfGone = useCallback((gone: (id: string) => boolean) => {
+    setActiveId((current) => {
+      if (current === DEFAULT_WORKSPACE_ID || !gone(current)) return current;
+      writeLocalStorage(ACTIVE_WORKSPACE_KEY, DEFAULT_WORKSPACE_ID);
+      return DEFAULT_WORKSPACE_ID;
+    });
+  }, []);
 
   useEffect(() => {
     const api = window.draggy?.workspaces;
@@ -61,20 +75,25 @@ export function useWorkspaces(): WorkspaceStore {
       .list()
       .then((result) => {
         if (cancelled || !result?.success || !result.workspaces?.length) return;
+        const found = result.workspaces;
+        leaveIfGone((id) => !found.some((one) => one.id === id));
         setWorkspaces(
-          result.workspaces.map((one) => ({
+          found.map((one) => ({
             ...one,
             settings: withoutRetiredSettings(one.settings),
             grants: widenCommandGrants(one.grants),
           })),
         );
       })
-      .catch(swallowed("app", "the main process already logged this call"));
+      .catch(swallowed("app", "the main process already logged this call"))
+      .finally(() => {
+        if (!cancelled) setListed(true);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [leaveIfGone]);
 
   const select = useCallback((id: string) => {
     setActiveId(id);
@@ -127,14 +146,10 @@ export function useWorkspaces(): WorkspaceStore {
     if (!result?.success) return { removed: false, error: result?.error };
 
     setWorkspaces((prev) => prev.filter((one) => one.id !== id));
-    setActiveId((current) => {
-      if (current !== id) return current;
-      writeLocalStorage(ACTIVE_WORKSPACE_KEY, DEFAULT_WORKSPACE_ID);
-      return DEFAULT_WORKSPACE_ID;
-    });
+    leaveIfGone((open) => open === id);
 
     return { removed: true };
-  }, []);
+  }, [leaveIfGone]);
 
   // Built from the list on screen, not inside a state updater: React may run an updater later, and
   // the save would then send nothing.
@@ -216,6 +231,8 @@ export function useWorkspaces(): WorkspaceStore {
   return {
     workspaces,
     active,
+    listed,
+    activeId,
     select,
     addProject,
     addTask,

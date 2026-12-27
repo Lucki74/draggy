@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import FilesPane from "../files/FilesPane";
 import { appendMention } from "../chat/mentions";
+import { setUiLanguage } from "../i18n";
 import { flushLogs } from "../logger";
 import { translations } from "../translations";
 import type { GitStatus } from "../types";
@@ -36,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setUiLanguage("en");
   vi.restoreAllMocks();
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
@@ -127,6 +129,21 @@ describe("what the disk refuses", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     expect((await screen.findByRole("alert")).textContent).toContain("main.ts was not deleted: the file is in use");
+  });
+
+  it("says a reason the app knows in the user's language", async () => {
+    setUiLanguage("fr");
+    files().remove = vi.fn(async () => ({ success: false, error: "There is no main.ts." }));
+    const { unmount } = render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /main\.ts/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("main.ts n'existe pas.");
+    unmount();
+
+    files().list = vi.fn(async () => ({ success: false, error: "That folder does not exist." }));
+    render(<FilesPane workspaceId="w1" rootPath={ROOT} t={t} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Ce dossier n'existe pas.");
   });
 
   it("drops the error of one project when another opens, and logs neither the name nor the reason", async () => {

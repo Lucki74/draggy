@@ -42,7 +42,7 @@ const open = async () => {
 const radio = (group: string, option: string) => within(screen.getByRole("radiogroup", { name: en(group) })).getByRole("radio", { name: en(option) });
 const checked = (group: string, option: string) => radio(group, option).getAttribute("aria-checked") === "true";
 const choose = (select: string, option: string) => {
-  fireEvent.click(screen.getByRole("button", { name: en(select) }));
+  fireEvent.click(screen.getByRole("combobox", { name: en(select) }));
   fireEvent.click(screen.getByRole("option", { name: new RegExp(`^${option}`) }));
 };
 

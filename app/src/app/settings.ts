@@ -12,6 +12,8 @@ import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
 import { SEARCH_PROVIDER_IDS } from "../settings/pages";
+import { TRANSCRIPT_VIEWS } from "../chat/transcriptView";
+import { sanitizeOpenPanes } from "./rememberedPanes";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
@@ -40,6 +42,7 @@ export const defaultSettings: AppSettings = {
   colibriLossy: false,
   webMode: "on",
   browserActions: true,
+  drawingScripts: true,
   agentRuntime: "web",
   voiceName: "",
   voiceModel: "",
@@ -77,6 +80,7 @@ export const defaultSettings: AppSettings = {
   libraryEnabled: true,
   embedModel: "",
   showMetrics: false,
+  answerNotices: true,
   compactLimit: null,
   fixedContextSize: null,
   imageModel: { source: "local", model: "" },
@@ -89,6 +93,8 @@ export const defaultSettings: AppSettings = {
   autoUpdate: true,
   displayCurrency: "USD",
   favoriteModels: [],
+  openPanes: [],
+  dockHidden: false,
 };
 
 const DEFAULT_TEXT_SIZE = 13;
@@ -123,7 +129,9 @@ export function migrateImageModel(value: unknown): AppSettings["imageModel"] {
   if (value && typeof value === "object" && typeof (value as { model?: unknown }).model === "string") {
     const saved = value as { source?: unknown; provider?: unknown; model: string };
     const provider = typeof saved.provider === "string" && saved.provider ? saved.provider : undefined;
-    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model: saved.model };
+    // No provider on OpenRouter serves openai/gpt-5-image any more.
+    const model = provider === "openrouter" && saved.model === "openai/gpt-5-image" ? "openai/gpt-5.4-image-2" : saved.model;
+    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model };
     return { source: "local", model: saved.model };
   }
   return { source: "local", model: "" };
@@ -221,6 +229,9 @@ export function loadSettings(): AppSettings {
     if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@claude(?:-\d+)?\/)default$/, "$1opus");
     // The ChatGPT backend refuses gpt-5.5 to plan accounts; Codex ranks gpt-6-astra first.
     if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@chatgpt(?:-\d+)?\/)gpt-5\.5$/, "$1gpt-6-astra");
+    // OpenAI and DeepSeek shut these down, so a saved one would fail on every message.
+    if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@openai(?:-\d+)?\/)gpt-5-mini$/, "$1gpt-6-luna");
+    if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@deepseek(?:-\d+)?\/)deepseek-(?:chat|reasoner)$/, "$1deepseek-flash");
   }
   // Thinking modes are now effort levels. Old "low" meant thinking off, so it maps to off. A blob
   // with both keys keeps the new one, and an unreadable value reads as the default. The old mode
@@ -272,6 +283,12 @@ export function loadSettings(): AppSettings {
     if (JSON.stringify(favorites) !== JSON.stringify(parsed.favoriteModels)) migrated = true;
     parsed.favoriteModels = favorites;
   }
+  if ("transcriptView" in parsed && !TRANSCRIPT_VIEWS.some((view) => view === parsed.transcriptView)) {
+    delete parsed.transcriptView;
+    migrated = true;
+  }
+  if ("openPanes" in parsed) parsed.openPanes = sanitizeOpenPanes(parsed.openPanes);
+  if ("dockHidden" in parsed) parsed.dockHidden = parsed.dockHidden === true;
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
     ? ({ ...defaultSettings, ...parsed } as AppSettings)

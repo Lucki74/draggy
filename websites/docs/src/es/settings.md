@@ -4,37 +4,61 @@ description: "Cada página de ajustes, y qué cambia cada una."
 section: customize
 ---
 
-Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada lado por separado. `/settings` abre el lado en el que estás.
+Cinco grupos: **Aplicación**, **Modelos de IA**, **Chat y Código**, **Conocimientos y herramientas** y **Seguridad**. El buscador de arriba encuentra un ajuste por su nombre o por una palabra corriente. `/settings` abre la página de Chat o la de Código, según el lado en el que estés.
 
 ## Aplicación
 
 | Página | Contiene |
 | --- | --- |
-| General | Idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp) |
+| General | Idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp). En **Actualizaciones**: la versión de Draggy y de sus partes, **Buscar actualizaciones**, **Actualizar automáticamente al iniciar**, y el **Canal**: **Versiones publicadas**, o **Main (versiones de desarrollo)** para la última versión de desarrollo en cuanto está lista |
 | Apariencia | Tema, color de acento y tamaño del texto: consulta [Apariencia](doc:appearance) |
-| Actualizaciones | La versión de Draggy y de sus partes, **Buscar actualizaciones**, **Actualizar automáticamente al iniciar**, y el **Canal**: **Versiones publicadas**, o **Main (versiones de desarrollo)** para la última versión de desarrollo en cuanto está lista |
-| Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo de imágenes (local o en la nube), el tamaño de las imágenes y el **Modelo auxiliar** |
-| Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
-| Búsqueda web | Automática, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo o Startpage |
-| Estadísticas | Coste, tokens y respuestas a lo largo del tiempo, cuánto has usado de los límites de cada plan, velocidad por modelo, presupuestos y precios editables. Las respuestas locales se valoran a la tarifa de OpenRouter del modelo en el que se basan |
-| Memoria | **Usar la memoria**, **Guardar por su cuenta**, y lo que el asistente recuerda de ti y de tus proyectos, que puedes añadir, editar y borrar |
+| Uso y costes | Coste, tokens y respuestas a lo largo del tiempo, cuánto has usado de los límites de cada plan, velocidad por modelo, presupuestos y precios editables. Las respuestas locales se valoran a la tarifa de OpenRouter del modelo en el que se basan |
 | Datos | Lo que se almacena, y borrar el historial |
-| Diagnóstico | La carpeta de registros, y Exportar diagnóstico para informes de errores. La exportación reemplaza tu carpeta personal y tu nombre de usuario |
-| Extensiones | Servidores, servidores remotos y habilidades |
 | Acceso remoto | La vinculación de un teléfono u otro ordenador, los dispositivos ya vinculados y el relé |
-| API local | Una API compatible con OpenAI en este ordenador, desactivada por defecto |
+| Diagnóstico | La carpeta de registros, y Exportar diagnóstico para informes de errores. La exportación reemplaza tu carpeta personal y tu nombre de usuario |
 
 ![Los ajustes generales de Draggy: idioma, y el interruptor que muestra la velocidad y la memoria mientras responde.](shot:app-settings-general)
 
-## Chat y Code
+Cuando una respuesta que tardó más de unos segundos está lista, o Draggy necesita tu permiso o una respuesta, y su ventana está en segundo plano, recibes una notificación del sistema con el título del chat. Haz clic en ella para abrir ese chat. **Avisarme cuando haya una respuesta lista**, en General, la desactiva.
 
-Cada uno tiene sus **Preferencias**: su modelo, modo de pensamiento, acceso a la web e instrucciones personalizadas. Chat añade **Hablar** y **Biblioteca**. Code añade **Permisos** y **Proyectos**, donde cada proyecto guarda su modo de permisos, su `AGENTS.md` o `DRAGGY.md` y todo lo que hayas permitido siempre.
+## Modelos de IA
 
-La página Biblioteca indexa una carpeta de documentos por significado, para que las búsquedas en Chat encuentren los fragmentos relevantes. La indexación necesita un modelo de embedding. Draggy usa el que hayas elegido, o elige uno adaptado a tu tarjeta gráfica, y lo descarga la primera vez que añades una carpeta. Cuando otro modelo toma el relevo, las carpetas que ya habías añadido se vuelven a indexar con él.
+| Página | Contiene |
+| --- | --- |
+| Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
+| Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo de imágenes (local o en la nube), el tamaño de las imágenes y el **Modelo auxiliar** |
+| API | Una API compatible con OpenAI en este ordenador, desactivada por defecto |
+
+## Chat y Código
+
+| Página | Contiene |
+| --- | --- |
+| Chat | El modelo de Chat, su esfuerzo de razonamiento, su acceso a la web y sus instrucciones personalizadas |
+| Código | Lo mismo para Code, además de **Subagentes**, **Modelos de los subagentes** y los servidores de lenguaje. [Subagentes](doc:chat-and-code#subagents) explica los dos primeros |
+| Hablar | La voz, su velocidad y cómo hablas con Draggy: ver [Modo de voz](doc:voice) |
+| Proyectos | El nombre, la carpeta, el modo de permisos y el `AGENTS.md` o `DRAGGY.md` de cada proyecto |
+| Rutinas | Tareas que se ejecutan a horas fijas |
+| Ganchos | Tus propios comandos que se ejecutan alrededor de las llamadas a herramientas: ver [Permisos](doc:permissions) |
 
 Las instrucciones personalizadas se añaden a cada conversación de ese lado.
 
-Las Preferencias de Code también tienen **Subagentes** y **Modelos de los subagentes**. [Subagentes](doc:chat-and-code#subagents) explica ambos.
+## Conocimientos y herramientas
+
+| Página | Contiene |
+| --- | --- |
+| Web | Qué buscador usar, el navegador del agente y lo que puede hacer en él, y la investigación: si el modelo puede iniciarla, cuánto puede durar y cuándo se borran sus páginas y notas guardadas |
+| Documentos | **Usar mis documentos**, las carpetas donde buscar y el modelo de embeddings |
+| Memoria | **Usar la memoria**, **Guardar por su cuenta**, y lo que el asistente recuerda de ti y de tus proyectos, que puedes añadir, editar y borrar |
+| Extensiones | Servidores, servidores remotos y habilidades |
+
+La página Documentos indexa una carpeta de documentos por significado, para que las búsquedas en Chat encuentren los fragmentos relevantes. La indexación necesita un modelo de embedding. Draggy usa el que hayas elegido, o elige uno adaptado a tu tarjeta gráfica, y lo descarga la primera vez que añades una carpeta. Cuando otro modelo toma el relevo, las carpetas que ya habías añadido se vuelven a indexar con él.
+
+## Seguridad
+
+| Página | Contiene |
+| --- | --- |
+| Permisos | El modo con el que empiezan los proyectos nuevos, las **Aprobaciones inteligentes**, y lo que se permite siempre o nunca: ver [Permisos](doc:permissions) |
+| Entorno aislado | Si los comandos se ejecutan en un entorno aislado, en cuál, y qué hay instalado en él: ver [Permisos](doc:permissions) |
 
 ## Acceso remoto {#remote-access}
 

@@ -17,9 +17,9 @@ released.
 gh workflow run release.yml --ref main -f notes="$(cat notes.md)"
 ```
 
-A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The Windows job runs `npm run check` before it
-builds, and the macOS and Linux jobs run the Rust tests in `app/src-tauri`. The publish job waits for all
-three, so a failure on any system means nothing is published.
+A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The publish job waits for the
+Windows, macOS and Linux builds and for CI on the same commit, and for Core when it ran, so a failure in any of them
+means nothing is published. The builds do not repeat those tests.
 
 The release is created as a draft, the files are uploaded, and only then is it published and marked
 Latest. A failed upload therefore never leaves a half-empty release that installed apps would pick up.
@@ -42,7 +42,8 @@ gh workflow run release.yml --ref main -f dry_run=true -f notes="dry run"
 
 A dry run builds all three systems, takes the sandbox files as a release does and checks them against their pins, skips
 the publish job, and keeps everything as workflow artifacts (`dist-sandbox` holds the sandbox files). It creates no tag and no release, so it
-does not use up a build number.
+does not use up a build number. It can run on a branch CI has not tested, so the Windows job also runs `npm run check` and
+the macOS and Linux jobs run the Rust tests in `app/src-tauri`.
 
 ## The Windows build
 
@@ -50,7 +51,7 @@ The Windows job runs on `windows-latest` in `app/`. It:
 
 1. Fetches the pinned `node.exe` into `vendor/node/` and checks its SHA-256 against `scripts/node-pin.json`.
 2. Runs `npm run stage:sidecars`, which copies that `node.exe` into `src-tauri/binaries/`.
-3. Runs `npm run check`.
+3. On a dry run, runs `npm run check`.
 4. Runs `npm run tauri:build`, which builds the NSIS installer with `src-tauri/tauri.release.conf.json`. That file adds the bundled Python from `vendor/python/` and turns on `createUpdaterArtifacts`, so the build also writes a `.sig` next to the setup.
 5. Renames the setup to `draggy_3.0.N_setup.exe` and writes the Tauri updater feed, `latest-windows.json`.
 
@@ -58,7 +59,7 @@ Build inputs are the Rust crate in `src-tauri/`, the React app in `src/`, and th
 
 ## The macOS build
 
-The macOS job runs on `macos-15` in `app/`. `scripts/fetch-sidecars-unix.sh mac` fetches `node` for both Intel and Apple silicon and checks it against `scripts/node-pin-macos.json`. `scripts/build-ffmpeg-mac.sh` builds `ffmpeg` and `ffprobe` for both from the source pinned in `scripts/ffmpeg-pin-macos.json`; the job caches the result under the hash of the pin and the script. GitHub saves that cache only when the whole job succeeds and drops it after 7 days without a read, so a change to either file, a failed run, or a week without a release pays the build again (a few minutes). The job then runs `npx tauri build --target universal-apple-darwin` with `tauri.release.conf.json` and `tauri.release.unix.conf.json` (the second drops the Windows-only resources). `scripts/stage-sidecars-mac.sh` joins each sidecar into one universal binary with `lipo`, so one app runs on both kinds of Mac. The app needs macOS 14 or newer. Before the Tauri build the job builds the command sandbox launcher in `app/sandbox`, for arm64 only like its guest, and `tauri.macos.conf.json` puts it in the bundle at `Contents/Resources/sandbox/draggy-sandbox`.
+Two `macos-build` jobs run side by side on `macos-15` in `app/`, one for Apple silicon and one for Intel, and the `macos` job then joins their apps into one. In each build, `scripts/fetch-sidecars-unix.sh mac` fetches `node` for both Intel and Apple silicon and checks it against `scripts/node-pin-macos.json`. `scripts/build-ffmpeg-mac.sh` builds `ffmpeg` and `ffprobe` for both from the source pinned in `scripts/ffmpeg-pin-macos.json`; the job caches the result under the hash of the pin and the script, right after building it. GitHub drops that cache after 7 days without a read, so a change to either file or a week without a release pays the build again (a few minutes). The job then runs `npx tauri build --target <its architecture>` with `tauri.release.conf.json` and `tauri.release.unix.conf.json` (the second drops the Windows-only resources). The `macos` job takes the arm64 app and joins every program in `Contents/MacOS` and `Contents/Resources/node/node` with its Intel copy through `lipo`, so one app runs on both kinds of Mac. It fails when any other program in the app holds a single architecture, apart from the sandbox launcher. Only this job gets the update key, and it runs no dependency's build or install script. The app needs macOS 14 or newer. Before the Tauri build the job builds the command sandbox launcher in `app/sandbox`, for arm64 only like its guest, and `tauri.macos.conf.json` puts it in the bundle at `Contents/Resources/sandbox/draggy-sandbox`.
 
 The app is signed ad hoc (`codesign --force --deep --sign -`) and not notarized, which is why the first open needs the Gatekeeper step. The launcher is then signed again with `app/sandbox/vz.entitlements`, since the Virtualization framework needs `com.apple.security.virtualization`, and the app is sealed again; the job fails if the bundled launcher lacks that entitlement. Signing changes the bundle, so the job packs the signed app again as `.app.tar.gz` and signs that with `tauri signer sign`. The download is `Draggy-3.0.N-macos-universal.zip`; the updater gets the `.app.tar.gz` and its `.sig`.
 
@@ -81,7 +82,7 @@ Each job also packs the tool alone into an archive for ACP clients, which unpack
 | `draggy-acp-linux-x86_64.tar.gz` | `draggy`, x86_64 |
 | `draggy-acp-windows-x86_64.zip` | `draggy.exe`, x86_64 |
 
-The names carry no build number, so `releases/latest/download/<archive>` always gives the newest stable build. On Windows `draggy.exe` links the Visual C++ runtime statically (`+crt-static`) and the job fails if `vcruntime140` still appears in the binary. The macOS job copies the arm64 build out of `core/target`, clears its extended attributes and signs the copy ad hoc without entitlements. Before packing it checks the signature, that the binary is arm64 only, and that `otool -L` lists only libraries under `/usr/lib/` or `/System/Library/`. It packs with `COPYFILE_DISABLE=1`, so the archive has no `._draggy` entry. Every job then checks that the archive holds only the tool, unpacks it into an empty folder and runs `--version` there. On macOS it also checks the signature and that the unpacked file has no `com.apple.quarantine` attribute. The publish job refuses to publish when any of the three is missing. `SHA256SUMS.txt` lists them on `b-N` and on `build-latest-dev`.
+The names carry no build number, so `releases/latest/download/<archive>` always gives the newest stable build. On Windows `draggy.exe` links the Visual C++ runtime statically (`+crt-static`) and the job fails if `vcruntime140` still appears in the binary. The macOS job copies `draggy` out of the arm64 app, clears its extended attributes and signs the copy ad hoc without entitlements. Before packing it checks the signature, that the binary is arm64 only, and that `otool -L` lists only libraries under `/usr/lib/` or `/System/Library/`. It packs with `COPYFILE_DISABLE=1`, so the archive has no `._draggy` entry. Every job then checks that the archive holds only the tool, unpacks it into an empty folder and runs `--version` there. On macOS it also checks the signature and that the unpacked file has no `com.apple.quarantine` attribute. The publish job refuses to publish when any of the three is missing. `SHA256SUMS.txt` lists them on `b-N` and on `build-latest-dev`.
 
 The ffmpeg builds for Windows and Linux are BtbN's `lgpl` builds (LGPL, no x264 or x265), pinned to a month-end `autobuild-*` release, which BtbN keeps for two years, and to the SHA-256 of each archive or executable. A later bump takes another month-end release; the daily ones are deleted after 14 days. No LGPL build for macOS is published, so the release job compiles one: the official FFmpeg source tarball with only the containers and filters Draggy uses, every native video decoder those containers can carry, and dav1d for AV1, all pinned by SHA-256 in `scripts/ffmpeg-pin-macos.json` with the build tools. A bump changes the URLs and hashes there and the version named in `NOTICE` and `scripts/main-licenses.mjs`; check the new tarball's signature on ffmpeg.org first.
 
@@ -103,7 +104,7 @@ initramfs. Each is pinned by name and SHA-256 in `app/scripts/sandbox-image-pin.
    release that held it before build releases did (`sandbox-image-*`, `sandbox-krun-*`, `sandbox-vz-*`), and checks the
    file against the pin whichever it came from. `core/crates/tools/src/vm/setup.rs` holds that order;
    `scripts/fetch-krun.sh` does the same for builds made outside the Release workflow.
-3. A changed pin's files reach the dev release first. On a push to `main` the `sandbox-publish` job adds them to
+3. A changed pin's files reach the dev release first. In a dev build the `sandbox-publish` job adds them to
    `build-latest-dev` once they pass their pins, without waiting for the Windows, macOS and Linux jobs, so an app that
    carries the new pin finds them even when one of those jobs fails. The next stable build carries them too. To test a
    pin before it is merged, build the files locally with the `build.sh` in `scripts/sandbox-image/`, `sandbox-krun/` or
@@ -142,10 +143,11 @@ Installs that predate Tauri read other files. Electron builds use electron-updat
 
 ## The dev channel
 
-A push to `main` that changes `app/`, `core/` or `shared/` runs the Release workflow on the dev channel. Markdown files,
-the vitest tests and the gallery do not count. A newer push cancels a dev build still running; a stable build is never
-cancelled. The dev build is version `3.0.N-dev.R`, where N is the next build number and R the workflow run, so it sorts
-after build N-1 and before build N. `draggy --version` prints `draggy build N-dev.R`.
+Every hour the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
+`main` since the commit `build-latest-dev` points at. Markdown files, tests, the gallery and the screenshot and debugging
+scripts do not count. A running build is never cancelled. The dev build is version `3.0.N-dev.R`, where N is the next
+build number and R the workflow run, so it sorts after build N-1 and before build N. `draggy --version` prints
+`draggy build N-dev.R`.
 
 It runs the same jobs and checks as a stable build, then replaces the files of one prerelease, `build-latest-dev`:
 the sandbox files as soon as they are checked, the installers once every system is built, the `latest-<os>.json` feeds
@@ -153,7 +155,7 @@ after them, then the previous dev build's files are deleted and the tag moves to
 sandbox fallback keep reading `b-N` releases. A dev install takes its sandbox files from the prerelease first, since a
 pin can change before the next build release.
 
-Installs read the dev feed when Settings, Updates, "Updates from main" is on (the `mainUpdates` setting, off by
+Installs read the dev feed when Settings, General, "Updates from main" is on (the `mainUpdates` setting, off by
 default). Turning it off keeps the dev build until a stable build with a higher number comes out. To build the dev
 channel by hand, run Release with `channel` set to `dev`.
 

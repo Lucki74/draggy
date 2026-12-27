@@ -1,13 +1,8 @@
 //! The JavaScript number rules the reference relies on: `parseInt`, `parseFloat`, `Math.round` and `toFixed(1)`.
 
-/// Whitespace that `parseInt` and `parseFloat` skip at the start of a string.
-fn is_js_space(c: char) -> bool {
-    c.is_whitespace() || c == '\u{FEFF}'
-}
-
 /// `parseInt(text, 10)`: leading whitespace, an optional sign, then decimal digits. `None` where JavaScript gives NaN.
 pub(crate) fn parse_int(text: &str) -> Option<f64> {
-    let trimmed = text.trim_start_matches(is_js_space);
+    let trimmed = text.trim_start_matches(draggy_js::is_space);
     let (negative, digits) = match trimmed.as_bytes().first() {
         Some(b'-') => (true, &trimmed[1..]),
         Some(b'+') => (false, &trimmed[1..]),
@@ -25,7 +20,7 @@ pub(crate) fn parse_int(text: &str) -> Option<f64> {
 
 /// `parseFloat(text)`: the longest decimal prefix after leading whitespace. `None` where JavaScript gives NaN.
 pub(crate) fn parse_float(text: &str) -> Option<f64> {
-    let trimmed = text.trim_start_matches(is_js_space);
+    let trimmed = text.trim_start_matches(draggy_js::is_space);
     let bytes = trimmed.as_bytes();
     let mut end = 0;
     if matches!(bytes.first(), Some(b'+' | b'-')) {

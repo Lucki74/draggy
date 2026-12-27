@@ -16,7 +16,7 @@ import {
   parseToolCall,
 } from "../../toolParsing";
 import { detectRepetition } from "../../agent/repetition";
-import { PartialArgsScanner, parsePartialArgs } from "../../agent/partialArgs";
+import { PartialArgsScanner } from "../../agent/partialArgs";
 import { announcesAction } from "../../agent/announcement";
 import {
   commandCovered,
@@ -115,7 +115,7 @@ function runToolParsing(input: Fixture): unknown {
       return detected === null ? null : callOf(detected);
     }
     case "strip":
-      return createToolParser(input.names as string[]).strip(raw);
+      return createToolParser(input.names as string[]).strip(raw, input.thoughtApart === true);
     case "parse":
       return callOf(raw);
     case "thought":
@@ -398,7 +398,7 @@ function runVideoHandle(input: Fixture): unknown {
 /** Parses the text whole, then in two parts at every code-point split, and requires the same answer. */
 function runPartialArgs(input: Fixture): unknown {
   const raw = text(input, "raw");
-  const whole = parsePartialArgs(raw);
+  const whole = new PartialArgsScanner().update(raw);
   const points = Array.from(raw);
   for (let i = 1; i < points.length; i++) {
     const scanner = new PartialArgsScanner();

@@ -30,6 +30,22 @@ export function decodeImageChoice(value: string): ImageModelChoice {
   return { source: "local", model: "" };
 }
 
+/** What `images:cloud-models` answers. */
+export interface CloudImageList {
+  providers: CloudImageProvider[];
+  /** Providers that make pictures but have no key the app can read. */
+  unconnected: { id: string; name: string }[];
+}
+
+/** Why a saved provider model cannot be used: its provider has no key, or no longer offers it. */
+export function cloudImageProblem(choice: ImageModelChoice, list: CloudImageList): { keyless: string } | "gone" | null {
+  if (choice.source !== "cloud" || !choice.model) return null;
+  const keyless = list.unconnected.find((provider) => provider.id === choice.provider);
+  if (keyless) return { keyless: keyless.name };
+  const offered = list.providers.some((provider) => provider.id === choice.provider && provider.models.includes(choice.model));
+  return offered ? null : "gone";
+}
+
 /**
  * Picker rows: automatic, then the local models under the Draggy logo, then one group per connected provider under its
  * own icon. Model names only. Groups keep their order, so the local group comes first.
@@ -47,11 +63,11 @@ export function imageModelOptions({
 }): SelectOption[] {
   const options: SelectOption[] = [{ id: "", label: automaticLabel }];
   for (const model of localModels) {
-    options.push({ id: `${LOCAL_PREFIX}${model.id}`, label: model.label, group: localLabel, groupType: "draggy" });
+    options.push({ id: `${LOCAL_PREFIX}${model.id}`, label: model.label, model: model.label, group: localLabel, groupType: "draggy" });
   }
   for (const provider of cloud) {
     for (const model of provider.models) {
-      options.push({ id: `${CLOUD_PREFIX}${provider.id}:${model}`, label: model, group: provider.name, groupType: provider.id });
+      options.push({ id: `${CLOUD_PREFIX}${provider.id}:${model}`, label: model, model, group: provider.name, groupType: provider.id });
     }
   }
   return options;

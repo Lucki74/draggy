@@ -11,6 +11,7 @@ use draggy_providers::http::{
 };
 use draggy_providers::registry::{Keystore, KvStore};
 use draggy_storage::Storage;
+use draggy_web::proxy::Clients;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::json;
 use tauri::AppHandle;
@@ -50,8 +51,9 @@ pub struct AppKeys {
 }
 
 impl Keystore for AppKeys {
+    /// Also false while the saved keys cannot be read, so a new key never takes the place of one that was not seen.
     fn available(&self) -> bool {
-        with_store(&self.app, |_| ()).is_some()
+        with_store(&self.app, |store| store.read().is_ok()).unwrap_or(false)
     }
 
     fn get(&self, owner: &str) -> Option<String> {
@@ -80,15 +82,17 @@ pub struct AppHttp;
 /// How long opening a connection may take, from the name lookup to the end of the TLS handshake.
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        draggy_web::tls::platform_roots(reqwest::Client::builder())
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT_LIMIT)
-            .build()
-            .unwrap_or_default()
-    })
+fn client(url: &str) -> &'static reqwest::Client {
+    static CLIENTS: OnceLock<Clients> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| {
+        Clients::new(|| {
+            draggy_web::tls::platform_roots(reqwest::Client::builder())
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT_LIMIT)
+        })
+        .unwrap_or_default()
+    });
+    clients.for_url(url)
 }
 
 impl HttpClient for AppHttp {
@@ -211,7 +215,7 @@ async fn start_async(request: HttpRequest) -> Result<reqwest::Response, Transpor
         Method::Get => reqwest::Method::GET,
         Method::Post => reqwest::Method::POST,
     };
-    let mut builder = client()
+    let mut builder = client(&request.url)
         .request(method, &request.url)
         .headers(header_map(&request.headers)?);
     if let Some(body) = request.body {
@@ -378,6 +382,24 @@ mod tests {
         );
         assert_eq!(body.next_chunk().expect("end"), None);
         server.join().expect("server");
+    }
+
+    #[test]
+    fn a_provider_on_this_computer_is_reached_without_the_proxy() {
+        // Nobody listens on port 1, so a request to this proxy fails.
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("streams_the_first_chunk_before_the_upstream_finishes")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("http_proxy", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .expect("the child runs");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 
     /// Answers with a head, or not even that, and then stays silent, as a local engine does during a long prefill.

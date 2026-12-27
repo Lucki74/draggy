@@ -43,7 +43,7 @@ import {
 } from "../../agent/contextBreakdown";
 import type { PromptParts } from "../../agent/contextBreakdown";
 import { FALLBACK_CHARS_PER_TOKEN, charsPerToken } from "../../agent/contextFit";
-import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation } from "../../agent/resume";
+import { RESUME_BUDGET, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "../../agent/resume";
 import type { SearchStep } from "../../types";
 import { readArguments } from "../../ai/llamaStream";
 import { chooseChannel, looksLikeCall, readRepair, repairPrompt, repairSchema } from "../../agent/toolChannel";
@@ -374,6 +374,8 @@ function resumeCase(input: Json): unknown {
       return buildResumeMessage(steps);
     case "joinContinuation":
       return joinContinuation(input.before as string, input.after as string);
+    case "stripWorkRecap":
+      return stripWorkRecap(input.text as string);
     case "constants":
       return { RESUME_BUDGET };
     default:
@@ -768,14 +770,18 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         await flush();
         break;
       case "enqueue":
-        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never);
+        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never, op.typedText as string | undefined, op.agent as never);
         await flush();
         break;
       case "editQueued":
-        manager.editQueued(op.chatId as string, queuedId(op), op.content as string);
+        manager.editQueued(op.chatId as string, queuedId(op), op.content as string, op.typedText as string | undefined, op.agent as never);
         break;
       case "removeQueued":
         manager.removeQueued(op.chatId as string, queuedId(op));
+        break;
+      case "restoreQueued":
+        manager.restoreQueued(op.chatId as string, op.items as never);
+        await flush();
         break;
       case "moveQueued":
         manager.moveQueued(op.chatId as string, queuedId(op), op.offset as number);

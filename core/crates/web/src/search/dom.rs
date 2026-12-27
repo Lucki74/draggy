@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::RESULT_LIMIT;
-use crate::js::{js_trim, utf16_prefix};
 
 /// Elements a browser puts on their own line.
 const BLOCK_TAGS: &[&str] = &[
@@ -132,7 +131,7 @@ pub fn brave_html_rows(document: &Html, base: &Url) -> Vec<Value> {
             .split('\n')
             .rfind(|line| !line.is_empty())
             .unwrap_or_default();
-        let title = utf16_prefix(last_line, 200);
+        let title = draggy_js::utf16_prefix(last_line, 200);
         if title.is_empty() {
             continue;
         }
@@ -311,7 +310,7 @@ fn next_element(element: ElementRef<'_>) -> Option<ElementRef<'_>> {
 }
 
 fn trimmed_text(element: ElementRef<'_>) -> String {
-    js_trim(&inner_text(element)).to_owned()
+    draggy_js::trim(&inner_text(element)).to_owned()
 }
 
 /// `innerText`, simplified: text runs collapse, `<br>` and block edges become line breaks, a table cell with a

@@ -17,6 +17,10 @@ concurrency:
   group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
+env:
+  # No job reads debug info, and without it the Rust caches are much smaller and compile faster.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   # Whether a pull request touches what the jobs below check. Main always runs them, so a release never
   # rests on a run that skipped the tests. A skipped job still counts as passed for the ruleset.
@@ -26,6 +30,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      ui: ${{ steps.diff.outputs.ui }}
+      rust: ${{ steps.diff.outputs.rust }}
     steps:
       - id: diff
         env:
@@ -35,19 +41,50 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[].filename') || { echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          run_everything() { printf '%s\n' code=true ui=true rust=true >> "$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" != pull_request ]; then run_everything; fi
+          # A move counts for the folder it left too, or taking a file out of core/ would look like a UI change.
+          files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | .filename, (.previous_filename // empty)') || run_everything
           # The compare API lists at most 300 files, so a longer list runs everything.
-          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          code=false
-          if printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -qvE '^(app|core|shared)/.*\.md$'; then code=true; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then run_everything; fi
+          code=$(printf '%s\n' "$files" | grep -E '^(app|core|shared)/|^websites/docs/src/|^rust-toolchain\.toml$|^\.github/workflows/ci\.yml$' | grep -vE '^(app|core|shared)/.*\.md$') || true
+          # Each side leaves out only what the other side owns, so a new or shared path counts for both.
+          ui=$(printf '%s\n' "$code" | grep -vE '^core/|^app/(src-tauri|sandbox)/|^rust-toolchain\.toml$') || true
+          rust=$(printf '%s\n' "$code" | grep -vE '^app/(src|e2e|public)/') || true
+          # The app crate's tests read these UI files, and the fetch-krun test skips Windows, so only the Linux job runs it.
+          rust+=$(printf '%s\n' "$code" | grep -E '^app/src/(platform/|splash/SplashScreen\.tsx$|app/(TitleBar\.tsx|windowChrome\.ts)$|__tests__/fetchKrun\.test\.ts$)') || true
+          emit() { if [ -n "$2" ]; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
+          emit code "$code"; emit ui "$ui"; emit rust "$rust"
 
-  check:
-    # No matrix, so a skipped run still reports the exact name the ruleset requires.
-    name: Typecheck, lint, test and Rust checks (windows-latest)
+  # Both Windows jobs run for every code change: some UI tests read Rust files, and the e2e test drives the built UI.
+  # On Windows, since some UI tests only run there.
+  check-js:
+    name: Typecheck, lint and test (windows-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - run: npm run check
+
+  check-windows-rust:
+    name: Rust checks and e2e (windows-latest)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
@@ -74,6 +111,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -114,28 +153,23 @@ jobs:
             if ($hash -ne $pin.$tool.sha256) { throw "$tool.exe sha256 $hash does not match pin $($pin.version)" }
           }
 
-      - run: npm run stage:sidecars
-
-      - run: npm run check
-
-      # Tauri's frontendDist must exist before cargo builds the crate.
-      - run: npm run build
-
       - name: Rust format
         working-directory: app/src-tauri
         run: cargo fmt --check
+
+      # Runs before clippy and the tests, since it stages the sidecars and builds the frontend they need.
+      # The tests turn on tokio/test-util, so the app gets it too and they reuse this build.
+      - name: Build the debug app
+        run: npx tauri build --debug --no-bundle --features tokio/test-util
 
       - name: Rust clippy
         working-directory: app/src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+      # tauri build turns on custom-protocol. Without it here, cargo would rebuild the app to load the dev server.
       - name: Rust tests
         working-directory: app/src-tauri
-        run: cargo test -q
-
-      # The smoke test drives the built app over WebView2's debugging port, against a mock provider.
-      - name: Build the debug app
-        run: npx tauri build --debug --no-bundle
+        run: cargo test -q --features tauri/custom-protocol
 
       # Runner steps are elevated, and an elevated WebView2 app ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS.
       # The machine policy still applies, so the debugging port is set there.
@@ -147,11 +181,32 @@ jobs:
           Set-ItemProperty $policy -Name draggy-win.exe -Value '--remote-debugging-port=9222'
           npm run e2e
 
+  check:
+    # The ruleset requires this exact name. Without a matrix, a skipped run still reports it.
+    name: Typecheck, lint, test and Rust checks (windows-latest)
+    needs: [changes, check-js, check-windows-rust]
+    # The ruleset counts skipped as passed, so only a pull request without code may skip this job. If one of the
+    # Windows jobs or the change detection fails or is cancelled, it runs and fails.
+    if: always() && needs.changes.outputs.code != 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both Windows jobs
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          JS_RESULT: ${{ needs.check-js.result }}
+          RUST_RESULT: ${{ needs.check-windows-rust.result }}
+        run: |
+          if [ "$JS_RESULT" != success ] || [ "$RUST_RESULT" != success ]; then
+            echo "::error::Windows checks did not pass: change detection: $CHANGES_RESULT, typecheck, lint and test: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
+            exit 1
+          fi
+
   # The same Rust checks on Linux and macOS, so code behind cfg(not(windows)) compiles and stays free of dead code.
   unix:
     name: Rust checks (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -160,20 +215,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            pin: scripts/node-pin-linux.json
-            stage: scripts/stage-sidecars-linux.sh
-          - os: macos-15
-            pin: scripts/node-pin-macos.json
-            stage: scripts/stage-sidecars-mac.sh
+        os: [ubuntu-24.04, macos-15]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Only the Linux UI test below needs Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os == 'Linux'
         with:
           node-version-file: app/.nvmrc
           cache: npm
@@ -191,6 +242,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Pull requests restore main's cache. Saving their own would evict it from the 10 GB the repository gets.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache keeps the build output of the core crates, since they sit outside app/src-tauri.
       # A cache saved after this checkout looks newer than their sources, so touch them to force a rebuild.
@@ -200,40 +253,31 @@ jobs:
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        if: runner.os == 'Linux'
         env:
           ONNXRUNTIME_NODE_INSTALL: skip
 
-      # The Linux and macOS bundles carry the VM sandbox launcher, and the macOS staging signs it, so it is built first.
+      # The Linux and macOS bundles carry the VM sandbox launcher, so it must exist before cargo builds the app crate.
       - name: Test and build the sandbox launcher
         working-directory: app/sandbox
-        run: cargo test -q && cargo build --release
-
-      # vendor/ is git-ignored, so the pinned node is fetched and checked against the platform's node pin.
-      # cargo only checks that ffmpeg and ffprobe exist, so empty files stand in for them.
-      - name: Stage the sidecars
-        env:
-          PIN: ${{ matrix.pin }}
-          STAGE: ${{ matrix.stage }}
         run: |
-          version="$(node -p "require('./$PIN').version")"
-          archive="$(node -p "require('./$PIN').archive")"
-          expected="$(node -p "require('./$PIN').archiveSha256")"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" "https://nodejs.org/dist/$version/$archive"
-          echo "$expected  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          mkdir -p vendor/node vendor/ffmpeg
-          tar -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          cp "$RUNNER_TEMP/${archive%.tar.*}/bin/node" vendor/node/node
-          cp -R "$RUNNER_TEMP/${archive%.tar.*}/lib/node_modules/npm" vendor/node/npm
-          touch vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe
-          TAURI_ENV_DEBUG=true bash "$STAGE"
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test -q
+          cargo build --release
 
-      # Tauri's frontendDist must exist before cargo builds the crate.
-      - run: npm run build
+      # tauri-build only checks that the other bundled files exist, so empty ones stand in for them.
+      # The names cover both tauri.linux.conf.json and tauri.macos.conf.json.
+      - name: Stage placeholder sidecars
+        run: |
+          triple="$(rustc --print host-tuple)"
+          mkdir -p src-tauri/binaries/{npm,krun,node-res}
+          touch src-tauri/binaries/{node,ffmpeg,ffprobe,draggy}-"$triple" src-tauri/binaries/node-res/node
 
-      # The UI tests also run on Windows, in the job above.
-      - name: UI tests
+      # check-js runs the full suite on Windows, and this is the only file it skips.
+      - name: UI test that Windows skips
         if: runner.os == 'Linux'
-        run: npx vitest run --reporter=dot
+        run: npx vitest run src/__tests__/fetchKrun.test.ts --reporter=dot
 
       - name: Rust format
         working-directory: app/src-tauri
@@ -250,7 +294,7 @@ jobs:
   smoothness:
     name: UI benchmark against the base branch
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    if: needs.changes.outputs.ui == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -273,12 +317,18 @@ jobs:
         with:
           node-version-file: head/app/.nvmrc
           cache: npm
-          cache-dependency-path: "*/app/package-lock.json"
+          # The same key as main's npm cache. Hashing both lock files would save a separate one per pull request.
+          cache-dependency-path: head/app/package-lock.json
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       - run: npm ci
         working-directory: base/app
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
 
       # Both run on this machine with this branch's benchmark, so only the app differs.
       - name: Measure the base branch

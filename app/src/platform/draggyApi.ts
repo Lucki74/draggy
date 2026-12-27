@@ -1,5 +1,8 @@
 /** The renderer's whole native API, built on any transport that matches `IpcLike`. */
 
+import { whileUnfinished, type Unfinished } from "../reload/unfinished";
+import { toBase64 } from "../utils";
+
 /** The four calls the API needs. Listeners get `(event, value)`. */
 export interface IpcLike {
   // The channel decides the reply type, and the declared API types it at each call site.
@@ -15,7 +18,30 @@ export interface IpcLike {
  * its cleanup, so it logs once. */
 const MAX_LISTENERS_PER_CHANNEL = 20;
 
-export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
+/** Calls whose progress only this page follows: Rust may finish them, but after a reload nobody shows it. */
+const FOLLOWED: Record<string, Unfinished> = {
+  "gguf:download": "download",
+  "largemodel:download": "download",
+  "sd:download-repo": "download",
+  "colibri:install": "download",
+  "risk:install": "download",
+  "sandbox:install": "download",
+  "sandbox:installWsl": "download",
+  "sandbox:pullDocker": "download",
+  "browser-driver:install": "download",
+  "heretic:build": "noLimits",
+};
+
+export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"]> {
+  const ipc: IpcLike = {
+    invoke: (channel, ...args) => {
+      const call = transport.invoke(channel, ...args);
+      return FOLLOWED[channel] ? whileUnfinished(FOLLOWED[channel], call) : call;
+    },
+    send: (channel, ...args) => transport.send(channel, ...args),
+    on: (channel, listener) => transport.on(channel, listener),
+    removeListener: (channel, listener) => transport.removeListener(channel, listener),
+  };
   const listenerCounts = new Map<string, number>();
   const warnedChannels = new Set<string>();
   const subscribe = (channel: string, callback: (value: never) => void) => {
@@ -46,8 +72,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
   /** What the window runs before Draggy quits. It answers with none registered too, so a quit from
    * the startup screen does not sit out the timeout. */
   const beforeQuit = new Set<() => unknown>();
+  const saveAll = async () => void (await Promise.allSettled([...beforeQuit].map(async (handler) => handler())));
   ipc.on("app:flush-saves", async () => {
-    await Promise.allSettled([...beforeQuit].map(async (handler) => handler()));
+    await saveAll();
     ipc.send("app:saves-flushed");
   });
 
@@ -101,8 +128,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     aux: {
       route: (model) => ipc.invoke("aux:route", model),
     },
-    notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
+    notifyDone: (title, body, chatId) => ipc.invoke("notify:done", title, body, chatId),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
+    onNotifyOpen: (callback) => subscribe("notify-open", callback),
     agent: {
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),
@@ -180,11 +208,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     readCreatedFile: (filepath) => ipc.invoke("read-created-file", filepath),
     revealCreatedFile: (filepath) => ipc.invoke("reveal-created-file", filepath),
     deleteCreatedFile: (filepath) => ipc.invoke("delete-created-file", filepath),
-    readDocument: (filename, data) => ipc.invoke("read-document", filename, data),
+    readDocument: (filename, data) => ipc.invoke("read-document", filename, toBase64(data)),
     video: {
       pick: (extensions) => ipc.invoke("video:pick", { extensions }),
       import: (path, name) => ipc.invoke("video:import", { path, name }),
-      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes }),
+      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes) }),
       index: (hash) => ipc.invoke("video:index", { hash }),
       indexStatus: (hash) => ipc.invoke("video:index-status", { hash }),
       getIndex: (hash) => ipc.invoke("video:get-index", { hash }),
@@ -225,6 +253,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       read: (workspaceId, path) => ipc.invoke("fs:read", workspaceId, path),
       write: (workspaceId, path, contents, chatId) =>
         ipc.invoke("fs:write", workspaceId, path, contents, chatId),
+      saveCopy: (name, text) => ipc.invoke("fs:saveCopy", name, text),
       edit: (workspaceId, path, find, replace, expected, chatId) =>
         ipc.invoke("fs:edit", workspaceId, path, find, replace, expected, chatId),
       move: (workspaceId, from, to, chatId) =>
@@ -233,7 +262,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
-      blockedAliases: (paths, blocked) => ipc.invoke("fs:blockedAliases", paths, blocked),
+      blockedAliases: (paths, blocked, root) => ipc.invoke("fs:blockedAliases", paths, blocked, root),
       blockedInCommand: (paths, blocked, root) => ipc.invoke("fs:blockedInCommand", paths, blocked, root),
       ledOut: (paths, allowed) => ipc.invoke("fs:ledOut", paths, allowed),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
@@ -283,7 +312,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       diff: (workspaceId, path, staged, untracked, ignoreWhitespace) =>
         ipc.invoke("git:diff", workspaceId, path, staged, untracked, ignoreWhitespace),
       log: (workspaceId, limit, all) => ipc.invoke("git:log", workspaceId, limit, all),
-      show: (workspaceId, hash, ignoreWhitespace) => ipc.invoke("git:show", workspaceId, hash, ignoreWhitespace),
+      changes: (workspaceId, query) => ipc.invoke("git:changes", workspaceId, query),
       branches: (workspaceId) => ipc.invoke("git:branches", workspaceId),
       stage: (workspaceId, paths) => ipc.invoke("git:stage", workspaceId, paths),
       unstage: (workspaceId, paths) => ipc.invoke("git:unstage", workspaceId, paths),
@@ -441,6 +470,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       write: (id, data) => ipc.send("shell:write", id, data),
       resize: (id, cols, rows) => ipc.invoke("shell:resize", id, cols, rows),
       close: (id) => ipc.invoke("shell:close", id),
+      busy: () => ipc.invoke("shell:busy"),
       onData: (callback) => subscribe("shell:data", callback),
       onExit: (callback) => subscribe("shell:exit", callback),
     },
@@ -539,7 +569,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     widgets: {
-      stage: (html) => ipc.invoke("widget:stage", html),
+      stage: (html, nonce) => ipc.invoke("widget:stage", html, nonce),
       release: (token) => ipc.invoke("widget:release", token),
     },
 
@@ -651,6 +681,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     appInfo: () => ipc.invoke("app:version"),
+    openLink: (url) => ipc.invoke("app:open-link", url),
     openLogs: () => ipc.invoke("logs:open"),
     readLogs: (target, bytes) => ipc.invoke("logs:tail", target, bytes),
     getLogLevel: () => ipc.invoke("logs:get-level"),
@@ -683,5 +714,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         beforeQuit.delete(handler);
       };
     },
+    saveAll,
+    onReloadKey: (callback) => subscribe("app:reload-key", callback),
   };
 }

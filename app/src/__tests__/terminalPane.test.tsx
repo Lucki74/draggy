@@ -24,6 +24,7 @@ vi.mock("../terminal/xtermView", () => ({
       fit: () => ({ cols: 90, rows: 25 }),
       size: () => ({ cols: 90, rows: 25 }),
       selection: () => "",
+      cursorLine: () => "",
       dispose: vi.fn(),
     };
     views.push(view);

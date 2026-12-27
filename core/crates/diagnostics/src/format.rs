@@ -197,44 +197,11 @@ fn js_number_of(number: &serde_json::Number) -> String {
     }
 }
 
-/// JavaScript's `String(value)` for a JSON value: null is "null", an array joins its items, an object is "[object Object]".
-pub(crate) fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => js_number_of(number),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    js_string(item)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// JavaScript truthiness for a JSON value: null, false, zero and the empty string are false.
-pub(crate) fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_none_or(|float| float != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{js_json, js_number_text, js_string, js_truthy, proc_of};
+    use super::{js_json, js_number_text, proc_of};
 
     #[test]
     fn process_names_follow_the_scope_prefix() {
@@ -268,14 +235,5 @@ mod tests {
             js_json(&json!(1_152_921_504_606_846_976_u64)),
             "1152921504606847000"
         );
-    }
-
-    #[test]
-    fn strings_and_truthiness_follow_javascript() {
-        assert_eq!(js_string(&json!(["a", null, 2])), "a,,2");
-        assert_eq!(js_string(&json!({"x": 1})), "[object Object]");
-        assert!(!js_truthy(&json!(0)));
-        assert!(!js_truthy(&json!("")));
-        assert!(js_truthy(&json!([])));
     }
 }

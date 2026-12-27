@@ -136,7 +136,8 @@ fn clean_tail(fields: &mut Map<String, Value>) {
     }
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// SHA-256 in lowercase hex, as the app writes a digest.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 

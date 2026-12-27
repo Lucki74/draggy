@@ -1,3 +1,4 @@
+import type { CloudImageList } from "./images/cloudImageOptions";
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
@@ -640,6 +641,8 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
@@ -703,6 +706,8 @@ export interface SearchStep {
   reply?: UserReply | "cancelled";
   /** On a "research_plan" step: the plan the model drafted. */
   researchPlan?: import("./research/run").ResearchPlan;
+  /** On a "research_plan" step: the deepest research the settings allowed when the plan was drafted. */
+  researchMaxDepth?: import("./research/run").Depth;
   /** On a "research_run" step: where the run stands. */
   researchRun?: import("./research/runView").ResearchRunView;
   /** On a read_url step: the address, so a failed read can be retried or opened in the browser. */
@@ -1179,6 +1184,42 @@ export interface GitDiff {
   files?: number;
   /** Changed files left out because they hold credentials. */
   skipped?: number;
+  /** Every changed file with its line counts, when the diff was cut. */
+  changes?: GitFileChange[];
+  error?: string;
+}
+
+/** One changed file. The counts are missing for a binary file and for one that was not counted. */
+export interface GitFileChange {
+  path: string;
+  /** For a rename: where it was. */
+  from?: string;
+  kind: GitChangeKind;
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  submodule?: boolean;
+  /** Its permissions before and after, when they changed. */
+  modes?: [string, string];
+  /** Its own patch. Missing when it is too long to come along with the others. */
+  diff?: string;
+}
+
+/** What to list: one commit or the uncommitted work, and with a path that file alone, at any length. */
+export interface GitChangesQuery {
+  commit?: string;
+  path?: string;
+  from?: string;
+  ignoreWhitespace?: boolean;
+}
+
+export interface GitChanges {
+  success: boolean;
+  files?: GitFileChange[];
+  /** Changed files left out because they hold credentials. */
+  skipped?: number;
+  /** New files that are only named, because there are too many to read. */
+  uncounted?: number;
   error?: string;
 }
 
@@ -1279,6 +1320,8 @@ export interface QueuedMessage {
   agent?: AgentTurn;
   /** The paired device that queued this message, if any. */
   deviceId?: string;
+  /** It was queued with files in an earlier run, and they are still being read. */
+  filesUnread?: true;
 }
 
 export interface Message {
@@ -1613,7 +1656,7 @@ export interface ChatSession {
   unread?: boolean;
   /** How much work the transcript shows. Missing means normal. */
   view?: import("./chat/transcriptView").TranscriptView;
-  /** Saved dock panes, active tab and width for this session. */
+  /** Dock panes, active tab and width for this session, kept until the app closes and never stored. */
   dock?: import("./app/dockLayout").DockLayout;
 }
 
@@ -1631,10 +1674,11 @@ export interface ChatMetaPatch {
   plan?: PlanItem[] | null;
 }
 
-/** A queued message as the database keeps it. Attachments are not kept. */
+/** A queued message as the database keeps it. */
 export interface StoredQueueItem {
   id: string;
   content: string;
+  attachments?: Attachment[];
   typedText?: string;
   agent?: AgentTurn;
 }
@@ -1792,6 +1836,8 @@ export interface ProviderModel {
   pinned: boolean;
   /** Left unticked when a provider is first added: not a chat model, or a dated snapshot of another listed id. */
   noise: boolean;
+  /** Its provider takes tools from it only with thinking off, so a turn with tools does not think. */
+  toolsStopThinking?: boolean;
   override: Partial<Record<ProviderCapability, boolean>> | null;
 }
 
@@ -1802,6 +1848,8 @@ export interface DiscoveredServer {
   baseUrl: string;
   /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+  /** It refused a request for want of a key, so adding it asks for one. */
+  needsKey: boolean;
 }
 
 /** How far a local scan has got: ports checked out of the total, and servers found so far. */
@@ -2193,6 +2241,8 @@ export interface AppSettings {
   webMode: "on" | "off";
   /** Lets the agent hover, drag, scroll, pick options, wait and click by position in the browser pane. */
   browserActions?: boolean;
+  /** Runs the scripts of a drawing in the chat, where the system allows it. */
+  drawingScripts?: boolean;
   voiceName: string;
   /** Model that answers in Talk. Empty means automatic, which sizes a small conversational model to
    * the graphics card and downloads it on first use. */
@@ -2260,6 +2310,8 @@ export interface AppSettings {
   libraryEnabled: boolean;
   embedModel: string;
   showMetrics: boolean;
+  /** Whether a system notification calls the user back to a chat that is ready or waits for them. */
+  answerNotices: boolean;
   /** The shell a new terminal opens. Empty leaves it to the login shell. */
   defaultShell?: string;
   /** Set once the user has flipped the speed line themselves. Until then it stays off, whatever an
@@ -2280,7 +2332,7 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
-  /** Take updates from the dev channel, a build of every change to main, instead of releases. Off unless turned on. */
+  /** Take updates from the dev channel, built from main every hour, instead of releases. Off unless turned on. */
   mainUpdates?: boolean;
   /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
@@ -2288,6 +2340,12 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }
@@ -2311,7 +2369,9 @@ export interface ModelLocationState {
 declare global {
   interface Window {
     draggy?: {
-      notifyDone: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** A toast unless the window has focus. A click on it brings the window up and opens `chatId`, if one is given. */
+      notifyDone: (title: string, body: string, chatId?: string) => Promise<{ shown: boolean }>;
+      onNotifyOpen?: (callback: (chatId: string) => void) => Unsubscribe;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */
@@ -2709,8 +2769,10 @@ declare global {
           truncated?: boolean;
           error?: string;
         }>;
+        /** Asks where to save and writes the text there. `saved` is false when the user cancelled. */
+        saveCopy: (name: string, text: string) => Promise<{ success: boolean; saved?: boolean; error?: string }>;
         /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
-        blockedAliases?: (paths: string[], blocked: string[]) => Promise<string[][]>;
+        blockedAliases?: (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
         /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
         blockedInCommand?: (paths: CommandPaths, blocked: string[], root?: string) => Promise<CommandPaths>;
         /** Where paths really are when a link takes them out of the allowed ones that cover them. */
@@ -2793,8 +2855,8 @@ declare global {
         ) => Promise<GitDiff>;
         /** Recent commits; `all` takes in every branch, for the graph. */
         log: (workspaceId: string, limit?: number, all?: boolean) => Promise<GitLog>;
-        /** The diff one commit made against its first parent. */
-        show: (workspaceId: string, hash: string, ignoreWhitespace?: boolean) => Promise<GitDiff>;
+        /** Every file changed since the last commit, staged or not, or by one commit. */
+        changes: (workspaceId: string, query: GitChangesQuery) => Promise<GitChanges>;
         branches: (workspaceId: string) => Promise<GitBranches>;
         stage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
         unstage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
@@ -3122,6 +3184,8 @@ declare global {
         write: (id: string, data: string) => void;
         resize: (id: string, cols: number, rows: number) => Promise<{ success: boolean }>;
         close: (id: string) => Promise<{ success: boolean }>;
+        /** The terminals with a program running in them. */
+        busy?: () => Promise<string[]>;
         onData: (callback: (event: { id: string; data: string }) => void) => () => void;
         onExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
       };
@@ -3252,11 +3316,13 @@ declare global {
       };
 
       widgets: {
-        /** Puts a widget's markup where a frame can load it, once. */
-        stage: (html: string) => Promise<{
+        /** Puts a page where a frame can load it, once. `nonce` is what its scripts carry. */
+        stage: (html: string, nonce: string) => Promise<{
           success: boolean;
           token?: string;
           url?: string;
+          /** Why not. "too large" is the one a person can do something about. */
+          reason?: string;
         }>;
         release: (token: string) => Promise<{ success: boolean }>;
       };
@@ -3303,7 +3369,7 @@ declare global {
       voice: LocalVoiceApi;
 
       images: {
-        cloudModels: () => Promise<{ providers: { id: string; name: string; models: string[] }[] }>;
+        cloudModels: () => Promise<CloudImageList>;
         cloudGenerate: (request: {
           provider: string;
           model: string;
@@ -3328,7 +3394,8 @@ declare global {
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** `checked` counts the ports that were open; `silent` lists the usual ones that never answered. */
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number; silent: number[] }>>;
         /** Hears after each port a running scan checks. */
         onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */
@@ -3346,6 +3413,8 @@ declare global {
       };
 
       appInfo: () => Promise<AppInfo>;
+      /** Opens a web, mail or phone link outside the app, in the system browser or mail program. */
+      openLink: (url: string) => Promise<void>;
       openLogs: () => Promise<string>;
       readLogs: (target: "debug" | "app" | "events", bytes?: number) => Promise<string>;
       getLogLevel: () => Promise<LogLevelState>;
@@ -3384,6 +3453,10 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** Runs what `onBeforeQuit` registered, for a reload, which loses the page as a quit does. */
+      saveAll?: () => Promise<void>;
+      /** The reload item of the macOS menu, pressed or clicked. */
+      onReloadKey?: (callback: () => void) => Unsubscribe;
       /** The main window was closed while the app runs on, as on a Mac. */
       onWindowClosed?: (callback: () => void) => Unsubscribe;
 

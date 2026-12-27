@@ -5,6 +5,7 @@ import type { PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
 import { loadRnnoiseWasm } from "./scripts/rnnoiseWasm";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 // onnxruntime-web may be nested under transformers.js or hoisted, so check both. The .mjs glue and
@@ -103,7 +104,7 @@ function rendererLicenses(): PluginOption {
 }
 
 export default defineConfig({
-  plugins: [react(), settingsRows(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
+  plugins: [react(), settingsRows(), pageScript(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
   base: "./",
   /** One React copy for every window. The splash and the main window load different entry URLs, and
    * a late re-optimization gives them different pre-bundle hashes, which is an "Invalid hook call". */
@@ -111,6 +112,10 @@ export default defineConfig({
     /** onnxruntime-web without its runtime inside, or Vite ships a second copy of each file in `ort/`. */
     conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
     dedupe: ["react", "react-dom"],
+    /** Prism's helper for `&amp;` needs a page in its browser version, and the code editor runs it in a worker. */
+    alias: {
+      "decode-named-character-reference": path.resolve(__dirname, "node_modules/decode-named-character-reference/index.js"),
+    },
   },
   optimizeDeps: {
     /** Speech deps load only via dynamic imports in workers, which the crawler misses. Found late,

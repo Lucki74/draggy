@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tracing::{debug, info};
 
@@ -20,6 +21,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What a server sends when the tools it offers are not the ones it listed before.
 pub const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
+
+/// What tells a server that nobody waits for the answer to a request any more.
+pub const CANCELLED: &str = "notifications/cancelled";
 
 /// How much of an error body is kept, in UTF-16 units.
 const ERROR_PREFIX: usize = 200;
@@ -67,6 +71,49 @@ pub enum TransportError {
     Json,
 }
 
+/// Tells the server when a request is given up on. To a server, a closed connection alone does not mean that.
+struct CancelOnDrop<H: Http + Clone + 'static> {
+    http: H,
+    /// The cancellation to send. None once there is nothing left to cancel.
+    notice: Option<Request>,
+}
+
+impl<H: Http + Clone + 'static> CancelOnDrop<H> {
+    /// Watches over `request`, which carries `body`. A notification and `initialize` cannot be cancelled.
+    fn new(http: &H, request: &Request, body: &Value) -> Self {
+        let id = body
+            .get("id")
+            .filter(|_| body.get("method") != Some(&json!("initialize")));
+        let notice = id.map(|id| Request {
+            body: Some(stringify(&rpc_body(
+                None,
+                CANCELLED,
+                Some(json!({"requestId": id})),
+            ))),
+            timeout: CLOSE_TIMEOUT,
+            ..request.clone()
+        });
+        Self {
+            http: http.clone(),
+            notice,
+        }
+    }
+}
+
+impl<H: Http + Clone + 'static> Drop for CancelOnDrop<H> {
+    fn drop(&mut self) {
+        let (Some(notice), Ok(runtime)) = (self.notice.take(), Handle::try_current()) else {
+            return;
+        };
+        let http = self.http.clone();
+        runtime.spawn(async move {
+            if let Err(error) = http.send(notice).await {
+                debug!(target: "mcp", reason = %error, "a cancellation did not arrive");
+            }
+        });
+    }
+}
+
 /// One MCP connection over HTTP: the session it holds and the next request id.
 pub struct Transport<H, C> {
     http: H,
@@ -80,7 +127,7 @@ pub struct Transport<H, C> {
     tools_changed: Arc<Notify>,
 }
 
-impl<H: Http, C: Credentials> Transport<H, C> {
+impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
     pub fn new(http: H, url: impl Into<String>, credentials: C) -> Self {
         Self {
             http,
@@ -240,7 +287,12 @@ impl<H: Http, C: Credentials> Transport<H, C> {
                 timeout: limit,
             };
 
-            let response = self.http.send(request).await?;
+            let mut cancel = CancelOnDrop::new(&self.http, &request, &body);
+            let outcome = self.http.send(request).await;
+            if !matches!(outcome, Err(NetError::Timeout)) {
+                cancel.notice = None;
+            }
+            let response = outcome?;
             debug!(
                 target: "mcp",
                 transport = "http",

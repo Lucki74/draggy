@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { Button, Icon } from "../ui";
 import { AnswerQuestionContext } from "./questionContext";
-import { DEPTH_IDS, DEPTHS, SOURCE_KINDS, type Depth, type ResearchPlan, type SourceKind } from "../research/run";
+import { clampDepth, DEPTH_IDS, DEPTHS, SOURCE_KINDS, type Depth, type ResearchPlan, type SourceKind } from "../research/run";
 import type { SearchStep } from "../types";
 
 const DEPTH_KEY: Record<Depth, string> = {
@@ -120,7 +120,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
           <div role="radiogroup" aria-label={t("researchDepth")} className="flex flex-col gap-1.5">
             <span className="text-[0.75rem] text-text-tertiary">{t("researchDepth")}</span>
             <div className="flex flex-wrap gap-1.5">
-              {DEPTH_IDS.map((one) => (
+              {DEPTH_IDS.filter((one) => clampDepth(one, step.researchMaxDepth) === one).map((one) => (
                 <button key={one} type="button" role="radio" aria-checked={depth === one} onClick={() => setDepth(one)} className={chip(depth === one)}>
                   {t(DEPTH_KEY[one])}
                   <span className="ms-1.5 text-[0.6875rem] text-text-tertiary">

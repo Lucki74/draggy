@@ -72,4 +72,4 @@ Le bouton corbeille supprime un modèle, même celui qu'un rôle utilise. Ce rô
 
 ## Le modèle vocal
 
-Le [mode vocal](doc:voice) répond avec le modèle du chat. Pour lui en donner un autre, choisissez-le dans `Paramètres → Chat → [Parler](doc:glossary#talk)`.
+Le [mode vocal](doc:voice) répond avec le modèle du chat. Pour lui en donner un autre, choisissez-le dans `Paramètres → [Parler](doc:glossary#talk)`.

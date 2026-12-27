@@ -2,6 +2,7 @@ import { memo } from "react";
 import { motion } from "framer-motion";
 import { translations } from "./../translations";
 import { shownSlot } from "../agent/turnHistory";
+import { shownQuestion } from "./shownQuestion";
 import UserTurn from "./UserTurn";
 import AssistantTurn from "./AssistantTurn";
 import TaskNotice from "./TaskNotice";
@@ -22,7 +23,7 @@ export interface MessageItemProps {
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   settings: AppSettings;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;
@@ -93,7 +94,7 @@ const MessageItem = memo(
             <TaskNotice msg={msg} t={t} />
           ) : msg.role === "user" ? (
             <UserTurn
-              msg={msg}
+              msg={shownQuestion(msg)}
               idx={idx}
               text={text}
               onEditMessage={onEditMessage}

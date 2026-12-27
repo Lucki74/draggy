@@ -7,6 +7,9 @@ export type WidgetRequest =
   | { type: "resize"; height: number }
   | { type: "ready" };
 
+/** How long the markup of a widget may be before it is treated as a mistake. */
+export const MAX_WIDGET_SOURCE = 256 * 1024;
+
 /** How tall a widget may grow before it is given a scrollbar instead. */
 export const MAX_WIDGET_HEIGHT = 640;
 

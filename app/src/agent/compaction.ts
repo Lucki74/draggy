@@ -211,7 +211,7 @@ export function renderTranscript(messages: Message[], roomChars = Infinity): str
 
 const SUMMARY_SYSTEM = `You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
 
-Write facts, not narration. "The user is working on a project and asked several questions" is worthless. "Budget is 4200 GBP; deadline 14 March; user rejected Postgres and chose SQLite" is what this is for.
+Write facts, not narration. That something was discussed or asked is worthless.
 
 Keep, in this order of priority: decisions reached and the reasons for them; names, numbers, dates, versions, paths, identifiers and exact quotes that matter; what the user is trying to achieve; anything the user asked for that has not been delivered yet; corrections the user made.
 

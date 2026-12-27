@@ -124,5 +124,7 @@ it("keeps edits it could not write with the renamed file", async () => {
   write.mockResolvedValueOnce({ success: false, error: "The disk is full." });
   await act(async () => endRename());
   expect(disk[OLD]).toBeUndefined();
+  expect(screen.getByLabelText("other.ts")).toBeTruthy();
+  await act(async () => void fireEvent.click(screen.getByText("new.ts")));
   expect((screen.getByLabelText("new.ts") as HTMLTextAreaElement).value).toBe("mine\n");
 });

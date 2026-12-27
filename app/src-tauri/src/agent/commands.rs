@@ -513,12 +513,12 @@ pub struct AppMcpGroup {
 }
 
 impl AppMcpGroup {
-    /// The servers that are ready now, their tools named apart from `taken`.
+    /// The servers that take calls now, their tools named apart from `taken`.
     pub fn new(host: Arc<Host>, run_id: String, mut taken: HashSet<String>) -> Self {
         let servers = tauri::async_runtime::block_on(host.list());
         let (specs, tools) = servers
             .iter()
-            .filter(|server| server.status == "ready")
+            .filter(|server| server.takes_calls())
             .flat_map(|server| server.tools.iter().map(move |tool| (&server.id, tool)))
             .filter_map(|(server, tool)| describe(server, tool, &mut taken))
             .unzip();

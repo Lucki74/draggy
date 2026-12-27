@@ -8,7 +8,7 @@ export type ModelRef =
 import type { Message, ProviderInstance, ProviderModel } from "../types";
 import type { PromptProfile } from "../prompts";
 import { logSwallow, swallowed } from "../logger";
-import { invoke } from "@tauri-apps/api/core";
+import { callAsPage } from "../platform/page";
 
 /** What a provider hands back to be sent again later, tagged with the instance it belongs to. */
 export interface ProviderState {
@@ -94,12 +94,14 @@ export interface ModelGroup {
   kind: ProviderInstance["kind"];
   /** The catalog id, which names its logo. */
   type: string;
+  /** It answered just now and has the key it needs, so a message to it would get through. */
+  ready: boolean;
   models: ProviderModel[];
 }
 
 /** Every enabled provider's ticked models, under its label; the engine's own come from `listInstalledModels`.
  * A ticked model its listing lacks still shows, knowing nothing, so an offline provider keeps its place. */
-export async function listAllModels(options: { listedWhenNoneTicked?: boolean } = {}): Promise<ModelGroup[]> {
+export async function listAllModels(options: { listedOnly?: boolean } = {}): Promise<ModelGroup[]> {
   const api = typeof window === "undefined" ? undefined : window.draggy?.providers;
   if (!api) return [];
   const instances = (await api.list().catch(swallowed("ai", "no provider instances listed", []))).filter((instance) => instance.enabled);
@@ -107,10 +109,13 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
     instances.map(async (instance) => {
       const answer = await api.models(instance.id).catch(swallowed("ai", "the main process already logged this call", null));
       const listed = answer?.success ? answer.models : [];
-      // Setup offers a keyed provider's chat models before any is ticked, so its picker is never empty.
-      if (options.listedWhenNoneTicked && instance.pinnedModels.length === 0) {
-        const models = listed.filter((model) => !model.noise);
-        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      const ready = Boolean(answer?.success) && (instance.hasKey || !instance.needsKey);
+      // Setup starts on the first model it offers, so once the provider has answered only listed ones count.
+      // With none ticked, or every ticked one gone, it offers the listed chat models.
+      if (options.listedOnly && (listed.length > 0 || instance.pinnedModels.length === 0)) {
+        const ticked = instance.pinnedModels.flatMap((id) => listed.find((model) => model.id === id) ?? []);
+        const models = ticked.length > 0 ? ticked : listed.filter((model) => !model.noise);
+        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
       }
       const models = instance.pinnedModels.map(
         (id) =>
@@ -126,7 +131,7 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
             override: null,
           },
       );
-      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
     }),
   );
 }
@@ -192,7 +197,7 @@ export function installChatGateway(): void {
   if (gatewayInstalled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
   gatewayInstalled = true;
   const original = window.fetch.bind(window);
-  const info = invoke<GatewayInfo>("gateway_info");
+  const info = callAsPage<GatewayInfo>("gateway_info");
   info.catch(swallowed("gateway", "chat gateway address unavailable", null));
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const text = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

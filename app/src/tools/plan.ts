@@ -3,6 +3,7 @@ import type { ToolSpec } from "./registry";
 import { parsePlan, planSummary, renderPlan } from "../plan/plan";
 import { logSwallow } from "../logger";
 import type { QuestionAnswer, QuestionItem, UserQuestion } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** The plan tool: the whole checklist in one string every call, the only shape small local models
  * get right reliably. */
@@ -22,16 +23,7 @@ const updatePlan: ToolSpec = {
   required: ["steps"],
   usage:
     '{"steps": "[x] Read the config\\n[>] Change the port\\n[ ] Run the tests"} → shows the user where you are',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   // Plans are for work on a project; a chat answers instead.
   available: (environment) => Boolean(environment.hasFolder),
   run: async (args, ctx) => {
@@ -123,16 +115,7 @@ const askUser: ToolSpec = {
   required: ["question"],
   usage:
     '{"question": "Which database should I use?", "options": "SQLite\\nPostgres"} → the option the user picked',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: false,
-    idempotentHint: false,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true }),
   run: async (args, ctx) => {
     const text = String(args.question ?? "").trim();
     if (!text) return "TOOL RESULT (ask_user): There was no question. Send the question text.";

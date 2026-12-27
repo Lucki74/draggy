@@ -44,7 +44,9 @@ export function SegmentedControl<T extends string | number>({
 
         if (targetIndex !== -1) {
             e.preventDefault();
-            onChange(enabledOptions[targetIndex].opt.value);
+            const target = enabledOptions[targetIndex];
+            onChange(target.opt.value);
+            e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')[target.index]?.focus();
         }
     };
 

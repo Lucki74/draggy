@@ -288,7 +288,7 @@ describe("Talk in Settings", () => {
     fake.localVoice.status.installed = true;
     await page();
     expect(screen.getByText("Ready, 7 voices")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Miles", "Easton", "Russell", "Trevor", "Micah", "Preston", "Sterling",
     ]);
@@ -309,12 +309,51 @@ describe("Talk in Settings", () => {
     expect((screen.getByText(t("voicePreviewPlay")) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("says while the preview loads, while it plays, and why it failed", async () => {
+    const ended = { current: null as (() => void) | null };
+    const node = () => ({ connect: () => {}, disconnect: () => {} });
+    const value = () => ({ value: 0 });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        destination = {};
+        resume = async () => {};
+        close = async () => {};
+        createBuffer = () => ({ duration: 5, getChannelData: () => new Float32Array(2) });
+        createBufferSource = () => ({ ...node(), start: () => {}, set onended(end: () => void) { ended.current = end; } });
+        createBiquadFilter = () => ({ ...node(), frequency: value(), Q: value(), gain: value() });
+        createDynamicsCompressor = () => ({ ...node(), threshold: value(), ratio: value(), knee: value(), attack: value(), release: value() });
+        createGain = () => ({ ...node(), gain: value() });
+      },
+    );
+    fake.localVoice.status.installed = true;
+    let answer: (clip: { success: boolean; pcm?: number[]; sampleRate?: number; error?: string }) => void = () => {};
+    api().preview.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await page();
+
+    fireEvent.click(screen.getByText(t("voicePreviewPlay")));
+    expect(screen.getByText(t("voicePreviewLoading"))).toBeTruthy();
+    expect(screen.getByText(t("voicePreviewStop"))).toBeTruthy();
+    await act(async () => answer({ success: true, pcm: [1, 2], sampleRate: 24000 }));
+    expect(screen.queryByText(t("voicePreviewLoading"))).toBeNull();
+    expect(screen.getByText(t("voicePreviewPlaying"))).toBeTruthy();
+    act(() => ended.current?.());
+    expect(screen.queryByText(t("voicePreviewPlaying"))).toBeNull();
+
+    fireEvent.click(screen.getByText(t("voicePreviewPlay")));
+    await act(async () => answer({ success: false, error: "" }));
+    expect(screen.getByText(t("voicePreviewFailed"))).toBeTruthy();
+    expect(screen.getByText(t("voicePreviewPlay"))).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("leaves the other languages as they were", async () => {
     await page({ language: "fr" });
     expect(api().status).not.toHaveBeenCalled();
     expect(screen.queryByText(t("voicePack"))).toBeNull();
     expect(screen.getByRole("switch", { name: t("voiceSounds") })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option")).toHaveLength(10);
   });
 });

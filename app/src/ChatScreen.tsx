@@ -4,10 +4,12 @@ import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { Transcript } from "./chat/Transcript";
 import { Composer, type WorkContext } from "./chat/Composer";
 import { useChatSession } from "./chat/useChatSession";
+import { usePastedText } from "./chat/usePastedText";
 import { useToollessPlan } from "./chat/useToollessPlan";
 import { pickGreeting } from "./greetings";
 import TypedGreeting from "./TypedGreeting";
 import { copyText } from "./utils";
+import { copyReply } from "./chat/replyHtml";
 import { translations } from "./translations";
 import { Icon } from "./ui";
 import type { SettingsTab } from "./settings/pages";
@@ -44,7 +46,7 @@ interface ChatScreenProps {
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
   onCompare?: () => void;
-  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenSettings: (tab: SettingsTab, setting?: string) => void;
   onNewChat: () => void;
   surface: "chat" | "code";
   skills?: InstalledSkill[];
@@ -146,6 +148,15 @@ export default function ChatScreen({
     t,
   });
 
+  const pastedText = usePastedText({
+    chatId: chat.id,
+    files: session.attachedFiles,
+    addFile: session.addFile,
+    removeFile: session.removeFile,
+    expandCommands: session.expandCommands,
+    t,
+  });
+
   useToollessPlan({
     active: surface === "code",
     canUseTools: session.modelInfo ? !session.toolsUnavailable : undefined,
@@ -175,9 +186,14 @@ export default function ChatScreen({
     return () => observer.disconnect();
   }, []);
 
-  const tightToolbar = toolbarWidth < 420;
+  // Below this the composer's one row leaves the model's name no room; the No limits chip takes its share too.
+  const tightToolbar = toolbarWidth < (noLimits ? 580 : 480);
+
+  // A queued message, a side pane's tab or some text is dragged through here too, and none is a file to attach.
+  const carriesFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     setIsDragging(true);
   };
@@ -190,6 +206,7 @@ export default function ChatScreen({
   };
 
   const handleDrop = async (e: React.DragEvent) => {
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     // The composer and the screen both listen; one drop must attach each file once.
     e.stopPropagation();
@@ -216,6 +233,8 @@ export default function ChatScreen({
     if (hasFiles) {
       e.preventDefault();
       await session.processFiles(files);
+    } else {
+      pastedText.onPaste(e);
     }
   };
 
@@ -238,8 +257,8 @@ export default function ChatScreen({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [chat.isGenerating, onStopGeneration, onNewChat]);
 
-  const copyToClipboard = useCallback(async (text: string, idx: number) => {
-    if (!(await copyText(text))) return;
+  const copyToClipboard = useCallback(async (text: string, idx: number, isReply = false) => {
+    if (!(await (isReply ? copyReply(text) : copyText(text)))) return;
     setCopiedIndex(idx);
     setTimeout(() => setCopiedIndex(null), 2000);
   }, []);
@@ -319,7 +338,9 @@ export default function ChatScreen({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onKeyDown={pastedText.onKeyDown}
     >
+      <p role="status" className="sr-only">{pastedText.announcement}</p>
       <AnimatePresence>
         {isDragging && (
           <motion.div
@@ -336,36 +357,40 @@ export default function ChatScreen({
         )}
       </AnimatePresence>
 
-      {isHome ? (
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2">
+      {/* One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent. */}
+      <div
+        className={
+          isHome
+            ? "flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2"
+            : "contents"
+        }
+      >
+        {isHome ? (
           <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
             <TypedGreeting key={greeting} text={greeting} />
           </h1>
-          {composer}
-        </div>
-      ) : (
-        <>
-            <Transcript
-              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
-              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
-              chat={shownChat}
-              copiedIndex={copiedIndex}
-              settings={settings}
-              onRegenerate={onRegenerate}
-              onResume={onContinueGeneration}
-              onSwitchVersion={onSwitchVersion}
-              onEditMessage={onEditMessage}
-              onFork={onFork}
-              onRewind={onRewind}
-              onApproval={onApproval}
-              onRevert={onRevert}
-              copyToClipboard={copyToClipboard}
-              t={t}
-            />
-          {notice && <div className="px-4">{notice}</div>}
-          {composer}
-        </>
-      )}
+        ) : (
+          <Transcript
+            // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+            key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+            chat={shownChat}
+            copiedIndex={copiedIndex}
+            settings={settings}
+            onRegenerate={onRegenerate}
+            onResume={onContinueGeneration}
+            onSwitchVersion={onSwitchVersion}
+            onEditMessage={onEditMessage}
+            onFork={onFork}
+            onRewind={onRewind}
+            onApproval={onApproval}
+            onRevert={onRevert}
+            copyToClipboard={copyToClipboard}
+            t={t}
+          />
+        )}
+        {!isHome && notice && <div className="px-4">{notice}</div>}
+        {composer}
+      </div>
     </div>
   );
 }

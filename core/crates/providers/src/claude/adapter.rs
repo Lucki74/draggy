@@ -166,10 +166,10 @@ pub fn mcp_tools(tools: &Value) -> Vec<Value> {
             if !truthy(function.get("name")) {
                 return None;
             }
-            let description = function.get("description").filter(|value| truthy(Some(value))).cloned().unwrap_or(json!(""));
+            let description = function.get("description").filter(|value| truthy(*value)).cloned().unwrap_or(json!(""));
             let schema = function
                 .get("parameters")
-                .filter(|value| truthy(Some(value)))
+                .filter(|value| truthy(*value))
                 .cloned()
                 .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
             Some(json!({ "name": function["name"], "description": description, "inputSchema": schema }))
@@ -348,7 +348,7 @@ pub fn listed_models(listed: &[Value]) -> Vec<Value> {
         .map(|model| {
             let description = model
                 .get("description")
-                .filter(|value| truthy(Some(value)))
+                .filter(|value| truthy(*value))
                 .map(to_string)
                 .unwrap_or_default();
             let head = description
@@ -362,17 +362,14 @@ pub fn listed_models(listed: &[Value]) -> Vec<Value> {
             } else {
                 model
                     .get("displayName")
-                    .filter(|value| truthy(Some(value)))
+                    .filter(|value| truthy(*value))
                     .map(to_string)
                     .unwrap_or_else(|| to_string(&model["value"]))
             };
             let mut out = Map::new();
             out.insert("id".to_owned(), model["value"].clone());
             out.insert("name".to_owned(), json!(name));
-            if let Some(resolved) = model
-                .get("resolvedModel")
-                .filter(|value| truthy(Some(value)))
-            {
+            if let Some(resolved) = model.get("resolvedModel").filter(|value| truthy(*value)) {
                 out.insert("resolved".to_owned(), resolved.clone());
             }
             out.insert("inputModalities".to_owned(), json!(["text", "image"]));

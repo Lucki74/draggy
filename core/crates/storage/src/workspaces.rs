@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -6,6 +8,8 @@ use crate::columns::{number_in, text_in};
 use crate::js::{
     de_items, de_number, de_optional_text, de_text, js_trim, now_millis, parse_json, ser_number,
 };
+use crate::kv::open_to_read;
+use crate::research_deletes::Doomed;
 use crate::{Storage, StorageError};
 
 /// The workspace chats belong to until moved. A real row, so no code has to special-case "no workspace".
@@ -76,6 +80,20 @@ impl Default for Workspace {
             updated_at: 0.0,
         }
     }
+}
+
+/// The id and folder of each project saved in the app, for a program that only reads its database.
+pub fn read_projects(user_data: &Path) -> Result<Vec<(String, String)>, StorageError> {
+    let Some(conn) = open_to_read(user_data, "workspaces")? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = conn.prepare(
+        "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
+    )?;
+    let projects = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(projects)
 }
 
 impl Storage {
@@ -176,22 +194,30 @@ impl Storage {
         }
 
         self.write("deleteWorkspace", |conn| {
-            // TS quirk: the reference runs these deletes one statement at a time with no transaction, so a
-            // failure part-way leaves some of the project's chats removed. This mirrors that order.
+            // TS quirk: the reference deletes one chat at a time, so a failure part-way leaves some of the project's
+            // chats removed. This mirrors that order, each chat together with its research.
             let chat_ids: Vec<Option<String>> = {
                 let mut statement = conn.prepare("SELECT id FROM chats WHERE workspace_id = ?1")?;
                 statement
                     .query_map([id], |row| row.get(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?
             };
+            let chats: Vec<&str> = chat_ids.iter().flatten().map(String::as_str).collect();
+            let research = Doomed::find(conn, &self.gone_chats, &chats, Some(id))?;
             for chat_id in &chat_ids {
-                conn.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
-                conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
+                let tx = conn.transaction()?;
+                tx.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
+                crate::search_index::drop_chat(&tx, chat_id.as_deref())?;
                 if let Some(chat_id) = chat_id {
-                    crate::queues::delete_rows(conn, chat_id)?;
+                    crate::queues::delete_rows(&tx, chat_id)?;
                 }
+                research.drop_orphans(&tx, &self.gone_chats)?;
+                tx.commit()?;
             }
-            conn.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+            let tx = conn.transaction()?;
+            research.drop_orphans(&tx, &self.gone_chats)?;
+            tx.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+            tx.commit()?;
             if !chat_ids.is_empty() {
                 crate::blobs::collect_garbage(conn, &self.blob_dir)?;
             }

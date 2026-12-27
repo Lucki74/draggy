@@ -514,6 +514,8 @@ fn with_common(builder: tauri::http::response::Builder, bytes: Vec<u8>) -> Respo
         .header("Access-Control-Allow-Headers", "*")
         .header("Cross-Origin-Resource-Policy", "cross-origin")
         .header("Cross-Origin-Embedder-Policy", "credentialless")
+        // A file is only ever what its type says, so none runs as a script.
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(bytes)
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
@@ -677,6 +679,7 @@ mod tests {
         let served = model_response("tokenizer.json", fs::read(&file).expect("read"));
         assert_eq!(served.status(), 200);
         assert_eq!(served.headers()[header::CONTENT_TYPE], "application/json");
+        assert_eq!(served.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(served.body().as_slice(), b"{\"a\":1}");
     }
 

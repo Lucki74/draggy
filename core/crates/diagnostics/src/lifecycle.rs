@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::config::{Level, parse_scopes_value};
-use crate::format::{js_json, js_string, js_truthy};
+use crate::format::js_json;
 
 pub(crate) const SESSION_MARKER: &str = "session.json";
 pub(crate) const LEVEL_FILE: &str = "level.json";
@@ -35,7 +35,7 @@ pub(crate) fn marker_text(id: &str, started_at: &str, pid: u32, clean: bool) -> 
 
 /// What the previous marker says. A run is crashed unless its marker has `clean: true`.
 pub(crate) fn previous_run(previous: Option<&Value>) -> PreviousRun {
-    let Some(previous) = previous.filter(|value| js_truthy(value)) else {
+    let Some(previous) = previous.filter(|value| draggy_js::truthy(*value)) else {
         return PreviousRun::default();
     };
     PreviousRun {
@@ -47,16 +47,16 @@ pub(crate) fn previous_run(previous: Option<&Value>) -> PreviousRun {
 
 /// The warning line and its data for a previous run that did not end cleanly, or `None` when it did.
 pub(crate) fn crash_notice(previous: Option<&Value>) -> Option<(String, Value)> {
-    let previous = previous.filter(|value| js_truthy(value))?;
+    let previous = previous.filter(|value| draggy_js::truthy(*value))?;
     if matches!(previous.get("clean"), Some(Value::Bool(true))) {
         return None;
     }
     let id = previous
         .get("id")
-        .map_or_else(|| "undefined".to_owned(), js_string);
+        .map_or_else(|| "undefined".to_owned(), draggy_js::to_string);
     let started = previous
         .get("startedAt")
-        .map_or_else(|| "undefined".to_owned(), js_string);
+        .map_or_else(|| "undefined".to_owned(), draggy_js::to_string);
     let message = format!(
         "previous session {id} ended without session-end (crash or kill), started {started}"
     );
@@ -79,8 +79,8 @@ pub(crate) fn kept_level(saved: &Value) -> Option<Kept> {
     }
     let level = saved
         .get("level")
-        .filter(|value| js_truthy(value))
-        .and_then(|value| Level::parse(&js_string(value)));
+        .filter(|value| draggy_js::truthy(*value))
+        .and_then(|value| Level::parse(&draggy_js::to_string(value)));
     Some(Kept {
         level,
         scopes: parse_scopes_value(saved.get("scopes")),

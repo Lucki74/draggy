@@ -71,3 +71,30 @@ describe("a document that is too long to read whole", () => {
     expect(fileErrors).toEqual([]);
   });
 });
+
+describe("the file picker", () => {
+  const offered = () => {
+    const { result } = renderHook(() =>
+      useChatSession({
+        model: "",
+        chat: { id: "c", title: "", messages: [], updatedAt: 0 } as unknown as ChatSession,
+        surface: "chat",
+        settings: {} as AppSettings,
+        skills: [],
+        onNewChat: () => {},
+        onOpenSettings: () => {},
+        onPatchSettings: () => {},
+        t: (key: string) => key,
+      }),
+    );
+    return result.current.acceptAttribute.split(",");
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("offers the photos of an iPhone where the web view can read them, which is on a Mac", () => {
+    expect(offered()).toEqual(expect.arrayContaining([".png", ".avif"]));
+    expect(offered()).not.toContain(".heic");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    expect(offered()).toContain(".heic");
+  });
+});

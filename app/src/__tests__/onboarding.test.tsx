@@ -373,7 +373,7 @@ describe("the preferences step", () => {
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     expect(screen.getByRole("switch", { name: en("showMetrics") })).toBeTruthy();
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
-    const thinking = screen.getByRole("radiogroup", { name: en("thinking") });
+    const thinking = screen.getByRole("radiogroup", { name: en("effort") });
     expect(within(thinking).getByRole("radio", { name: en("effortMax") }).getAttribute("aria-checked")).toBe("true");
   });
 
@@ -409,7 +409,7 @@ describe("the preferences step", () => {
 
     for (let step = 0; step < 4; step++) fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
     await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
-    fireEvent.click(screen.getByRole("button", { name: en("language") }));
+    fireEvent.click(screen.getByRole("combobox", { name: en("language") }));
     fireEvent.click(screen.getByRole("option", { name: "Français" }));
     for (const heading of ["onbSourceTitle", "onbModelTitle", "onbPrefsTitle", "onbReadyTitle"]) {
       await waitFor(() => expect(continueButton(fr).disabled).toBe(false));

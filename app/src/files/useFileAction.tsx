@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { backendError } from "../backendErrors";
 import { fill } from "../onboarding/text";
 import { Toast } from "../ui/Toast";
 import { baseName } from "./tree";
@@ -21,7 +22,7 @@ export function useFileAction(workspaceId: string, t: (key: string) => string) {
   const act = useCallback<FileAction>(
     async (failure, path, change) => {
       const answer = await change().catch((error: unknown): FileAnswer => ({ success: false, error: error instanceof Error ? error.message : String(error) }));
-      setProblem(answer.success ? null : { workspaceId, failure, text: fill(t(failure), { name: baseName(path), reason: answer.error ?? "" }) });
+      setProblem(answer.success ? null : { workspaceId, failure, text: fill(t(failure), { name: baseName(path), reason: backendError(answer.error) }) });
       return answer.success;
     },
     [workspaceId, t],

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
+import { cloudImageProblem, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
 import { migrateImageModel } from "../app/settings";
 
 describe("image model migration", () => {
@@ -18,6 +18,12 @@ describe("image model migration", () => {
     });
     expect(migrateImageModel({ source: "cloud", model: "x" })).toEqual({ source: "local", model: "x" });
   });
+
+  it("moves the OpenRouter model nobody serves any more to the one after it", () => {
+    const saved = { source: "cloud", model: "openai/gpt-5-image" };
+    expect(migrateImageModel({ ...saved, provider: "openrouter" })).toEqual({ source: "cloud", provider: "openrouter", model: "openai/gpt-5.4-image-2" });
+    expect(migrateImageModel({ ...saved, provider: "other" })).toEqual({ ...saved, provider: "other" });
+  });
 });
 
 describe("image picker values", () => {
@@ -30,13 +36,36 @@ describe("image picker values", () => {
   });
 });
 
+describe("a saved image model that cannot be used", () => {
+  const list = {
+    providers: [{ id: "openai", name: "OpenAI", models: ["gpt-image-2.6-flare"] }],
+    unconnected: [{ id: "gemini", name: "Google Gemini" }],
+  };
+  const saved = (provider: string, model: string) => cloudImageProblem({ source: "cloud", provider, model }, list);
+
+  it("is gone when its provider is connected without it, or makes no pictures", () => {
+    expect(saved("openai", "gpt-image-2.6-flare")).toBeNull();
+    expect(saved("openai", "old")).toBe("gone");
+    expect(saved("together", "black-forest-labs/FLUX.2-pro")).toBe("gone");
+  });
+
+  it("is not gone when only the key is missing", () => {
+    expect(saved("gemini", "gemini-3.1-flash-image")).toEqual({ keyless: "Google Gemini" });
+  });
+
+  it("is never a local or automatic choice", () => {
+    expect(cloudImageProblem({ source: "local", model: "sdxl-turbo" }, list)).toBeNull();
+    expect(cloudImageProblem({ source: "local", model: "" }, list)).toBeNull();
+  });
+});
+
 describe("imageModelOptions grouping", () => {
   it("lists automatic, then local models, then one group per connected provider", () => {
     const options = imageModelOptions({
       localModels: [{ id: "sdxl-turbo", label: "SDXL Turbo" }],
       cloud: [
         { id: "openai", name: "OpenAI", models: ["gpt-image-2.6-flare"] },
-        { id: "together", name: "Together", models: ["black-forest-labs/FLUX.2-pro"] },
+        { id: "gemini", name: "Google Gemini", models: ["gemini-3.1-flash-image"] },
       ],
       automaticLabel: "Automatic",
       localLabel: "Local",
@@ -45,7 +74,7 @@ describe("imageModelOptions grouping", () => {
       ["Automatic", undefined, undefined],
       ["SDXL Turbo", "Local", "draggy"],
       ["gpt-image-2.6-flare", "OpenAI", "openai"],
-      ["black-forest-labs/FLUX.2-pro", "Together", "together"],
+      ["gemini-3.1-flash-image", "Google Gemini", "gemini"],
     ]);
   });
 

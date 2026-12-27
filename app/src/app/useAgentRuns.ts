@@ -34,7 +34,7 @@ interface AgentRunsInput {
   /** Keeps a permission for the workspace, past the task that asked for it. */
   onGrant: (grant: Grant) => void;
   /** A turn that finished on its own, so the window can say so. */
-  onFinished: (chatId: string) => void;
+  onFinished: (chatId: string, failed: boolean) => void;
   t: (key: string) => string;
   getSession: (chatId: string) => ChatSession | undefined;
   /** Reads a chat's messages when they are still on disk. */
@@ -90,6 +90,7 @@ export interface AgentRuns {
   enqueue: TaskManager["enqueue"];
   editQueued: TaskManager["editQueued"];
   removeQueued: TaskManager["removeQueued"];
+  restoreQueued: TaskManager["restoreQueued"];
   moveQueued: TaskManager["moveQueued"];
   sendQueuedNow: TaskManager["sendQueuedNow"];
   steer: TaskManager["steer"];
@@ -142,7 +143,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getPermission: () => input.permission,
     getProjectModes: input.projectModes ? () => input.projectModes! : undefined,
     onGrant: (grant) => input.onGrant(grant),
-    onFinished: (chatId) => input.onFinished(chatId),
+    onFinished: (chatId, failed) => input.onFinished(chatId, failed),
     onTurnStart: recheckSandbox,
     onIdle: () => {
       void window.draggy?.browserAgent?.release().catch(swallowed("app", "the main process already logged this call"));
@@ -249,6 +250,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       enqueue: onceLoaded(manager.enqueue, undefined, undefined, 5),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
+      restoreQueued: manager.restoreQueued,
       moveQueued: manager.moveQueued,
       sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
       steer: onceLoaded(manager.steer, undefined),

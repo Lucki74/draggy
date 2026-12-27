@@ -3,6 +3,7 @@ import { Button, ConfirmDialog, FIELD, Group, Row, Select } from "./Controls";
 import { refreshSandbox } from "../app/sandbox";
 import { swallowed } from "../logger";
 import type { SandboxBackend, SandboxBackendChoice, SandboxBackendInfo } from "../types";
+import { backendError } from "../backendErrors";
 
 type Translate = (key: string) => string;
 
@@ -43,7 +44,7 @@ export default function SandboxBackendRows({ t }: { t: Translate }) {
   const save = async (patch: Partial<SandboxBackendChoice>) => {
     setFailure(null);
     const answer = await api.setBackend({ ...info.choice, ...patch });
-    if (!answer.success) setFailure(answer.error ?? "");
+    if (!answer.success) setFailure(backendError(answer.error));
     await load();
     await refreshSandbox();
   };
@@ -53,7 +54,7 @@ export default function SandboxBackendRows({ t }: { t: Translate }) {
     setPulling(true);
     try {
       const answer = await api.pullDocker();
-      if (!answer.success) setFailure(answer.error ?? "");
+      if (!answer.success) setFailure(backendError(answer.error));
     } finally {
       setPulling(false);
     }

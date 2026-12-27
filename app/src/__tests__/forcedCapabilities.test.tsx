@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const MODEL = "plain-7b.gguf";
-const QUESTION = "This model was detected as natively not supporting tools or thinking. Continue?";
+const TOOLS_QUESTION = /can use tools.*Yes lets it try anyway/;
+const THINKING_QUESTION = /can think before it answers.*Yes asks it to think anyway/;
 
 let database: Record<string, string>;
 
@@ -87,11 +88,11 @@ describe("the composer's question", () => {
   it("asks before turning tools on, and does it on Yes", async () => {
     const llama = await renderComposer({ toolsUnavailable: true });
     fireEvent.click(screen.getByTestId("web-switch"));
-    expect(screen.getByText(QUESTION)).toBeTruthy();
+    expect(screen.getByText(TOOLS_QUESTION)).toBeTruthy();
     expect((await llama.getModelInfo(MODEL))?.forced).toBeUndefined();
 
     await answer("Yes");
-    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(screen.queryByText(TOOLS_QUESTION)).toBeNull();
     expect((await llama.getModelInfo(MODEL))?.forced).toEqual(["tools"]);
   });
 
@@ -99,25 +100,36 @@ describe("the composer's question", () => {
     const llama = await renderComposer({ toolsUnavailable: true });
     fireEvent.click(screen.getByTestId("web-switch"));
     await answer("No");
-    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(screen.queryByText(TOOLS_QUESTION)).toBeNull();
     expect((await llama.getModelInfo(MODEL))?.forced).toBeUndefined();
   });
 
   it("asks before turning thinking on from the gauge, at the level clicked", async () => {
     const llama = await renderComposer({ thinkingUnavailable: true, effort: "low" });
     fireEvent.click(gauge().querySelector('span[data-level="high"]')!);
+    expect(screen.getByText(THINKING_QUESTION)).toBeTruthy();
+    expect(screen.queryByText(TOOLS_QUESTION)).toBeNull();
     await answer("Yes");
     expect((await llama.getModelInfo(MODEL))?.forced).toEqual(["thinking"]);
     expect(gauge().getAttribute("aria-valuetext")).toContain("High");
   });
 
+  it("says on the gauge that tools stop this model's thinking, and only while it has tools", async () => {
+    const modelInfo = { contextLength: 8192, capabilities: ["completion", "tools", "thinking"], parameterCount: null, quantization: null, toolsStopThinking: true };
+    await renderComposer({ modelInfo, effort: "high" });
+    expect(gauge().getAttribute("aria-valuetext")).toContain("answers without thinking when it has tools");
+    cleanup();
+    await renderComposer({ modelInfo, effort: "high", toolsUnavailable: true });
+    expect(gauge().getAttribute("aria-valuetext")).not.toContain("answers without thinking when it has tools");
+  });
+
   it("asks from the gauge's keys and from the shortcut", async () => {
     await renderComposer({ thinkingUnavailable: true });
     fireEvent.keyDown(gauge(), { key: "Enter" });
-    expect(screen.getByText(QUESTION)).toBeTruthy();
+    expect(screen.getByText(THINKING_QUESTION)).toBeTruthy();
     await answer("No");
     fireEvent.keyDown(window, { key: "E", ctrlKey: true, shiftKey: true });
-    expect(screen.getByText(QUESTION)).toBeTruthy();
+    expect(screen.getByText(THINKING_QUESTION)).toBeTruthy();
   });
 
   it("offers the way back in the add menu", async () => {

@@ -323,12 +323,32 @@ describe("the update indicator in the title bar", () => {
     expect(indicator()).toBeNull();
   });
 
-  it("shows an available update and opens Settings on the Updates tab", async () => {
+  it("shows an available update and lands on Updates in General", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
     api.updaterState = available("3.0.19");
     render(<App />);
     const button = await screen.findByRole("button", { name: "Update to latest version" });
     await act(async () => button.click());
-    expect(await screen.findByRole("switch", { name: "Auto-update at startup" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Updates"));
+    expect(scrolled).toContain(document.activeElement);
+    expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install and restart" })).toBeTruthy();
+  });
+
+  it("lands there from the command palette, also with General already open and an update downloading", async () => {
+    render(<App />);
+    await screen.findAllByText("Appearance");
+    await act(async () => api.updater.emit({ ...available("3.0.19"), status: "downloading", percent: 40 }));
+    for (let round = 0; round < 2; round++) {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      fireEvent.change(await screen.findByRole("combobox", { name: translations.en.commandPalettePlaceholder }), { target: { value: `${translations.en.settings}: ${translations.en.settingsUpdates}` } });
+      await act(async () => screen.getAllByRole("option")[0].click());
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Updates"));
+      expect(screen.getByText(/40/)).toBeTruthy();
+    }
   });
 
   it("hides after Later for that version, and comes back for a newer one", async () => {
@@ -485,6 +505,64 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
   });
 });
 
+/** The way from a sent message to the system notification, and from a click on it back to the chat. */
+describe("the notification for an answer", () => {
+  let api: FakeApi;
+  const notifyDone = vi.fn(async (..._args: unknown[]) => ({ shown: true }));
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+    Object.assign((window as unknown as { draggy: object }).draggy, { notifyDone });
+    notifyDone.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("names the chat, and a click on it opens that chat over whatever is on screen", async () => {
+    let finish = (_result: Awaited<ReturnType<typeof runAgentTurn>>) => {};
+    vi.mocked(runAgentTurn).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Plan a week in Rome" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await screen.findAllByText("Plan a week in Rome");
+
+    await act(async () => screen.getByRole("button", { name: "Settings" }).click());
+    const overlay = (await screen.findAllByText("Appearance"))[0].closest("[aria-hidden]");
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
+
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    await act(async () =>
+      finish({ steps: [], content: "Day one", textContent: "Day one", exhausted: false, outOfContext: false, aborted: false } as unknown as Awaited<ReturnType<typeof runAgentTurn>>),
+    );
+    await waitFor(() => expect(notifyDone).toHaveBeenCalledTimes(1));
+    const [title, body, chatId] = notifyDone.mock.calls[0];
+    expect([title, body]).toEqual(["Plan a week in Rome", translations.en.noticeReady]);
+
+    act(() => api.notifyOpen.emit(chatId as string));
+    expect(overlay?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("can be switched off in General", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const toggle = await screen.findByRole("switch", { name: translations.en.answerNotices });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).answerNotices).toBe(false));
+  });
+});
+
 /** Closing the Browser pane, by any route, tells main so it can quit the agent's browser. */
 describe("closing the Browser pane", () => {
   let api: FakeApi;
@@ -535,6 +613,33 @@ describe("closing the Browser pane", () => {
     await act(async () => api.browserPaneOpen.emit());
     expect(screen.getByRole("tab", { name: /Browser/ })).toBeTruthy();
     expect(closes()).toBe(0);
+  });
+});
+
+describe("a request for the Browser pane", () => {
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("opens it in the chat that was drawn a moment ago", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    const api = installFakeDraggyApi();
+    const chat = {
+      id: "trips", title: "Trips", updatedAt: 1,
+      messages: [{ id: "u", role: "user", content: "Do fewer people cycle in the rain?" }],
+    };
+    Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [chat] }) });
+    // Right after the chat is drawn, before React runs the effects that wait for the next free moment.
+    const drawn = new MutationObserver(() => {
+      if (!document.body.textContent?.includes(chat.messages[0].content)) return;
+      drawn.disconnect();
+      api.browserPaneOpen.emit();
+    });
+    drawn.observe(document.body, { childList: true, subtree: true });
+    render(<App />);
+    expect(await screen.findByRole("tab", { name: /Browser/ }, FIRST_LOAD)).toBeTruthy();
   });
 });
 
