@@ -19,7 +19,7 @@ interface ShellTabsOptions {
   t: (key: string) => string;
 }
 
-/** Each shell is a tab in the dock. This opens them: from the + menu, from the Terminal item, and
+/** Each shell is a tab in the dock. This opens them: from the start page, from its shortcut, and
  * for a command a code block sends (which lands on a prompt and is never run). */
 export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange, onMessage, onDefaultShellGone, t }: ShellTabsOptions) {
   const latest = useRef({ layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t });

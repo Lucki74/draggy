@@ -62,25 +62,16 @@ describe("TitleBar", () => {
     expect(onOpenDiff).toHaveBeenCalledTimes(1);
   });
 
-  it("opens Views menu and allows changing view mode", () => {
-    const onChangeViewMode = vi.fn();
-    render(
-      <TitleBar
-        t={t}
-        viewMode="normal"
-        onChangeViewMode={onChangeViewMode}
-        sidebarOpen={true}
-        onToggleSidebar={() => {}}
-      />,
-    );
+  it("opens and closes the right sidebar with one button, and has no menu", () => {
+    const onToggleDock = vi.fn();
+    const bar = (dockOpen: boolean) => <TitleBar t={t} sidebarOpen onToggleSidebar={() => {}} dockOpen={dockOpen} onToggleDock={onToggleDock} />;
+    const { rerender } = render(bar(false));
+    fireEvent.click(screen.getByRole("button", { name: "Show right sidebar" }));
+    rerender(bar(true));
+    fireEvent.click(screen.getByRole("button", { name: "Hide right sidebar" }));
 
-    const viewsBtn = screen.getByRole("button", { name: /Views/ });
-    fireEvent.click(viewsBtn);
-
-    const thinkingOption = screen.getByRole("menuitemradio", { name: /thinking/i });
-    fireEvent.click(thinkingOption);
-
-    expect(onChangeViewMode).toHaveBeenCalledWith("thinking");
+    expect(onToggleDock).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[aria-haspopup]")).toBeNull();
   });
 
   it("shows plan progress during a run and opens the plan on click", () => {
