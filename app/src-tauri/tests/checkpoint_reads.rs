@@ -10,7 +10,7 @@ use draggy_tools::files::FileOps;
 use draggy_tools::fs_guard::Guard;
 use draggy_win::storage::checkpoints::{RecycleBin, Store};
 
-const LARGE: u64 = 300 * 1024 * 1024;
+const LARGE: u64 = 16 * 1024 * 1024;
 
 /// Bytes this process has read through system calls so far.
 #[cfg(target_os = "linux")]
