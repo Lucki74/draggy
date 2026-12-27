@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
-import { TranscriptViewContext } from "./transcriptView";
+import { TranscriptViewContext, viewOf } from "./transcriptView";
 import InView from "./InView";
 import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
 import { useLiveMessage } from "../app/liveSessions";
@@ -320,7 +320,7 @@ export function Transcript({
   );
 
   return (
-    <TranscriptViewContext.Provider value={chat.view ?? "normal"}>
+    <TranscriptViewContext.Provider value={viewOf(settings.transcriptView, chat)}>
     <ChatImagesContext.Provider value={chatImages}>
     <div data-region="transcript" tabIndex={-1} className="relative flex-1 min-h-0 flex flex-col">
       <div

@@ -2290,6 +2290,10 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the Views menu and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }

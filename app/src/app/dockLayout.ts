@@ -33,6 +33,8 @@ export interface DockLayout {
   split?: PaneId | null;
   /** Tabs shown over the whole chat area; each tab keeps its own state. */
   maximized?: PaneId[];
+  /** Panes the app opened by itself in this chat, which other chats do not show. */
+  ownPanes?: PaneId[];
 }
 
 const MIN_DOCK_WIDTH = 260;
@@ -127,6 +129,7 @@ export function closePane(layout: DockLayout, pane: PaneId): DockLayout {
     split: nextSplit,
     file: nextFile,
     diffFile: nextDiffFile,
+    ownPanes: layout.ownPanes?.filter((one) => one !== pane),
   };
 }
 

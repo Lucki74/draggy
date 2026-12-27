@@ -10,6 +10,10 @@ export const TRANSCRIPT_VIEWS: readonly TranscriptView[] = ["normal", "thinking"
 export const nextView = (view: TranscriptView): TranscriptView =>
   TRANSCRIPT_VIEWS[(TRANSCRIPT_VIEWS.indexOf(view) + 1) % TRANSCRIPT_VIEWS.length];
 
+/** The view a chat shows: the last one picked in any chat, else the one an older version saved with this chat. */
+export const viewOf = (picked: TranscriptView | undefined, chat: { view?: TranscriptView } | null | undefined): TranscriptView =>
+  picked ?? chat?.view ?? "normal";
+
 export const TranscriptViewContext = createContext<TranscriptView>("normal");
 
 /** Counts each pick of a view, the one already shown included, so picking it again drops the clicks. */
