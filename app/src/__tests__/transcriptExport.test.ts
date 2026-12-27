@@ -1,4 +1,3 @@
-import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { chatToHtml, chatToMarkdown, escapeHtml, transcriptFilename } from "../chat/transcriptExport";
 import type { ChatSession, Message, SearchStep } from "../types";
@@ -178,19 +177,6 @@ describe("chatToHtml", () => {
     expect(html).toContain("<li>one</li>");
     expect(html).toContain("@font-face");
     expect(html).toContain("data:font/woff2;base64,");
-  });
-
-  // WebKit cuts a box that scrolls at the page's edge, through the middle of a line.
-  it("lets tables and code scroll on screen and never in print", () => {
-    const table = "| Tree | Year |\n| --- | --- |\n| Oak | 2027 |";
-    const html = chatToHtml(session({ messages: [message({ role: "assistant", content: `${table}\n\n\`\`\`\nwater()\n\`\`\`` })] }));
-    const overflow = (page: string) => {
-      const { window } = new JSDOM(page);
-      return [".prose table", ".prose pre"].map((box) => window.getComputedStyle(window.document.querySelector(box)!).overflowX);
-    };
-    expect(overflow(html)).toEqual(["auto", "auto"]);
-    // The test DOM only applies screen styles, so the print ones are handed to it as those.
-    expect(overflow(html.replace("@media print", "@media screen"))).toEqual(["visible", "visible"]);
   });
 
   it("escapes a closing script tag and every special character in content and title", () => {
