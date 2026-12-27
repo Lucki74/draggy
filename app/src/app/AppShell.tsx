@@ -723,18 +723,15 @@ export default function AppShell({
     [store.sessions, workspaces, enterMode, selectChat],
   );
 
-  useAnswerNotices(
-    notices,
-    {
-      enabled: settings.answerNotices !== false,
-      running: runs.running,
-      sessions: store.sessions,
-      isRoutineRun: (chatId) => settings.routines.some((routine) => routine.lastChatId === chatId && routine.lastStatus === "running"),
-      goesOn: (chatId, failed) => Boolean(runs.isRunning?.(chatId) || (!failed && runs.getQueues?.()[chatId]?.length)),
-      t,
-    },
+  useAnswerNotices(notices, {
+    enabled: settings.answerNotices !== false,
+    running: runs.running,
+    sessions: store.sessions,
+    isRoutineRun: (chatId) => settings.routines.some((routine) => routine.lastChatId === chatId && routine.lastStatus === "running"),
+    goesOn: (chatId, failed) => Boolean(runs.isRunning?.(chatId) || (!failed && runs.getQueues?.()[chatId]?.length)),
     openChat,
-  );
+    t,
+  });
 
   const removeProject = useCallback(
     async (id: string) => {

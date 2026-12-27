@@ -37,6 +37,7 @@ export interface NoticeView {
   isRoutineRun: (chatId: string) => boolean;
   /** Whether the chat's next message starts by itself. A failed answer holds the queue back. */
   goesOn: (chatId: string, failed: boolean) => boolean;
+  openChat: (chatId: string) => void;
   t: (key: string) => string;
 }
 
@@ -163,6 +164,11 @@ export function createAnswerNotices() {
       for (const turn of turns.values()) turn.told = false;
     },
 
+    /** A notification was clicked. Its chat may be gone by now. */
+    clicked(chatId: string) {
+      if (view?.sessions.some((session) => session.id === chatId)) view.openChat(chatId);
+    },
+
     dispose() {
       dropPending();
       for (const turn of turns.values()) clearTimeout(turn.timer);
@@ -173,7 +179,7 @@ export function createAnswerNotices() {
 export type AnswerNotices = ReturnType<typeof createAnswerNotices>;
 
 /** Keeps the notices up to date with the chats, and opens the chat whose notification was clicked. */
-export function useAnswerNotices(notices: AnswerNotices, view: NoticeView, openChat: (chatId: string) => void) {
+export function useAnswerNotices(notices: AnswerNotices, view: NoticeView) {
   useEffect(() => notices.update(view));
 
   useEffect(() => {
@@ -184,11 +190,6 @@ export function useAnswerNotices(notices: AnswerNotices, view: NoticeView, openC
     };
   }, [notices]);
 
-  useEffect(
-    () =>
-      window.draggy?.onNotifyOpen?.((chatId) => {
-        if (view.sessions.some((session) => session.id === chatId)) openChat(chatId);
-      }),
-    [view.sessions, openChat],
-  );
+  // Registering takes a trip to the desktop side, so one listener stays for the life of the window.
+  useEffect(() => window.draggy?.onNotifyOpen?.(notices.clicked), [notices]);
 }

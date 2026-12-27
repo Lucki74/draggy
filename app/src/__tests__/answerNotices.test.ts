@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAnswerNotices, NOTICE_AFTER_MS, NOTICE_GAP_MS, type NoticeView } from "../app/answerNotices";
+import { cleanup, renderHook } from "@testing-library/react";
+import { createAnswerNotices, NOTICE_AFTER_MS, NOTICE_GAP_MS, useAnswerNotices, type NoticeView } from "../app/answerNotices";
 import { translations } from "../translations";
 import type { ChatSession, SearchStep } from "../types";
 
@@ -23,9 +24,19 @@ const chat = (id: string, steps: Partial<SearchStep>[] = []) =>
     ],
   }) as unknown as ChatSession;
 
+const idle: NoticeView = {
+  enabled: true,
+  running: [],
+  sessions: [],
+  isRoutineRun: () => false,
+  goesOn: () => false,
+  openChat: () => {},
+  t: (key) => en[key],
+};
+
 function started() {
   const notices = createAnswerNotices();
-  let view: NoticeView = { enabled: true, running: [], sessions: [], isRoutineRun: () => false, goesOn: () => false, t: (key) => en[key] };
+  let view = idle;
   const update = (patch: Partial<NoticeView>) => notices.update((view = { ...view, ...patch }));
   return { notices, update };
 }
@@ -226,5 +237,37 @@ describe("several chats at once", () => {
     notices.returned();
     await pass(NOTICE_GAP_MS * 2);
     expect(shown).toHaveLength(1);
+  });
+});
+
+describe("a click on a notification", () => {
+  it("is heard by one listener through every update, and opens a chat made after the first render", () => {
+    let click = (_chatId: string) => {};
+    const stop = vi.fn();
+    const onNotifyOpen = vi.fn((callback: (chatId: string) => void) => {
+      click = callback;
+      return stop;
+    });
+    Object.assign((window as unknown as { draggy: object }).draggy, { onNotifyOpen });
+    const notices = createAnswerNotices();
+    const opened: string[] = [];
+    const show = (render: number, ids: string[]): NoticeView => ({
+      ...idle,
+      sessions: ids.map((id) => chat(id)),
+      openChat: (chatId) => opened.push(`${chatId} on render ${render}`),
+    });
+
+    const { rerender } = renderHook((view: NoticeView) => useAnswerNotices(notices, view), { initialProps: show(1, ["rome"]) });
+    rerender(show(2, ["rome"]));
+    rerender(show(3, ["rome", "oslo"]));
+    expect(onNotifyOpen).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+
+    click("oslo");
+    click("deleted");
+    expect(opened).toEqual(["oslo on render 3"]);
+
+    cleanup();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });
