@@ -27,6 +27,8 @@ import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
 import { ComposerQueueContext } from "./composerQueue";
+import { canSee } from "../modelKinds";
+import { UnseenPhotos } from "./UnseenPhotos";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
@@ -72,7 +74,8 @@ const INVISIBLE_CONTROL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
 /** Text without its invisible control characters. U+FFFD stays: it is a visible sign the writer may have meant. */
 const withoutControlChars = (text: string): string => text.replace(INVISIBLE_CONTROL_RE, "");
 
-type OpenMenu = "permission" | "model" | null;
+/** "seeing-model" is the model menu narrowed to the models that can see. */
+type OpenMenu = "permission" | "model" | "seeing-model" | null;
 
 /** A click on a feature the model was detected without, held until the user answers. */
 interface ForceRequest {
@@ -264,6 +267,7 @@ export function Composer({
     const slashListRef = useActiveOptionInView(slashMatches.length > 0, activeSlashIndex);
     const mentionListId = useId();
     const slashListId = useId();
+    const unseenId = useId();
     /** The list above the field, whose highlighted option a screen reader reads while the field keeps the focus. */
     const openList = mentioning
         ? { id: mentionListId, index: mentionIndex }
@@ -389,9 +393,12 @@ export function Composer({
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
+    // Held back until a model that sees is chosen, or the photo is removed.
+    const photosUnseen = modelInfo !== null && !canSee(modelInfo.capabilities) && attachedFiles.some((file) => file.type.startsWith("image/"));
+
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
-        if (needsImageModel) return;
+        if (needsImageModel || photosUnseen) return;
         if (!queued) {
             onStopGeneration();
             return;
@@ -416,7 +423,7 @@ export function Composer({
 
     const handleSubmit = (e?: React.FormEvent) => {
         e?.preventDefault();
-        if (needsImageModel) return;
+        if (needsImageModel || photosUnseen) return;
         if (chat.isGenerating) {
             sendWhileGenerating("steer");
             return;
@@ -559,7 +566,7 @@ export function Composer({
         <Logo className="w-4 h-4" />
     );
 
-    const canSend = (input.trim() !== "" || attachedFiles.length > 0) && !unavailable;
+    const canSend = (input.trim() !== "" || attachedFiles.length > 0) && !unavailable && !photosUnseen;
 
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
@@ -793,6 +800,20 @@ export function Composer({
                                         })}
                                     </div>
                                 )}
+                                {photosUnseen && (
+                                    <UnseenPhotos
+                                        id={unseenId}
+                                        model={model}
+                                        favorites={settings.favoriteModels}
+                                        onSwitch={(name) => {
+                                            onSelectModel(name);
+                                            // The button goes with the sentence, so the focus moves on to the question.
+                                            inputRef.current?.focus();
+                                        }}
+                                        onChoose={() => setOpenMenu("seeing-model")}
+                                        t={t}
+                                    />
+                                )}
                                 {/* Non-image file chips */}
                                 {(notice || fileErrors.length > 0 || attachedFiles.some((f) => !isTile(f))) && (
                                     <div className="flex flex-wrap gap-1.5">
@@ -856,6 +877,7 @@ export function Composer({
                                 ref={inputRef}
                                 value={input}
                                 aria-label={t("messageModel")}
+                                aria-describedby={photosUnseen ? unseenId : undefined}
                                 aria-controls={openList?.id}
                                 aria-activedescendant={openList && `${openList.id}-${openList.index}`}
                                 onChange={(e) => {
@@ -944,12 +966,13 @@ export function Composer({
                         {/* End-aligned; a narrow window folds No limits, the context wheel and the mic into the add menu. */}
                         <div data-testid="composer-row" className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2 pt-1 min-w-0">
                             <Popover
-                                label={t("model")}
+                                label={t(openMenu === "seeing-model" ? "chooseSeeingModel" : "model")}
                                 side="top"
                                 align="end"
                                 className="w-72 p-2 flex flex-col gap-2"
                                 anchorClassName="inline-flex min-w-0"
                                 {...menuState("model")}
+                                open={openMenu === "model" || openMenu === "seeing-model"}
                                 trigger={(props) => (
                                     <Chip
                                         {...props}
@@ -965,6 +988,7 @@ export function Composer({
                                     <>
                                         <ModelChoices
                                             open
+                                            seeing={openMenu === "seeing-model"}
                                             model={model}
                                             onPick={(name) => {
                                                 onSelectModel(name);
@@ -1056,7 +1080,7 @@ export function Composer({
                                     label={t("send")}
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
-                                    title={unavailable ?? t("send")}
+                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : "send")}
                                     className={`!size-9 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}

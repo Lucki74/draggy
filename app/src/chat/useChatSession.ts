@@ -379,7 +379,7 @@ export function useChatSession({
         (extension) =>
             documentsSupported ||
             (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
-    ).concat(visionSupported ? IMAGE_EXTENSIONS : []);
+    ).concat(IMAGE_EXTENSIONS);
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */

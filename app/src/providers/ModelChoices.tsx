@@ -5,7 +5,7 @@ import { displayModelName, listInstalledModels, quantizationOf } from "../llama"
 import type { InstalledModel } from "../llama";
 import { listAllModels } from "../ai/providers";
 import type { ModelGroup } from "../ai/providers";
-import { selectableModels } from "../modelKinds";
+import { canSee, selectableModels } from "../modelKinds";
 import { onProvidersChange } from "./useProviders";
 import { ProviderIcon } from "./ProviderIcon";
 import { swallowed } from "../logger";
@@ -44,6 +44,7 @@ const FAVORITES = "favorites";
  * With no provider on and nothing starred, it stays the flat list it always was. */
 export default function ModelChoices({
   open,
+  seeing = false,
   model,
   onPick,
   favorites,
@@ -51,6 +52,8 @@ export default function ModelChoices({
   t,
 }: {
   open: boolean;
+  /** Lists only the models known to see pictures, and takes the focus, since it opens from elsewhere. */
+  seeing?: boolean;
   /** The ticked model, or several when comparing. */
   model: string | string[];
   onPick: (name: string, cloud: boolean) => void;
@@ -59,8 +62,14 @@ export default function ModelChoices({
   onToggleFavorite?: (name: string) => void;
   t: Translate;
 }) {
-  const [installed, setInstalled] = useState<InstalledModel[]>([]);
-  const [groups, setGroups] = useState<ModelGroup[]>(remembered);
+  const [allInstalled, setInstalled] = useState<InstalledModel[]>([]);
+  const [allGroups, setGroups] = useState<ModelGroup[]>(remembered);
+  const installed = seeing ? allInstalled.filter((entry) => canSee(entry.capabilities)) : allInstalled;
+  const groups = seeing
+    ? allGroups
+        .map((group) => ({ ...group, models: group.models.filter((entry) => canSee(entry.capabilities)) }))
+        .filter((group) => group.models.length > 0)
+    : allGroups;
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -89,6 +98,10 @@ export default function ModelChoices({
       stop();
     };
   }, [open]);
+
+  useEffect(() => {
+    if (open && seeing) listRef.current?.focus();
+  }, [open, seeing]);
 
   useEffect(() => {
     const target = focusAfterToggle.current;
@@ -243,6 +256,7 @@ export default function ModelChoices({
 
   return (
     <>
+      {seeing && <p className="px-1 text-[0.75rem] font-medium text-text-secondary">{t("chooseSeeingModel")}</p>}
       {total > 8 && (
         <label className="flex items-center gap-2 rounded-sm bg-surface-base px-2 py-1.5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
           <Icon name="magnifying-glass" size={12} className="text-text-secondary" />
@@ -257,9 +271,16 @@ export default function ModelChoices({
           />
         </label>
       )}
-      <div ref={listRef} onKeyDown={onListKeyDown} className="max-h-56 overflow-y-auto space-y-1 pe-1">
+      <div
+        ref={listRef}
+        onKeyDown={onListKeyDown}
+        role={seeing ? "group" : undefined}
+        aria-label={seeing ? t("chooseSeeingModel") : undefined}
+        tabIndex={seeing ? -1 : undefined}
+        className="max-h-56 overflow-y-auto space-y-1 pe-1 outline-none"
+      >
         {shown.length === 0 ? (
-          <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t("noModelsFound")}</p>
+          <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t(seeing ? "noSeeingModels" : "noModelsFound")}</p>
         ) : (
           shown.map((section) => (
             <Fragment key={section.key}>
