@@ -92,4 +92,31 @@ describe("a file preview is cleaned all the way down", () => {
     },
   );
 
+  it("when a browser writes < and > in an attribute as they are, as older ones do", () => {
+    const markup = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML")!;
+    onTestFinished(() => void Object.defineProperty(Element.prototype, "innerHTML", markup));
+    Object.defineProperty(Element.prototype, "innerHTML", {
+      ...markup,
+      get(this: Element) {
+        const written = markup.get!.call(this) as string;
+        return written.replace(/="[^"]*"/g, (value) => value.replace(/&lt;/g, "<").replace(/&gt;/g, ">"));
+      },
+    });
+    for (const [isWriting, allowStyles] of MODES) {
+      for (const tag of ["textarea", "title", "style", "xmp", "noscript"]) {
+        for (const [root, inside] of [["svg", "foreignObject"], ["svg", "desc"], ["math", "mtext"]]) {
+          const field = `<${tag}><a title="</${tag}><iframe srcdoc='x'></iframe>">b</a></${tag}>`;
+          const page = shown(`<${root}><${inside}><p>a</p></${inside}>${field}</${root}><p>x</p>`, isWriting, allowStyles);
+          expect(page.querySelector(UNWANTED), `${inside} ${tag}`).toBeNull();
+        }
+      }
+    }
+  });
+
+  it("and keeps blank lines at the start of a text, a drawing and ordinary styles", () => {
+    const page = shown(`<style>p{color:red}</style><pre>\n\nx</pre><svg><path d="M0 0"></path></svg><p>x</p>`, false, true);
+    expect(page.querySelector("pre")?.textContent).toBe("\nx");
+    expect(page.querySelector("path")?.getAttribute("d")).toBe("M0 0");
+    expect(page.querySelector("style")?.textContent).toContain("p{color:red}");
+  });
 });
