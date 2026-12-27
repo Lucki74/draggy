@@ -772,6 +772,20 @@ fn run_prompt(
     // What opening the session printed, such as where commands run; stderr alone may never reach the user.
     let _ = send_notices(peer, slot);
     let summary = slot.session.prompt(&turn, outside, halt);
+    // A stop leaves calls the editor was shown and that never ran. Nothing else would end them.
+    for id in current.take_ids() {
+        current.end_call(&id, "failed", NEVER_RAN);
+        let update = json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": id,
+            "status": "failed",
+            "content": [{"type": "content", "content": {"type": "text", "text": NEVER_RAN}}],
+        });
+        let _ = peer.notify(
+            "session/update",
+            json!({"sessionId": slot.id, "update": update}),
+        );
+    }
     let kept = summary.stop_reason != Outcome::Failed;
     {
         let mut state = lock(slot);
@@ -781,6 +795,11 @@ fn run_prompt(
             state.history.push(turn.prompt);
             let mut reply = session::message("assistant", &summary.text, at + 1);
             reply.start_context = summary.start_context;
+            if summary.hooks_unread {
+                reply
+                    .extra
+                    .insert(session::HOOKS_UNREAD.to_owned(), Value::Bool(true));
+            }
             reply.stopped = (summary.stop_reason == Outcome::Cancelled).then_some(true);
             reply.steps = Some(summary.steps).filter(|steps| !steps.is_empty());
             reply.tool_results = Some(summary.tool_results).filter(|results| !results.is_empty());
@@ -834,6 +853,8 @@ struct Current {
     calls: Mutex<Vec<Value>>,
 }
 
+/// What a call says that was still waiting its turn when the reply was stopped.
+const NEVER_RAN: &str = "This call did not run, because the reply was stopped.";
 /// Where a saved reply keeps its tool calls.
 const CALLS: &str = "toolCalls";
 /// Characters kept of each text in a saved call.
@@ -889,6 +910,11 @@ impl Current {
             .unwrap_or_else(PoisonError::into_inner)
             .pop_front()
             .unwrap_or_default()
+    }
+
+    /// The calls that have no result yet, oldest first.
+    fn take_ids(&self) -> VecDeque<String> {
+        std::mem::take(&mut *self.ids.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Keeps how a call ended. A terminal is gone once its session is, so its output is kept as text.

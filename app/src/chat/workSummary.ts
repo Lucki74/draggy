@@ -105,9 +105,19 @@ export function summarizeWork(steps: SearchStep[], language: string, t: (key: st
   return { text: listOf(parts), failed };
 }
 
+interface LineTotals {
+  readonly added: number;
+  readonly removed: number;
+}
+
+/** Totals already counted, with the texts they came from. A running reply asks for them on every update. */
+const countedTotals = new WeakMap<SearchStep, { before: string; after: string; totals: LineTotals }>();
+
 /** Lines added and removed by one file step, or null when it has no diff. */
-export function stepTotals(step: SearchStep) {
+export function stepTotals(step: SearchStep): LineTotals | null {
   if (step.type !== "edit_file" || step.before === undefined || step.after === undefined) return null;
+  const counted = countedTotals.get(step);
+  if (counted && counted.before === step.before && counted.after === step.after) return counted.totals;
   let added = 0;
   let removed = 0;
   for (const hunk of diffLines(step.before, step.after).hunks) {
@@ -116,7 +126,9 @@ export function stepTotals(step: SearchStep) {
       else if (line.kind === "removed") removed += 1;
     }
   }
-  return { added, removed };
+  const totals = { added, removed };
+  countedTotals.set(step, { before: step.before, after: step.after, totals });
+  return totals;
 }
 
 export function editTotals(steps: SearchStep[]) {
