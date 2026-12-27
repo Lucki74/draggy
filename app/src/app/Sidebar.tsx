@@ -44,9 +44,9 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
-  /** Sets how much of a chat's work its transcript shows. */
   /** The view picked for every chat, unset until someone picks one. */
   transcriptView?: TranscriptView;
+  /** Sets how much of a chat's work the transcripts show. */
   onChangeChatView?: (view: TranscriptView) => void;
   onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
   onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
