@@ -1807,6 +1807,8 @@ export interface DiscoveredServer {
   baseUrl: string;
   /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+  /** It refused a request for want of a key, so adding it asks for one. */
+  needsKey: boolean;
 }
 
 /** How far a local scan has got: ports checked out of the total, and servers found so far. */
@@ -3339,7 +3341,8 @@ declare global {
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** `checked` counts the ports that were open; `silent` lists the usual ones that never answered. */
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number; silent: number[] }>>;
         /** Hears after each port a running scan checks. */
         onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */

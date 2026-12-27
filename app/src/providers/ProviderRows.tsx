@@ -97,7 +97,9 @@ export function InstanceRow({
       })
       .catch(swallowed("providers", "best effort, the screen works without it"));
   };
-  const hasKeyField = instance.needsKey || entry?.id === "custom";
+  // A local server's type never needs a key, but the server itself can: then one is kept, or it refuses without one.
+  const localKey = local && (instance.hasKey || failure?.kind === "provider-invalid-key");
+  const hasKeyField = instance.needsKey || entry?.id === "custom" || localKey;
   const failureText = failure && engineFailure(failureOf({ ...failure, provider: instance.label }));
   const nameable = NAMEABLE.has(instance.type);
   const routing = instance.type === ROUTED_PROVIDER && <RoutingPanel instance={instance} models={models ?? []} providers={providers} t={t} />;

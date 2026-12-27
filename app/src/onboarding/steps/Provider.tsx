@@ -6,20 +6,13 @@ import { AddProvider } from "../../providers/AddProvider";
 import { AccountRow } from "../../providers/ProviderAccountRow";
 import { DiscoveredRow, ScanStatus } from "../../providers/ProviderLocalRows";
 import { InstanceRow } from "../../providers/ProviderRows";
+import { serverOf } from "../../providers/providerFacts";
 import { VENDOR_NAMES } from "../../providers/vendors";
 import { useProviderGroups } from "../../providers/modelOptions";
 import type { Providers } from "../../providers/useProviders";
 import { startModel } from "../flow";
 import { fill } from "../text";
 import StepHeader from "./StepHeader";
-
-const hostOf = (baseUrl: string) => {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
-  }
-};
 
 /** The Providers page's own rows, in its order, plus the one model the app opens on. */
 export default function Provider({
@@ -41,9 +34,9 @@ export default function Provider({
   const local = instances.filter((instance) => instance.kind === "local");
   const keyed = instances.filter((instance) => instance.kind === "cloud");
   const accounts = catalog.filter((entry) => entry.kind === "account");
-  const addedHosts = new Set(local.map((instance) => hostOf(instance.baseUrl)));
-  const runningHosts = new Set(servers.map((server) => hostOf(server.baseUrl)));
-  const found = servers.filter((server) => !addedHosts.has(hostOf(server.baseUrl)));
+  const addedHosts = new Set(instances.map((instance) => serverOf(instance.baseUrl)));
+  const runningHosts = new Set(servers.map((server) => serverOf(server.baseUrl)));
+  const found = servers.filter((server) => !addedHosts.has(serverOf(server.baseUrl)));
 
   const groups = useProviderGroups(true);
   const options = useMemo(
@@ -77,7 +70,7 @@ export default function Provider({
             key={instance.id}
             instance={instance}
             entry={entryOf(instance.type)}
-            running={scanning ? undefined : runningHosts.has(hostOf(instance.baseUrl))}
+            running={scanning ? undefined : runningHosts.has(serverOf(instance.baseUrl))}
             providers={providers}
             initiallyOpen={instance.id === justAdded}
             t={t}
