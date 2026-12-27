@@ -660,7 +660,7 @@ mod tests {
     #[test]
     fn caps_events_at_twenty_megabytes_from_the_newest_end() {
         assert_eq!(EVENTS_LIMIT_BYTES, 20 * 1024 * 1024);
-        // Scrubbing 20 MB takes a debug build over ten seconds, so the cut is checked at a twentieth of the cap.
+        // Scrubbing 20 MB takes a debug build over five seconds, so the cut is checked at a twentieth of the cap.
         let limit = EVENTS_LIMIT_BYTES / 20;
         let dir = tempfile::tempdir().expect("temp dir");
         let line = |msg: &str| format!("{}\n", json!({"level": "INFO", "msg": msg.repeat(1000)}));
