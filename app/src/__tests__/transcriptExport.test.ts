@@ -221,3 +221,26 @@ describe("transcriptFilename", () => {
     expect(transcriptFilename(session({ title: "Tax questions" }), "md", at)).toBe("Tax questions 2026-09-06.md");
   });
 });
+
+describe("a thought in an export", () => {
+  const typed = '<div style="padding: 20px">Card</div>\n\n**bold** ![chart](https://example.com/chart.png)\n```\ncode\n```';
+  const thought = session({ messages: [message({ role: "assistant", content: "Done.", steps: [step({ type: "thinking", content: typed })] })] });
+
+  it("stays plain text in HTML and PDF", () => {
+    const html = chatToHtml(thought, { now: at });
+    expect(html).toContain(`<pre>${escapeHtml(typed)}</pre>`);
+    expect(html).not.toContain("<strong>");
+    expect(html).not.toContain('href="https://example.com/chart.png"');
+  });
+
+  it("stands in a fence of its own in Markdown", () => {
+    const markdown = chatToMarkdown(thought, { now: at });
+    expect(markdown).toContain(`\`\`\`\`text\n${typed}\n\`\`\`\``);
+    expect(markdown.split("**bold**")).toHaveLength(2);
+  });
+
+  it("is left out when thinking is", () => {
+    expect(chatToMarkdown(thought, { now: at, thinking: false })).not.toContain("bold");
+    expect(chatToHtml(thought, { now: at, thinking: false })).not.toContain("bold");
+  });
+});
