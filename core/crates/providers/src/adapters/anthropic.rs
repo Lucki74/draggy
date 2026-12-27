@@ -70,10 +70,10 @@ pub fn thinking_style(model_id: &str) -> &'static str {
         return "adaptive-off-by-default";
     }
     if version >= 5.5 {
-        return if family == "sonnet" {
-            "between-tools"
-        } else {
-            "adaptive-only"
+        // Sonnet 5.5 alone takes "between_tools".
+        return match family {
+            "sonnet" if version < 5.6 => "between-tools",
+            _ => "adaptive-only",
         };
     }
     "adaptive"
