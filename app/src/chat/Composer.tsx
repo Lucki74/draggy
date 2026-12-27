@@ -20,7 +20,7 @@ import { ConfirmDialog } from "../settings/Controls";
 import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
-import { chipSegments, parseSlashArgument } from "./slashCommands";
+import { bareCommand, chipSegments, parseSlashArgument } from "./slashCommands";
 import { useTypeAnywhere } from "./typeAnywhere";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
@@ -300,8 +300,24 @@ export function Composer({
 
     const chipLayerRef = useRef<HTMLDivElement>(null);
 
+    const toggleWeb = () => {
+        if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
+        else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
+    };
+    const chooseFiles = () => (pickFiles ? void pickFiles() : fileInputRef.current?.click());
+
+    /** The commands that work a control of this box; the session runs the others. */
+    const controlCommands: Partial<Record<string, () => void>> = {
+        model: () => setOpenMenu("model"),
+        web: toggleWeb,
+        think: () => stepEffort(),
+        files: chooseFiles,
+        permissions: () => setOpenMenu("permission"),
+    };
+
     const pickSlash = (id: string) => {
         const caret = runSlashCommand(id);
+        controlCommands[id]?.();
         if (typeof caret !== "number") return;
         requestAnimationFrame(() => {
             inputRef.current?.focus();
@@ -340,13 +356,14 @@ export function Composer({
     }, []);
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
-    // Ctrl+Shift+E steps to the next level; the gauge shows it, and plays Ignition on the way into Max.
-    const cycleEffort = useEffectEvent(() => {
+    // Ctrl+Shift+E and /think step to the next level; the gauge shows it, and plays Ignition on the way into Max.
+    const stepEffort = () => {
         const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
         // The gauge shows nothing lit here, so a yes brings back the saved level instead of stepping past it.
         if (thinkingUnavailable) askForThinking(settings.effort === "off" ? next : settings.effort);
         else onPatchSettings({ effort: next });
-    });
+    };
+    const cycleEffort = useEffectEvent(stepEffort);
 
     // Claude Code's menu keys: Ctrl+Shift+M mode, Ctrl+Shift+E effort, Ctrl+Shift+I model.
     useEffect(() => {
@@ -400,14 +417,28 @@ export function Composer({
         return content === line ? { content } : { content, typedText: line };
     };
 
+    /** Runs a line that is a command of the app, idle or during a reply. False leaves it to be sent. */
+    const ranCommand = (line: string): boolean => {
+        const command = parseSlashArgument(line);
+        if (command?.id === "compact-limit") {
+            if (setCompactLimit(command.argument)) setInput("");
+            return true;
+        }
+        const bare = bareCommand(line, surface);
+        if (bare) pickSlash(bare);
+        return bare !== null;
+    };
+
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
         if (needsImageModel) return;
+        const line = withoutControlChars(input).trim();
+        if (ranCommand(line)) return;
         if (!queued) {
             onStopGeneration();
             return;
         }
-        const { content, typedText } = expandTyped(withoutControlChars(input).trim());
+        const { content, typedText } = expandTyped(line);
         if (!content && attachedFiles.length === 0) return;
         // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
         if (mode === "now") queued.sendNow(content, attachedFiles, typedText);
@@ -437,19 +468,11 @@ export function Composer({
             sendWhileGenerating("steer");
             return;
         }
-        if (unavailable) return;
-
         const line = withoutControlChars(input).trim();
-
+        // Before the model check: with none loaded, /model is how to pick one.
+        if (ranCommand(line)) return;
+        if (unavailable) return;
         if (!line && attachedFiles.length === 0) return;
-
-        const command = parseSlashArgument(line);
-        if (command?.id === "compact-limit") {
-            if (setCompactLimit(command.argument)) {
-                setInput("");
-            }
-            return;
-        }
 
         const { content, typedText } = expandTyped(line);
         onSendMessage(content, attachedFiles, typedText);
@@ -477,7 +500,7 @@ export function Composer({
             id: "attach",
             label: t("addFiles"),
             icon: <Icon name="file-arrow-up" size={16} />,
-            onSelect: () => (pickFiles ? void pickFiles() : fileInputRef.current?.click()),
+            onSelect: chooseFiles,
         },
         {
             id: "folder",
@@ -721,10 +744,7 @@ export function Composer({
                             unavailable={toolsUnavailable}
                             label={t("webAccess")}
                             title={webTitle}
-                            onToggle={() => {
-                                if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
-                                else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
-                            }}
+                            onToggle={toggleWeb}
                         />
                         {showPermission && (
                             <PermissionPicker
