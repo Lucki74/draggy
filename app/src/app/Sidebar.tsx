@@ -17,7 +17,7 @@ import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
 import { awaitsApproval } from "../agent/allSteps";
-import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, type TranscriptView } from "../chat/transcriptView";
+import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } from "../chat/transcriptView";
 import type { SettingsTab } from "../settings/pages";
 import { composing, keyLabel } from "../ui/shortcuts";
 
@@ -44,8 +44,10 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
-  /** Sets how much of a chat's work its transcript shows. */
-  onChangeChatView?: (id: string, view: TranscriptView) => void;
+  /** The view picked for every chat, unset until someone picks one. */
+  transcriptView?: TranscriptView;
+  /** Sets how much of a chat's work the transcripts show. */
+  onChangeChatView?: (view: TranscriptView) => void;
   onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
   onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
   onImportSession?: () => void;
@@ -125,6 +127,7 @@ export function Sidebar({
   onDeleteChat,
   onRenameChat,
   onPinChat,
+  transcriptView,
   onChangeChatView,
   onExportChat,
   onCopyChat,
@@ -320,7 +323,7 @@ export function Sidebar({
     e.preventDefault();
   };
 
-  const transcriptEntries = (session: ChatSession, onChange: (id: string, view: TranscriptView) => void): MenuEntry[] => [
+  const transcriptEntries = (session: ChatSession, onChange: (view: TranscriptView) => void): MenuEntry[] => [
     { type: "separator", id: "sep-transcript" },
     {
       type: "heading",
@@ -335,8 +338,8 @@ export function Sidebar({
     ...TRANSCRIPT_VIEWS.map((view) => ({
       id: `transcript-${view}`,
       label: t(TRANSCRIPT_VIEW_LABEL[view]),
-      checked: (session.view ?? "normal") === view,
-      onSelect: () => onChange(session.id, view),
+      checked: viewOf(transcriptView, session) === view,
+      onSelect: () => onChange(view),
     })),
   ];
 
