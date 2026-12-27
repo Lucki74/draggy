@@ -16,6 +16,7 @@ use crate::js::{
     de_flag, de_number, de_text, is_truthy, js_text, now_millis, parse_any, parse_json, ser_number,
     sqlite_real_text, text_or_empty, utf16_prefix,
 };
+use crate::research_deletes::Doomed;
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 use crate::{Storage, StorageError, search_index};
 
@@ -268,9 +269,13 @@ impl Storage {
 
     pub fn delete_chat(&self, id: &str) -> Result<(), StorageError> {
         self.write("deleteChat", |conn| {
-            conn.execute("DELETE FROM chats WHERE id = ?1", [id])?;
-            search_index::drop_chat(conn, Some(id))?;
-            crate::queues::delete_rows(conn, id)?;
+            let tx = conn.transaction()?;
+            let research = Doomed::find(&tx, &self.gone_chats, &[id], None)?;
+            tx.execute("DELETE FROM chats WHERE id = ?1", [id])?;
+            search_index::drop_chat(&tx, Some(id))?;
+            crate::queues::delete_rows(&tx, id)?;
+            research.drop_orphans(&tx, &self.gone_chats)?;
+            tx.commit()?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
         })
@@ -278,9 +283,12 @@ impl Storage {
 
     pub fn clear_chats(&self) -> Result<(), StorageError> {
         self.write("clearChats", |conn| {
-            conn.execute("DELETE FROM chats", [])?;
-            conn.execute("DELETE FROM message_search", [])?;
-            crate::queues::clear_rows(conn)?;
+            let tx = conn.transaction()?;
+            crate::research_deletes::clear(&tx, &self.gone_chats)?;
+            tx.execute("DELETE FROM chats", [])?;
+            tx.execute("DELETE FROM message_search", [])?;
+            crate::queues::clear_rows(&tx)?;
+            tx.commit()?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
         })

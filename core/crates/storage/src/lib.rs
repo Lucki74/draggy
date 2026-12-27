@@ -18,6 +18,7 @@ pub mod onboarding;
 mod queues;
 mod recovery;
 mod research;
+mod research_deletes;
 mod schema;
 mod search_index;
 pub mod secrets;
@@ -105,6 +106,7 @@ pub struct Storage {
     blob_dir: PathBuf,
     closed: AtomicBool,
     set_aside: Option<PathBuf>,
+    gone_chats: research_deletes::GoneChats,
 }
 
 /// An existing database after the open steps, before the usability verdict decides whether to keep it.
@@ -202,6 +204,7 @@ impl Storage {
             blob_dir,
             closed: AtomicBool::new(false),
             set_aside,
+            gone_chats: research_deletes::GoneChats::since_now(),
         })
     }
 
