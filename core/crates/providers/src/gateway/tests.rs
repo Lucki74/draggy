@@ -870,3 +870,100 @@ fn the_built_in_engine_may_stay_silent_for_as_long_as_it_needs() {
     let (_, waits) = ask_a_silent_server(&registry(), "m.gguf");
     assert_eq!(waits, [None]);
 }
+
+/// The engine without an ffmpeg. It refuses a chat with a picture it cannot read, and one with a broken PNG.
+struct PictureEngine {
+    refusal: (u16, &'static str),
+    sent: RefCell<Vec<Value>>,
+}
+
+impl HttpClient for PictureEngine {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let body = request.body.as_deref().unwrap_or_default();
+        self.sent
+            .borrow_mut()
+            .push(serde_json::from_str(body).expect("a request"));
+        let refused = ["AAAAHGZ0eXBoZWlj", "UklGR", "iVBORbroken"]
+            .iter()
+            .any(|data| body.contains(data));
+        let (status, body) = if refused {
+            self.refusal
+        } else {
+            (200, "a kite")
+        };
+        Ok(HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body: body.to_owned(),
+        })
+    }
+}
+
+const HEIC: &str = "AAAAHGZ0eXBoZWlj";
+const NOT_LOADED: (u16, &str) = (400, "Failed to load image or audio file");
+
+fn picture(data: &str) -> Value {
+    json!({ "type": "image_url", "image_url": { "url": format!("data:image/any;base64,{data}") } })
+}
+
+/// What the page gets for a later question in a chat that began with these pictures, and each request the engine got.
+fn later_question(pictures: &[Value], refusal: (u16, &'static str)) -> (GatewayReply, Vec<Value>) {
+    let engine = PictureEngine {
+        refusal,
+        sent: RefCell::default(),
+    };
+    let mut parts = vec![json!({ "type": "text", "text": "What is this?" })];
+    parts.extend_from_slice(pictures);
+    let body = json!({ "model": "m.gguf", "messages": [
+        { "role": "user", "content": parts },
+        { "role": "assistant", "content": "A kite." },
+        { "role": "user", "content": "And the weather?" },
+    ] });
+    let gateway = Gateway {
+        registry: &registry(),
+        http: &engine,
+        sleeper: &Immediate,
+        accounts: &[],
+        allowed_origin: &|_: &str| true,
+        engine_port: &|| 9_u16,
+        clock: &|| 0_u64,
+    };
+    let reply = gateway
+        .handle(&request(
+            "POST",
+            "draggy-ai://chat",
+            None,
+            &body.to_string(),
+        ))
+        .expect("the engine answers");
+    (reply, engine.sent.take())
+}
+
+#[test]
+fn a_chat_goes_on_without_a_picture_the_engine_cannot_read() {
+    let pictures = [picture("iVBORw0K"), picture(HEIC)];
+    // Which status the refusal has depends on the engine's build.
+    for refusal in [NOT_LOADED, (500, NOT_LOADED.1)] {
+        let (reply, sent) = later_question(&pictures, refusal);
+        assert_eq!((reply.status, reply.body.as_str()), (200, "a kite"));
+        let [first, second] = sent.as_slice() else {
+            panic!("sent {} times", sent.len());
+        };
+        let mut expected = first.clone();
+        let note = &second["messages"][0]["content"][2];
+        assert_eq!(note["type"], "text");
+        expected["messages"][0]["content"][2] = note.clone();
+        assert_eq!(second, &expected, "only the unread picture is replaced");
+    }
+}
+
+#[test]
+fn any_other_refusal_reaches_the_page_as_it_came() {
+    let too_long = (400, "the request exceeds the available context size");
+    let broken = [picture("iVBORbroken")];
+    for (pictures, refusal) in [([picture(HEIC)], too_long), (broken, NOT_LOADED)] {
+        let (reply, sent) = later_question(&pictures, refusal);
+        assert_eq!((reply.status, reply.body.as_str()), refusal);
+        assert_eq!(sent.len(), 1);
+    }
+}
