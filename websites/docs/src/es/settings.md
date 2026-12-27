@@ -19,6 +19,8 @@ Cinco grupos: **Aplicación**, **Modelos de IA**, **Chat y Código**, **Conocimi
 
 ![Los ajustes generales de Draggy: idioma, y el interruptor que muestra la velocidad y la memoria mientras responde.](shot:app-settings-general)
 
+Cuando una respuesta que tardó más de unos segundos está lista, o Draggy necesita tu permiso o una respuesta, y su ventana está en segundo plano, recibes una notificación del sistema con el título del chat. Haz clic en ella para abrir ese chat. **Avisarme cuando haya una respuesta lista**, en General, la desactiva.
+
 ## Modelos de IA
 
 | Página | Contiene |

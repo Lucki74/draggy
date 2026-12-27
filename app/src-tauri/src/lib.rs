@@ -263,11 +263,12 @@ pub(crate) const PAGE_ORIGIN: &str = if cfg!(windows) {
     "tauri://localhost"
 };
 
-/// The main window, or the splash while the main window does not exist yet.
+/// The main window, or the splash while the main window does not exist yet. Asked for as a plain window, which it
+/// stays with the Browser pane open.
 pub(crate) fn focus_main_window(app: &tauri::AppHandle) {
     let window = app
-        .get_webview_window("main")
-        .or_else(|| app.get_webview_window(splash::LABEL));
+        .get_window("main")
+        .or_else(|| app.get_window(splash::LABEL));
     if let Some(window) = window {
         let _ = window.unminimize();
         let _ = window.show();
@@ -444,6 +445,13 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            if let Err(error) = ipc::shell::open_on_click(app.handle()) {
+                diag.warn(
+                    "app",
+                    &format!("clicks on notifications do nothing: {error}"),
+                    None,
+                );
+            }
             let auto_update = ipc::updater::auto_update(&storage);
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(

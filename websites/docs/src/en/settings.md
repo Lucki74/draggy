@@ -19,6 +19,8 @@ Five groups: **App**, **AI models**, **Chat and Code**, **Knowledge and tools** 
 
 ![Draggy's general settings: language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
 
+When an answer that took more than a few seconds is ready, or Draggy needs your permission or a reply, and its window is in the background, you get a system notification with the chat's title. Click it to open that chat. **Notify me when an answer is ready** in General turns it off.
+
 ## AI models
 
 | Page | Holds |

@@ -50,6 +50,13 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
             onChange={(showMetrics) => onUpdate({ showMetrics, metricsChosen: true })}
           />
         </Row>
+        <Row label={t("answerNotices")} description={t("answerNoticesHint")}>
+          <Toggle
+            label={t("answerNotices")}
+            checked={settings.answerNotices !== false}
+            onChange={(answerNotices) => onUpdate({ answerNotices })}
+          />
+        </Row>
       </Group>
 
       {shells.length > 0 && (
