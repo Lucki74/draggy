@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { sanitizeHtml } from "../chat/htmlPreview";
 import { INLINE_COMPONENTS, MARKDOWN_COMPONENTS } from "../chat/markdown";
@@ -139,6 +139,49 @@ describe("a file preview loads nothing from outside", () => {
     const page = document.createElement("div");
     page.innerHTML = sanitizeHtml(html, false, true);
     expect(page.querySelector("[src], [onerror]")).toBeNull();
+  });
+
+  const FIELD_NAMES = [
+    "children", "childNodes", "attributes", "tagName", "firstChild", "lastElementChild", "classList", "content",
+    "remove", "removeAttribute", "replaceWith", "append", "appendChild", "querySelectorAll", "matches", "innerHTML",
+  ];
+  const PARTS = `<iframe srcdoc="<p>in a frame</p>"></iframe><script>x()</script><center><p onclick="x()">x</p></center>`;
+
+  it.each(FIELD_NAMES)("from a form with a field named %s, writing or not", (name) => {
+    // As in a browser: a form answers with its own field before the DOM's member. jsdom leaves that out.
+    let owner: object = Element.prototype;
+    while (!Object.hasOwn(owner, name) && Object.getPrototypeOf(owner)) owner = Object.getPrototypeOf(owner);
+    const member = Object.getOwnPropertyDescriptor(owner, name);
+    onTestFinished(() => void Reflect.deleteProperty(HTMLFormElement.prototype, name));
+    Object.defineProperty(HTMLFormElement.prototype, name, {
+      configurable: true,
+      get(this: HTMLFormElement) {
+        const fields = this.querySelectorAll(`[name="${name}"], img[id="${name}"]`);
+        if (fields.length) return fields.length > 1 ? fields : fields[0];
+        return member?.get ? member.get.call(this) : member?.value;
+      },
+    });
+    for (const field of [`<input name="${name}">`, `<input type="radio" name="${name}"><input type="radio" name="${name}">`, `<img id="${name}">`]) {
+      for (const isWriting of [false, true]) {
+        for (const allowStyles of [false, true]) {
+          const page = document.createElement("div");
+          page.innerHTML = sanitizeHtml(`<form onsubmit="x()">${field}<div>${field}</div>${PARTS}</form>`, isWriting, allowStyles);
+          expect(page.querySelector("iframe, script, center, [srcdoc], [onclick], [onsubmit]")).toBeNull();
+          expect(page.querySelector("p")?.textContent).toBe("x");
+          expect(page.querySelectorAll(".ember-caret")).toHaveLength(isWriting ? 1 : 0);
+        }
+      }
+    }
+  });
+
+  it.each(["body", "head", "createElement", "querySelectorAll"])("from a page with a picture or a form named %s", (name) => {
+    for (const named of [`<img name="${name}">`, `<form name="${name}"></form>`]) {
+      const page = document.createElement("div");
+      page.innerHTML = sanitizeHtml(`<style>p{color:red}</style>${named}${PARTS}`, true, true);
+      expect(page.querySelector("iframe, script, center, [srcdoc], [onclick]")).toBeNull();
+      expect(page.querySelector("p")?.textContent).toBe("x");
+      expect(page.querySelector("style")).not.toBeNull();
+    }
   });
 
   it("nor runs anything from a style tag, which keeps only the screen it is for", () => {
