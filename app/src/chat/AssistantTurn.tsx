@@ -190,12 +190,13 @@ export function AssistantTurn({
       : null;
   // A continued reply streams as one block in the timeline, so the old body would show twice.
   const bodyInStep = Boolean(writingId) && continuesBody(text, lastStep?.content ?? "");
-  const [proseId, setProseId] = useState<string | null>(null);
-  if (writingId && writingId !== proseId) setProseId(writingId);
-  const bodyKey =
-    proseId && !steps.some((step) => step.id === proseId)
-      ? `prose-${proseId}`
-      : "prose-body";
+  // The text being written keeps one key as it goes from a step to the body, and back when a stopped reply is continued.
+  const [writtenTexts, setWrittenTexts] = useState<{ id: string; key: string }[]>([]);
+  const latest = writtenTexts.at(-1);
+  const bodyKey = !latest ? "prose-body" : steps.some((step) => step.id === latest.id) ? `prose-after-${latest.id}` : latest.key;
+  if (writingId && writingId !== latest?.id && lastStep?.type === "text" && lastStep.content.trim()) {
+    setWrittenTexts([...writtenTexts, { id: writingId, key: bodyInStep ? bodyKey : `prose-${writingId}` }]);
+  }
 
   const renderStep = (step: SearchStep, inChain = false) => {
     // Prose the model wrote before a tool call, rendered exactly like reply body.
@@ -203,7 +204,7 @@ export function AssistantTurn({
       if (!step.content.trim()) return null;
 
       return (
-        <div key={`prose-${step.id}`} className="mb-4">
+        <div key={writtenTexts.find((written) => written.id === step.id)?.key ?? `prose-${step.id}`} className="mb-4">
           {live ? (
             <StreamingMarkdown
               source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
