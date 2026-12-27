@@ -45,7 +45,7 @@ describe("child runs per turn", () => {
   it("shows No limit and saves the choice", () => {
     const onUpdate = vi.fn();
     const { rerender } = render(<CodePreferencesPage settings={defaultSettings} onUpdate={onUpdate} manager={manager} chatModel="" t={t} />);
-    const select = screen.getByRole("button", { name: t("subagentMaxPerTurn") });
+    const select = screen.getByRole("combobox", { name: t("subagentMaxPerTurn") });
     expect(select.textContent).toBe(t("noLimit"));
 
     fireEvent.click(select);
@@ -53,8 +53,8 @@ describe("child runs per turn", () => {
     expect(onUpdate).toHaveBeenLastCalledWith({ subagentTurnLimit: 16 });
 
     rerender(<CodePreferencesPage settings={{ ...defaultSettings, subagentTurnLimit: 16 }} onUpdate={onUpdate} manager={manager} chatModel="" t={t} />);
-    expect(screen.getByRole("button", { name: t("subagentMaxPerTurn") }).textContent).toBe("16");
-    fireEvent.click(screen.getByRole("button", { name: t("subagentMaxPerTurn") }));
+    expect(screen.getByRole("combobox", { name: t("subagentMaxPerTurn") }).textContent).toBe("16");
+    fireEvent.click(screen.getByRole("combobox", { name: t("subagentMaxPerTurn") }));
     fireEvent.click(screen.getByRole("option", { name: t("noLimit") }));
     expect(onUpdate).toHaveBeenLastCalledWith({ subagentTurnLimit: null });
   });

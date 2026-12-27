@@ -288,7 +288,7 @@ describe("Talk in Settings", () => {
     fake.localVoice.status.installed = true;
     await page();
     expect(screen.getByText("Ready, 7 voices")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Miles", "Easton", "Russell", "Trevor", "Micah", "Preston", "Sterling",
     ]);
@@ -353,7 +353,7 @@ describe("Talk in Settings", () => {
     expect(api().status).not.toHaveBeenCalled();
     expect(screen.queryByText(t("voicePack"))).toBeNull();
     expect(screen.getByRole("switch", { name: t("voiceSounds") })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option")).toHaveLength(10);
   });
 });
