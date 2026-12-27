@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { Dialog, Menu, Popover } from "../ui";
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+});
 
 function renderMenu(onPick = vi.fn()) {
     render(
@@ -108,6 +111,29 @@ describe("Popover", () => {
         expect(screen.getByRole("dialog", { name: "Context" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Done" }));
         expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("is no wider than the chat column, also after the window changes size", () => {
+        let left = 256;
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+            return (this.hasAttribute("data-chat-screen") ? { left, right: 640 } : { left: 300, right: 600 }) as DOMRect;
+        });
+        vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+        render(
+            <div data-chat-screen>
+                <Popover label="Model" trigger={(props) => <button type="button" {...props}>Open</button>}>
+                    Models
+                </Popover>
+            </div>,
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Open" }));
+        const panel = screen.getByRole("dialog", { name: "Model" });
+        expect(panel.style.maxWidth).toBe("368px");
+
+        left = 320;
+        fireEvent(window, new Event("resize"));
+        expect(panel.style.maxWidth).toBe("304px");
+        expect(panel.style.translate).toBe("28px");
     });
 });
 
