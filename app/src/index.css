@@ -322,6 +322,11 @@ body.browser-bar {
     text-underline-offset: 3px;
     transition: text-decoration-color 120ms;
 }
+/* One without an address leads nowhere: a link still being written, or one that was not safe to keep. */
+.markdown-body a:not([href]) {
+    color: inherit;
+    text-decoration: none;
+}
 .markdown-body a:hover {
     text-decoration-color: currentColor;
 }
