@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type CloudImageProvider, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
+import { type CloudImageProvider, cloudImageGone, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
 import { Button as UiButton } from "../ui/Button";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
 import { formatBytes } from "../formatBytes";
@@ -74,7 +74,10 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
     );
   const imageEngine = useImageEngine();
   const imageModels = imageEngine.models.filter((entry) => entry.installed);
-  const [cloudImage, setCloudImage] = useState<CloudImageProvider[]>([]);
+  // Null until the list has answered, so a saved model is not called gone while it loads.
+  const [cloudListed, setCloudImage] = useState<CloudImageProvider[] | null>(null);
+  const cloudImage = cloudListed ?? [];
+  const imageGone = cloudListed !== null && cloudImageGone(settings.imageModel, cloudListed);
   useEffect(() => {
     let live = true;
     void window.draggy?.images
@@ -209,8 +212,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
       </Group>
 
       <Group title={t("capabilityImageGeneration")}>
-        <Row label={t("imageModel")}>
-          {imageModels.length === 0 && cloudImage.length === 0 ? (
+        <Row label={t("imageModel")} description={imageGone ? fill(t("imageModelGone"), { model: settings.imageModel.model }) : undefined}>
+          {imageModels.length === 0 && cloudImage.length === 0 && !imageGone ? (
             <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (
             <Select

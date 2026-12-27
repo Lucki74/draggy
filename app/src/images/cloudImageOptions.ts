@@ -30,6 +30,12 @@ export function decodeImageChoice(value: string): ImageModelChoice {
   return { source: "local", model: "" };
 }
 
+/** Whether a saved provider model has left the list, as when its provider stopped making pictures. */
+export function cloudImageGone(choice: ImageModelChoice, cloud: CloudImageProvider[]): boolean {
+  if (choice.source !== "cloud" || !choice.model) return false;
+  return !cloud.some((provider) => provider.id === choice.provider && provider.models.includes(choice.model));
+}
+
 /**
  * Picker rows: automatic, then the local models under the Draggy logo, then one group per connected provider under its
  * own icon. Model names only. Groups keep their order, so the local group comes first.
