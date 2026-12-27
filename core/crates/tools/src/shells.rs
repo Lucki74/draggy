@@ -501,7 +501,7 @@ mod tests {
         ];
         let found = find(&Env::system(), "bash");
         for launcher in launchers.iter().filter(|path| path.is_file()) {
-            assert!(!is_windows_posix(launcher), "{}", launcher.display());
+            assert_eq!(posix_runtime(launcher), None, "{}", launcher.display());
             assert_ne!(found.as_ref(), Some(launcher));
         }
     }

@@ -567,6 +567,8 @@ mod tests {
             .map(|root| root.join("bin").join("bash.exe"))
             .filter(|file| posix_runtime(file) == Some(PosixRuntime::Below));
         let Some(bash) = bash else {
+            // The CI runner has it, so a green check there means the test ran.
+            assert!(std::env::var_os("CI").is_none(), "no Git Bash found");
             eprintln!("skipped: Git for Windows with its bin\\bash.exe is not installed here");
             return;
         };
