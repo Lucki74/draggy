@@ -15,6 +15,21 @@ describe("a Claude model saved as `default`", () => {
   });
 });
 
+describe("a saved model its provider shut down", () => {
+  it("opens as the model that took over, and leaves the same name at another provider alone", () => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ modelName: "@deepseek/deepseek-chat", codeModel: "@deepseek-2/deepseek-reasoner", summaryModel: "@openai/gpt-5-mini", auxModel: "@relay/deepseek-chat" }),
+    );
+    expect(loadSettings()).toMatchObject({
+      modelName: "@deepseek/deepseek-flash",
+      codeModel: "@deepseek-2/deepseek-flash",
+      summaryModel: "@openai/gpt-6-luna",
+      auxModel: "@relay/deepseek-chat",
+    });
+  });
+});
+
 describe("a ChatGPT model saved as gpt-5.5", () => {
   it("opens as gpt-6-astra, Codex's first pick, and leaves the OpenAI key's gpt-5.5 alone", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "@chatgpt/gpt-5.5", codeModel: "@openai/gpt-5.5" }));

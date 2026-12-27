@@ -81,6 +81,26 @@ describe("the preferences' model options", () => {
     await waitFor(() => expect(settings.result.current).toEqual([]));
   });
 
+  it("start setup only on ticked models the provider still lists", async () => {
+    const row = (id: string, noise = false) => ({ id, ref: `@relay/${id}`, noise });
+    const setup = async (pinnedModels: string[], answer: unknown) => {
+      (window as unknown as { draggy: unknown }).draggy = {
+        providers: {
+          list: async () => [{ id: "relay", label: "Relay", kind: "cloud", enabled: true, pinnedModels }],
+          models: async () => answer,
+        },
+      };
+      const { result } = renderHook(() => useProviderGroups(true));
+      await waitFor(() => expect(result.current).toHaveLength(1));
+      return result.current[0]?.models.map((m) => m.id);
+    };
+    const listed = { success: true, models: [row("embed", true), row("a"), row("b")] };
+    expect(await setup(["gone", "b"], listed)).toEqual(["b"]);
+    expect(await setup(["gone"], listed)).toEqual(["a", "b"]);
+    // A provider that did not answer keeps its ticked models.
+    expect(await setup(["gone"], { success: false, error: "offline" })).toEqual(["gone"]);
+  });
+
   it("show the saved value while the options are still loading", () => {
     render(<Select label="Model" value="@relay/a" options={[]} onChange={() => {}} />);
     expect(screen.getByRole("combobox", { name: "Model" }).textContent).toContain("@relay/a");
