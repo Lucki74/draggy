@@ -41,6 +41,14 @@ export default function SettingsSearch({
   const listRef = useRef<HTMLUListElement>(null);
   const id = useId();
 
+  // Opening settings again starts a new search.
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) {
+    setWasActive(active);
+    setQuery("");
+    setOpen(false);
+  }
+
   const results = useMemo(() => searchSettings(query, language), [query, language]);
   const showing = open && query.trim() !== "";
 
