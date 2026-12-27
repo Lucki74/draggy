@@ -729,6 +729,7 @@ fn run_gateway(input: &Value) -> Value {
         allowed_origin: &allowed_origin,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let request_in = &input["request"];
     let request = GatewayRequest {

@@ -4,6 +4,7 @@
 //! Answers are written to a `ReplySink` as they are made, so a stream reaches the renderer chunk by chunk and a
 //! reader that goes away stops the upstream request.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
@@ -11,11 +12,12 @@ use tracing::{debug, warn};
 use url::Url;
 
 use crate::adapters::anthropic;
-use crate::adapters::common::Stream;
+use crate::adapters::common::{Stream, think_of};
 use crate::adapters::gemini;
 use crate::adapters::ollama;
 use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
+use crate::facts::{Learned, Lesson};
 use crate::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, read_text,
 };
@@ -23,7 +25,8 @@ use crate::js::truthy;
 use crate::registry::{InstanceConnection, Keystore, KvStore, Registry};
 use crate::sse::{Delta, SseWriter, completion};
 use crate::types::{
-    ChatRequest, Completion, FinishReason, ProviderError, ProviderState, StreamEvent, Usage,
+    ChatRequest, Completion, ErrorKind, FinishReason, ProviderError, ProviderState, StreamEvent,
+    Usage,
 };
 
 pub const ENGINE_PATH: &str = "/v1/chat/completions";
@@ -429,6 +432,31 @@ pub struct Gateway<'a, K: KvStore, S: Keystore, H: HttpClient> {
     pub allowed_origin: &'a dyn Fn(&str) -> bool,
     pub engine_port: &'a dyn Fn() -> u16,
     pub clock: &'a dyn Fn() -> u64,
+    /// What the answers taught, for the caller to store once a request is over.
+    pub learned: RefCell<Vec<Learned>>,
+}
+
+/// A request and, where it says something about thinking, the same request without that.
+struct Upstream {
+    request: HttpRequest,
+    plain: Option<HttpRequest>,
+    /// What it says about thinking: the level, or the switch alone.
+    wish: String,
+    base_url: String,
+    model: String,
+}
+
+/// Whether a refusal can be about a field the server does not take, and not about the conversation or the account.
+fn may_refuse_a_field(failure: &ProviderError) -> bool {
+    matches!(failure.status, Some(400 | 422))
+        && !matches!(
+            failure.kind,
+            ErrorKind::ContextTooLong
+                | ErrorKind::ToolsUnsupported
+                | ErrorKind::NoCredit
+                | ErrorKind::RegionUnavailable
+                | ErrorKind::RateLimited
+        )
 }
 
 impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
@@ -633,13 +661,26 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
         let connection_view = connection.adapter();
-        let mut request = match adapter {
-            Adapter::OpenAi => openai::build_request(&chat, &connection_view, model_id),
-            Adapter::Ollama => ollama::build_request(&chat, &connection_view, model_id),
-            Adapter::Anthropic => anthropic::build_request(&chat, &connection_view, model_id),
-            Adapter::Gemini => gemini::build_request(&chat, &connection_view, model_id),
+        let build = |chat: &ChatRequest| HttpRequest {
+            silence_ms: Some(silence_limit(&connection)),
+            ..match adapter {
+                Adapter::OpenAi => openai::build_request(chat, &connection_view, model_id),
+                Adapter::Ollama => ollama::build_request(chat, &connection_view, model_id),
+                Adapter::Anthropic => anthropic::build_request(chat, &connection_view, model_id),
+                Adapter::Gemini => gemini::build_request(chat, &connection_view, model_id),
+            }
         };
-        request.silence_ms = Some(silence_limit(&connection));
+        let request = build(&chat);
+        let wish = chat.thinking_level.clone().unwrap_or_else(|| {
+            let on = think_of(&chat).unwrap_or(true);
+            format!("switch {}", if on { "on" } else { "off" })
+        });
+        let plain = build(&ChatRequest {
+            think: None,
+            thinking_level: None,
+            chat_template_kwargs: None,
+            ..chat
+        });
         let allowed = self
             .registry
             .enabled_base_urls()
@@ -650,10 +691,49 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         }
         debug!(target: "providers.gateway", provider = %connection.instance.id, protocol = %protocol, stream = truthy(body.get("stream")), "routing to provider");
         let instance_id = connection.instance.id.clone();
+        let facts = self.registry.facts_of(&connection.base_url, model_id);
+        let (request, plain) = if facts.refuses_thinking(&wish, (self.clock)()) {
+            (plain, None)
+        } else {
+            let says_more = plain.body != request.body;
+            (request, says_more.then_some(plain))
+        };
+        let upstream = Upstream {
+            request,
+            plain,
+            wish,
+            base_url: connection.base_url.clone(),
+            model: model_id.to_owned(),
+        };
         if truthy(body.get("stream")) {
-            return self.stream_answer(adapter, &instance_id, &request, cid, cors, &label, sink);
+            return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
         }
-        self.answer_once(adapter, &instance_id, &request, cid, cors, &label, sink);
+        self.answer_once(adapter, &instance_id, &upstream, cid, cors, &label, sink);
+    }
+
+    /// The answer to a request. A server that refuses the thinking fields is asked once more without them, and only
+    /// an answer to that blames the fields.
+    fn fetch(
+        &self,
+        upstream: &Upstream,
+        cid: Option<&str>,
+        mut on_retry: impl FnMut(u64, f64) -> bool,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
+        let refused = match self.fetch_with_retries(&upstream.request, cid, &mut on_retry) {
+            Err(Stopped::Failed(failure)) if may_refuse_a_field(&failure) => failure,
+            settled => return settled,
+        };
+        let Some(plain) = &upstream.plain else {
+            return Err(Stopped::Failed(refused));
+        };
+        let answer = self.fetch_with_retries(plain, cid, on_retry)?;
+        warn!(target: "providers.gateway", model = %upstream.model, status = refused.status, "the server refuses the thinking fields, answered without them");
+        self.learned.borrow_mut().push(Learned {
+            base_url: upstream.base_url.clone(),
+            model: upstream.model.clone(),
+            lesson: Lesson::RefusesThinking(upstream.wish.clone()),
+        });
+        Ok(answer)
     }
 
     /// One upstream request with the retry rule; `on_retry` sees each wait before it starts. Returns the answer's
@@ -711,7 +791,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
@@ -720,7 +800,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         sink.head(200, &stream_headers(cors));
         let clock = self.clock;
         let mut out = SseAnswer::new(clock, sink);
-        let fetched = self.fetch_with_retries(request, cid, |attempt, wait_ms| {
+        let fetched = self.fetch(upstream, cid, |attempt, wait_ms| {
             out.retry(attempt, wait_ms);
             !out.reader_gone()
         });
@@ -749,13 +829,13 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
         sink: &mut dyn ReplySink,
     ) {
-        let fetched = self.fetch_with_retries(request, cid, |_, _| true);
+        let fetched = self.fetch(upstream, cid, |_, _| true);
         let (_, mut body) = match fetched {
             Ok(opened) => opened,
             Err(Stopped::Failed(failure)) => {

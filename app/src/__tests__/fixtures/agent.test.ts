@@ -115,7 +115,7 @@ function runToolParsing(input: Fixture): unknown {
       return detected === null ? null : callOf(detected);
     }
     case "strip":
-      return createToolParser(input.names as string[]).strip(raw);
+      return createToolParser(input.names as string[]).strip(raw, input.thoughtApart === true);
     case "parse":
       return callOf(raw);
     case "thought":

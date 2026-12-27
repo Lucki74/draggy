@@ -17,8 +17,14 @@ const TOOL_TAG_RE =
 
 const REACT_TOOL_RE = /<tool\s+([a-zA-Z0-9_]+)\s*=\s*(\{[\s\S]*?\})\s*\/?>?/i;
 
-const THINK_CLOSED_RE = /<think>([\s\S]*?)<\/think>/i;
-const THINK_OPEN_RE = /<think>([\s\S]*)$/i;
+/** Every tag that opens or closes reasoning: the usual pair, and Mistral's own in brackets. */
+export const THINK_TAG_RE = /<\/?think>|\[\/?THINK\]/i;
+export const THINK_CLOSER_RE = /<\/think>|\[\/THINK\]/i;
+const EVERY_THINK_TAG_RE = new RegExp(THINK_TAG_RE.source, "gi");
+/** The end of a text that may still become one of those tags. */
+export const THINK_TAG_START_RE = /[<[]\/?(?:t|th|thi|thin|think)?$/i;
+/** A line up to a tag the model meant as one. Prose that names a tag puts a space, a quote or a bracket before it. */
+const MEANT_TAG_RE = /^\s*$|[^\s"'`\u201c\u201d\u2018\u2019\u00ab([{*]$/;
 
 const FENCED_BLOCK_RE = /```[\s\S]*?(?:```|$)/g;
 const INLINE_CODE_RE = /`[^`\n]*`/g;
@@ -72,7 +78,8 @@ function protectCode(text: string): { masked: string; restore: (value: string) =
 
 export interface ToolParser {
   detect: (raw: string) => string | null;
-  strip: (raw: string) => string;
+  /** `thoughtApart`: the reasoning came in a field of its own, so a tag in the reply is text. */
+  strip: (raw: string, thoughtApart?: boolean) => string;
 }
 
 function escapeForRegex(value: string): string {
@@ -99,9 +106,6 @@ export function createToolParser(names: string[]): ToolParser {
   );
 
   const stripPatterns: RegExp[] = [
-    /<think>[\s\S]*?<\/think>/gi,
-    /<think>[\s\S]*$/gi,
-    /<\/think>/gi,
     new RegExp(
       `<(?:tool|tool_call|function|invoke|${alternation})>[\\s\\S]*?(<\\/(?:tool|tool_call|function|invoke|${alternation})>|$)`,
       "gi",
@@ -170,10 +174,10 @@ export function createToolParser(names: string[]): ToolParser {
     return null;
   };
 
-  const strip = (raw: string): string => {
+  const strip = (raw: string, thoughtApart = false): string => {
     const { masked, restore } = protectCode(raw);
 
-    let text = masked;
+    let text = thoughtApart ? masked : splitThought(masked).answer;
     for (const pattern of stripPatterns) text = text.replace(pattern, "");
 
     return restore(text).trim();
@@ -205,15 +209,59 @@ export function detectToolCall(raw: string): string | null {
   return activeParser.detect(raw);
 }
 
-export function stripToolSyntax(raw: string): string {
-  return activeParser.strip(raw);
+export function stripToolSyntax(raw: string, thoughtApart = false): string {
+  return activeParser.strip(raw, thoughtApart);
 }
 
+/** Whether the tag at `index` stands where a model puts its own. */
+function meantAsTag(text: string, index: number): boolean {
+  const lineStart = index === 0 ? 0 : text.lastIndexOf("\n", index - 1) + 1;
+  return MEANT_TAG_RE.test(text.slice(lineStart, index));
+}
+
+/** Splits a reply that carries its reasoning between tags; `thought` is the first of it. `text` has its code masked.
+ * `openAnywhere` also takes an open tag inside a sentence, for speech, which cannot be taken back. */
+function splitThought(text: string, openAnywhere = false): { thought: string | null; answer: string } {
+  let thought: string | null = null;
+  let answer = "";
+  let at = 0;
+  const tags = [...text.matchAll(EVERY_THINK_TAG_RE)];
+  for (const [position, tag] of tags.entries()) {
+    if (tag.index < at) continue;
+    const after = tag.index + tag[0].length;
+    if (tag[0][1] === "/") {
+      // Many chat templates write the opening tag themselves, so only the closing one reaches the reply.
+      if (thought !== null || !meantAsTag(text, tag.index)) continue;
+      thought = text.slice(0, tag.index);
+      at = after;
+      continue;
+    }
+    const before = answer + text.slice(at, tag.index);
+    // Mistral's pair counts only before the answer, since a bracketed word can be prose.
+    if (tag[0][0] === "[" && before.trim()) continue;
+    const closer = tags.slice(position + 1).find((later) => later[0][1] === "/" && later[0][0] === tag[0][0]);
+    const meant = meantAsTag(text, tag.index) || (closer ? meantAsTag(text, closer.index) : openAnywhere);
+    if (!meant) continue;
+    thought ??= text.slice(after, closer?.index);
+    answer = before;
+    at = closer ? closer.index + closer[0].length : text.length;
+  }
+  return { thought, answer: answer + text.slice(at) };
+}
+
+/** The reasoning a reply carries between tags, closed or still open while streaming. A tag inside code is text. */
 export function extractThought(raw: string): string | null {
-  const closed = raw.match(THINK_CLOSED_RE);
-  if (closed) return closed[1];
-  const open = raw.match(THINK_OPEN_RE);
-  return open ? open[1] : null;
+  if (!THINK_TAG_RE.test(raw)) return null;
+  const { masked, restore } = protectCode(raw);
+  const { thought } = splitThought(masked);
+  return thought === null ? null : restore(thought);
+}
+
+/** A reply without the reasoning it carries between tags. */
+export function stripThought(raw: string, openAnywhere = false): string {
+  if (!THINK_TAG_RE.test(raw)) return raw;
+  const { masked, restore } = protectCode(raw);
+  return restore(splitThought(masked, openAnywhere).answer);
 }
 
 export function parseToolCall(rawJson: string): {
