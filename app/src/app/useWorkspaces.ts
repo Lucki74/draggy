@@ -18,6 +18,8 @@ export const ACTIVE_WORKSPACE_KEY = "draggy_workspace";
 export interface WorkspaceStore {
   workspaces: Workspace[];
   active: Workspace;
+  /** The project that opens, known before the list is read. `active` stands in for it until then. */
+  activeId: string;
   select: (id: string) => void;
   /** Asks for a folder, makes a project of it at the given permission mode, and switches to it. */
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
@@ -216,6 +218,7 @@ export function useWorkspaces(): WorkspaceStore {
   return {
     workspaces,
     active,
+    activeId,
     select,
     addProject,
     addTask,

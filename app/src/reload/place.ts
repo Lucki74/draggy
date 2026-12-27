@@ -6,6 +6,8 @@ import type { DockLayout } from "../app/dockLayout";
 /** Where the user was when the window reloaded. Kept for this window only, so a restart opens as it always did. */
 
 export interface Place {
+  /** The open project. The chat is one of its chats. */
+  workspaceId: string;
   chatId: string | null;
   view: ViewMode;
   settingsTab: SettingsTab;
@@ -72,8 +74,13 @@ function kept(): Kept | null {
   return returning;
 }
 
-/** The place to open on, or null when the window was not reloaded. */
-export const returningTo = (): Place | null => (arrived ? null : kept());
+/** The place to open on, or null when the window was not reloaded or opens in another project.
+ * That project doesn't list the chat, so the screen would be empty while messages still went to it. */
+export function returningTo(workspaceId: string): Place | null {
+  if (arrived) return null;
+  const place = kept();
+  return place?.workspaceId === workspaceId ? place : null;
+}
 
 /** Where the transcript of this chat was, until `readingRestored` or another chat opens. */
 export function readingIn(chatId: string): ReadingPlace | null {

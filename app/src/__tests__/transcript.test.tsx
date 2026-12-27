@@ -285,7 +285,7 @@ describe("opening a saved chat", () => {
       return new DOMRect(0, index < 0 ? 0 : index * 100 - top, 100, 100);
     });
     const stops = [
-      providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
       provideReading(() => ({ chatId: "c1", row: 12, offset: 30 })),
     ];
     keepPlace();
@@ -314,7 +314,7 @@ describe("opening a saved chat", () => {
       return new DOMRect(0, index < 0 ? 0 : topOf(index) - top, 100, index === 12 ? long : 100);
     });
     const stops = [
-      providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
       provideReading(() => ({ chatId: "c1", row: 12, offset: 1880 })),
     ];
     keepPlace();
@@ -338,7 +338,7 @@ describe("opening a saved chat", () => {
     withLayout();
     vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
     const stops = [
-      providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      providePlace(() => ({ workspaceId: "default", chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
       provideReading(() => ({ chatId: "c1", row: 12, offset: 30 })),
     ];
     keepPlace();

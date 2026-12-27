@@ -161,7 +161,8 @@ export default function AppShell({
   const t = useTranslator(settings.language);
   setUiLanguage(settings.language);
 
-  const [returning] = useState(returningTo);
+  const workspaces = useWorkspaces();
+  const [returning] = useState(() => returningTo(workspaces.activeId));
   const [selectedChatId, setSelectedChatId] = useState<string | null>(returning?.chatId ?? null);
   /** Why the last typed agent command was not sent. Cleared by the next send. */
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
@@ -225,7 +226,6 @@ export default function AppShell({
   const [coreRuntime] = useState(() => settings.agentRuntime === "core" && Boolean(window.draggy?.agent));
   const store = useSessions(coreRuntime ? "core" : "web");
   useRecheckOnline();
-  const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
@@ -1034,6 +1034,7 @@ export default function AppShell({
   const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>(returning?.docks ?? {});
   useEffect(() =>
     providePlace(() => ({
+      workspaceId: workspaces.activeId,
       chatId: currentChatId,
       // Talk opens the microphone by itself, which nobody asked for after a reload.
       view: viewMode === "talk" ? "chat" : viewMode,

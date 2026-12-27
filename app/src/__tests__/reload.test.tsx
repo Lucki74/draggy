@@ -276,6 +276,34 @@ describe("the app after a reload", () => {
     expect(screen.queryByText("words of Older")).toBeNull();
   });
 
+  it("starts a new chat when it opens in another project", async () => {
+    vi.mocked(runAgentTurn).mockImplementation(() => new Promise(() => {}));
+    const before = open();
+    const base = { name: "", settings: {}, grants: [], createdAt: 0, updatedAt: 0, permissionMode: "auto" };
+    const workspaces = [
+      { ...base, id: "default", kind: "chat", rootPath: null },
+      { ...base, id: "site", name: "site", kind: "project", rootPath: "/p/site" },
+    ];
+    Object.assign(window.draggy!.workspaces!, { list: async () => ({ success: true, workspaces }) });
+    fireEvent.click(await row("Older"));
+    await screen.findByText("words of Older");
+    localStorage.setItem("draggy_mode", "code");
+    localStorage.setItem("draggy_workspace", "site");
+    fireEvent(window, new Event("beforeunload"));
+    before.unmount();
+
+    mount();
+    await vi.waitFor(() => expect(box()).toBeTruthy());
+    await settle();
+    fireEvent.change(box(), { target: { value: "for the site" } });
+    await act(async () => void fireEvent.submit(box().closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(runAgentTurn).toHaveBeenCalled());
+    const [request] = vi.mocked(runAgentTurn).mock.calls.at(-1)!;
+    expect(request.workspaceId).toBe("site");
+    expect(request.chatId).not.toBe("old");
+    expect(request.messages.map((message) => message.content).join()).not.toContain("words of Older");
+  });
+
   it("doesn't cut a reply off without asking", async () => {
     vi.mocked(runAgentTurn).mockImplementation(() => new Promise(() => {}));
     open();
