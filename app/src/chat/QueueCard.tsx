@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Button, Icon, IconButton, Kbd } from "../ui";
 import type { QueuedMessage } from "../types";
 import { typedLine } from "./composerQueue";
+import { fileNames } from "./pastedText";
 import { composing, keyLabel } from "../ui/shortcuts";
 
 /** How a message written during a reply goes out: read before the next model step, after the reply, or in its place. */
@@ -13,6 +14,10 @@ const SEND_KEYS: { mode: SendMode; keys: string; label: string; action: string }
     { mode: "queue", keys: "Mod+Enter", label: "queueKeyQueue", action: "queueAdd" },
     { mode: "now", keys: "Mod+Shift+Enter", label: "queueKeyInterrupt", action: "queueSendNow" },
 ];
+
+/** What a waiting message brings along. After a restart its files are named once they are read. */
+const filesOf = (item: QueuedMessage, t: (key: string) => string): string =>
+    item.filesUnread ? t("attachedFiles") : fileNames(item.attachments ?? [], t);
 
 /** A press leaves the focus in the message field, so typing goes on where it was. */
 const keepFocus = (event: React.MouseEvent) => event.preventDefault();
@@ -118,7 +123,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         }}
                         onDragEnd={() => setDragId(null)}
                         tabIndex={0}
-                        aria-label={`${index + 1}. ${typedLine(item)}`}
+                        aria-label={`${index + 1}. ${[typedLine(item), filesOf(item, t)].filter(Boolean).join(", ")}`}
                         onKeyDown={(e) => {
                             if (e.target !== e.currentTarget || !e.altKey) return;
                             const offset = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
@@ -152,7 +157,15 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                 className="min-w-0 flex-1 resize-none bg-transparent py-1.5 focus:outline-none"
                             />
                         ) : (
-                            <span className="min-w-0 flex-1 truncate py-1.5">{typedLine(item)}</span>
+                            <span className="flex min-w-0 flex-1 items-center gap-2 py-1.5">
+                                {typedLine(item) && <span className="min-w-0 truncate">{typedLine(item)}</span>}
+                                {filesOf(item, t) && (
+                                    <span className="flex min-w-16 items-center gap-1 text-text-secondary">
+                                        <Icon name="file-text" size={14} className="shrink-0" />
+                                        <span className="truncate">{filesOf(item, t)}</span>
+                                    </span>
+                                )}
+                            </span>
                         )}
                         {editing?.id !== item.id && (
                             <span className="flex shrink-0 items-center">

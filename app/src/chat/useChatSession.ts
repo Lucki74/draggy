@@ -283,6 +283,8 @@ export function useChatSession({
         else if (outcome === "failed") setFileErrors([t("compactFailed")]);
     };
 
+    const addFile = (file: Attachment) => setAttachedFiles((files) => [...files, file]);
+
     const clearAttachments = () => {
         setAttachedFiles([]);
         setFileErrors([]);
@@ -557,7 +559,7 @@ export function useChatSession({
         settings.webMode,
         chat.compaction?.throughIndex ?? -1,
     ].join("|");
-    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => file.name).join(",")}`;
+    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => `${file.name}:${file.content.length}`).join(",")}`;
 
     const [measured, setMeasured] = useState<{
         key: string;
@@ -677,6 +679,7 @@ export function useChatSession({
         setCompactLimit,
         clearAttachments,
         runSlashCommand,
+        addFile,
         removeFile,
         processFiles,
         pickFiles,
