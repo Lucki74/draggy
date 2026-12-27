@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { GitFileChange } from "../types";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import InView from "../chat/InView";
 import { uiLocale } from "../i18n";
+import type { GitFileChange } from "../types";
 import { changedLines, DRAWN_LINES, firstLines, lineCount, LONG_FILE_LINES, patchOf } from "./changes";
 import type { ParsedFileDiff } from "./diffParser";
 
@@ -13,60 +14,38 @@ interface FileChangesProps {
   t: (key: string) => string;
 }
 
-const inWords = (count: number) => count.toLocaleString(uiLocale());
-
-/** What one read of a change gave. It counts only for the change it was made for. */
+/** What reading a change by itself gave. It counts only for the change it was read for. */
 interface Loaded {
   change: GitFileChange;
   diff: string | null;
 }
 
-/** True once the element has come near the visible part of its list, and from then on. */
-function useNear() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    const node = ref.current;
-    if (near || !node) return;
-    const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), {
-      rootMargin: "600px",
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [near]);
-  return { ref, near };
-}
+const LINE_HEIGHT = 20;
+const LINK = "text-text-secondary underline underline-offset-2 hover:text-text-primary";
+const inWords = (count: number) => count.toLocaleString(uiLocale());
 
 function Note({ children }: { children: ReactNode }) {
   return <div className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-tertiary">{children}</div>;
 }
 
-const LINK = "text-text-secondary underline underline-offset-2 hover:text-text-primary";
+/** Stands where the lines will be, and asks for them once it is drawn. */
+function Waiting({ onDrawn, t }: { onDrawn: () => void; t: (key: string) => string }) {
+  useEffect(onDrawn, [onDrawn]);
+  return <Note>{t("loading")}</Note>;
+}
 
 /** One file's changed lines. A text that did not come with the list is read when it comes into view, a long one when asked. */
 export function FileChanges({ change, load, children, t }: FileChangesProps) {
-  const { ref, near } = useNear();
   const [asked, setAsked] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [drawn, setDrawn] = useState(DRAWN_LINES);
 
-  const missing = change.diff === undefined && !change.binary;
-  const waits = missing && !asked && changedLines(change) > LONG_FILE_LINES;
-  const reads = near && missing && !waits;
-  useEffect(() => {
-    if (!reads) return;
-    let live = true;
-    void load(change).then((diff) => live && setLoaded({ change, diff }));
-    return () => {
-      live = false;
-    };
-  }, [reads, change, load]);
-
-  const own = loaded?.change === change ? loaded : null;
-  const diff = change.diff ?? own?.diff;
-  const whole = useMemo(() => (near && diff ? patchOf(change, diff) : null), [near, change, diff]);
+  const read = useCallback(() => void load(change).then((text) => setLoaded({ change, diff: text })), [change, load]);
+  const diff = change.binary ? "" : (change.diff ?? (loaded?.change === change ? loaded.diff : undefined));
+  const whole = useMemo(() => (diff ? patchOf(change, diff) : null), [change, diff]);
   const shown = useMemo(() => whole && firstLines(whole, drawn), [whole, drawn]);
-  const rest = whole ? lineCount(whole) - drawn : 0;
+
+  const waits = diff === undefined && !asked && changedLines(change) > LONG_FILE_LINES;
 
   const body = () => {
     if (waits) {
@@ -79,12 +58,13 @@ export function FileChanges({ change, load, children, t }: FileChangesProps) {
         </Note>
       );
     }
-    if (missing && !own) return <Note>{t("loading")}</Note>;
-    if (own?.diff === null) return <Note>{t("reviewTooLong")}</Note>;
-    if (!shown || shown.hunks.length === 0) {
+    if (diff === undefined) return <Waiting onDrawn={read} t={t} />;
+    if (diff === null) return <Note>{t("reviewTooLong")}</Note>;
+    if (!whole || !shown || shown.hunks.length === 0) {
       const [before, after] = change.modes ?? [];
-      return <Note>{after ? t("reviewModes").replace("{before}", before ?? "").replace("{after}", after) : t("gitNoDiff")}</Note>;
+      return <Note>{before && after ? t("reviewModes").replace("{before}", before).replace("{after}", after) : t("gitNoDiff")}</Note>;
     }
+    const rest = lineCount(whole) - drawn;
     return (
       <>
         {children(shown)}
@@ -99,5 +79,6 @@ export function FileChanges({ change, load, children, t }: FileChangesProps) {
     );
   };
 
-  return <div ref={ref}>{near ? body() : <Note>{t("loading")}</Note>}</div>;
+  const lines = waits ? 2 : Math.min(changedLines(change), DRAWN_LINES);
+  return <InView estimatedHeight={lines * LINE_HEIGHT}>{body()}</InView>;
 }

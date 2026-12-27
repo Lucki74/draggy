@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
+import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
 import { changePath } from "../project/gitView";
 import { FileChanges } from "./FileChanges";
 import { SplitDiffView } from "./SplitDiffView";
@@ -134,6 +135,7 @@ export function DiffPane({
 
   // The dock's stored width misses a maximized pane, so the pane measures itself.
   const root = useRef<HTMLDivElement>(null);
+  const [watcher] = useState(() => createViewWatcher({ root: "[data-testid=review-list]", margin: 600, keep: 20 }));
   const [measured, setMeasured] = useState<number | null>(null);
   useEffect(() => {
     const node = root.current;
@@ -401,21 +403,23 @@ export function DiffPane({
         ) : shown.length === 0 ? (
           <div className="p-8 text-center text-text-tertiary text-xs">{t(files.length === 0 ? "gitClean" : "gitNoDiff")}</div>
         ) : (
-          shown.map((change) => {
-            const { path } = change;
-            return (
-              <FileRow
-                key={path}
-                change={change}
-                open={openSet.has(path)}
-                split={split && canSplit}
-                onToggle={() => toggle(path)}
-                onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
-                load={loadAlone}
-                t={t}
-              />
-            );
-          })
+          <ViewWatcherContext.Provider value={watcher}>
+            {shown.map((change) => {
+              const { path } = change;
+              return (
+                <FileRow
+                  key={path}
+                  change={change}
+                  open={openSet.has(path)}
+                  split={split && canSplit}
+                  onToggle={() => toggle(path)}
+                  onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
+                  load={loadAlone}
+                  t={t}
+                />
+              );
+            })}
+          </ViewWatcherContext.Provider>
         )}
       </div>
 
