@@ -107,6 +107,21 @@ describe("ProcessFold", () => {
     expect(rows()[0]).toBe("Thought for 9s");
   });
 
+  it("says what became of the last approval when that is all there is to sum up", () => {
+    const asked = (id: string, answer?: SearchStep["answer"]) => step(id, "approval", { answer, isComplete: Boolean(answer) });
+    const running = step("npm test", "command", { isComplete: false });
+    const line = (...steps: SearchStep[]) => {
+      render(fold([...steps, running], { live: true, view: "verbose" }));
+      const first = rows()[0];
+      cleanup();
+      return first;
+    };
+    expect(line(asked("a", "once"))).toBe("approvalAllowed");
+    expect(line(asked("a", "no"), asked("b", "task"))).toBe("approvalAllowed");
+    expect(line(asked("a", "once"), asked("b", "no"))).toBe("approvalDeclined");
+    expect(line(asked("a"))).toBe("approvalNeeded");
+  });
+
   it("shows edit counts only while the steps are folded", () => {
     const edit = (id: string) => step(id, "edit_file", { before: "a\n", after: "b\n" });
     render(fold([edit("a"), edit("b")]));
