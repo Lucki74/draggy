@@ -7,8 +7,8 @@ import { extensionOf } from "./attachments";
 
 // Not WebP: llama-server only reads it where ffmpeg is installed, and refuses the whole message otherwise.
 const TAKEN = ["image/jpeg", "image/png", "image/gif"];
-/** Photo formats, which as PNG would be many times their size. */
-const PHOTO = ["heic", "heif", "avif", "webp"];
+/** Drawings and scans, whose edges and letters JPEG would blur. The rest are photos whatever they are called, and huge as PNG. */
+const EXACT = ["bmp", "ico", "cur", "tiff", "tif", "svg"];
 const LONGEST_SIDE = 2048;
 /** A drawing is made at least this large, so its text can be read. */
 const LEAST_DRAWING_SIDE = 1024;
@@ -45,7 +45,7 @@ function redraw(picture: HTMLImageElement, extension: string): string {
   pen.fillStyle = "#fff";
   pen.fillRect(0, 0, canvas.width, canvas.height);
   pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
-  return PHOTO.includes(extension) ? canvas.toDataURL("image/jpeg", QUALITY) : canvas.toDataURL("image/png");
+  return EXACT.includes(extension) ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", QUALITY);
 }
 
 /** The picture as it is attached, or null for one this computer cannot read. */

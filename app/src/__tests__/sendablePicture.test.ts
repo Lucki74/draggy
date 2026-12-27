@@ -70,6 +70,16 @@ describe("a picture in another format", () => {
     }
   });
 
+  it("is drawn as a JPEG too when a photo carries the ending of another format", async () => {
+    for (const [name, content] of [["photo.png", "RIFF\x24\0\0\0WEBP"], ["IMG_1.jpg", "\0\0\0\x1cftypheic"], ["photo", "RIFF\x24\0\0\0WEBP"]]) {
+      expect(await sendablePicture(file(name, content)), name).toEqual({
+        name: `${name.split(".")[0]}.jpg`,
+        type: "image/jpeg",
+        content: "data:image/jpeg;base64,drawn",
+      });
+    }
+  });
+
   it("lies on white, since black lines on nothing would be black on black for a model", async () => {
     await sendablePicture(file("plan.svg", "<svg/>", "image/svg+xml"));
     expect(strokes).toEqual(["#fff 0 0 1024 512", "picture"]);
