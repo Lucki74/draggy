@@ -4,6 +4,7 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
 import { changePath } from "../project/gitView";
 import { FileChanges } from "./FileChanges";
+import { InBlocks } from "./InBlocks";
 import { SplitDiffView } from "./SplitDiffView";
 import { UnifiedDiffView } from "./UnifiedDiffView";
 import { GitGraph } from "./GitGraph";
@@ -28,6 +29,9 @@ export interface DiffPaneProps {
   onOpenParent?: () => void;
   onSendMessage?: (prompt: string) => void;
 }
+
+/** How many file rows are built together, and how tall a closed one is. */
+const FILES = { size: 100, rowHeight: 33 };
 
 /** Split needs room for two columns of code. */
 const SPLIT_MIN_WIDTH = 700;
@@ -285,6 +289,22 @@ export function DiffPane({
     },
   ];
 
+  const fileRow = (change: GitFileChange) => {
+    const { path } = change;
+    return (
+      <FileRow
+        key={path}
+        change={change}
+        open={openSet.has(path)}
+        split={split && canSplit}
+        onToggle={() => toggle(path)}
+        onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
+        load={loadAlone}
+        t={t}
+      />
+    );
+  };
+
   const tool = "p-1 rounded-xs text-text-secondary hover:text-text-primary hover:bg-surface-raised";
 
   return (
@@ -404,21 +424,9 @@ export function DiffPane({
           <div className="p-8 text-center text-text-tertiary text-xs">{t(files.length === 0 ? "gitClean" : "gitNoDiff")}</div>
         ) : (
           <ViewWatcherContext.Provider value={watcher}>
-            {shown.map((change) => {
-              const { path } = change;
-              return (
-                <FileRow
-                  key={path}
-                  change={change}
-                  open={openSet.has(path)}
-                  split={split && canSplit}
-                  onToggle={() => toggle(path)}
-                  onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
-                  load={loadAlone}
-                  t={t}
-                />
-              );
-            })}
+            <InBlocks rows={shown} {...FILES}>
+              {(rows) => rows.map(fileRow)}
+            </InBlocks>
           </ViewWatcherContext.Provider>
         )}
       </div>

@@ -88,10 +88,10 @@ export function segmentStyle(classes: string[]): CSSProperties | undefined {
   return style;
 }
 
-/** Token runs for every line of a file diff, or null while the highlighter loads or for plain text. */
-export function useDiffHighlight(fileDiff: ParsedFileDiff): Map<DiffLine, Segment[]> | null {
+/** Token runs for some lines of a file's diff, or null while the highlighter loads or for plain text. */
+export function useDiffHighlight(path: string, lines: DiffLine[]): Map<DiffLine, Segment[]> | null {
   const [highlighter, setHighlighter] = useState<Highlighter | null>(null);
-  const language = prismLanguageOf(fileDiff.newPath || fileDiff.oldPath);
+  const language = prismLanguageOf(path);
 
   useEffect(() => {
     if (language === "text") return;
@@ -108,14 +108,12 @@ export function useDiffHighlight(fileDiff: ParsedFileDiff): Map<DiffLine, Segmen
   return useMemo(() => {
     if (!highlighter || !highlighter.registered(language)) return null;
     const map = new Map<DiffLine, Segment[]>();
-    for (const hunk of fileDiff.hunks) {
-      // The old side first, then the new one, which leaves context lines with the new side's runs.
-      for (const left of ["added", "removed"] as const) {
-        const lines = hunk.lines.filter((line) => line.kind !== left);
-        const runs = highlightLines(highlighter, language, lines.map((line) => line.text));
-        lines.forEach((line, index) => map.set(line, runs[index]));
-      }
+    // The old side first, then the new one, which leaves context lines with the new side's runs.
+    for (const left of ["added", "removed"] as const) {
+      const side = lines.filter((line) => line.kind !== left);
+      const runs = highlightLines(highlighter, language, side.map((line) => line.text));
+      side.forEach((line, index) => map.set(line, runs[index]));
     }
     return map;
-  }, [highlighter, language, fileDiff]);
+  }, [highlighter, language, lines]);
 }

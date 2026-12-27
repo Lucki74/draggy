@@ -205,7 +205,7 @@ describe("DiffPane", () => {
     expect(fileRows()[1].textContent).toContain("line 4");
   });
 
-  it("says a file is long, and draws it in steps once asked", async () => {
+  it("says a file is long, and shows all of it once asked", async () => {
     listOnly([{ path: "long.txt", kind: "modified", added: 5000, removed: 0 }], 5000);
     await renderPane();
     expect(git.changes).toHaveBeenCalledTimes(1);
@@ -214,12 +214,29 @@ describe("DiffPane", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: t("reviewShowLines") }));
     });
-    const drawn = () => fileRows()[0].querySelectorAll("[data-kind='added']").length;
-    expect(drawn()).toBe(2000);
-    fireEvent.click(screen.getByRole("button", { name: t("reviewMoreLines").replace("{count}", "2,000") }));
-    fireEvent.click(screen.getByRole("button", { name: t("reviewMoreLines").replace("{count}", "1,000") }));
-    expect(drawn()).toBe(5000);
-    expect(screen.queryByRole("button", { name: /more lines/ })).toBeNull();
+    expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(5000);
+  });
+
+  it("builds only the lines and files near the view of a very large change", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly tell: (entries: unknown[]) => void) {}
+      // Only the first block of any run counts as in view.
+      observe(target: Element) {
+        if (target.previousElementSibling === null) this.tell([{ target, isIntersecting: true, rootBounds: null, boundingClientRect: { height: 0 } }]);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    const files = Array.from({ length: 3000 }, (_, at) => ({ path: `src/${at}.txt`, kind: "modified" as const, added: at === 0 ? 100_000 : 1, removed: 0 }));
+    listOnly(files, 100_000);
+    await renderPane();
+    expect(screen.getByText(t("gitChangedFiles").replace("{count}", "3000"))).toBeTruthy();
+    expect(fileRows()).toHaveLength(100);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: t("reviewShowLines") }));
+    });
+    expect(fileRows()[0].querySelectorAll("[data-kind='added']")).toHaveLength(100);
+    vi.unstubAllGlobals();
   });
 
   it("says so when a file's text cannot be read even by itself", async () => {
