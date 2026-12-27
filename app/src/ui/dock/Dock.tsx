@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { Icon, type IconName } from "../icons/Icon";
 import { IconButton } from "../IconButton";
 import { ResizeHandle } from "../ResizeHandle";
@@ -32,14 +32,14 @@ export interface DockProps {
   paneIcons?: Partial<Record<PaneId, IconName>>;
   /** A dot on a tab: ember while the agent works there, warn while it waits for the user. */
   paneBadges?: Partial<Record<PaneId, "ember" | "warn">>;
-  /** Kinds of tab the + button can add, such as the shells installed here. The button shows only with these. */
-  newMenu?: Array<{ id: string; label: string }>;
-  onNewPane?: (id: string) => void;
+  /** Opens the start page in a tab of its own. */
+  onNewPane?: () => void;
   isOverlay?: boolean;
   className?: string;
 }
 
 const DEFAULT_PANE_ICONS: Partial<Record<PaneId, IconName>> = {
+  start: "plus",
   plan: "check",
   file: "file-code",
   files: "folder-simple",
@@ -64,13 +64,11 @@ export function Dock({
   paneTitles = {},
   paneIcons = {},
   paneBadges = {},
-  newMenu = [],
   onNewPane,
   isOverlay = false,
   className = "",
 }: DockProps) {
   const { panes, active, split } = layout;
-  const [choosing, setChoosing] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -235,23 +233,7 @@ export function Dock({
           </div>
 
           <div className="flex items-center gap-0.5 flex-shrink-0">
-            {choosing &&
-              newMenu.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className="h-6 px-2 rounded-pill text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
-                  onClick={() => {
-                    setChoosing(false);
-                    onNewPane?.(entry.id);
-                  }}
-                >
-                  {entry.label}
-                </button>
-              ))}
-            {onNewPane && newMenu.length > 0 && (
-              <IconButton name={choosing ? "x" : "plus"} size="dense" label={t("terminalNew")} onClick={() => setChoosing((open) => !open)} />
-            )}
+            {onNewPane && <IconButton name="plus" size="dense" label={t("browserNewTab")} onClick={onNewPane} />}
             {onToggleMaximize && (
               <IconButton
                 name={isMaximized ? "arrows-in-simple" : "arrows-out-simple"}

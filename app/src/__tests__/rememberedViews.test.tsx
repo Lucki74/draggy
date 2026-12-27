@@ -9,7 +9,7 @@ import { translations } from "../translations";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 import { FIRST_LOAD } from "./helpers/waits";
 
-/** What someone picks in the Views menu holds for new chats, for the other chats and after a restart. */
+/** The transcript view, the open panes and a hidden right sidebar hold for new chats, the other chats and after a restart. */
 
 vi.mock("../terminal/xtermView", () => ({
   createTerminalView: async () => ({ write() {}, focus() {}, fit: () => ({ cols: 80, rows: 24 }), size: () => ({ cols: 80, rows: 24 }), selection: () => "", dispose() {} }),
@@ -66,7 +66,7 @@ async function open(mode: "chat" | "code") {
   localStorage.setItem("draggy_mode", mode);
   localStorage.setItem("draggy_workspace", mode === "code" ? "bikes" : "default");
   render(<App />);
-  await screen.findByRole("button", { name: /^Views/ }, FIRST_LOAD);
+  await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
   await screen.findAllByText("Yes.", undefined, FIRST_LOAD);
 }
 
@@ -78,25 +78,26 @@ async function restart(mode: "chat" | "code") {
   await open(mode);
 }
 
-async function pick(role: "menuitem" | "menuitemradio", name: string) {
-  fireEvent.click(screen.getByRole("button", { name: /^Views/ }));
-  const item = screen.getAllByRole(role).find((one) => one.textContent?.startsWith(name));
-  expect(item, name).toBeTruthy();
-  await act(async () => item!.click());
+const sidebar = () => within(document.querySelector<HTMLElement>("[data-region=sidebar]")!);
+const chatMenu = (title: string) => act(async () => void fireEvent.contextMenu(sidebar().getByText(title)));
+
+async function pickView(name: string) {
+  await chatMenu("Chat first");
+  await act(async () => screen.getByRole("menuitemradio", { name }).click());
 }
 
-function shownView() {
-  fireEvent.click(screen.getByRole("button", { name: /^Views/ }));
+/** The view a chat's menu checks. */
+async function shownView(title = "Chat second") {
+  await chatMenu(title);
   const on = screen.getAllByRole("menuitemradio").find((one) => one.getAttribute("aria-checked") === "true");
   const name = on?.textContent;
   fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   return name;
 }
 
-async function goTo(title: string) {
-  const sidebar = document.querySelector<HTMLElement>("[data-region=sidebar]")!;
-  await act(async () => within(sidebar).getByText(title).click());
-}
+const goTo = (title: string) => act(async () => sidebar().getByText(title).click());
+const press = (key: string) => act(async () => void fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey: true }));
+const toggle = (name: string) => act(async () => screen.getByRole("button", { name }).click());
 
 const newChat = (mode: "chat" | "code") => act(async () => void screen.getAllByRole("button", { name: new RegExp(`^${mode === "code" ? text.newSession : text.newDiscussion}`) })[0].click());
 const pane = (title: string) => screen.queryByRole("button", { name: `${text.closePane} ${title}` });
@@ -107,41 +108,41 @@ describe("the transcript view", () => {
 
   it("is Normal for someone who never picked one", async () => {
     await open("chat");
-    expect(shownView()).toBe(text.transcriptNormal);
+    expect(await shownView()).toBe(text.transcriptNormal);
     expect(screen.queryByText("Compare weekdays.")).toBeNull();
   });
 
   it.each([[text.transcriptThinking], [text.transcriptVerbose]])("%s stays in another chat, in a new one and after a restart", async (view) => {
     const thought = "Compare weekdays.";
     await open("chat");
-    await pick("menuitemradio", view);
+    await pickView(view);
     expect(screen.getAllByText(thought).length).toBeGreaterThan(0);
     await goTo("Chat second");
-    expect(shownView()).toBe(view);
+    expect(await shownView()).toBe(view);
     await newChat("chat");
     expect(screen.queryByText("Yes.")).toBeNull();
-    expect(shownView()).toBe(view);
+    expect(await shownView()).toBe(view);
     await restart("chat");
-    expect(shownView()).toBe(view);
+    expect(await shownView()).toBe(view);
     expect(screen.getAllByText(thought).length).toBeGreaterThan(0);
     expect(loadSettings().transcriptView).toBeTruthy();
   });
 
   it("goes back to Normal and stays there", async () => {
     await open("chat");
-    await pick("menuitemradio", text.transcriptVerbose);
-    await pick("menuitemradio", text.transcriptNormal);
+    await pickView(text.transcriptVerbose);
+    await pickView(text.transcriptNormal);
     await restart("chat");
-    expect(shownView()).toBe(text.transcriptNormal);
+    expect(await shownView()).toBe(text.transcriptNormal);
   });
 
   it("keeps the view an older version saved with a chat until one is picked", async () => {
     const chats = JSON.parse(localStorage.getItem(CHATS_KEY)!);
     localStorage.setItem(CHATS_KEY, JSON.stringify([{ ...chats[0], view: "verbose" }, chats[1]]));
     await open("chat");
-    expect(shownView()).toBe(text.transcriptVerbose);
-    await pick("menuitemradio", text.transcriptNormal);
-    expect(shownView()).toBe(text.transcriptNormal);
+    expect(await shownView("Chat first")).toBe(text.transcriptVerbose);
+    await pickView(text.transcriptNormal);
+    expect(await shownView("Chat first")).toBe(text.transcriptNormal);
   });
 });
 
@@ -149,15 +150,15 @@ describe("the panes", () => {
   beforeEach(() => saveChats("bikes"));
 
   it.each([
-    ["Files", text.projectFiles, text.projectFiles],
-    ["Diff", text.openDiff, text.diffPane],
-    ["Browser", text.browser, text.browser],
-    ["Terminal", text.terminal, text.terminal],
-    ["Plan", text.plan, text.plan],
-  ])("%s stays open in another chat and after a restart, until it is closed", async (_name, item, title) => {
+    [text.projectFiles, "F"],
+    [text.diffPane, "D"],
+    [text.browser, "B"],
+    [text.terminal, "T"],
+    [text.plan, "L"],
+  ])("%s stays open in another chat and after a restart, until it is closed", async (title, key) => {
     await open("code");
     expect(pane(title)).toBeNull();
-    await pick("menuitem", item);
+    await press(key);
     await paneShows(title);
     await goTo("Chat second");
     await paneShows(title);
@@ -174,9 +175,9 @@ describe("the panes", () => {
 
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {
     await open("code");
-    await pick("menuitem", text.terminal);
+    await press("T");
     await paneShows(text.terminal);
-    await pick("menuitem", text.projectFiles);
+    await press("F");
     await newChat("code");
     await paneShows(text.terminal);
     await paneShows(text.projectFiles);
@@ -186,7 +187,7 @@ describe("the panes", () => {
 
   it("that were closed in another chat are closed in this one too", async () => {
     await open("code");
-    await pick("menuitem", text.projectFiles);
+    await press("F");
     await goTo("Chat second");
     await act(async () => pane(text.projectFiles)!.click());
     await goTo("Chat first");
@@ -225,8 +226,56 @@ describe("the panes", () => {
   });
 });
 
+describe("a hidden right sidebar", () => {
+  beforeEach(() => saveChats("bikes"));
+
+  it("stays hidden in another chat and after a restart, and comes back with its panes", async () => {
+    await open("code");
+    await press("F");
+    await toggle(text.hideRightSidebar);
+    await goTo("Chat second");
+    expect(pane(text.projectFiles)).toBeNull();
+    await restart("code");
+    expect(pane(text.projectFiles)).toBeNull();
+
+    await toggle(text.showRightSidebar);
+    await paneShows(text.projectFiles);
+    await goTo("Chat second");
+    await paneShows(text.projectFiles);
+    await restart("code");
+    await paneShows(text.projectFiles);
+  });
+
+  it("starts the remembered terminal only once it shows", async () => {
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    await toggle(text.hideRightSidebar);
+    await restart("code");
+    expect(openShell).not.toHaveBeenCalled();
+    await toggle(text.showRightSidebar);
+    await paneShows(text.terminal);
+    expect(openShell).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows for a clicked link in that chat alone, and is hidden again after a restart", async () => {
+    await open("code");
+    await press("F");
+    await toggle(text.hideRightSidebar);
+    await act(async () => api.browserPaneOpen.emit());
+    await paneShows(text.browser);
+    await goTo("Chat second");
+    expect(screen.getByRole("button", { name: text.showRightSidebar })).toBeTruthy();
+    await goTo("Chat first");
+    expect(pane(text.browser)).toBeTruthy();
+    await restart("code");
+    expect(screen.getByRole("button", { name: text.showRightSidebar })).toBeTruthy();
+  });
+});
+
 it("reads damaged choices as never picked", () => {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ transcriptView: "loud", openPanes: ["files", "files", "terminal:7", 3] }));
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ transcriptView: "loud", openPanes: ["files", "files", "terminal:7", 3], dockHidden: "no" }));
   expect(loadSettings().transcriptView).toBeUndefined();
   expect(loadSettings().openPanes).toEqual(["files"]);
+  expect(loadSettings().dockHidden).toBe(false);
 });

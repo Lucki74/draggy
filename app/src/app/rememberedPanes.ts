@@ -1,10 +1,10 @@
 import { filePathOf, terminalIdOf, type DockLayout, type PaneId } from "./dockLayout";
 
-/** The panes the Views menu opens. A shell ends with the app, so what is remembered is "terminal", not its tab. */
+/** The panes the right sidebar can open. A shell ends with the app, so what is remembered is "terminal", not its tab. */
 export const VIEW_PANES = ["files", "diff", "browser", "terminal", "plan"] as const;
 export type ViewPane = (typeof VIEW_PANES)[number];
 
-/** The menu's name for a dock tab, or null for a tab the menu does not open, such as a file. */
+/** The kind of pane a dock tab is, or null for a file and the start page. */
 export function viewPaneOf(pane: PaneId): ViewPane | null {
   if (terminalIdOf(pane) !== null) return "terminal";
   return VIEW_PANES.find((one) => one === pane) ?? null;
@@ -18,7 +18,7 @@ export function sanitizeOpenPanes(raw: unknown): ViewPane[] {
 /** Remembers a pane as the last one picked, which is the one a new chat shows in front. */
 export const rememberPane = (open: readonly ViewPane[], pane: ViewPane): ViewPane[] => [...open.filter((one) => one !== pane), pane];
 
-/** The panes of the menu that one layout has and the next does not. */
+/** The kinds of pane that one layout has and the next does not. */
 export function closedPanes(before: DockLayout, after: DockLayout): ViewPane[] {
   const open = after.panes.map(viewPaneOf);
   return VIEW_PANES.filter((pane) => before.panes.some((one) => viewPaneOf(one) === pane) && !open.includes(pane));

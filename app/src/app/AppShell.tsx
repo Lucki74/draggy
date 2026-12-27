@@ -61,10 +61,12 @@ import {
   closePane,
   createDefaultDockLayout,
   filePane,
+  isDockOpen,
   migrateFilePane,
   openFilePane,
   openPane,
   type DockLayout,
+  type PaneId,
 } from "./dockLayout";
 import { closedPanes, keepWithChat, rememberPane, viewPaneOf, withRememberedPanes, type ViewPane } from "./rememberedPanes";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
@@ -98,7 +100,7 @@ import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
-import { nextView, TranscriptViewRevisionContext, viewOf, type TranscriptView } from "../chat/transcriptView";
+import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, viewOf, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend } from "../chat/agentPolicy";
@@ -139,6 +141,11 @@ interface AppShellProps {
   seedPrompt?: string;
   onSeedUsed?: () => void;
   openSettingsOn?: SettingsTab;
+}
+
+/** Puts the keyboard on the start page's first entry, once the page has been drawn. */
+function focusStartPage() {
+  setTimeout(() => document.querySelector<HTMLElement>("[data-start-page] button:enabled")?.focus(), 0);
 }
 
 /* Primary desktop window coordinator managing sessions, runtime bridges and dock layouts. */
@@ -994,13 +1001,7 @@ export default function AppShell({
       e.preventDefault();
       const next = nextView(transcriptView);
       setTranscriptView(next);
-      const label =
-        next === "normal"
-          ? t("transcriptNormal")
-          : next === "thinking"
-            ? t("transcriptThinking")
-            : t("transcriptVerbose");
-      setViewToast(`${t("viewMode")}: ${label}`);
+      setViewToast(`${t("viewMode")}: ${t(TRANSCRIPT_VIEW_LABEL[next])}`);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -1029,10 +1030,10 @@ export default function AppShell({
   const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
   const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
 
-  // The panes picked in the Views menu are open in every chat, and after a restart.
+  // The panes someone picks are open in every chat and after a restart, and so is the choice to hide the sidebar.
   const openPanes = settings.openPanes;
   const rememberOpen = useCallback(
-    (pane: ViewPane) => onUpdateSettings((current) => ({ ...current, openPanes: rememberPane(current.openPanes ?? [], pane) })),
+    (pane: ViewPane) => onUpdateSettings((current) => ({ ...current, openPanes: rememberPane(current.openPanes ?? [], pane), dockHidden: false })),
     [onUpdateSettings],
   );
   const forgetOpen = useCallback(
@@ -1044,6 +1045,10 @@ export default function AppShell({
       ),
     [onUpdateSettings],
   );
+
+  // Chats where the app or a clicked link opened something while the sidebar was hidden: it shows there alone.
+  const [shownHere, setShownHere] = useState<readonly string[]>([]);
+  const dockHidden = Boolean(settings.dockHidden) && !(currentChatId && shownHere.includes(currentChatId));
 
   const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>({});
 
@@ -1065,7 +1070,7 @@ export default function AppShell({
     }
     const canShow = (pane: ViewPane) =>
       pane === "browser" || (pane === "files" ? Boolean(dockRootPath) : mode === "code" && (pane !== "plan" || hasPlan));
-    return { ...withRememberedPanes(base, openPanes ?? [], canShow), width: rightPaneWidth };
+    return { ...withRememberedPanes(base, openPanes ?? [], canShow), width: rightPaneWidth, hidden: dockHidden };
   }, [
     currentSession?.dock,
     currentChatId,
@@ -1073,6 +1078,7 @@ export default function AppShell({
     canvasPath,
     rightPaneWidth,
     openPanes,
+    dockHidden,
     dockRootPath,
     mode,
     hasPlan,
@@ -1083,6 +1089,7 @@ export default function AppShell({
       if (currentChatId) {
         setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
         store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
+        if (currentDockLayout.hidden && !next.hidden) setShownHere((chats) => [...chats, currentChatId]);
       }
       const closed = closedPanes(currentDockLayout, next);
       if (closed.length) forgetOpen(closed);
@@ -1102,6 +1109,30 @@ export default function AppShell({
     },
     [currentDockLayout, rememberOpen, updateDockLayout],
   );
+
+  const dockUsable = panesUsable && !codeHome;
+  const dockOpen = dockUsable && isDockOpen(currentDockLayout);
+  const hideDock = useCallback(() => {
+    updateSettings({ dockHidden: true });
+    setShownHere([]);
+    // The open file would add its tab in the project's next chat. The tab saved here keeps it.
+    updateDockLayout(currentDockLayout);
+    closeCanvas();
+  }, [closeCanvas, currentDockLayout, updateDockLayout, updateSettings]);
+
+  const openStartPage = useCallback(() => {
+    updateSettings({ dockHidden: false });
+    updateDockLayout(openPane(currentDockLayout, "start"));
+    focusStartPage();
+  }, [currentDockLayout, updateDockLayout, updateSettings]);
+  const toggleDock = () => {
+    if (dockOpen) return hideDock();
+    // A remembered terminal has no tab until the sidebar shows, which is when its shell starts.
+    const startsShell = dockHidden && Boolean(openPanes?.includes("terminal")) && Boolean(active.rootPath);
+    if (!currentDockLayout.panes.length && !startsShell) return openStartPage();
+    updateSettings({ dockHidden: false });
+    if (currentDockLayout.active === "start") focusStartPage();
+  };
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.
   const prevPlan = useRef({ chat: currentChatId, has: hasPlan });
@@ -1206,6 +1237,7 @@ export default function AppShell({
   const wantsShell =
     Boolean(openPanes?.includes("terminal")) &&
     panesUsable &&
+    !dockHidden &&
     Boolean(active.rootPath) &&
     Boolean(currentChatId) &&
     !currentDockLayout.panes.some((pane) => viewPaneOf(pane) === "terminal");
@@ -1232,18 +1264,21 @@ export default function AppShell({
     const handleShortcuts = (e: KeyboardEvent) => {
       if (!modHeld(e) || !e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
+      const togglePane = (pane: PaneId, open: () => void) => {
+        e.preventDefault();
+        // A held key repeats, and each repeat would flip the dock.
+        if (e.repeat) return;
+        if (dockOpen && currentDockLayout.active === pane) hideDock();
+        else open();
+      };
       if (key === "f") {
-        e.preventDefault();
-        handleOpenFiles();
+        togglePane("files", handleOpenFiles);
       } else if (key === "d") {
-        e.preventDefault();
-        handleOpenDiff();
+        togglePane("diff", handleOpenDiff);
       } else if (key === "b") {
-        e.preventDefault();
-        handleOpenBrowser();
+        togglePane("browser", handleOpenBrowser);
       } else if (key === "l" && mode === "code" && viewMode === "chat") {
-        e.preventDefault();
-        pickPane("plan");
+        togglePane("plan", () => pickPane("plan"));
       } else if (key === "x") {
         e.preventDefault();
         handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1255,7 +1290,7 @@ export default function AppShell({
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, pickPane]);
+  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, pickPane, currentDockLayout, dockOpen, hideDock]);
 
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
@@ -1415,7 +1450,7 @@ export default function AppShell({
             },
           ]
         : []),
-      ...(currentDockLayout.active
+      ...(isDockOpen(currentDockLayout)
         ? [
             {
               id: "pane-close",
@@ -1534,6 +1569,8 @@ export default function AppShell({
         onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
+        dockOpen={dockOpen}
+        onToggleDock={dockUsable ? toggleDock : undefined}
         diffStats={
           codePanes && gitStatus
             ? {
@@ -1544,17 +1581,12 @@ export default function AppShell({
             : null
         }
         onOpenDiff={codePanes ? () => handleOpenDiff() : undefined}
-        onOpenFiles={panesUsable ? handleOpenFiles : undefined}
-        onOpenBrowser={panesUsable ? handleOpenBrowser : undefined}
-        onOpenTerminal={panesUsable && active.rootPath ? () => void handleOpenTerminal() : undefined}
         onOpenPlan={codePanes ? () => pickPane("plan") : undefined}
         planProgress={
           codePanes && currentChatId && runs.running.includes(currentChatId) && currentSession?.plan?.length
             ? planProgress(currentSession.plan, t)
             : null
         }
-        viewMode={transcriptView}
-        onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
       <KeyringNotice t={t} />
@@ -1681,6 +1713,8 @@ export default function AppShell({
           onRenameChat={(id, newTitle) => {
             store.updateSession(id, (s) => ({ ...s, title: newTitle }));
           }}
+          transcriptView={settings.transcriptView}
+          onChangeChatView={setTranscriptView}
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
@@ -1835,6 +1869,15 @@ export default function AppShell({
             <Dock
               layout={currentDockLayout}
               onLayoutChange={updateDockLayout}
+              onNewPane={openStartPage}
+              start={{
+                onOpenFiles: () => void handleOpenFiles(),
+                onOpenDiff: codePanes ? () => handleOpenDiff() : undefined,
+                onOpenBrowser: handleOpenBrowser,
+                onOpenTerminal: active.rootPath ? () => void handleOpenTerminal() : undefined,
+                onOpenPlan: codePanes ? () => pickPane("plan") : undefined,
+                hasPlan,
+              }}
               canvasPath={canvasPath}
               hasPlan={hasPlan}
               planItems={currentSession?.plan}

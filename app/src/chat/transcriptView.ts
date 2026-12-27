@@ -6,6 +6,13 @@ export type TranscriptView = "normal" | "thinking" | "verbose";
 
 export const TRANSCRIPT_VIEWS: readonly TranscriptView[] = ["normal", "thinking", "verbose"];
 
+/** Each view's name, as a translation key. */
+export const TRANSCRIPT_VIEW_LABEL = {
+  normal: "transcriptNormal",
+  thinking: "transcriptThinking",
+  verbose: "transcriptVerbose",
+} as const;
+
 /** The view after this one, as Ctrl+O steps through them. */
 export const nextView = (view: TranscriptView): TranscriptView =>
   TRANSCRIPT_VIEWS[(TRANSCRIPT_VIEWS.indexOf(view) + 1) % TRANSCRIPT_VIEWS.length];

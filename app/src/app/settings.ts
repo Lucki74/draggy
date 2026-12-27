@@ -92,6 +92,7 @@ export const defaultSettings: AppSettings = {
   displayCurrency: "USD",
   favoriteModels: [],
   openPanes: [],
+  dockHidden: false,
 };
 
 const DEFAULT_TEXT_SIZE = 13;
@@ -280,6 +281,7 @@ export function loadSettings(): AppSettings {
     migrated = true;
   }
   if ("openPanes" in parsed) parsed.openPanes = sanitizeOpenPanes(parsed.openPanes);
+  if ("dockHidden" in parsed) parsed.dockHidden = parsed.dockHidden === true;
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
     ? ({ ...defaultSettings, ...parsed } as AppSettings)

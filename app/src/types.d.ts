@@ -2292,8 +2292,10 @@ export interface AppSettings {
   favoriteModels?: string[];
   /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
   transcriptView?: import("./chat/transcriptView").TranscriptView;
-  /** The panes picked in the Views menu and not closed since, the last one picked at the end. */
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
   openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }

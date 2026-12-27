@@ -19,7 +19,7 @@ interface ShellTabsOptions {
   t: (key: string) => string;
 }
 
-/** Each shell is a tab in the dock. This opens them: from the + menu, from the Terminal item, and
+/** Each shell is a tab in the dock. This opens them: from the start page, from its shortcut, and
  * for a command a code block sends (which lands on a prompt and is never run). */
 export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange, onMessage, onDefaultShellGone, t }: ShellTabsOptions) {
   const latest = useRef({ workspaceId, layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t });
@@ -28,12 +28,14 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
   });
 
   const showTab = useCallback(
-    (id: string, inFront = true) => {
+    (id: string, restoring?: { inFront: boolean }) => {
       const { workspaceId: onScreen, layout: current, onLayoutChange: change } = latest.current;
       // A shell can take a moment to start, and the project on screen may be another one by then.
       if (onScreen !== workspaceId) return;
       const opened = openPane(current, terminalPane(id));
-      const next = inFront || !current.active ? opened : { ...opened, active: current.active, split: current.split };
+      const kept = restoring?.inFront === false && current.active ? { active: current.active, split: current.split } : {};
+      // A restored shell is not a reason to show a sidebar that was hidden while it started.
+      const next = restoring ? { ...opened, ...kept, hidden: current.hidden } : opened;
       latest.current.layout = next;
       change(next);
     },
@@ -47,7 +49,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
       const open = async () => {
         const running = restoring && sessionsFor(workspaceId).findLast((session) => !session.exited);
         if (running) {
-          showTab(running.id, restoring.inFront);
+          showTab(running.id, restoring);
           return running.id;
         }
         const { defaultShell: setting, onMessage: say, onDefaultShellGone: reset, t: text } = latest.current;
@@ -62,7 +64,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
           latest.current.defaultShell = undefined;
           reset?.();
         } else if (outcome.notice) say(outcome.notice);
-        showTab(outcome.id, restoring?.inFront);
+        showTab(outcome.id, restoring);
         return outcome.id;
       };
       const next = opening.current.then(open);
