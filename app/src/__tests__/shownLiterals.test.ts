@@ -35,7 +35,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "chat/RewindDialog.tsx", reason: "logged; the screen shows the check failure", literals: ['"checkpoint status unavailable"'] },
   { file: "chat/transcriptExport.ts", reason: "inside the exported transcript, which is English throughout", literals: ['"unknown error"'] },
-  { file: "chat/useChatSession.ts", reason: "caught; the screen shows unsupportedFile", literals: ['"Could not read file"'] },
+  { file: "chat/sendablePicture.ts", reason: "caught; the screen shows unreadableImage", literals: ['"Could not read file"', '"no canvas"'] },
   {
     file: "chat/widget.ts",
     reason: "the answer to a widget's call, not the screen",

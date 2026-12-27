@@ -14,7 +14,9 @@ const en = translations.en;
 const SENTENCE = en.photoNeedsEyes;
 const CHOOSE = en.chooseSeeingModel;
 
-const photo = (name = "cat.png") => new File(["pixels"], name, { type: "image/png" });
+/** Starts as a PNG does: any other picture would be drawn again, which needs a canvas. */
+const PIXELS = "\x89PNG\r\n\x1a\n";
+const photo = (name = "cat.png") => new File([Uint8Array.from(PIXELS, (char) => char.charCodeAt(0))], name, { type: "image/png" });
 const notes = () => new File(["buy milk"], "notes.txt", { type: "text/plain" });
 
 const GB = 1024 ** 3;
@@ -37,7 +39,7 @@ interface World {
 }
 
 function world({ installed = [local("blind.gguf"), local("eyes.gguf", "vision")], loaded = "blind.gguf", instances = [], models = {}, picked }: World = {}) {
-  const files = picked?.map((file) => ({ name: file.name, path: `/home/me/${file.name}`, size: 6, data: btoa("pixels") }));
+  const files = picked?.map((file) => ({ name: file.name, path: `/home/me/${file.name}`, size: PIXELS.length, data: btoa(PIXELS) }));
   const start = vi.fn();
   (window as unknown as { draggy: unknown }).draggy = {
     getSystemSpecs: async () => ({ cpu: "AMD", ram: 16, vram: 8 }),
@@ -96,7 +98,8 @@ const paste = (...files: File[]) => {
 const sendButton = () => screen.getByRole<HTMLButtonElement>("button", { name: en.send });
 
 beforeEach(() => {
-  vi.stubGlobal("createImageBitmap", async () => ({ width: 4, height: 4, close: () => {} }));
+  vi.stubGlobal("Image", class { decode = async () => {}; });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:photo", revokeObjectURL: () => {} }));
   forgetRemoteModelInfo();
 });
 
@@ -133,6 +136,15 @@ describe("a photo and a model that cannot see", () => {
     paste(photo());
     await screen.findByText(SENTENCE);
     expect(document.querySelector('input[type="file"]')?.getAttribute("accept")).toContain(".png");
+  });
+
+  it("says what to save an iPhone photo as where the web view cannot read it", async () => {
+    vi.stubGlobal("Image", class { decode = async () => { throw new Error("The source image cannot be decoded."); }; });
+    world();
+    mount();
+    paste(photo("IMG_0001.HEIC"));
+    expect(await screen.findByText(/save IMG_0001\.HEIC as \.jpg and attach that/)).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "IMG_0001.HEIC" })).toBeNull();
   });
 
   it("says it once for several photos, and keeps a document beside them", async () => {
