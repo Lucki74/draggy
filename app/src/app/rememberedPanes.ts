@@ -25,7 +25,7 @@ export function closedPanes(before: DockLayout, after: DockLayout): ViewPane[] {
 }
 
 /** A pane the app opened by itself, such as the browser for a clicked link: it stays with its chat. */
-export const keepWithChat = (layout: DockLayout, pane: ViewPane): DockLayout => ({
+export const keepWithChat = (layout: DockLayout, pane: Exclude<ViewPane, "terminal">): DockLayout => ({
   ...layout,
   ownPanes: [...(layout.ownPanes ?? []).filter((one) => one !== pane), pane],
 });
