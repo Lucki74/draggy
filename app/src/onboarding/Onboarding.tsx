@@ -390,14 +390,18 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     }
   };
 
+  // Only a model of Draggy's own runs on the engine, so with another one chosen its failure holds nobody up.
+  const engineFailed = download.engine.phase === "error";
+  const engineLater = engineFailed && path !== "local";
+
   const parts: Part[] = [
     {
       id: "engine",
       label: t("onbPartEngine"),
       icon: "cpu" as const,
-      state: phaseState(download.engine.phase),
+      state: engineLater ? "later" : phaseState(download.engine.phase),
       percent: download.engine.percent,
-      error: download.engine.phase === "error" ? t("missingGgufEngine") : undefined,
+      error: engineFailed ? t(engineLater ? "onbEngineLater" : "missingGgufEngine") : undefined,
       onRetry: download.retry,
     },
     ...(download.modelless
@@ -460,7 +464,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   }
 
   const open = () => {
-    if (withoutOwnModel(path)) {
+    // With both, Draggy's own model could not answer without the engine, so the app opens on the provider's.
+    if (withoutOwnModel(path) || engineLater) {
       if (providerModel) void finish("provider", providerModel);
     } else if (skipped.has("model") || !download.model.filename) void finish("skipped", "");
     else void finish(path, download.model.filename);
