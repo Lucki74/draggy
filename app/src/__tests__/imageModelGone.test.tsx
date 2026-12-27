@@ -44,6 +44,7 @@ const open = (list: CloudImageList, provider: string, model: string) => {
 it("says a saved image model is gone when its provider makes no pictures, and still lets the reader pick Automatic", async () => {
   const onUpdate = open({ providers: [], unconnected: [OPENAI] }, "together", "black-forest-labs/FLUX.2-pro");
   expect(await screen.findByText(/^black-forest-labs\/FLUX\.2-pro is no longer available\. Pick another image model/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Image model" }).textContent).toBe("black-forest-labs/FLUX.2-pro");
   fireEvent.click(screen.getByRole("button", { name: "Image model" }));
   fireEvent.click(screen.getByRole("option", { name: "Automatic" }));
   expect(onUpdate).toHaveBeenCalledWith({ imageModel: { source: "local", model: "" } });

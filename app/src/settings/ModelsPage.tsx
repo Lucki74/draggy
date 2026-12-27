@@ -225,12 +225,15 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             <Select
               label={t("imageModel")}
               value={encodeImageChoice(settings.imageModel)}
-              options={imageModelOptions({
-                localModels: imageModels.map((entry) => ({ id: entry.id, label: imageModelLabel(entry) })),
-                cloud: cloudImage,
-                automaticLabel: t("automatic"),
-                localLabel: t("draggyEngine"),
-              })}
+              options={[
+                ...imageModelOptions({
+                  localModels: imageModels.map((entry) => ({ id: entry.id, label: imageModelLabel(entry) })),
+                  cloud: cloudImage,
+                  automaticLabel: t("automatic"),
+                  localLabel: t("draggyEngine"),
+                }),
+                ...(imageProblem ? [{ id: encodeImageChoice(settings.imageModel), label: settings.imageModel.model, disabled: true }] : []),
+              ]}
               onChange={(value) => onUpdate({ imageModel: decodeImageChoice(value) })}
             />
           )}
