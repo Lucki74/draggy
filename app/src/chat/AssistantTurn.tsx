@@ -429,7 +429,6 @@ export function AssistantTurn({
             <TurnTime key="time" turnId={msg.id} running={runningNow} durationMs={displayMsg.metrics?.totalMs} t={t} />
           ) : null,
           ...segments.map(drawSegment),
-          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           (!isFailed || hasGeneratedText) && !bodyInStep ? (
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
               {live ? (
@@ -444,6 +443,8 @@ export function AssistantTurn({
               )}
             </div>
           ) : null,
+          // After the reply text: before it, React would move the text past this once it is no longer a step.
+          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           isFailed ? (
             <div
               key="failure"

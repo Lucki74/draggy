@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { defaultSettings } from "../app/settings";
 import { withImageTokens } from "../chat/AnswerImage";
@@ -8,12 +8,15 @@ import { MARKDOWN_COMPONENTS } from "../chat/markdown";
 import { SettledMarkdown } from "../chat/SettledMarkdown";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
 import { blockStarts } from "../chat/streamReveal";
-import type { Message } from "../types";
+import type { Message, SearchStep } from "../types";
 import { withoutControlChars } from "../utils";
 
 /** A reply is shown as the model wrote it: code stays code, and TeX between its own marks becomes math. */
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const settled = (source: string) =>
   render(<SettledMarkdown source={source} components={MARKDOWN_COMPONENTS} />).container;
@@ -27,21 +30,42 @@ const PATTERN = String.raw`/foo\(bar\)\[0\]/`;
 
 describe("a whole reply", () => {
   const ignore = () => undefined;
-  const reply = (written: string, live: boolean) => {
-    const message: Message = { id: "a1", role: "assistant", content: `Done\u0007: \`${PATTERN}\`` };
-    const step = { id: "s1", type: "text" as const, content: written, isComplete: true };
-    return render(
-      <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={live} isGenerating={live}
+  const turn = (steps: SearchStep[], text: string, live: boolean) => {
+    const message: Message = { id: "a1", role: "assistant", content: text };
+    return (
+      <AssistantTurn msg={message} displayMsg={message} idx={1} text={text} steps={steps} live={live} isGenerating={live}
         isLast onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
-        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />,
-    ).container;
+        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />
+    );
   };
+  const reply = (written: string, live: boolean) =>
+    render(turn([{ id: "s1", type: "text", content: written, isComplete: true }], `Done\u0007: \`${PATTERN}\``, live)).container;
 
   it.each([false, true])("keeps its code and an unreadable character (live: %s)", (live) => {
     const root = reply(`Caf\uFFFD, see\n\n\`\`\`js\n${PATTERN}\n\`\`\``, live);
     expect(root.textContent).toContain("Caf\uFFFD, see");
     expect(root.textContent).toContain("Done: ");
     expect(root.textContent?.split(PATTERN)).toHaveLength(3);
+  });
+
+  // Taking an element out and putting it back starts its fade again and loads a frame in it anew.
+  it.each([
+    ["list", "ol", "1. One\n2. Two\n\nAnd more."],
+    ["table", "table", "| a |\n| - |\n| One |\n\nAnd more."],
+    ["quote", "blockquote", "> One\n\nAnd more."],
+    ["code block", "pre", "```js\nconst one = 1;\n```\n\nAnd more."],
+  ])("leaves a finished %s in the page when the model is done", (_, tag, written) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: ignore, removeEventListener: ignore }));
+    const view = render(turn([{ id: "s1", type: "text", content: written, isComplete: false }], "", true));
+    const block = view.container.querySelector(tag);
+    expect(block).toBeTruthy();
+
+    const changes = new MutationObserver(ignore);
+    changes.observe(view.container, { childList: true, subtree: true });
+    view.rerender(turn([], written, true));
+    const taken = changes.takeRecords().flatMap((change) => [...change.removedNodes]);
+    expect(taken.filter((node) => node.contains(block))).toEqual([]);
+    expect(view.container.querySelector(tag)).toBe(block);
   });
 });
 
