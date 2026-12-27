@@ -66,6 +66,7 @@ import {
   THINK_CLOSER_RE,
   THINK_TAG_RE,
   parseToolCall,
+  stripThought,
   stripToolSyntax,
 } from "../toolParsing";
 
@@ -304,11 +305,12 @@ ${work}`;
     if (results.length > 0) content += `\n\n${TOOL_RESULTS_HEADING}\n${results.join("\n\n")}`;
   }
 
-  // A reply that holds its thinking between tags already carries it in its text.
+  // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+  const inText = (thought: string) => THINK_TAG_RE.test(message.content || "") && message.content.includes(thought);
   const thinking =
-    keepThinking && message.role === "assistant" && extractThought(message.content || "") === null
+    keepThinking && message.role === "assistant"
       ? (message.steps ?? [])
-          .filter((step) => step.type === "thinking" && step.content.trim())
+          .filter((step) => step.type === "thinking" && step.content.trim() && !inText(step.content))
           .map((step) => step.content)
           .join("\n\n")
       : "";
@@ -1747,11 +1749,14 @@ async function runTurn(
   let fullFinalContent = request.seed?.content ?? "";
   let fullFinalTextContent = request.seed?.textContent ?? "";
 
+  /** Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote. */
+  let thoughtApart = false;
+
   /** Trimming is right for a fresh reply and wrong for a continued one: that space is the only
    * thing keeping the joined words apart. Runaway repetition loops are trimmed first. */
   const cleanText = (raw: string): string => {
     const trimmed = stripWorkRecap(detectRepetition(raw).trimmedText);
-    const cleaned = cleanStream && !THINK_TAG_RE.test(trimmed) ? trimmed.trim() : stripToolSyntax(trimmed);
+    const cleaned = cleanStream ? (thoughtApart ? trimmed : stripThought(trimmed)).trim() : stripToolSyntax(trimmed, thoughtApart);
     if (!cleaned || !request.isContinuation) return cleaned;
     return /^\s/.test(raw) ? " " + cleaned : cleaned;
   };
@@ -2104,6 +2109,7 @@ async function runTurn(
       let rawChunk = "";
       let thinkingText = "";
       let currentThought = "";
+      const thoughtSoFar = () => (thoughtApart ? thinkingText : (extractThought(rawChunk) ?? currentThought));
       let textContent = "";
       let toolMatch: string | null = null;
       let maybeToolCall = false;
@@ -2200,6 +2206,7 @@ async function runTurn(
           if (thinkingAdded) {
             if (thinkStartTime === null) thinkStartTime = performance.now();
             thinkingText += thinkingAdded;
+            if (thinkingAdded.trim()) thoughtApart = true;
           }
           // A tool call ends the reasoning just as reply text does; the timer stops there.
           if (toolAdded && thinkStartTime !== null && thoughtTime === null) {
@@ -2219,7 +2226,7 @@ async function runTurn(
             const scanned = rawChunk.slice(scanFrom);
             if (!writesFile && scanned.includes("create_file")) writesFile = true;
 
-            if (!thinkingText) {
+            if (!thoughtApart) {
               const closes = THINK_CLOSER_RE.test(scanned);
               if (thinkStartTime === null && THINK_TAG_RE.test(scanned)) {
                 // A closing tag alone ends reasoning that began with the reply.
@@ -2320,7 +2327,7 @@ async function runTurn(
             lastUpdateTime = now;
             lastEmittedLength = emitted;
 
-            currentThought = thinkingText || (extractThought(rawChunk) ?? currentThought);
+            currentThought = thoughtSoFar();
             textContent = cleanText(rawChunk);
 
             patchStep(thinkStepId, {
@@ -2436,7 +2443,7 @@ async function runTurn(
       }
       fitRetries = 0;
 
-      currentThought = thinkingText || (extractThought(rawChunk) ?? currentThought);
+      currentThought = thoughtSoFar();
       if (!nativeTools && !toolMatch) toolMatch = detectToolCall(rawChunk);
       const postLoop = detectRepetition(rawChunk);
       if (postLoop.hasLoop) rawChunk = postLoop.trimmedText;

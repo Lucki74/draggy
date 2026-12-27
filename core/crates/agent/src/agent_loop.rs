@@ -27,7 +27,7 @@ use crate::live_turn::LiveTurn;
 use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
     ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought, has_think_closer,
-    has_think_tag, has_tool_marker_across, parse_tool_call,
+    has_think_tag, has_tool_marker_across, parse_tool_call, strip_thought,
 };
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
@@ -551,18 +551,17 @@ pub fn to_wire_message_with_videos(
         }
     }
 
-    // A reply that holds its thinking between tags already carries it in its text.
-    let thinking = if keep_thinking
-        && message.role == "assistant"
-        && extract_thought(&message.content).is_none()
-    {
+    // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+    let in_text =
+        |thought: &str| message.content.contains(thought) && has_think_tag(&message.content);
+    let thinking = if keep_thinking && message.role == "assistant" {
         let parts: Vec<&str> = message
             .steps
             .iter()
             .flatten()
             .filter(|step| step.kind == "thinking")
             .filter_map(|step| step.content.as_deref())
-            .filter(|text| !trim_js(text).is_empty())
+            .filter(|text| !trim_js(text).is_empty() && !in_text(text))
             .collect();
         parts.join("\n\n")
     } else {
@@ -1897,8 +1896,8 @@ struct Pass {
 
 impl Pass {
     /// The reasoning so far: what came in its own field, else what the reply holds between tags.
-    fn read_thought(&mut self) {
-        if !self.thinking_text.is_empty() {
+    fn read_thought(&mut self, thought_apart: bool) {
+        if thought_apart {
             self.current_thought.clone_from(&self.thinking_text);
         } else if let Some(thought) = extract_thought(&self.raw) {
             self.current_thought = thought;
@@ -1922,6 +1921,8 @@ struct Turn<'a> {
     ports: Ports<'a>,
     parser: ToolParser,
     prepared: PreparedTurn,
+    /// Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote.
+    thought_apart: bool,
     /// The mode the turn started in, and the one that holds for the call being checked.
     start_mode: PermissionMode,
     mode: PermissionMode,
@@ -2184,6 +2185,7 @@ impl<'a> Turn<'a> {
             fixed_context: request.profile.fixed_context,
             wire: prepared.wire.clone(),
             prepared,
+            thought_apart: false,
             ports,
             parser,
             start_mode: mode,
@@ -2783,7 +2785,7 @@ impl<'a> Turn<'a> {
         }
         self.fit_retries = 0;
 
-        pass.read_thought();
+        pass.read_thought(self.thought_apart);
         if !self.prepared.native_tools && pass.tool_match.is_none() {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
@@ -2959,6 +2961,7 @@ impl<'a> Turn<'a> {
                     pass.think_start = Some(self.ports.clock.now_ms());
                 }
                 pass.thinking_text.push_str(&thinking_added);
+                self.thought_apart |= !trim_js(&thinking_added).is_empty();
             }
 
             if !added.is_empty() {
@@ -2971,7 +2974,7 @@ impl<'a> Turn<'a> {
                 pass.file_in_text = pass.file_in_text
                     || utf16_suffix(&pass.raw, added_len + FILE_TOOL.len() - 1).contains(FILE_TOOL);
 
-                if pass.thinking_text.is_empty() {
+                if !self.thought_apart {
                     let fresh = utf16_suffix(&pass.raw, added_len + "</think>".len() - 1);
                     let closes = has_think_closer(fresh);
                     if pass.think_start.is_none() && has_think_tag(fresh) {
@@ -3037,7 +3040,7 @@ impl<'a> Turn<'a> {
             if pass.last_emitted != Some(emitted) {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
-                pass.read_thought();
+                pass.read_thought(self.thought_apart);
                 pass.text_content = self.clean_text(&pass.raw);
                 let thought_time = pass
                     .thought_time
@@ -4308,10 +4311,12 @@ impl<'a> Turn<'a> {
     fn clean_text(&self, raw: &str) -> String {
         let looped = find_repetition(raw);
         let trimmed = strip_work_recap(looped.as_ref().map_or(raw, |found| &found.trimmed_text));
-        let cleaned = if self.prepared.clean_stream && !has_think_tag(&trimmed) {
+        let cleaned = if !self.prepared.clean_stream {
+            self.parser.strip(&trimmed, self.thought_apart)
+        } else if self.thought_apart {
             trim_js(&trimmed).to_string()
         } else {
-            self.parser.strip(&trimmed)
+            trim_js(&strip_thought(&trimmed)).to_string()
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;

@@ -4,7 +4,9 @@
 use serde_json::{Map, Value};
 
 use crate::AgentError;
-use crate::js::{CaseFold, Flags, JsRegex, escape_js_literal, match_js_ci, trim_js, utf16_suffix};
+use crate::js::{
+    CaseFold, Flags, JsRegex, escape_js_literal, is_js_space, match_js_ci, trim_js, utf16_suffix,
+};
 use crate::json;
 use crate::partial_args::parse_partial_args;
 
@@ -33,12 +35,7 @@ const BARE_NAMED_JSON: &str = r#"\{\s*"name"\s*:\s*"(?:NAMES_HERE)"\s*,\s*"(?:ar
 const REACT_ATTRIBUTE: &str = r"<tool\s+([a-zA-Z0-9_]+)\s*=\s*(\{[\s\S]*?\})\s*\/?>?";
 
 /// The patterns `strip` removes, in the order the TypeScript applies them. Each one replaces every match.
-const STRIP_PATTERNS: [&str; 11] = [
-    r"<think>[\s\S]*?<\/think>",
-    r"<think>[\s\S]*$",
-    r"\[THINK\][\s\S]*?\[\/THINK\]",
-    r"^\s*\[THINK\][\s\S]*$",
-    r"^[\s\S]*(?:<\/think>|\[\/THINK\])",
+const STRIP_PATTERNS: [&str; 6] = [
     r"<(?:tool|tool_call|function|invoke|NAMES_HERE)>[\s\S]*?(<\/(?:tool|tool_call|function|invoke|NAMES_HERE)>|$)",
     r"<(?:NAMES_HERE)\s*\{[\s\S]*?\}\}?>?",
     r#"\{\s*"name"\s*:\s*"(?:NAMES_HERE)"[\s\S]*?\}\s*\}"#,
@@ -179,9 +176,14 @@ impl ToolParser {
     }
 
     /// The visible reply with tool syntax, think blocks and leaked envelopes removed. Code is left alone.
-    pub fn strip(&self, raw: &str) -> String {
+    /// `thought_apart`: the reasoning came in a field of its own, so a tag in the reply is text.
+    pub fn strip(&self, raw: &str, thought_apart: bool) -> String {
         let (masked, stored) = protect_code(raw);
-        let mut text = masked;
+        let mut text = if thought_apart {
+            masked
+        } else {
+            split_thought(&masked).1
+        };
         for pattern in &self.strip_patterns {
             text = pattern.replace_all(&text, "");
         }
@@ -371,23 +373,109 @@ fn restore_code(text: &str, stored: &[String]) -> String {
     out
 }
 
-const THINK_PAIR: (&str, &str) = ("<think>", "</think>");
-/// Mistral's own pair, read only at the start of a reply, since a bracketed word can be prose.
-const BRACKET_PAIR: (&str, &str) = ("[THINK]", "[/THINK]");
+/// Every tag that opens or closes reasoning: the usual pair, and Mistral's own in brackets.
+const THINK_TAGS: [&str; 4] = ["<think>", "</think>", "[THINK]", "[/THINK]"];
 
-/// Whether the text carries a tag that opens or closes reasoning, in any letter case.
+/// A tag of `THINK_TAGS` found in a text.
+#[derive(Clone, Copy)]
+struct ThinkTag {
+    start: usize,
+    end: usize,
+    closes: bool,
+    bracket: bool,
+}
+
+/// The tags in `text`, in any letter case, from left to right.
+fn think_tags(text: &str) -> impl Iterator<Item = ThinkTag> + '_ {
+    text.match_indices(['<', '[']).filter_map(|(start, _)| {
+        THINK_TAGS.iter().find_map(|tag| {
+            let end = start + tag.len();
+            let written = text.as_bytes().get(start..end)?;
+            written
+                .eq_ignore_ascii_case(tag.as_bytes())
+                .then_some(ThinkTag {
+                    start,
+                    end,
+                    closes: tag.as_bytes()[1] == b'/',
+                    bracket: tag.starts_with('['),
+                })
+        })
+    })
+}
+
+/// Whether the text carries a tag that opens or closes reasoning.
 pub fn has_think_tag(text: &str) -> bool {
-    has_think_closer(text)
-        || [THINK_PAIR.0, BRACKET_PAIR.0]
-            .iter()
-            .any(|tag| find_ascii_ci(text, tag).is_some())
+    think_tags(text).next().is_some()
 }
 
 /// Whether the text carries a tag that closes reasoning.
 pub fn has_think_closer(text: &str) -> bool {
-    [THINK_PAIR.1, BRACKET_PAIR.1]
-        .iter()
-        .any(|tag| find_ascii_ci(text, tag).is_some())
+    think_tags(text).any(|tag| tag.closes)
+}
+
+/// Whether the tag at `start` stands where a model puts its own: first on its line, or right behind a word. Prose that
+/// names a tag puts a space, a quote or a bracket before it.
+fn meant_as_tag(text: &str, start: usize) -> bool {
+    let line = text[..start].rsplit('\n').next().unwrap_or("");
+    trim_js(line).is_empty()
+        || line.chars().next_back().is_some_and(|last| {
+            !is_js_space(last)
+                && !matches!(
+                    last,
+                    '"' | '\''
+                        | '`'
+                        | '\u{201c}'
+                        | '\u{201d}'
+                        | '\u{2018}'
+                        | '\u{2019}'
+                        | '\u{ab}'
+                        | '('
+                        | '['
+                        | '{'
+                        | '*'
+                )
+        })
+}
+
+/// Splits a reply that carries its reasoning between tags into the first of it and the answer. `text` has its code
+/// masked.
+fn split_thought(text: &str) -> (Option<&str>, String) {
+    let mut thought = None;
+    let mut answer = String::new();
+    let mut at = 0;
+    let tags: Vec<ThinkTag> = think_tags(text).collect();
+    for (position, tag) in tags.iter().enumerate() {
+        if tag.start < at {
+            continue;
+        }
+        if tag.closes {
+            // Many chat templates write the opening tag themselves, so only the closing one reaches the reply.
+            if thought.is_none() && meant_as_tag(text, tag.start) {
+                thought = Some(&text[..tag.start]);
+                at = tag.end;
+            }
+            continue;
+        }
+        let before = &text[at..tag.start];
+        // Mistral's pair counts only before the answer, since a bracketed word can be prose.
+        if tag.bracket && !(trim_js(&answer).is_empty() && trim_js(before).is_empty()) {
+            continue;
+        }
+        let closer = tags[position + 1..]
+            .iter()
+            .find(|later| later.closes && later.bracket == tag.bracket);
+        if !meant_as_tag(text, tag.start)
+            && !closer.is_some_and(|closer| meant_as_tag(text, closer.start))
+        {
+            continue;
+        }
+        let end = closer.map_or(text.len(), |closer| closer.start);
+        thought = thought.or(Some(&text[tag.end..end]));
+        answer.push_str(before);
+        at = closer.map_or(text.len(), |closer| closer.end);
+    }
+    answer.push_str(&text[at..]);
+    (thought, answer)
 }
 
 /// `extractThought`: the reasoning a reply carries between tags, closed or still open while streaming. A tag inside
@@ -397,35 +485,18 @@ pub fn extract_thought(raw: &str) -> Option<String> {
         return None;
     }
     let (masked, stored) = protect_code(raw);
-    let after = |text: &str, (open, close): (&str, &str)| {
-        let body = &text[find_ascii_ci(text, open)? + open.len()..];
-        let end = find_ascii_ci(body, close).unwrap_or(body.len());
-        Some(body[..end].to_string())
-    };
-    let starts_in_brackets = trim_js(&masked)
-        .get(..BRACKET_PAIR.0.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(BRACKET_PAIR.0));
-    let thought = after(&masked, THINK_PAIR)
-        .or_else(|| starts_in_brackets.then(|| after(&masked, BRACKET_PAIR))?)
-        .or_else(|| unopened_thought(&masked).map(str::to_string))?;
-    Some(restore_code(&thought, &stored))
+    split_thought(&masked)
+        .0
+        .map(|thought| restore_code(thought, &stored))
 }
 
-/// All up to the last closing tag. Many chat templates write the opening one themselves, so it never reaches the reply.
-fn unopened_thought(text: &str) -> Option<&str> {
-    let lower = text.to_ascii_lowercase();
-    let end = [THINK_PAIR.1, "[/think]"]
-        .iter()
-        .filter_map(|tag| lower.rfind(tag))
-        .max()?;
-    Some(&text[..end])
-}
-
-fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+/// `stripThought`: a reply without the reasoning it carries between tags.
+pub fn strip_thought(raw: &str) -> String {
+    if !has_think_tag(raw) {
+        return raw.to_string();
+    }
+    let (masked, stored) = protect_code(raw);
+    restore_code(&split_thought(&masked).1, &stored)
 }
 
 /// `parseToolCall`: strips a code fence, reads the first `{` to the last `}`, and picks out the name and arguments.

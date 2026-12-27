@@ -4145,6 +4145,157 @@
         "raw": "The tag `</think>` closes it."
       },
       "expected": "The tag `</think>` closes it."
+    },
+    {
+      "name": "strip: reasoning in its own field, prose that names the closing tag",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Generation has to stop at </think> in plain prose.",
+        "thoughtApart": true
+      },
+      "expected": "Generation has to stop at </think> in plain prose."
+    },
+    {
+      "name": "strip: reasoning in its own field, prose that names the opening tag",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Write <think> first. The rest of the reply stays.",
+        "thoughtApart": true
+      },
+      "expected": "Write <think> first. The rest of the reply stays."
+    },
+    {
+      "name": "strip: reasoning in its own field, a closing tag that would count without it",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "It ends with\n</think>\nand goes on.",
+        "thoughtApart": true
+      },
+      "expected": "It ends with\n</think>\nand goes on."
+    },
+    {
+      "name": "strip: reasoning in its own field, tags in backticks",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Use `<think>` and `</think>`.",
+        "thoughtApart": true
+      },
+      "expected": "Use `<think>` and `</think>`."
+    },
+    {
+      "name": "strip: prose that names the closing tag",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Generation has to stop at </think> in plain prose."
+      },
+      "expected": "Generation has to stop at </think> in plain prose."
+    },
+    {
+      "name": "think: prose that names the closing tag",
+      "input": {
+        "op": "thought",
+        "raw": "Generation has to stop at </think> in plain prose."
+      },
+      "expected": null
+    },
+    {
+      "name": "strip: prose that names the opening tag",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Write <think> first. The rest of the reply stays."
+      },
+      "expected": "Write <think> first. The rest of the reply stays."
+    },
+    {
+      "name": "think: prose that names the opening tag",
+      "input": {
+        "op": "thought",
+        "raw": "Write <think> first. The rest of the reply stays."
+      },
+      "expected": null
+    },
+    {
+      "name": "strip: prose that names both tags",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Put it between <think> and </think> tags."
+      },
+      "expected": "Put it between <think> and </think> tags."
+    },
+    {
+      "name": "think: prose that names both tags",
+      "input": {
+        "op": "thought",
+        "raw": "Put it between <think> and </think> tags."
+      },
+      "expected": null
+    },
+    {
+      "name": "strip: a leaked thought with the closing tag on a line of its own",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "We need the capital of France.\n</think>\n\nParis."
+      },
+      "expected": "Paris."
+    },
+    {
+      "name": "think: a leaked thought with the closing tag on a line of its own",
+      "input": {
+        "op": "thought",
+        "raw": "We need the capital of France.\n</think>\n\nParis."
+      },
+      "expected": "We need the capital of France.\n"
+    },
+    {
+      "name": "strip: only the first closing tag ends a leaked thought",
+      "input": {
+        "op": "strip",
+        "names": [
+          "read_url"
+        ],
+        "raw": "Two and two.</think>Four. The tag is\n</think>\nas said."
+      },
+      "expected": "Four. The tag is\n</think>\nas said."
+    },
+    {
+      "name": "think: only the first closing tag ends a leaked thought",
+      "input": {
+        "op": "thought",
+        "raw": "Two and two.</think>Four. The tag is\n</think>\nas said."
+      },
+      "expected": "Two and two."
+    },
+    {
+      "name": "think: a closing tag that begins a line counts, even where prose meant to name it",
+      "input": {
+        "op": "thought",
+        "raw": "It ends with\n</think>\nand goes on."
+      },
+      "expected": "It ends with\n"
     }
   ]
 }
