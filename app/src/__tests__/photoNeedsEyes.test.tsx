@@ -17,7 +17,11 @@ const CHOOSE = en.chooseSeeingModel;
 const photo = (name = "cat.png") => new File(["pixels"], name, { type: "image/png" });
 const notes = () => new File(["buy milk"], "notes.txt", { type: "text/plain" });
 
-const local = (filename: string, ...extra: string[]) => ({ filename, size: 1, capabilities: ["completion", "tools", ...extra] });
+const GB = 1024 ** 3;
+const local = (filename: string, ...extra: string[]) => ({ filename, size: 5 * GB, capabilities: ["completion", "tools", ...extra] });
+const onlyBlind = [local("blind.gguf")];
+/** More than the 8 GB card and 16 GB of memory of the computer in these tests. */
+const huge = { ...local("huge.gguf", "vision"), size: 60 * GB };
 const instance = (id: string, label: string, over: Partial<ProviderInstance> = {}) =>
   ({ id, type: id, label, name: id, kind: "cloud", enabled: true, pinnedModels: ["seer"], hasKey: true, needsKey: true, ...over }) as ProviderInstance;
 const seer = (id: string, over: Partial<ProviderModel> = {}) =>
@@ -36,6 +40,7 @@ function world({ installed = [local("blind.gguf"), local("eyes.gguf", "vision")]
   const files = picked?.map((file) => ({ name: file.name, path: `/home/me/${file.name}`, size: 6, data: btoa("pixels") }));
   const start = vi.fn();
   (window as unknown as { draggy: unknown }).draggy = {
+    getSystemSpecs: async () => ({ cpu: "AMD", ram: 16, vram: 8 }),
     gguf: { listModels: async () => installed, status: async () => ({ running: true, model: `/models/${loaded}` }), start },
     providers: {
       list: async () => instances,
@@ -199,7 +204,7 @@ describe("the way to a model that sees", () => {
   const anthropic = instance("anthropic", "Anthropic");
 
   it("switches with one click, keeps photo and question, and then sends both", async () => {
-    world({ instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
+    world({ installed: onlyBlind, instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
     const { onSelectModel, onSendMessage } = mount();
     fireEvent.change(field(), { target: { value: "What is this?" } });
     paste(photo());
@@ -214,11 +219,36 @@ describe("the way to a model that sees", () => {
     expect(onSendMessage).toHaveBeenCalledWith("What is this?", [expect.objectContaining({ name: "cat.png", type: "image/png" })], undefined);
   });
 
-  it("prefers the model that is loaded here to one in the cloud", async () => {
-    world({ loaded: "eyes.gguf", instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
+  it("prefers the model that is loaded here to one that is only installed", async () => {
+    const installed = [local("blind.gguf"), local("asleep.gguf", "vision"), local("eyes.gguf", "vision")];
+    world({ installed, loaded: "eyes.gguf", instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
     mount();
     paste(photo());
     expect(await screen.findByRole("button", { name: "Switch to eyes" })).toBeTruthy();
+  });
+
+  it("prefers an installed model to the cloud, and loads it only once the message is sent", async () => {
+    const { start } = world({ instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
+    const { onSelectModel } = mount();
+    paste(photo());
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to eyes" }));
+    expect(onSelectModel).toHaveBeenCalledWith("eyes.gguf");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("skips an installed model that is too large for this computer", async () => {
+    world({ installed: [local("blind.gguf"), huge], instances: [anthropic], models: { anthropic: [seer("anthropic")] } });
+    mount();
+    paste(photo());
+    expect(await screen.findByRole("button", { name: "Switch to Seer (Anthropic, Cloud)" })).toBeTruthy();
+  });
+
+  it("prefers a server on this computer to a model that is only installed", async () => {
+    const ollama = instance("ollama", "Ollama", { kind: "local", hasKey: false, needsKey: false });
+    world({ instances: [ollama], models: { ollama: [seer("ollama", { cloud: false })] } });
+    mount();
+    paste(photo());
+    expect(await screen.findByRole("button", { name: "Switch to Seer (Ollama)" })).toBeTruthy();
   });
 
   it("stays with the provider the chat already uses", async () => {
@@ -235,32 +265,32 @@ describe("the way to a model that sees", () => {
     ["has no key", instance("openrouter", "OpenRouter", { hasKey: false }), { openrouter: [seer("openrouter")] }],
     ["is switched off", instance("anthropic", "Anthropic", { enabled: false }), { anthropic: [seer("anthropic")] }],
   ])("does not offer a provider that %s", async (_state, provider, models) => {
-    world({ instances: [provider], models });
+    world({ installed: onlyBlind, instances: [provider], models });
     mount();
     paste(photo());
     expect(await screen.findByRole("button", { name: CHOOSE })).toBeTruthy();
   });
 
   it("opens the model menu with only the models that see when none is ready, and loads nothing", async () => {
-    const { start } = world();
+    const { start } = world({ installed: [local("blind.gguf"), huge] });
     const { onSelectModel } = mount();
     paste(photo());
     fireEvent.click(await screen.findByRole("button", { name: CHOOSE }));
     const menu = screen.getByRole("dialog", { name: CHOOSE });
-    const choice = await within(menu).findByRole("button", { name: /^eyes/ });
+    const choice = await within(menu).findByRole("button", { name: /^huge/ });
     expect(within(menu).queryByRole("button", { name: /^blind/ })).toBeNull();
     expect(menu.contains(document.activeElement)).toBe(true);
     expect(onSelectModel).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
 
     fireEvent.click(choice);
-    expect(onSelectModel).toHaveBeenCalledWith("eyes.gguf");
+    expect(onSelectModel).toHaveBeenCalledWith("huge.gguf");
     await waitFor(() => expect(screen.queryByText(SENTENCE)).toBeNull());
     expect(screen.getByRole("img", { name: "cat.png" })).toBeTruthy();
   });
 
   it("says in the menu that no model sees, and still lists all of them from the model button", async () => {
-    world({ installed: [local("blind.gguf")] });
+    world({ installed: onlyBlind });
     mount();
     paste(photo());
     fireEvent.click(await screen.findByRole("button", { name: CHOOSE }));
