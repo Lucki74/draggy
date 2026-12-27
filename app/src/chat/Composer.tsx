@@ -806,7 +806,7 @@ export function Composer({
                                             <span
                                                 key={message}
                                                 role="alert"
-                                                className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-danger/10 text-[0.75rem] text-danger"
+                                                className="inline-flex items-center gap-1.5 min-h-6 px-2 py-0.5 rounded-lg bg-danger/10 text-[0.75rem] text-danger wrap-anywhere"
                                             >
                                                 <Icon name="warning-circle" size={16} />
                                                 {message}
