@@ -1,9 +1,10 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use tokio::io::AsyncReadExt;
 
-use crate::run::{failure, read_tail, start};
+use crate::run::{INPUT_LIMITS, failure, read_tail, start};
 use crate::{
     CancelToken, FfmpegPaths, INDEX_VERSION, MediaError, PROXY_BYTES, PROXY_HEIGHT, PROXY_WIDTH,
     SAMPLE_FPS, Segmenter, Thresholds, VideoIndex, VideoMeta,
@@ -49,7 +50,8 @@ pub async fn index(
         "fps={},scale={PROXY_WIDTH}:{PROXY_HEIGHT}:flags=area,format=gray",
         options.sample_fps
     );
-    let args = [
+    let mut args: Vec<&OsStr> = INPUT_LIMITS.map(OsStr::new).to_vec();
+    args.extend([
         "-hide_banner".as_ref(),
         "-loglevel".as_ref(),
         "error".as_ref(),
@@ -63,7 +65,7 @@ pub async fn index(
         "-f".as_ref(),
         "rawvideo".as_ref(),
         "-".as_ref(),
-    ];
+    ]);
     let mut child = start(&paths.ffmpeg, &args)?;
     let mut stdout = child
         .stdout
