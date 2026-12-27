@@ -251,6 +251,11 @@ impl AuxServer {
         self.supervisor.status().running
     }
 
+    /// The port it serves on, while it runs.
+    pub fn port(&self) -> Option<u16> {
+        locked(&self.served).as_ref().map(|served| served.port)
+    }
+
     pub async fn stop(&self) {
         *locked(&self.served) = None;
         self.supervisor.stop().await;

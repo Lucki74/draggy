@@ -157,7 +157,7 @@ describe("the provider step", () => {
     render(<Harness onFinish={() => {}} />);
     await toProvider("onbSourceProvider");
 
-    expect(await screen.findByText("Checked 37 ports · No local servers found")).toBeTruthy();
+    expect(await screen.findByText("Looked at 37 open ports · No local servers found")).toBeTruthy();
     api.providers.scan.mockRejectedValueOnce(new Error("ipc down"));
     fireEvent.click(screen.getByRole("button", { name: en("scanServers") }));
     expect(await screen.findByText(en("scanFailed"))).toBeTruthy();

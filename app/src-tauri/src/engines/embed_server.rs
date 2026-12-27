@@ -391,6 +391,11 @@ impl EmbedServer {
         self.supervisor.status().running
     }
 
+    /// The port it serves on, while it runs.
+    pub fn port(&self) -> Option<u16> {
+        locked(&self.served).as_ref().map(|(_, port)| *port)
+    }
+
     /// Stops the process and forgets the model it served.
     pub async fn stop(&self) {
         *locked(&self.served) = None;
