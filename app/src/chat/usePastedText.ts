@@ -100,10 +100,8 @@ export function usePastedText({
     const undoes = letter === "z" && !event.shiftKey;
     const redoes = (letter === "z" && event.shiftKey) || (letter === "y" && !event.shiftKey && !onMac());
     const step = undoes ? undo(past, past.field.value) : redoes ? redo(past, past.field.value) : null;
-    if (!step) return;
-    event.preventDefault();
-    // The selection the paste replaced is in the browser's own history. The Linux app has no undo key, so it is asked by command.
-    if (step.before !== step.after) document.execCommand?.(undoes ? "undo" : "redo");
+    // The selection the paste replaced is in the browser's own history, so that key goes on to it.
+    if (step && step.before === step.after) event.preventDefault();
   };
 
   return { onPaste, onKeyDown, announcement };

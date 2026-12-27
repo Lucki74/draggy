@@ -179,19 +179,17 @@ describe("a long paste", () => {
       expect(box().value).toBe(`${long}${LOG}`);
     });
 
-    it("brings the selection it replaced back on undo, and takes it out again on redo", () => {
-      const values: Record<string, string> = { delete: "Explain  please", undo: "Explain OLD please", redo: "Explain  please" };
-      commands.mockImplementation((command) => fireEvent.input(box(), { target: { value: values[command] } }));
+    it("leaves the key to the browser when it replaced a selection, which only the browser can bring back", () => {
+      commands.mockImplementation(() => fireEvent.input(box(), { target: { value: "Explain  please" } }));
       render(screenFor(chatWith()));
       type("Explain OLD please", [8, 11]);
       paste(LOG);
-      expect(undo()).toBe(false);
-      expect(box().value).toBe("Explain OLD please");
+      expect(undo()).toBe(true);
       expect(card()).toBeNull();
-      expect(redo()).toBe(false);
-      expect(box().value).toBe("Explain  please");
+      type("Explain OLD please");
+      expect(redo()).toBe(true);
       expect(card()).toBeTruthy();
-      expect(run()).toEqual(["delete", "undo", "redo"]);
+      expect(run()).toEqual(["delete"]);
     });
   });
 
