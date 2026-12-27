@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::line::Outgoing;
-use super::{Attachment, QueuedMessage, TaskManager, Turn};
+use super::{AgentTurn, QueuedMessage, TaskManager, Turn};
 use crate::js::trim_js;
 
 impl TaskManager {
@@ -65,40 +65,46 @@ impl TaskManager {
     pub fn enqueue(
         &mut self,
         chat_id: &str,
-        content: &str,
-        attachments: Option<Vec<Attachment>>,
-        title: &str,
+        send: Outgoing,
         now: f64,
         ids: &mut dyn FnMut() -> String,
     ) {
-        let has_files = attachments.as_ref().is_some_and(|files| !files.is_empty());
-        if trim_js(content).is_empty() && !has_files {
+        let has_files = send
+            .attachments
+            .as_ref()
+            .is_some_and(|files| !files.is_empty());
+        if trim_js(&send.content).is_empty() && !has_files {
             return;
         }
         if !self.is_running(chat_id) {
-            let send = Outgoing {
-                content: content.to_string(),
-                attachments,
-                title: title.to_string(),
-                ..Outgoing::default()
-            };
             self.send(chat_id, send, now, ids);
             return;
         }
         let mut queue = self.queue(chat_id).to_vec();
         queue.push(QueuedMessage {
             id: ids(),
-            content: content.to_string(),
-            attachments,
-            ..QueuedMessage::default()
+            content: send.content,
+            attachments: send.attachments,
+            typed_text: send.typed_text,
+            agent: send.agent,
         });
         self.set_queue(chat_id, queue);
     }
 
-    pub fn edit_queued(&mut self, chat_id: &str, id: &str, content: &str) {
+    /// The new wording may be another command, or none, so the typed line and the agent change with it.
+    pub fn edit_queued(
+        &mut self,
+        chat_id: &str,
+        id: &str,
+        content: &str,
+        typed_text: Option<String>,
+        agent: Option<AgentTurn>,
+    ) {
         let mut queue = self.queue(chat_id).to_vec();
         for item in queue.iter_mut().filter(|item| item.id == id) {
             item.content = content.to_string();
+            item.typed_text.clone_from(&typed_text);
+            item.agent.clone_from(&agent);
         }
         self.set_queue(chat_id, queue);
     }
@@ -111,6 +117,19 @@ impl TaskManager {
             .cloned()
             .collect();
         self.set_queue(chat_id, queue);
+    }
+
+    /// Puts cleared messages back ahead of the queue, each once. They wait there: nothing is sent, and a chat that
+    /// is gone stays gone.
+    pub fn restore_queued(&mut self, chat_id: &str, items: Vec<QueuedMessage>) {
+        if self.session(chat_id).is_none() {
+            return;
+        }
+        let queue = self.queue(chat_id).to_vec();
+        let mut back = items;
+        back.retain(|item| queue.iter().all(|held| held.id != item.id));
+        back.extend(queue);
+        self.set_queue(chat_id, back);
     }
 
     /// Moves a queued message `offset` places; a move past either end does nothing.
@@ -190,7 +209,12 @@ impl TaskManager {
             .iter()
             .any(|run| run.chat_id == chat_id && run.message_id.is_some());
         if !writing {
-            self.enqueue(chat_id, content, None, title, now, ids);
+            let send = Outgoing {
+                content: content.to_string(),
+                title: title.to_string(),
+                ..Outgoing::default()
+            };
+            self.enqueue(chat_id, send, now, ids);
             return;
         }
         let mut notes = self.steers.get(chat_id).cloned().unwrap_or_default();

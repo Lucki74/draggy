@@ -322,9 +322,12 @@ impl ChatTurns {
                 chat_id,
                 content,
                 attachments,
+                typed_text,
+                agent,
                 title,
             } => {
-                manager.enqueue(&chat_id, &content, attachments, &title, now, &mut ids);
+                let send = outgoing(content, attachments, typed_text, agent, title);
+                manager.enqueue(&chat_id, send, now, &mut ids);
                 Value::Null
             }
             TaskCommand::Steer {
@@ -346,12 +349,18 @@ impl ChatTurns {
                 chat_id,
                 id,
                 content,
+                typed_text,
+                agent,
             } => {
-                manager.edit_queued(&chat_id, &id, &content);
+                manager.edit_queued(&chat_id, &id, &content, typed_text, agent);
                 Value::Null
             }
             TaskCommand::RemoveQueued { chat_id, id } => {
                 manager.remove_queued(&chat_id, &id);
+                Value::Null
+            }
+            TaskCommand::RestoreQueued { chat_id, items } => {
+                manager.restore_queued(&chat_id, items);
                 Value::Null
             }
             TaskCommand::MoveQueued {

@@ -43,6 +43,7 @@ pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
         | TaskCommand::Unsteer { chat_id, .. }
         | TaskCommand::EditQueued { chat_id, .. }
         | TaskCommand::RemoveQueued { chat_id, .. }
+        | TaskCommand::RestoreQueued { chat_id, .. }
         | TaskCommand::MoveQueued { chat_id, .. }
         | TaskCommand::SendQueuedNow { chat_id, .. }
         | TaskCommand::Stop { chat_id }
@@ -133,9 +134,25 @@ pub(super) fn stored_item(item: &QueuedMessage) -> StoredQueueItem {
     StoredQueueItem {
         id: item.id.clone(),
         content: item.content.clone(),
+        attachments: item
+            .attachments
+            .as_ref()
+            .map(|files| files.iter().map(|file| json!(file)).collect()),
         typed_text: item.typed_text.clone(),
         agent: item.agent.clone(),
     }
+}
+
+/// The stored files that still read as files. One that does not costs only itself.
+fn readable_files(files: Vec<Value>) -> Vec<Attachment> {
+    let read = |file| match serde_json::from_value(file) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            tracing::warn!(target: "agent.chats", %error, "a queued message's file could not be read");
+            None
+        }
+    };
+    files.into_iter().filter_map(read).collect()
 }
 
 /// The queues an earlier launch kept. A queue that cannot be read is left in storage and starts empty.
@@ -152,7 +169,7 @@ pub(super) fn stored_queues(storage: Option<&Storage>) -> BTreeMap<String, Vec<Q
                     .map(|item| QueuedMessage {
                         id: item.id,
                         content: item.content,
-                        attachments: None,
+                        attachments: item.attachments.map(readable_files),
                         typed_text: item.typed_text,
                         agent: item.agent,
                     })

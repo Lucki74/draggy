@@ -90,6 +90,7 @@ export interface AgentRuns {
   enqueue: TaskManager["enqueue"];
   editQueued: TaskManager["editQueued"];
   removeQueued: TaskManager["removeQueued"];
+  restoreQueued: TaskManager["restoreQueued"];
   moveQueued: TaskManager["moveQueued"];
   sendQueuedNow: TaskManager["sendQueuedNow"];
   steer: TaskManager["steer"];
@@ -249,6 +250,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       enqueue: onceLoaded(manager.enqueue, undefined, undefined, 5),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
+      restoreQueued: manager.restoreQueued,
       moveQueued: manager.moveQueued,
       sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
       steer: onceLoaded(manager.steer, undefined),

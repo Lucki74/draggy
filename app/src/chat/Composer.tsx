@@ -27,7 +27,7 @@ import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
 import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard } from "./QueueCard";
-import { ComposerQueueContext } from "./composerQueue";
+import { ComposerQueueContext, typedLine } from "./composerQueue";
 import { VideoTile } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
@@ -391,6 +391,15 @@ export function Composer({
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
+    /** What a typed line is sent as, idle or during a reply: a custom command's prompt with the line as typed, or the line itself. */
+    const expandTyped = (line: string): { content: string; typedText?: string } => {
+        const command = parseSlashArgument(line);
+        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
+        if (command?.id === "image") return { content: `Generate an image: ${command.argument}` };
+        const content = expandCommands?.(line) ?? line;
+        return content === line ? { content } : { content, typedText: line };
+    };
+
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: "queue" | "steer" | "now") => {
         if (needsImageModel) return;
@@ -398,12 +407,12 @@ export function Composer({
             onStopGeneration();
             return;
         }
-        const content = withoutControlChars(input).trim();
+        const { content, typedText } = expandTyped(withoutControlChars(input).trim());
         if (!content && attachedFiles.length === 0) return;
-        // A steer note carries no attachments, so files fall back to the queue.
-        if (mode === "queue" || (mode === "steer" && attachedFiles.length > 0)) queued.enqueue(content, attachedFiles);
-        else if (mode === "steer") queued.steer(content);
-        else queued.sendNow(content, attachedFiles);
+        // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
+        if (mode === "now") queued.sendNow(content, attachedFiles, typedText);
+        else if (mode === "queue" || typedText || attachedFiles.length > 0) queued.enqueue(content, attachedFiles, typedText);
+        else queued.steer(content);
         setInput("");
         clearAttachments();
         inputRef.current?.focus();
@@ -411,8 +420,12 @@ export function Composer({
 
     const saveEdit = () => {
         if (!editing) return;
-        const text = editing.text.trim();
-        if (text) queued?.editQueued(editing.id, text);
+        const line = editing.text.trim();
+        const item = queue.find((one) => one.id === editing.id);
+        if (line && item && line !== typedLine(item)) {
+            const { content, typedText } = expandTyped(line);
+            queued?.editQueued(editing.id, content, typedText);
+        }
         setEditing(null);
         inputRef.current?.focus();
     };
@@ -426,11 +439,11 @@ export function Composer({
         }
         if (unavailable) return;
 
-        let sanitizedInput = withoutControlChars(input).trim();
+        const line = withoutControlChars(input).trim();
 
-        if (!sanitizedInput && attachedFiles.length === 0) return;
+        if (!line && attachedFiles.length === 0) return;
 
-        const command = parseSlashArgument(sanitizedInput);
+        const command = parseSlashArgument(line);
         if (command?.id === "compact-limit") {
             if (setCompactLimit(command.argument)) {
                 setInput("");
@@ -438,18 +451,8 @@ export function Composer({
             return;
         }
 
-        // /image asks the chat model for a picture; the model writes the prompt and calls the image tool.
-        let typedText: string | undefined;
-        if (command?.id === "image") sanitizedInput = `Generate an image: ${command.argument}`;
-        else if (expandCommands) {
-            const expanded = expandCommands(sanitizedInput);
-            if (expanded !== sanitizedInput) {
-                typedText = sanitizedInput;
-                sanitizedInput = expanded;
-            }
-        }
-
-        onSendMessage(sanitizedInput, attachedFiles, typedText);
+        const { content, typedText } = expandTyped(line);
+        onSendMessage(content, attachedFiles, typedText);
         setInput("");
         // Sent with this message; left in place they would ride along on the next one.
         clearAttachments();
@@ -773,7 +776,10 @@ export function Composer({
                                 onMove={queued.moveQueued}
                                 onSendNow={queued.sendQueuedNow}
                                 onRemove={queued.removeQueued}
-                                onClear={() => queue.forEach((item) => queued.removeQueued(item.id))}
+                                onClear={() => {
+                                    queue.forEach((item) => queued.removeQueued(item.id));
+                                    queued.onCleared?.(queue);
+                                }}
                                 steers={steers}
                                 onUnsteer={unsteer ? takeBackSteer : undefined}
                                 generating={chat.isGenerating}
@@ -922,7 +928,7 @@ export function Composer({
                                     if (e.key === "ArrowUp" && !input && queue.length > 0) {
                                         e.preventDefault();
                                         const last = queue[queue.length - 1];
-                                        setEditing({ id: last.id, text: last.content });
+                                        setEditing({ id: last.id, text: typedLine(last) });
                                         return;
                                     }
                                     if (e.key === "Enter" && modHeld(e)) {
