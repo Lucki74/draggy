@@ -450,6 +450,31 @@ describe("createCoreTaskManager", () => {
     await vi.waitFor(() => expect(fake.chatCalls).toEqual([{ channel: "importQueues", args: [{ "chat-9": [{ id: "q1", content: "Kept", attachments: files }] }] }]));
     vi.unstubAllGlobals();
   });
+
+  it("counts a chat with No limits on by the prompt its turns send, not by the one with Draggy's content rules", async () => {
+    const systems: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { messages?: { role: string; content: string }[] };
+      if (body.messages) systems.push(body.messages.find((message) => message.role === "system")?.content ?? "");
+      return new Response(JSON.stringify({ usage: { prompt_tokens: 900 } }), { status: 200 });
+    });
+    Object.assign(window.draggy!.gguf!, {
+      status: async () => ({ running: true, model: "qwen3:8b", contextSize: 32768 }),
+      listModels: async () => [],
+    });
+    try {
+      const { manager, sessions } = await started();
+      const look = () => manager.measure("chat-1", "Hello", [], { signal: new AbortController().signal, allowLoad: false });
+      sessions.set("chat-1", session("chat-1", { generation: { noLimits: true } }));
+      expect(await look()).toMatchObject({ tokens: 900 });
+      sessions.set("chat-1", session("chat-1", { generation: { noLimits: false } }));
+      expect(await look()).toMatchObject({ tokens: 900 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(systems.map((system) => system.includes("<safety>"))).toEqual([false, true]);
+    expect(systems.map((system) => system.includes("<no-limits>"))).toEqual([true, false]);
+  });
 });
 
 describe("useAgentRuns", () => {
