@@ -64,7 +64,7 @@ It also copies `vendor/ffmpeg/ffmpeg.exe` and `vendor/ffmpeg/ffprobe.exe`, check
 
 ### macOS
 
-The same app ships for macOS, zipped, signed ad hoc and not notarized. Draggy supports Apple silicon only; the release still builds one universal app (`npx tauri build --target universal-apple-darwin`), so Intel Macs are neither tested nor promised. For development, put the `bin/node` from the archive named in `scripts/node-pin-macos.json` at `vendor/node/node`, then:
+The same app ships for macOS, zipped, signed ad hoc and not notarized. Draggy supports Apple silicon only; the release still ships one universal app, built once per architecture and joined with `lipo`, so Intel Macs are neither tested nor promised. For development, put the `bin/node` from the archive named in `scripts/node-pin-macos.json` at `vendor/node/node`, then:
 
 ```bash
 npm ci
