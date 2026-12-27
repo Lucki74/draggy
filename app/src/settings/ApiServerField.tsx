@@ -6,6 +6,7 @@ import { Block, Group, NUMBER_FIELD, Row, Select, Toggle } from "./Controls";
 import type { ApiSampling, ApiServerConfig, ApiServerStatus } from "../types";
 import { copyText } from "../utils";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 interface ApiServerFieldProps {
   t: (key: string) => string;
@@ -295,7 +296,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
                 <StatusDot status={status.running ? "ok" : "danger"} />
                 {status.running
                   ? t("apiServerListening")
-                  : `${t("apiServerStopped")}${status.error ? `: ${status.error}` : ""}`}
+                  : `${t("apiServerStopped")}${status.error ? `: ${backendError(status.error)}` : ""}`}
               </p>
             </Row>
 

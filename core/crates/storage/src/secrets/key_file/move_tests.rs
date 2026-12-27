@@ -346,8 +346,12 @@ fn processes_that_move_at_the_same_time_keep_the_key() {
             .collect();
         for child in children {
             let output = child.wait_with_output().expect("child's end");
-            assert!(output.status.success());
-            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            let said = [output.stdout, output.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
         }
         assert_eq!(place(&home.data), KeyPlace::Keyring);
         home.assert_opens(&home.keyring(Mood::Good));

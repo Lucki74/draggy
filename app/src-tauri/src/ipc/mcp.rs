@@ -313,9 +313,11 @@ pub fn adopt_stored_credentials(app: &AppHandle) {
     }
     // A failed keystore write keeps the config as it was, so no secret is lost.
     for (owner, fields) in &moved {
-        let mut all = mcp::owner_fields(app, owner);
-        all.extend(fields.clone());
-        if !mcp::replace_owner(app, owner, &all) {
+        let stored = mcp::saved_fields(app, owner).is_some_and(|mut all| {
+            all.extend(fields.clone());
+            mcp::replace_owner(app, owner, &all)
+        });
+        if !stored {
             state
                 .diag
                 .warn("mcp", "could not move credentials into the store", None);

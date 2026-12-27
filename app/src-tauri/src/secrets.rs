@@ -116,13 +116,23 @@ impl Keystore {
         self.store.available()
     }
 
-    /// The value of `field` under `owner`, if one is stored.
-    pub fn get(&mut self, owner: &str, field: &str) -> Option<String> {
+    /// Reads the file unless it is read already. An error means that nothing is known about the saved values.
+    pub fn read(&mut self) -> Result<(), KeystoreError> {
         self.refresh();
-        match self.store.get(owner) {
-            Value::Object(fields) => fields.get(field)?.as_str().map(str::to_owned),
-            _ => None,
-        }
+        self.store
+            .load_checked()
+            .map_err(|error| KeystoreError(format!("could not read the keystore: {error}")))
+    }
+
+    /// The value of `field` under `owner`, and `None` only when none is stored.
+    pub fn saved(&mut self, owner: &str, field: &str) -> Result<Option<String>, KeystoreError> {
+        let fields = self.saved_fields(owner)?;
+        Ok(fields.get(field).and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// `saved`, for callers that change nothing when the keystore cannot be read.
+    pub fn get(&mut self, owner: &str, field: &str) -> Option<String> {
+        self.saved(owner, field).ok().flatten()
     }
 
     /// Stores `value` under `field`, keeping the owner's other fields. An empty value removes the field.
@@ -148,13 +158,18 @@ impl Keystore {
         )
     }
 
-    /// Every field stored under `owner`. Empty when none is.
-    pub fn fields(&mut self, owner: &str) -> Map<String, Value> {
-        self.refresh();
-        match self.store.get(owner) {
+    /// Every field stored under `owner`, and empty only when none is.
+    pub fn saved_fields(&mut self, owner: &str) -> Result<Map<String, Value>, KeystoreError> {
+        self.read()?;
+        Ok(match self.store.get(owner) {
             Value::Object(fields) => fields,
             _ => Map::new(),
-        }
+        })
+    }
+
+    /// `saved_fields`, for callers that change nothing when the keystore cannot be read.
+    pub fn fields(&mut self, owner: &str) -> Map<String, Value> {
+        self.saved_fields(owner).unwrap_or_default()
     }
 
     /// Replaces the fields of `owner`. With no fields left the owner is forgotten.
@@ -325,7 +340,79 @@ mod tests {
 
 #[cfg(test)]
 mod file_key_tests {
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use draggy_storage::held::Files;
+
     use super::*;
+
+    /// Files another program holds for this many reads. `usize::MAX` never lets one through.
+    #[derive(Clone, Default)]
+    struct Held(Arc<AtomicUsize>);
+
+    impl Files for Held {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            let left = self.0.load(Ordering::SeqCst);
+            if left == 0 {
+                return fs::read(path);
+            }
+            if left != usize::MAX {
+                self.0.store(left - 1, Ordering::SeqCst);
+            }
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+
+        fn held(&self, error: &io::Error) -> bool {
+            error.kind() == io::ErrorKind::PermissionDenied
+        }
+    }
+
+    /// A keystore on a folder where one key is saved, not read yet.
+    fn with_a_saved_key(files: &Held) -> (tempfile::TempDir, PathBuf, Keystore) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let open = || Keystore::open_keyed(dir.path(), "mac-1", |_: &str| {}).expect("open");
+        open()
+            .set("openai", "apiKey", "sk-test-value")
+            .expect("set");
+        let mut store = open();
+        store.store = store.store.with_files(files.clone());
+        let path = dir.path().join("secrets.bin");
+        (dir, path, store)
+    }
+
+    #[test]
+    fn a_key_whose_read_fails_once_is_still_found() {
+        let files = Held::default();
+        let (_dir, _, mut store) = with_a_saved_key(&files);
+        files.0.store(1, Ordering::SeqCst);
+
+        let saved = store.saved("openai", "apiKey");
+
+        assert_eq!(saved, Ok(Some("sk-test-value".to_owned())));
+        assert_eq!(store.saved("mistral", "apiKey"), Ok(None));
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_read_is_not_a_missing_key() {
+        let files = Held::default();
+        let (_dir, path, mut store) = with_a_saved_key(&files);
+        let before = fs::read(&path).expect("file");
+        files.0.store(usize::MAX, Ordering::SeqCst);
+
+        assert!(store.saved("openai", "apiKey").is_err());
+        assert!(store.saved_fields("openai").is_err());
+        assert!(store.set("openai", "apiKey", "sk-new").is_err());
+        assert_eq!(fs::read(&path).expect("file"), before);
+
+        files.0.store(0, Ordering::SeqCst);
+        assert_eq!(
+            store.get("openai", "apiKey").as_deref(),
+            Some("sk-test-value")
+        );
+    }
 
     #[test]
     fn keeps_keys_across_a_restart_without_a_system_keystore() {

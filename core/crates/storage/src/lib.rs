@@ -8,6 +8,7 @@ mod chats;
 mod checkpoints;
 mod columns;
 mod export;
+pub mod held;
 mod import;
 mod js;
 mod kv;
