@@ -12,6 +12,15 @@ use crate::MediaError;
 /// How much of stderr an error keeps.
 pub(crate) const STDERR_TAIL: usize = 2048;
 
+/// Goes before every input: only video files are opened, so a playlist or a list of files with a video's name is not.
+/// The same containers as `demuxers` in `app/scripts/build-ffmpeg-mac.sh`, by the names ffmpeg gives them.
+pub(crate) const INPUT_LIMITS: [&str; 4] = [
+    "-protocol_whitelist",
+    "file,pipe",
+    "-format_whitelist",
+    "mov,matroska,avi,asf,flv,mpeg,mpegts,ogg,mpegvideo,m4v,h264,hevc,av1,obu,vvc",
+];
+
 pub(crate) fn start<S: AsRef<OsStr>>(program: &Path, args: &[S]) -> Result<Child, MediaError> {
     spawn_hidden(program, args, |_| {}).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
