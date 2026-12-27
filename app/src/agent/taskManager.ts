@@ -77,7 +77,7 @@ export interface TaskHost {
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
   /** A turn that ended on its own, for a conversation nobody may be watching. */
-  onFinished?: (chatId: string) => void;
+  onFinished?: (chatId: string, failed: boolean) => void;
   /** Every turn is over, so nothing is still driving the Browser pane. */
   onIdle?: () => void;
   /** A turn starts with the environment as known now; this may look again in the background for the next one. */
@@ -696,7 +696,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const context = chatContexts.get(chatId);
     if (!context || runs.has(chatId)) return;
     context.onEnded?.(chatId, { aborted: false, failed: true });
-    host.onFinished?.(chatId);
+    host.onFinished?.(chatId, true);
   }
 
   async function run(
@@ -1123,7 +1123,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         // moment folding is free.
         const othersWaiting = waitingTurn.length > 0;
         if (!controller.signal.aborted) {
-          if (!continuing) host.onFinished?.(chatId);
+          if (!continuing) host.onFinished?.(chatId, failed);
           // A reply the context cut resumes at the next window up, ahead of queued messages.
           if (continuing && cutSession && cut && model) {
             growWindow(chatId, model, cut);

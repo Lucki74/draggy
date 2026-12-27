@@ -2267,6 +2267,8 @@ export interface AppSettings {
   libraryEnabled: boolean;
   embedModel: string;
   showMetrics: boolean;
+  /** Whether a system notification calls the user back to a chat that is ready or waits for them. */
+  answerNotices: boolean;
   /** The shell a new terminal opens. Empty leaves it to the login shell. */
   defaultShell?: string;
   /** Set once the user has flipped the speed line themselves. Until then it stays off, whatever an
@@ -2324,7 +2326,9 @@ export interface ModelLocationState {
 declare global {
   interface Window {
     draggy?: {
-      notifyDone: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** A toast unless the window has focus. A click on it brings the window up and opens `chatId`, if one is given. */
+      notifyDone: (title: string, body: string, chatId?: string) => Promise<{ shown: boolean }>;
+      onNotifyOpen?: (callback: (chatId: string) => void) => Unsubscribe;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */

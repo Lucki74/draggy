@@ -302,7 +302,7 @@ describe("createCoreTaskManager", () => {
     expect(host.onIdle).not.toHaveBeenCalled();
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, continuing: false, idle: true }));
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: true, idle: false }));
-    expect(host.onFinished).toHaveBeenCalledWith("chat-1");
+    expect(host.onFinished).toHaveBeenCalledWith("chat-1", true);
     expect(host.onIdle).toHaveBeenCalledTimes(1);
     expect(onEnded.mock.calls).toEqual([
       ["chat-1", { aborted: true, failed: false, continuing: false }],
@@ -378,7 +378,7 @@ describe("createCoreTaskManager", () => {
     await started({ priceTurn, recordMetrics, onFinished });
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "done", result: { metrics: null } } as unknown as CoreAgentEvent));
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
-    await until(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
+    await until(() => expect(onFinished).toHaveBeenCalledWith("chat-1", false));
     expect(priceTurn).not.toHaveBeenCalled();
     expect(recordMetrics).not.toHaveBeenCalled();
   });

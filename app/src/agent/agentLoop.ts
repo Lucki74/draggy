@@ -51,7 +51,7 @@ import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
-import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
+import { colibriEngine, toolLoopLimit } from "../slowMode";
 import { effectiveEffort, isThinking, localBudget, type EffectiveEffort } from "../ai/effort";
 import type { PromptParts } from "./contextBreakdown";
 import {
@@ -1668,7 +1668,6 @@ async function runTurn(
   const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimit(toolContext, baseLimit);
-  const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
   let toolsText = nativeTools ? JSON.stringify(definitions) : "";
@@ -2777,10 +2776,6 @@ async function runTurn(
     if (colibri && !signal.aborted && metrics.tokensPerSecond > 0) {
       void window.draggy?.tier?.record?.({ tokPerSec: metrics.tokensPerSecond, tokens: metrics.responseTokens });
     }
-  }
-
-  if (!signal.aborted && shouldNotify(slow, Date.now() - turnStartedAt)) {
-    void window.draggy?.notifyDone?.(host.t("largeDoneTitle"), host.t("largeDoneBody"));
   }
 
   logAgentStep(

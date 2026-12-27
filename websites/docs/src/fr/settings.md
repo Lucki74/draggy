@@ -19,6 +19,8 @@ Cinq groupes : **Application**, **Modèles d'IA**, **Chat et Code**, **Connaissa
 
 ![Les paramètres généraux de Draggy : langue, et l'interrupteur qui affiche la vitesse et la mémoire pendant qu'il répond.](shot:app-settings-general)
 
+Quand une réponse qui a pris plus de quelques secondes est prête, ou que Draggy a besoin de votre autorisation ou d'une réponse, et que sa fenêtre est en arrière-plan, une notification système affiche le titre du chat. Cliquez dessus pour ouvrir ce chat. **Me prévenir quand une réponse est prête**, dans Général, la désactive.
+
 ## Modèles d'IA
 
 | Page | Contient |

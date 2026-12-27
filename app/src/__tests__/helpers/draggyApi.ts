@@ -111,6 +111,8 @@ export interface FakeApi {
   mcp: Channel<Record<string, unknown>>;
   /** The page the splash asked the main window to open on. */
   bootOpen: Channel<string>;
+  /** A click on a system notification, with the chat it was about. */
+  notifyOpen: Channel<string>;
   /** Main asking the renderer to show the Browser pane. */
   browserPaneOpen: Channel<void>;
   /** A browser driver status main found without being asked. */
@@ -167,6 +169,7 @@ export function installFakeDraggyApi(): FakeApi {
   const updater = new Channel<Record<string, unknown>>();
   const mcp = new Channel<Record<string, unknown>>();
   const bootOpen = new Channel<string>();
+  const notifyOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
   const browserDriverStatus = new Channel<BrowserDriverStatus>();
   const ggufProgress = new Channel<Record<string, unknown>>();
@@ -181,6 +184,7 @@ export function installFakeDraggyApi(): FakeApi {
     updater,
     mcp,
     bootOpen,
+    notifyOpen,
     browserPaneOpen,
     browserDriverStatus,
     ggufProgress,
@@ -278,6 +282,7 @@ export function installFakeDraggyApi(): FakeApi {
     // returns, and the catch-all below answers with a promise.
     onBootModel: () => () => {},
     onBootOpen: bootOpen.subscribe,
+    onNotifyOpen: notifyOpen.subscribe,
     gguf: new Proxy({ onProgress: ggufProgress.subscribe, onStage: () => () => {} } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),

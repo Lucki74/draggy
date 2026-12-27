@@ -45,6 +45,7 @@ import type { McpServerState } from "../tools/mcp";
 import { storageProblemText, useSessions } from "./useSessions";
 import { useShownChats } from "./chatLoading";
 import { useAgentRuns } from "./useAgentRuns";
+import { createAnswerNotices, useAnswerNotices } from "./answerNotices";
 import { useBackgroundChats } from "./useBackgroundChats";
 import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
@@ -447,6 +448,7 @@ export default function AppShell({
   const proceedChatRef = useRef<string | null>(null);
 
   const resolveRole = useRoleResolver(effectiveSettings, turnModel ?? "");
+  const [notices] = useState(createAnswerNotices);
   const runs = useAgentRuns({
     model: turnModel,
     resolveRole,
@@ -456,7 +458,8 @@ export default function AppShell({
     permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
     projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
-    onFinished: (chatId) => {
+    onFinished: (chatId, failed) => {
+      notices.finished(chatId, failed);
       if (chatId === watchingRef.current) return;
       setFinishedChatId(chatId);
       setViewToast(null);
@@ -736,6 +739,16 @@ export default function AppShell({
     },
     [store.sessions, workspaces, enterMode, selectChat],
   );
+
+  useAnswerNotices(notices, {
+    enabled: settings.answerNotices !== false,
+    running: runs.running,
+    sessions: store.sessions,
+    isRoutineRun: (chatId) => settings.routines.some((routine) => routine.lastChatId === chatId && routine.lastStatus === "running"),
+    goesOn: (chatId, failed) => Boolean(runs.isRunning?.(chatId) || (!failed && runs.getQueues?.()[chatId]?.length)),
+    openChat,
+    t,
+  });
 
   const removeProject = useCallback(
     async (id: string) => {

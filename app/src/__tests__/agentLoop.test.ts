@@ -114,6 +114,7 @@ const SETTINGS = {
   libraryEnabled: true,
   embedModel: "nomic-embed-text",
   showMetrics: true,
+  answerNotices: true,
   fitContext: 8192,
   compactLimit: null,
   fixedContextSize: null,

@@ -15,6 +15,7 @@ const table = (language: Language, rows: [query: string, page: string | undefine
 /** Written before the ranking was, by whoever wrote searchWords.ts, so its score flatters the search. */
 export const SETTINGS_QUERIES: SettingsQuery[] = [
   ...table("en", [
+    ["notifications", "general", "answerNotices"],
     ["yolo", "projects", "permissionMode"],
     ["yolo in new projects", "permissions", "defaultPermission"],
     ["keyboard", "talk", "voiceInputMode"],
@@ -61,6 +62,7 @@ export const SETTINGS_QUERIES: SettingsQuery[] = [
     ["temprature", "api", "apiTemperature"],
   ]),
   ...table("fr", [
+    ["notifications", "general", "answerNotices"],
     ["yolo", "projects", "permissionMode"],
     ["clavier", "talk", "voiceInputMode"],
     ["raccourci", "talk", "voiceInputMode"],
@@ -85,6 +87,7 @@ export const SETTINGS_QUERIES: SettingsQuery[] = [
     ["temperture", "api", "apiTemperature"],
   ]),
   ...table("es", [
+    ["notificaciones", "general", "answerNotices"],
     ["yolo", "projects", "permissionMode"],
     ["teclado", "talk", "voiceInputMode"],
     ["atajo", "talk", "voiceInputMode"],
@@ -109,6 +112,7 @@ export const SETTINGS_QUERIES: SettingsQuery[] = [
     ["font size", "appearance", "textSize"],
   ]),
   ...table("ru", [
+    ["уведомления", "general", "answerNotices"],
     ["yolo", "projects", "permissionMode"],
     ["клавиатура", "talk", "voiceInputMode"],
     ["горячие клавиши", "talk", "voiceInputMode"],

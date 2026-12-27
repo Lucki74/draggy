@@ -505,6 +505,64 @@ describe("a user who finished onboarding without Chrome for Testing", () => {
   });
 });
 
+/** The way from a sent message to the system notification, and from a click on it back to the chat. */
+describe("the notification for an answer", () => {
+  let api: FakeApi;
+  const notifyDone = vi.fn(async (..._args: unknown[]) => ({ shown: true }));
+
+  beforeEach(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+    api = installFakeDraggyApi();
+    Object.assign((window as unknown as { draggy: object }).draggy, { notifyDone });
+    notifyDone.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("names the chat, and a click on it opens that chat over whatever is on screen", async () => {
+    let finish = (_result: Awaited<ReturnType<typeof runAgentTurn>>) => {};
+    vi.mocked(runAgentTurn).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Plan a week in Rome" } });
+    await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    await screen.findAllByText("Plan a week in Rome");
+
+    await act(async () => screen.getByRole("button", { name: "Settings" }).click());
+    const overlay = (await screen.findAllByText("Appearance"))[0].closest("[aria-hidden]");
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
+
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    await act(async () =>
+      finish({ steps: [], content: "Day one", textContent: "Day one", exhausted: false, outOfContext: false, aborted: false } as unknown as Awaited<ReturnType<typeof runAgentTurn>>),
+    );
+    await waitFor(() => expect(notifyDone).toHaveBeenCalledTimes(1));
+    const [title, body, chatId] = notifyDone.mock.calls[0];
+    expect([title, body]).toEqual(["Plan a week in Rome", translations.en.noticeReady]);
+
+    act(() => api.notifyOpen.emit(chatId as string));
+    expect(overlay?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("can be switched off in General", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const toggle = await screen.findByRole("switch", { name: translations.en.answerNotices });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).answerNotices).toBe(false));
+  });
+});
+
 /** Closing the Browser pane, by any route, tells main so it can quit the agent's browser. */
 describe("closing the Browser pane", () => {
   let api: FakeApi;
