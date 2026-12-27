@@ -386,11 +386,23 @@ async fn db_search_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     .await
 }
 
+/// Removes research that chats deleted by an older build left behind, after the answer, since it can take seconds.
+fn sweep_research(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = with_storage(&app, "research", closed(), |storage| {
+            storage.drop_research_leftovers()?;
+            Ok(Value::Null)
+        })
+        .await;
+    });
+}
+
 async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     let dir = app.state::<AppState>().storage.chat_dir(&id);
     let owner = chat_owner(&app);
-    with_storage(&app, "db", closed(), move |storage| {
+    let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(
             owner.as_deref(),
             |session| session.id == id,
@@ -402,7 +414,9 @@ async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
         }
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -676,7 +690,7 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
     let owner = chat_owner(&app);
-    with_storage(&app, "workspace", closed(), move |storage| {
+    let answer = with_storage(&app, "workspace", closed(), move |storage| {
         let in_project =
             |session: &ChatSession| session.workspace_id.as_deref() == Some(id.as_str());
         let deleted = deleting(owner.as_deref(), in_project, || {
@@ -684,7 +698,9 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         })?;
         Ok(json!({ "success": true, "deleted": deleted }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
