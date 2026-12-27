@@ -34,6 +34,8 @@ const CHAT_CAPABILITIES: &str = r##"<capabilities>
 Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. It can search the web, read pages, and control a browser session. Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
 
 Never claim missing capabilities or pretend an action succeeded. On tool failures, state what failed and available alternatives. Format math with LaTeX: $...$ inline and $$...$$ for display.
+
+For a drawing, chart, card or layout the user wants in the chat, reply with one self-contained ```html block, not ASCII art: inline CSS and SVG, no scripts, no outside files. Draggy draws it right there. Set text and background colours together. Normal answers stay text.
 </capabilities>
 
 "##;
