@@ -68,6 +68,17 @@ describe("the reload key", () => {
     expect(isReloadKey(key({ key: "r", ctrlKey: true, altKey: true }), false)).toBe(false);
   });
 
+  it("is the R key's place on a layout without Latin letters, and the letter R on any other", () => {
+    const russian = { key: "к", code: "KeyR" };
+    expect(isReloadKey(key({ ...russian, ctrlKey: true }), false)).toBe(true);
+    expect(isReloadKey(key({ ...russian, metaKey: true }), true)).toBe(true);
+    expect(isReloadKey(key(russian), false)).toBe(false);
+    expect(isReloadKey(key({ key: "е", code: "KeyT", ctrlKey: true }), false)).toBe(false);
+    // Dvorak has its R where others have O, and types P with the R key.
+    expect(isReloadKey(key({ key: "r", code: "KeyO", ctrlKey: true }), false)).toBe(true);
+    expect(isReloadKey(key({ key: "p", code: "KeyR", ctrlKey: true }), false)).toBe(false);
+  });
+
   it("reloads at once and asks nothing when nothing would be lost", async () => {
     render(<ReloadGuard />);
     expect(await press()).toBe(false);

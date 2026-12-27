@@ -39,6 +39,8 @@ pub struct Adopter {
     pub adopt: fn(pid: u32, suspended: bool),
     /// Ends a child and everything it started, even what it starts meanwhile. False when the child has no job.
     pub end: fn(pid: u32) -> bool,
+    /// The child and everything it started that still runs. None when the child has no job or the job does not say.
+    pub members: fn(pid: u32) -> Option<Vec<u32>>,
 }
 
 /// Set once, by the app.
@@ -84,6 +86,11 @@ pub fn adopt(pid: Option<u32>) {
 /// Ends the job the adopter made for this child, with everything in it. False when there is none.
 pub fn end_job(pid: u32) -> bool {
     ADOPTER.get().is_some_and(|adopter| (adopter.end)(pid))
+}
+
+/// What runs in the job the adopter made for this child. None when there is none.
+pub fn job_members(pid: u32) -> Option<Vec<u32>> {
+    ADOPTER.get().and_then(|adopter| (adopter.members)(pid))
 }
 
 /// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended

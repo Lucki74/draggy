@@ -17,6 +17,13 @@ export function pressedKey(event: Pick<KeyboardEvent, "key" | "code" | "altKey">
   return event.key.toLowerCase();
 }
 
+/** The Latin letter of a shortcut in lower case. A Russian keyboard types "к" with the R key, so there the key's place
+ * counts; Dvorak and AZERTY type Latin letters and keep their own places. */
+export function pressedLetter(event: Pick<KeyboardEvent, "key" | "code">): string {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? "";
+}
+
 /** An IME confirms its candidate with Enter, which WebKit sends as key code 229; that key is the IME's, not the app's. */
 export function composing(event: { keyCode: number; isComposing?: boolean; nativeEvent?: { isComposing: boolean } }): boolean {
   return Boolean(event.isComposing || event.nativeEvent?.isComposing) || event.keyCode === 229;

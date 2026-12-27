@@ -113,7 +113,7 @@ pub fn git_root(env: &Env) -> Option<PathBuf> {
     None
 }
 
-/// bash or sh from Git for Windows, else the first one on PATH that runs on Windows (see `is_windows_posix`).
+/// bash or sh from Git for Windows, else the first one on PATH that runs on Windows (see `posix_runtime`).
 pub fn find_posix_shell(env: &Env, name: &str) -> Option<PathBuf> {
     let roots: Vec<PathBuf> = git_root(env)
         .into_iter()
@@ -130,24 +130,31 @@ pub fn find_posix_shell(env: &Env, name: &str) -> Option<PathBuf> {
         }
     }
     // PATHEXT is empty only on macOS and Linux, where any bash on PATH will do.
-    on_path(env, name).find(|found| env.pathext.is_empty() || is_windows_posix(found))
+    on_path(env, name).find(|found| env.pathext.is_empty() || posix_runtime(found).is_some())
 }
 
-/// A Windows bash needs MSYS2's or Cygwin's runtime DLL beside it, or in `..\usr\bin` for Git's `bin` launchers.
-/// WSL's bash.exe, in System32 or as a WindowsApps alias, has neither.
-fn is_windows_posix(found: &Path) -> bool {
-    let Some(dir) = found.parent() else {
-        return false;
+/// Where a Windows shell finds the MSYS2 or Cygwin runtime it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PosixRuntime {
+    /// In the shell's own folder.
+    Beside,
+    /// In `..\usr\bin`: this is one of Git's `bin` launchers, which starts the shell of that folder and waits for it.
+    Below,
+}
+
+/// None for every other shell, and for WSL's bash.exe, in System32 or as a WindowsApps alias.
+pub fn posix_runtime(file: &Path) -> Option<PosixRuntime> {
+    let holds_runtime = |folder: &Path| {
+        ["msys-2.0.dll", "cygwin1.dll"]
+            .iter()
+            .any(|dll| folder.join(dll).is_file())
     };
-    let usr_bin = dir.parent().map(|root| root.join("usr").join("bin"));
-    [Some(dir.to_path_buf()), usr_bin]
-        .into_iter()
-        .flatten()
-        .any(|folder| {
-            ["msys-2.0.dll", "cygwin1.dll"]
-                .iter()
-                .any(|dll| folder.join(dll).is_file())
-        })
+    let dir = file.parent()?;
+    if holds_runtime(dir) {
+        return Some(PosixRuntime::Beside);
+    }
+    let usr_bin = dir.parent()?.join("usr").join("bin");
+    holds_runtime(&usr_bin).then_some(PosixRuntime::Below)
 }
 
 pub fn find(env: &Env, name: &str) -> Option<PathBuf> {
@@ -448,12 +455,16 @@ mod tests {
         let usr_bin = dir.path().join("PortableGit").join("usr").join("bin");
         std::fs::create_dir_all(&usr_bin).expect("usr bin");
         std::fs::write(usr_bin.join("msys-2.0.dll"), b"").expect("msys dll");
-        for folder in [cygwin, portable] {
+        for (folder, runtime) in [
+            (cygwin, PosixRuntime::Beside),
+            (portable, PosixRuntime::Below),
+            (usr_bin, PosixRuntime::Beside),
+        ] {
+            let bash = folder.join("bash.exe");
+            std::fs::write(&bash, b"").expect("bash");
+            assert_eq!(posix_runtime(&bash), Some(runtime), "{folder:?}");
             let env = env_with(std::slice::from_ref(&folder), vec![]);
-            assert_eq!(
-                find_posix_shell(&env, "bash"),
-                Some(folder.join("bash.exe"))
-            );
+            assert_eq!(find_posix_shell(&env, "bash"), Some(bash));
         }
     }
 

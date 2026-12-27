@@ -14,8 +14,9 @@ pub fn install() {
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
@@ -165,7 +166,43 @@ pub fn install() {
         }
     }
 
-    draggy_tools::spawn::set_adopter(draggy_tools::spawn::Adopter { adopt, end });
+    /// JOBOBJECT_BASIC_PROCESS_ID_LIST with room for more than its one pid. Windows refuses when that is too little.
+    #[repr(C)]
+    struct Members {
+        assigned: u32,
+        listed: u32,
+        pids: [usize; 256],
+    }
+
+    fn members(pid: u32) -> Option<Vec<u32>> {
+        // Held for the call, so that nobody closes the handle meanwhile.
+        let jobs = jobs();
+        let job = handle(*jobs.get(&pid)?);
+        let mut list = Members {
+            assigned: 0,
+            listed: 0,
+            pids: [0; 256],
+        };
+        // SAFETY: `job` stays open while the map is locked; `list` lives for the call and has the layout asked for.
+        unsafe {
+            QueryInformationJobObject(
+                Some(job),
+                JobObjectBasicProcessIdList,
+                std::ptr::addr_of_mut!(list).cast(),
+                std::mem::size_of::<Members>() as u32,
+                None,
+            )
+        }
+        .ok()?;
+        let listed = list.pids.get(..list.listed as usize)?;
+        Some(listed.iter().map(|pid| *pid as u32).collect())
+    }
+
+    draggy_tools::spawn::set_adopter(draggy_tools::spawn::Adopter {
+        adopt,
+        end,
+        members,
+    });
 }
 
 /// On Linux each server Draggy starts gets SIGTERM from the kernel when Draggy dies, however it dies, so a crash or a

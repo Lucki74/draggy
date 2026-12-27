@@ -7,9 +7,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
+use draggy_tools::shells::{PosixRuntime, posix_runtime};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use regex::Regex;
 
+use super::processes::{at_work, processes};
 use super::sanitize::Sanitizer;
 
 pub const MAX_SESSIONS: usize = 8;
@@ -32,6 +34,7 @@ struct Session {
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
+    runtime: Option<PosixRuntime>,
     closed: Arc<AtomicBool>,
 }
 
@@ -232,6 +235,7 @@ impl Host {
                 writer,
                 killer,
                 pid,
+                runtime: posix_runtime(launch.file),
                 closed: Arc::clone(&closed),
             },
         );
@@ -343,18 +347,24 @@ impl Host {
     /// The sessions whose shell is at work: it runs a program, in front or in the background, or a command of its
     /// own. Where the system does not say, a session counts, so nobody ends one believing it idle.
     pub fn busy(&self) -> Vec<String> {
-        let shells: Vec<(String, Option<u32>, bool)> = lock(&self.sessions)
+        let shells: Vec<_> = lock(&self.sessions)
             .iter()
-            .map(|(id, session)| (id.clone(), session.pid, edits_a_line(session)))
+            .map(|(id, session)| {
+                let waits = edits_a_line(session);
+                (id.clone(), session.pid, session.runtime, waits)
+            })
             .collect();
         if shells.is_empty() {
             return Vec::new();
         }
-        let parents = super::parents::parents();
+        let processes = processes();
         shells
             .into_iter()
-            .filter(|(_, pid, waits)| match (&parents, pid) {
-                (Some(parents), Some(pid)) => !waits || parents.contains(pid),
+            .filter(|(_, pid, runtime, waits)| match (&processes, pid) {
+                (Some(processes), Some(pid)) => {
+                    let job = runtime.and_then(|_| draggy_tools::spawn::job_members(*pid));
+                    !waits || at_work(*pid, *runtime, processes, job.as_deref())
+                }
                 _ => true,
             })
             .map(|(id, ..)| id)
@@ -546,6 +556,64 @@ mod tests {
         assert!(becomes(false), "ended");
         host.close(&opened.id);
         assert!(host.busy().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_bash_is_busy_only_while_something_runs_in_it() {
+        use draggy_tools::shells;
+        crate::child_job::install();
+        let bash = shells::git_root(&shells::Env::system())
+            .map(|root| root.join("bin").join("bash.exe"))
+            .filter(|file| posix_runtime(file) == Some(PosixRuntime::Below));
+        let Some(bash) = bash else {
+            eprintln!("skipped: Git for Windows with its bin\\bash.exe is not installed here");
+            return;
+        };
+        let host = Host::default();
+        let mut env: BTreeMap<String, String> = crate::env_vars().collect();
+        env.insert("TERM".into(), "xterm-256color".into());
+        let cwd = std::env::temp_dir();
+        let launch = Launch {
+            file: &bash,
+            args: &shells::interactive_args("bash"),
+            cwd: &cwd,
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: true,
+        };
+        let opened = host.open(&launch, |_, _| {}, |_, _| {}).expect("open");
+        // Its answer has to last: starting a program makes any shell look busy for a moment.
+        let stays = |busy: bool| {
+            let mut same = 0;
+            (0..300).any(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                same = if host.busy().is_empty() == busy {
+                    0
+                } else {
+                    same + 1
+                };
+                same == 15
+            })
+        };
+        let seen = || {
+            let job = opened.pid.and_then(draggy_tools::spawn::job_members);
+            let all = processes().unwrap_or_default().into_iter();
+            all.filter(|one| job.iter().flatten().any(|pid| *pid == one.pid))
+                .map(|one| format!("{} started by {}: {}", one.pid, one.parent, one.name))
+                .collect::<Vec<_>>()
+        };
+        assert!(stays(false), "at its prompt: {:?}", seen());
+        host.write(&opened.id, "sleep 120\r");
+        assert!(stays(true), "a program in front: {:?}", seen());
+        host.write(&opened.id, "\u{3}");
+        assert!(stays(false), "stopped with Ctrl+C: {:?}", seen());
+        host.write(&opened.id, "sleep 120 &\r");
+        assert!(stays(true), "a program in the background: {:?}", seen());
+        host.write(&opened.id, "kill $!\r");
+        assert!(stays(false), "ended: {:?}", seen());
+        assert!(host.kill(&opened.id));
     }
 
     #[test]

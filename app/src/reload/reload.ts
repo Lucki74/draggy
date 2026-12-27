@@ -1,6 +1,6 @@
 import { keepDraftFiles, saveDraftTexts } from "../chat/composerDrafts";
 import { logRendererEvent, logSwallow } from "../logger";
-import { onMac } from "../ui/shortcuts";
+import { onMac, pressedLetter } from "../ui/shortcuts";
 import { keepPlace } from "./place";
 import { endUnfinished, lookForUnfinished, saveUnfinished, unfinished, type Unfinished } from "./unfinished";
 
@@ -22,10 +22,10 @@ export function providePageInPane(page: PageInPane): () => void {
 }
 
 /** Command+R on macOS; Ctrl+R and F5 elsewhere. Shift is the browsers' reload without the cache, which here is the same. */
-export function isReloadKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">, mac = onMac()): boolean {
+export function isReloadKey(event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey">, mac = onMac()): boolean {
   if (event.altKey) return false;
-  if (mac) return event.metaKey && !event.ctrlKey && event.key.toLowerCase() === "r";
-  return !event.metaKey && (event.key === "F5" || event.key === "BrowserRefresh" || (event.ctrlKey && event.key.toLowerCase() === "r"));
+  if (mac) return event.metaKey && !event.ctrlKey && pressedLetter(event) === "r";
+  return !event.metaKey && (event.key === "F5" || event.key === "BrowserRefresh" || (event.ctrlKey && pressedLetter(event) === "r"));
 }
 
 /** Replaced in tests: jsdom cannot load a page again. */
