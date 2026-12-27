@@ -114,10 +114,10 @@ describe("the composer's question", () => {
   it("says on the gauge that tools stop this model's thinking, and only while it has tools", async () => {
     const modelInfo = { contextLength: 8192, capabilities: ["completion", "tools", "thinking"], parameterCount: null, quantization: null, toolsStopThinking: true };
     await renderComposer({ modelInfo, effort: "high" });
-    expect(gauge().getAttribute("aria-valuetext")).toContain("effortStopsWithTools");
+    expect(gauge().getAttribute("aria-valuetext")).toContain("answers without thinking when it has tools");
     cleanup();
     await renderComposer({ modelInfo, effort: "high", toolsUnavailable: true });
-    expect(gauge().getAttribute("aria-valuetext")).not.toContain("effortStopsWithTools");
+    expect(gauge().getAttribute("aria-valuetext")).not.toContain("answers without thinking when it has tools");
   });
 
   it("asks from the gauge's keys and from the shortcut", async () => {
