@@ -415,6 +415,7 @@ const IMAGE_ERRORS: &[(&str, &str, Option<&str>)] = &[
     ),
     ("download-failed", "imageErrorEngineDownload", None),
     ("E_MODEL_MISSING", "imageErrorNoModel", None),
+    ("E_MODEL_GONE", "imageErrorModelGone", None),
     (
         "E_MODEL_HASH",
         "imageErrorModelDamaged",
