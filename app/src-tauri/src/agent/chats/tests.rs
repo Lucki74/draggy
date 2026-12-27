@@ -1281,7 +1281,7 @@ fn a_note_sent_mid_turn_is_read_at_the_next_pass() {
         text_reply("Using 9090."),
     ]);
     harness.send("Pick a port");
-    harness.running();
+    harness.streaming();
     harness.until("the reply exists", |harness| {
         harness
             .stored()
@@ -2680,7 +2680,7 @@ fn a_note_is_taken_back_by_its_words() {
         Box::new(text_reply("Done.")),
     )]);
     harness.send("Hello");
-    harness.running();
+    harness.streaming();
     for note in ["first", "second"] {
         harness.run(TaskCommand::Steer {
             chat_id: CHAT.to_owned(),
