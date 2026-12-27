@@ -1,7 +1,7 @@
 import Logo from "../Logo";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
-import { displayModelName, listInstalledModels, quantizationOf } from "../llama";
+import { displayModelName, describeLoadedModels, listInstalledModels, quantizationOf } from "../llama";
 import type { InstalledModel } from "../llama";
 import { listAllModels } from "../ai/providers";
 import type { ModelGroup } from "../ai/providers";
@@ -11,7 +11,9 @@ import { ProviderIcon } from "./ProviderIcon";
 import { ModelIcon } from "./ModelIcon";
 import { logoFile, modelLogo } from "./modelLogo";
 import { swallowed } from "../logger";
-import { CapabilityIcons } from "./CapabilityIcons";
+import { abilitiesOf } from "./abilities";
+import { formatBytes } from "../formatBytes";
+import { fill } from "../onboarding/text";
 import { sanitizeFavoriteModels } from "./favoriteModels";
 
 type Translate = (key: string) => string;
@@ -25,6 +27,8 @@ interface Choice {
   label: string;
   detail?: string;
   capabilities?: string[];
+  /** Bytes that are read into memory before it answers. */
+  size?: number;
   cloud?: boolean;
   /** Where the model runs, named beside it in Favorites: the engine, or a provider and its logo. */
   providerLabel: string;
@@ -34,8 +38,6 @@ interface Choice {
 interface Section {
   key: string;
   title: string | null;
-  type?: string;
-  local?: boolean;
   favorites?: boolean;
   choices: Choice[];
 }
@@ -77,6 +79,9 @@ export default function ModelChoices({
         .filter((group) => group.models.length > 0)
     : allGroups;
   const [query, setQuery] = useState("");
+  const [running, setRunning] = useState<string[]>([]);
+  // The row under the pointer or the focus, which the line below the list tells about.
+  const [looked, setLooked] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // A star that removes its own Favorites row takes focus with it, so the row to land on waits here.
@@ -90,6 +95,7 @@ export default function ModelChoices({
       listInstalledModels()
         .then((models) => live && setInstalled(selectableModels(models)))
         .catch(swallowed("providers", "best effort, the screen works without it"));
+      void describeLoadedModels().then((models) => live && setRunning(models.map((one) => one.name)));
       listAllModels()
         .then((found) => {
           remembered = found.filter((group) => group.models.length > 0);
@@ -121,6 +127,7 @@ export default function ModelChoices({
     match?.focus();
   });
 
+  const told = looked ?? (Array.isArray(model) ? (model[0] ?? "") : model);
   const starred = sanitizeFavoriteModels(favorites);
   const isFavorite = (name: string) => starred.includes(name);
   const engineLabel = t("draggyEngine");
@@ -128,7 +135,6 @@ export default function ModelChoices({
     {
       key: "local",
       title: engineLabel,
-      local: true,
       choices: installed.map((entry) => {
         const label = displayModelName(entry.name);
         // Two files with one name differ by quantization, so say which this is.
@@ -138,6 +144,7 @@ export default function ModelChoices({
           label,
           detail: twin ? quantizationOf(entry.name) : undefined,
           capabilities: entry.capabilities,
+          size: entry.size,
           providerLabel: engineLabel,
         };
       }),
@@ -145,17 +152,18 @@ export default function ModelChoices({
     ...groups.map((group) => ({
       key: `provider:${group.instanceId}`,
       title: group.label,
-      type: group.type,
       choices: group.models.map((entry) => ({
         name: entry.ref,
         label: entry.name || entry.id,
         cloud: entry.cloud,
+        capabilities: entry.capabilities,
         providerLabel: group.label,
         providerType: group.type,
       })),
     })),
   ];
   const sectionOf = new Map(sections.flatMap((section) => section.choices.map((choice) => [choice.name, section] as const)));
+  const toldAbilities = abilitiesOf(sectionOf.get(told)?.choices.find((choice) => choice.name === told)?.capabilities, t);
   // A starred model that is gone (deleted, unpinned, provider off) keeps its star for when it comes back.
   const favoriteChoices = starred.flatMap((name) => sectionOf.get(name)?.choices.find((choice) => choice.name === name) ?? []);
   // The engine's models need their heading once anything sits above them.
@@ -212,6 +220,8 @@ export default function ModelChoices({
       <div
         key={`${section.key}:${choice.name}`}
         data-model-row
+        onMouseEnter={() => setLooked(choice.name)}
+        onFocus={() => setLooked(choice.name)}
         className={`${SKIP_UNSEEN} group flex items-center gap-1 rounded-xs transition-colors hover:bg-surface-raised focus-within:bg-surface-raised ${
           picked(choice.name) ? "bg-surface-tint" : ""
         }`}
@@ -237,8 +247,22 @@ export default function ModelChoices({
             ) : (
               <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
             ))}
-          {choice.capabilities && <CapabilityIcons capabilities={choice.capabilities} t={t} size={13} />}
-          {picked(choice.name) && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}
+          <span className="flex-shrink-0 text-[0.6875rem] tabular-nums text-text-secondary">
+            {running.includes(choice.name) ? (
+              <span className="flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-ok" />
+                {t("modelInMemory")}
+              </span>
+            ) : (
+              formatBytes(choice.size ?? 0)
+            )}
+            {abilitiesOf(choice.capabilities, t) && <span className="sr-only">, {abilitiesOf(choice.capabilities, t)}</span>}
+          </span>
+          {picked(choice.name) ? (
+            <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />
+          ) : (
+            <span className="w-3.5 flex-shrink-0" />
+          )}
         </button>
         {onToggleFavorite && (
           <button
@@ -287,7 +311,7 @@ export default function ModelChoices({
         role={seeing ? "group" : undefined}
         aria-label={seeing ? t("chooseSeeingModel") : undefined}
         tabIndex={seeing ? -1 : undefined}
-        className="max-h-56 overflow-y-auto space-y-1 pe-1 outline-none"
+        className="max-h-[clamp(2.5rem,100vh_-_12.5rem,14rem)] overflow-y-auto space-y-1 pe-1 outline-none"
       >
         {shown.length === 0 ? (
           <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t(seeing ? "noSeeingModels" : "noModelsFound")}</p>
@@ -303,8 +327,6 @@ export default function ModelChoices({
                 {section.title && (
                   <p className="flex items-center gap-1.5 px-2 pt-1 text-[0.75rem] font-medium text-text-secondary">
                     {section.favorites && <Icon name="star" size={12} filled className="flex-shrink-0 text-warn" />}
-                    {section.local && <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />}
-                    {section.type && <ProviderIcon type={section.type} name={section.title} size="w-3 h-3" />}
                     <span className="truncate">{section.title}</span>
                   </p>
                 )}
@@ -315,6 +337,11 @@ export default function ModelChoices({
           ))
         )}
       </div>
+      {shown.length > 0 && (
+        <p aria-hidden="true" className="px-2 text-[0.6875rem] leading-4 text-text-secondary">
+          {toldAbilities ? fill(t("modelCanUse"), { abilities: toldAbilities }) : "\u00a0"}
+        </p>
+      )}
     </>
   );
 }

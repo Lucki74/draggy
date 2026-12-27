@@ -53,17 +53,30 @@ export function Popover({
 
     const close = useCallback(() => setOpen(false), [setOpen]);
 
-    // In a narrow column an end-aligned panel can reach past the window edge: slide it back inside.
+    // In a narrow column an end-aligned panel can reach past the window's edge, or under the sidebar beside the
+    // chat: slide it back inside, and make it no wider than the column.
     useLayoutEffect(() => {
-        const panel = panelRef.current;
-        if (!open || !panel) return;
-        panel.style.translate = "";
-        const box = panel.getBoundingClientRect();
-        const margin = 8;
-        let shift = 0;
-        if (box.left < margin) shift = margin - box.left;
-        else if (box.right > window.innerWidth - margin) shift = window.innerWidth - margin - box.right;
-        if (shift) panel.style.translate = `${shift}px 0`;
+        if (!open) return;
+        const fit = () => {
+            const panel = panelRef.current;
+            if (!panel) return;
+            const margin = 8;
+            const column = panel.closest("[data-chat-screen]")?.getBoundingClientRect();
+            const left = Math.max(0, column?.left ?? 0) + margin;
+            const right = Math.min(window.innerWidth, column?.right || window.innerWidth) - margin;
+            panel.style.translate = "";
+            panel.style.maxWidth = `${right - left}px`;
+            // Its place in the layout, because the drawn one still moves as the panel opens.
+            const start = (panel.parentElement?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
+            const end = start + panel.offsetWidth;
+            let shift = 0;
+            if (start < left) shift = left - start;
+            else if (end > right) shift = right - end;
+            if (shift) panel.style.translate = `${shift}px 0`;
+        };
+        fit();
+        window.addEventListener("resize", fit);
+        return () => window.removeEventListener("resize", fit);
     }, [open]);
 
     // When the panel goes away with focus inside it, focus would fall to the page: hand it back to the trigger.
