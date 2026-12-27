@@ -958,6 +958,19 @@ fn a_chat_goes_on_without_a_picture_the_engine_cannot_read() {
 }
 
 #[test]
+fn an_old_webp_reaches_the_engine_as_a_png_beside_a_note_for_the_rest() {
+    let webp = picture("UklGRh4AAABXRUJQVlA4TBIAAAAvBcAAAA8Q87//8x8OehDR/wA=");
+    let (reply, sent) = later_question(std::slice::from_ref(&webp), NOT_LOADED);
+    assert_eq!((reply.status, sent.len()), (200, 1));
+    let (reply, sent) = later_question(&[webp, picture(HEIC)], NOT_LOADED);
+    assert_eq!((reply.status, sent.len()), (200, 2));
+    let parts = &sent[1]["messages"][0]["content"];
+    let png = parts[1]["image_url"]["url"].as_str().expect("a picture");
+    assert!(png.starts_with("data:image/png;base64,iVBOR"));
+    assert_eq!(parts[2]["type"], "text");
+}
+
+#[test]
 fn any_other_refusal_reaches_the_page_as_it_came() {
     let too_long = (400, "the request exceeds the available context size");
     let broken = [picture("iVBORbroken")];

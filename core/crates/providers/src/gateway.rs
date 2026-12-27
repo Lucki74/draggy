@@ -536,7 +536,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             method: Method::Post,
             url,
             headers,
-            body: Some(request.body.clone()),
+            body: pictures::webp_as_png(&request.body).or_else(|| Some(request.body.clone())),
             timeout_ms: None,
             // The built-in engine runs under Draggy's watch, and a large model may need hours for a long prompt.
             silence_ms: None,
@@ -547,7 +547,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             let error = read_text(body.as_mut())?;
             let readable = error
                 .contains(pictures::REFUSAL)
-                .then(|| pictures::without_unreadable(&request.body))
+                .then(|| pictures::without_unreadable(asked.body.as_deref()?))
                 .flatten();
             if readable.is_some() {
                 warn!(target: "providers.gateway", "engine refused a picture, asked again without it");
