@@ -6,7 +6,7 @@ section: customize
 
 ## Tema
 
-`Ajustes → Apariencia` ofrece el claro, el oscuro y 15 temas de color: nueve oscuros y seis claros. Activa «Según el sistema» para seguir el ajuste claro u oscuro de tu ordenador. El dibujo de la parte superior muestra tu elección al momento.
+`Ajustes → Apariencia` ofrece el claro, el oscuro y 16 temas de color: nueve oscuros y siete claros. Activa «Según el sistema» para seguir el ajuste claro u oscuro de tu ordenador. El dibujo de la parte superior muestra tu elección al momento.
 
 ![Los ajustes de Apariencia de Draggy: un dibujo de la aplicación, «Según el sistema», el color de acento, el tamaño del texto y los temas oscuros.](shot:app-settings-appearance)
 

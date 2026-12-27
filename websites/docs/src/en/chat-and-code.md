@@ -66,6 +66,12 @@ Saving an edit to a message you sent also rewinds to it: the file changes made a
 
 **Fork chat from here** copies the chat up to a message into a new chat instead. Changes made in the original chat cannot be undone from the copy.
 
+## Drawings and 3D scenes {#drawings}
+
+Ask for a chart, a card, a page layout or a 3D scene, and the model can draw it right in the chat. A drawing runs apart from the rest of Draggy and loads nothing from the web.
+
+On Linux, buttons and moving parts in a drawing work. On Windows and macOS they are off for now: a 3D scene stands still there, and you can turn it by hand.
+
 ## Exporting chats
 
 **Export…** in the session menu in the sidebar opens **Export chat**. Pick a **Format**, Markdown (`.md`), HTML (`.html`) or PDF (`.pdf`), and whether to **Include tool calls** and **Include thinking**. The file also holds the code diffs and the generation metrics.

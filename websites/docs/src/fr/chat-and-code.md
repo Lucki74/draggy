@@ -66,6 +66,12 @@ Enregistrer la modification d'un message que vous avez envoyé revient aussi à 
 
 **Ouvrir une conversation à partir d'ici** copie plutôt la conversation jusqu'à un message dans une nouvelle. Les modifications faites dans la conversation d'origine ne peuvent pas être annulées depuis la copie.
 
+## Dessins et scènes 3D {#drawings}
+
+Demandez un graphique, une carte, une mise en page ou une scène 3D, et le modèle peut les dessiner directement dans la discussion. Un dessin fonctionne à part du reste de Draggy et ne charge rien depuis le web.
+
+Sur Linux, les boutons et les éléments animés d'un dessin fonctionnent. Sur Windows et macOS, ils sont désactivés pour l'instant : une scène 3D y reste immobile, et vous pouvez la tourner à la main.
+
 ## Exporter les discussions
 
 **Exporter…** dans le menu de session de la barre latérale ouvre **Exporter la discussion**. Choisissez un **Format**, Markdown (`.md`), HTML (`.html`) ou PDF (`.pdf`), et si vous voulez **Inclure les appels d'outils** et **Inclure la réflexion**. Le fichier contient aussi les diffs de code et les mesures de génération.

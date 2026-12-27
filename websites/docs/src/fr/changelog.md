@@ -6,6 +6,21 @@ section: reference
 
 Chaque build de Draggy est une release sur GitHub, avec ses notes et ses installateurs : [versions de Draggy](https://github.com/Lucki74/draggy/releases).
 
+## Build 21
+
+- Les réponses peuvent contenir des dessins : pages, graphiques et scènes 3D s'affichent directement dans la discussion. Voir [Dessins et scènes 3D](doc:chat-and-code#drawings).
+- **Blanc** est un nouveau thème clair dans `Paramètres → Apparence`.
+- Les paramètres sont regroupés par sujet, et la recherche trouve n'importe quel réglage.
+- **Me prévenir quand une réponse est prête**, dans Général, envoie une notification système quand une réponse est terminée ou que Draggy a besoin de vous.
+- Le mode vocal parle anglais avec sept voix et propose d'appuyer pour parler. Talk répond maintenant aussi avec les modèles qui réfléchissent toujours d'abord.
+- La réflexion et les appels d'outils s'affichent en lignes discrètes, le menu des modèles montre les logos, et un long texte collé devient une carte dans la zone de saisie.
+- Les sous-agents peuvent travailler en même temps.
+- La configuration permet de choisir le disque où sont rangés les modèles.
+- Le panneau du navigateur bloque les publicités sur macOS et Linux.
+- Sur macOS, les exports PDF ont des pages A4 numérotées.
+- Les réponses en arabe et en hébreu s'affichent de droite à gauche.
+- Together AI n'est plus proposé pour les images, car le service cesse d'en créer le 4 janvier. OpenAI arrête sa voix le 6 janvier, et Talk utilise alors une voix sur votre ordinateur.
+
 ## Build 20
 
 - **Approbations intelligentes**, dans les paramètres Code, laisse un petit modèle de risque sur votre ordinateur lancer sans demander les commandes peu risquées du bac à sable. Ce qu'il signale ou ne sait pas évaluer demande toujours. C'est désactivé tant que vous ne l'activez pas et n'acceptez pas de télécharger le modèle.
