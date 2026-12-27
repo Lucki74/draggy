@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
-import { CHATS_KEY, SETTINGS_KEY } from "../storage";
+import { CHATS_KEY, SETTINGS_KEY, flushSessionSaves } from "../storage";
 import { loadSettings } from "../app/settings";
 import { resetSessions } from "../terminal/terminalSessions";
 import { translations } from "../translations";
@@ -55,8 +55,10 @@ beforeEach(() => {
   install();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A save still waiting would write this test's chats into the next one.
+  await flushSessionSaves();
   resetSessions();
   clearFakeDraggyApi();
   localStorage.clear();
@@ -73,6 +75,7 @@ async function open(mode: "chat" | "code") {
 /** Quits the app and starts it again. Only what was saved is left. */
 async function restart(mode: "chat" | "code") {
   cleanup();
+  await flushSessionSaves();
   resetSessions();
   install();
   await open(mode);
