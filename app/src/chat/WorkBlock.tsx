@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onSecond, useNow } from "../clock";
 import { Icon, Spark } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
@@ -22,6 +22,8 @@ import { relativePath } from "../files/tree";
 import DiffBlock from "./DiffBlock";
 import { RailContext, leadingSpaces } from "./railContext";
 import { FilePreview } from "./FilePreview";
+import { HtmlBlock } from "./HtmlBlock";
+import { drawHtml } from "./htmlDrawing";
 import ImageCard from "./ImageCard";
 import SubagentCard from "./SubagentCard";
 import { VideoStepFrames } from "./VideoAttachment";
@@ -328,7 +330,7 @@ function FileCard({
   const content = step.fileContent || "";
   const extension = step.filename?.split(".").pop()?.toLowerCase() || "";
   const canToggle = PREVIEWABLE_EXTENSIONS.has(extension);
-  const [viewMode, setViewMode] = useState<"preview" | "source">("preview");
+  const [picked, setPicked] = useState<"preview" | "source" | null>(null);
 
   const [revealed, setRevealed] = useState(0);
 
@@ -356,6 +358,15 @@ function FileCard({
 
   // Status follows the step only; the typewriter reveal must not keep the card "Writing…".
   const writing = !step.isComplete;
+  const isInProject = useContext(ProjectRootContext) !== null;
+  const page = useMemo(
+    () => (!writing && !isInProject && /^html?$/.test(extension) ? drawHtml(content) : null),
+    [writing, isInProject, extension, content],
+  );
+  const hasScripts = page?.hasScripts ?? false;
+  // Outside a project, a page is there to be looked at, so it is drawn like one in the reply. The file stays.
+  const isDrawing = Boolean(page?.isFinished) && !hasScripts;
+  const viewMode = picked ?? (hasScripts ? "source" : "preview");
   // A finished document opens as its rendered preview; everything else is the raw text in the tail box.
   const showingPreview = canToggle && !writing && viewMode === "preview";
   const shown = writing || !animate
@@ -369,9 +380,10 @@ function FileCard({
       <div className="flex min-h-6 items-center gap-2 text-[0.8125rem] text-text-secondary">
         <StepMark active={writing} />
         <span className="min-w-0">{writing ? t("writingFile") : t("fileCreated")}</span>
+        {isDrawing && <span className="min-w-0 truncate font-mono text-[0.78125rem] text-text-primary">{step.filename}</span>}
         <span className="ms-auto flex flex-shrink-0 items-center gap-3 ps-2">
-          {canToggle && !writing && (
-            <button type="button" onClick={() => setViewMode(viewMode === "preview" ? "source" : "preview")} className={actionClass}>
+          {canToggle && !writing && !isDrawing && (
+            <button type="button" onClick={() => setPicked(viewMode === "preview" ? "source" : "preview")} className={actionClass}>
               {t(viewMode === "preview" ? "source" : "preview")}
             </button>
           )}
@@ -387,21 +399,26 @@ function FileCard({
           )}
         </span>
       </div>
-      <dl className="ms-5 mt-0.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 font-mono text-[0.78125rem] leading-[1.6]">
-        <dt className="text-text-tertiary">file</dt>
-        <dd className="m-0 break-words text-text-primary">{step.filename || t("untitledFile")}</dd>
-        <dt className="col-span-2 text-text-tertiary">content</dt>
-        <dd className="col-span-2 m-0">
-          {showingPreview ? (
-            <div className="mt-1.5 max-h-[320px] overflow-y-auto rounded-[8px] border border-rule bg-surface-base">
-              <FilePreview filename={step.filename || "file.txt"} content={shown} t={t} isWriting={false} />
-            </div>
-          ) : (
-            <TailBox text={shown} open={writing} full={canToggle && !writing} />
-          )}
-        </dd>
-      </dl>
-      {!writing && lineCount > 0 && (
+      {isDrawing ? (
+        <HtmlBlock language="html" value={content} />
+      ) : (
+        <dl className="ms-5 mt-0.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 font-mono text-[0.78125rem] leading-[1.6]">
+          <dt className="text-text-tertiary">file</dt>
+          <dd className="m-0 break-words text-text-primary">{step.filename || t("untitledFile")}</dd>
+          <dt className="col-span-2 text-text-tertiary">content</dt>
+          <dd className="col-span-2 m-0">
+            {showingPreview ? (
+              <div className="mt-1.5 max-h-[320px] overflow-y-auto rounded-[8px] border border-rule bg-surface-base">
+                <FilePreview filename={step.filename || "file.txt"} content={shown} t={t} isWriting={false} />
+                {hasScripts && <p className="m-0 border-t border-rule px-4 py-2 font-sans text-[0.75rem] text-text-secondary">{t("htmlScriptsOff")}</p>}
+              </div>
+            ) : (
+              <TailBox text={shown} open={writing} full={canToggle && !writing} fromTop={!writing} />
+            )}
+          </dd>
+        </dl>
+      )}
+      {!writing && !isDrawing && lineCount > 0 && (
         <div className="step-rise ms-5 mt-1 text-[0.8125rem] text-text-tertiary">
           {t(lineCount === 1 ? "createdWithLines_one" : "createdWithLines_other").replace("{n}", String(lineCount))}
         </div>

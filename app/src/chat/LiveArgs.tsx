@@ -39,15 +39,16 @@ function useRevealed(text: string, live: boolean): string {
 }
 
 /** A long value in a fixed-height box that follows its newest line, unless the reader scrolled up. */
-/** `full` sizes a finished file like its preview: up to 320px, no shorter than its text. */
-export function TailBox({ text, open, full = false }: { text: string; open: boolean; full?: boolean }) {
+/** `full` sizes a finished file like its preview: up to 320px, no shorter than its text. `fromTop` is for text to read
+ * from its start, not to follow. */
+export function TailBox({ text, open, full = false, fromTop = false }: { text: string; open: boolean; full?: boolean; fromTop?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
+    if (el && pinned.current) el.scrollTop = fromTop ? 0 : el.scrollHeight;
+  }, [text, fromTop]);
 
   return (
     <div

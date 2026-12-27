@@ -7,7 +7,8 @@ import { drawHtml, drawingHeight, paintDrawing, withFirstLook } from "./htmlDraw
 import { MermaidStreamingContext } from "./mermaidStreaming";
 import { useTextSize, useThemeKey } from "./useThemeKey";
 
-/** An ```html or ```svg block of a reply: the picture by default, the code on request. */
+/** An ```html or ```svg block of a reply: the picture by default, the code on request. What is left of a page without
+ * its scripts looks broken, so one that has some starts with its code. */
 
 const DRAWN = new Set(["html", "svg"]);
 /** Taller than this, a drawing scrolls inside its frame until the user asks for all of it. */
@@ -96,9 +97,9 @@ function Drawing({ page, hasScripts, t }: DrawingProps) {
   );
 }
 
-const HtmlBlock = memo(function HtmlBlock({ language, value }: { language: string; value: string }) {
+export const HtmlBlock = memo(function HtmlBlock({ language, value }: { language: string; value: string }) {
   const drawing = useMemo(() => drawHtml(value), [value]);
-  const [isDrawn, setIsDrawn] = useState(drawing?.isFinished ?? false);
+  const [isDrawn, setIsDrawn] = useState(Boolean(drawing?.isFinished && !drawing.hasScripts));
   const lang = document.documentElement.lang || "en";
   const t = (key: string) => translate(lang, key);
   if (!drawing) return <CodeBlock language={language} value={value} />;
