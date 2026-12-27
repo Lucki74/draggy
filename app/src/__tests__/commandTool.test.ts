@@ -259,7 +259,7 @@ export async function driveCommand(input: {
     }
     return input.reply as CommandResult;
   });
-  const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"] };
+  const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"], canElevate: input.tool === "run_as_admin" };
   const text = await runTool(input.tool, input.args, { ...context, permissionMode: input.mode as never, environment }, environment);
   const limit = input.args.timeout_seconds !== undefined ? { timeoutMs: (calls[0].options as { timeoutMs: number }).timeoutMs } : {};
   return { ...(running ? { running } : {}), steps: steps.map(shape), text: String(text), ...limit };

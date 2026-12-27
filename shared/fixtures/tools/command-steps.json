@@ -127,6 +127,32 @@
       }
     },
     {
+      "name": "an administrator command the user declined says so",
+      "input": {
+        "tool": "run_as_admin",
+        "args": {
+          "command": "id -u",
+          "reason": "needs root"
+        },
+        "place": "host",
+        "mode": "auto",
+        "reply": {
+          "success": false,
+          "error": "The user declined the administrator prompt."
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "commandFailed `id -u`: The user declined the administrator prompt.",
+            "isComplete": true
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Could not run the command. The user declined the administrator prompt."
+      }
+    },
+    {
       "name": "a sandbox that stopped answering is named in the user's words",
       "input": {
         "tool": "run_command",

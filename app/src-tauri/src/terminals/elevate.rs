@@ -24,6 +24,7 @@ use super::diag;
 
 const SCOPE: &str = "proc.elevate";
 const NOT_STARTED: &str = "The administrator run could not start.";
+const SAID_NO: &str = "The user declined the administrator prompt.";
 #[cfg(unix)]
 const UNAVAILABLE: &str = "This computer has no way to ask for administrator rights.";
 
@@ -192,7 +193,7 @@ async fn agreed(answered: oneshot::Receiver<bool>, cancel: &CancelToken) -> bool
 /// since a hidden PowerShell with an encoded command is what antivirus heuristics flag.
 #[cfg(windows)]
 fn elevate_and_wait(program: &str, args: &str, limit: Duration) -> Ended {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{
         SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
@@ -214,10 +215,7 @@ fn elevate_and_wait(program: &str, args: &str, limit: Duration) -> Ended {
     };
     // SAFETY: `info` and the strings it points to live until the call returns.
     if let Err(error) = unsafe { ShellExecuteExW(&raw mut info) } {
-        if error.code() == ERROR_CANCELLED.to_hresult() {
-            return Ended::Declined;
-        }
-        return Ended::Failed(error.message());
+        return not_begun(&error);
     }
     let process = info.hProcess;
     if process.is_invalid() {
@@ -239,6 +237,16 @@ fn elevate_and_wait(program: &str, args: &str, limit: Duration) -> Ended {
     // SAFETY: as above.
     let _ = unsafe { CloseHandle(process) };
     ended
+}
+
+/// Why ShellExecuteEx started nothing. A declined UAC prompt has a code of its own.
+#[cfg(windows)]
+fn not_begun(error: &windows::core::Error) -> Ended {
+    if error.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() {
+        Ended::Declined
+    } else {
+        Ended::Failed(error.message())
+    }
 }
 
 #[cfg(not(windows))]
@@ -274,14 +282,22 @@ async fn run_command(
 ) -> Result<(Ended, Clipped), String> {
     let prompt = RootPrompt::find().ok_or_else(|| UNAVAILABLE.to_owned())?;
     let (ended, output) = run_as_root(prompt, &token()?, cwd, command, limit, cancel).await;
-    let ended = match ended {
-        RootEnded::Exit(code) => Ended::Exit(i64::from(code)),
-        RootEnded::Declined => Ended::Declined,
-        RootEnded::TimedOut => Ended::TimedOut,
-        RootEnded::Stopped => Ended::Stopped,
-        RootEnded::Failed(why) => Ended::Failed(format!("{NOT_STARTED} {why}").trim().to_owned()),
-    };
-    Ok((ended, output))
+    Ok((ended.into(), output))
+}
+
+#[cfg(unix)]
+impl From<RootEnded> for Ended {
+    fn from(ended: RootEnded) -> Self {
+        match ended {
+            RootEnded::Exit(code) => Self::Exit(i64::from(code)),
+            RootEnded::Declined => Self::Declined,
+            RootEnded::TimedOut => Self::TimedOut,
+            RootEnded::Stopped => Self::Stopped,
+            RootEnded::Failed(why) => {
+                Self::Failed(format!("{NOT_STARTED} {why}").trim().to_owned())
+            }
+        }
+    }
 }
 
 /// A name nothing else can guess.
@@ -389,38 +405,27 @@ pub async fn run_elevated(
         Ok(ran) => ran,
         Err(error) => return refused(&error),
     };
-    let (code, timed_out, declined_prompt) = match ended {
-        Ended::Exit(code) => (Some(code), false, false),
-        Ended::Declined => (Some(DECLINED), false, true),
-        Ended::TimedOut => (None, true, false),
-        Ended::Stopped => {
-            if let Some(diag) = diag() {
-                diag.info(SCOPE, "stopped", Some(data));
+    if let Some(result) = without_result(&ended) {
+        if let Some(diag) = diag() {
+            match ended {
+                Ended::Stopped => diag.info(SCOPE, "stopped", Some(data)),
+                Ended::Declined => diag.warn(SCOPE, "declined", Some(data)),
+                _ => diag.error(SCOPE, "could not start the elevated shell", Some(data)),
             }
-            return json!({ "success": false, "cancelled": true, "error": "The command was cancelled." });
         }
-        Ended::Failed(error) => {
-            if let Some(diag) = diag() {
-                diag.error(
-                    SCOPE,
-                    "could not start the elevated shell",
-                    Some(json!({ "cmdLen": data["cmdLen"], "cmdHash": data["cmdHash"] })),
-                );
-            }
-            return refused(&error);
-        }
+        return result;
+    }
+    let code = match ended {
+        Ended::Exit(code) => Some(code),
+        _ => None,
     };
-
-    let refused_by_exit = cfg!(windows) && code == Some(DECLINED) && clipped.text.is_empty();
-    let declined = declined_prompt || refused_by_exit;
+    let timed_out = code.is_none();
     let dur_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if let Some(diag) = diag() {
         let mut logged = data.clone();
         logged["durMs"] = json!(dur_ms);
         logged["exitCode"] = json!(code);
-        if declined {
-            diag.warn(SCOPE, "declined", Some(logged));
-        } else if timed_out {
+        if timed_out {
             diag.warn(SCOPE, "timed out", Some(logged));
         } else if code == Some(0) {
             logged["outputLen"] = json!(clipped.text.len());
@@ -431,21 +436,30 @@ pub async fn run_elevated(
             diag.warn(SCOPE, "finished with error", Some(logged));
         }
     }
-    let mut result = json!({
-        "success": !timed_out && !declined && code == Some(0),
+    json!({
+        "success": code == Some(0),
         "exitCode": code,
         "timedOut": timed_out,
-        "declined": declined,
         "elevated": true,
-        "output": if declined { String::new() } else { clipped.text },
+        "output": clipped.text,
         "truncated": clipped.truncated,
         "shell": if cfg!(windows) { "cmd" } else { "sh" },
         "durationMs": dur_ms,
-    });
-    if declined {
-        result["error"] = json!("The user declined the administrator prompt.");
+    })
+}
+
+/// What the renderer and the model read of a run that has no exit code or output, and None for one that has.
+fn without_result(ended: &Ended) -> Option<Value> {
+    match ended {
+        Ended::Exit(_) | Ended::TimedOut => None,
+        Ended::Declined => Some(refused(SAID_NO)),
+        Ended::Failed(error) => Some(refused(error)),
+        Ended::Stopped => Some(json!({
+            "success": false,
+            "cancelled": true,
+            "error": "The command was cancelled.",
+        })),
     }
-    result
 }
 
 #[cfg(test)]
@@ -473,6 +487,37 @@ mod tests {
             }
             assert_eq!(agreed(answered, &cancel).await, expected);
         }
+    }
+
+    fn says_declined(ended: &Ended) -> bool {
+        without_result(ended) == Some(refused("The user declined the administrator prompt."))
+    }
+
+    #[test]
+    fn cancel_in_draggys_dialog_says_declined() {
+        assert!(says_declined(&Ended::Declined));
+        assert!(!says_declined(&Ended::Stopped));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_password_window_says_declined() {
+        assert!(says_declined(&RootEnded::Declined.into()));
+        assert!(!says_declined(
+            &RootEnded::Failed("Not authorized".into()).into()
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn no_in_the_uac_prompt_says_declined() {
+        use windows::Win32::Foundation::{ERROR_CANCELLED, ERROR_FILE_NOT_FOUND};
+        assert!(says_declined(&not_begun(
+            &ERROR_CANCELLED.to_hresult().into()
+        )));
+        assert!(!says_declined(&not_begun(
+            &ERROR_FILE_NOT_FOUND.to_hresult().into()
+        )));
     }
 
     #[test]

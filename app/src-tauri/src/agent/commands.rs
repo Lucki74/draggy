@@ -1037,7 +1037,7 @@ pub(crate) mod tests {
                     CommandPlace::Vm
                 },
                 offer_outside: true,
-                elevate: false,
+                elevate: input["tool"] == "run_as_admin",
             };
             let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime.clone());
             let chunks: Option<Vec<String>> = serde_json::from_value(input["chunks"].clone()).ok();
