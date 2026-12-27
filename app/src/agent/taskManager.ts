@@ -1236,13 +1236,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     while (waitingTurn.length > 0 && !engineBusy()) dispatchNext(waitingTurn.shift()!);
   }
 
-  /** A new message from the user. While another chat's turn runs it waits in this chat's queue. */
-  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
+  /** A new message from the user. While another chat's turn runs it waits in this chat's queue, or `ahead` of it. */
+  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string, ahead = false) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
     if (host.oneTurnAtATime && holdsEngine([turnModel(chatId, agent) ?? ""]) && engineBusy() && !runs.has(chatId)) {
-      if (parked.has(chatId) || queueOf(chatId).length > 0) {
-        setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
+      const queue = queueOf(chatId);
+      if (parked.has(chatId) || (queue.length > 0 && !ahead)) {
+        const item = { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) };
+        setQueue(chatId, ahead ? [item, ...queue] : [...queue, item]);
         waitForTurn(chatId);
       } else {
         park(chatId, content, attachments, typedText, agent, deviceId);
@@ -1467,9 +1469,12 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, queue);
   }
 
+  /** Takes the running turn's place, and the engine with it: chats waiting in line go on waiting. */
   function sendNow(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
-    if (runs.has(chatId)) stop(chatId);
-    send(chatId, content, attachments, typedText, agent, deviceId);
+    const stopped = runs.has(chatId) && halt(chatId);
+    send(chatId, content, attachments, typedText, agent, deviceId, true);
+    // The new turn may run in the cloud, or not start at all, and then the engine is free.
+    if (stopped) releaseEngine();
   }
 
   // Sent now as it would be after the turn: with what the user typed and the agent it was queued for.
@@ -1685,6 +1690,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   function stop(chatId: string) {
+    if (halt(chatId)) releaseEngine();
+  }
+
+  /** Lets the chat that has waited longest run, unless a turn still holds the engine. */
+  function releaseEngine() {
+    if (!engineBusy()) dispatchWaiting();
+    if (runs.size === 0) host.onIdle?.();
+  }
+
+  /** Stops a chat without handing on the engine it held. True when a turn was running. */
+  function halt(chatId: string): boolean {
     stoppedByUser.add(chatId);
     reading.delete(chatId);
     // A turn parked on a question cannot notice the abort until the question is
@@ -1703,8 +1719,6 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       runs.delete(chatId);
       setLiveTurn(chatId, null);
       notify();
-      if (!engineBusy()) dispatchWaiting();
-      if (runs.size === 0) host.onIdle?.();
 
       // What it wrote stays, marked as stopped, so it can be carried on.
       const messageId = turnMessage.get(chatId);
@@ -1721,6 +1735,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     heldForProject.delete(chatId);
 
     host.updateSession(chatId, (s) => ({ ...s, isGenerating: false }));
+    return Boolean(controller);
   }
 
   function forget(chatId: string) {
