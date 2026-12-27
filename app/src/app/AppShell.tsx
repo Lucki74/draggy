@@ -20,7 +20,7 @@ import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
-import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
+import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
 import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
@@ -92,6 +92,7 @@ import {
   workspaceLabel,
 } from "../workspaces";
 import { writeLocalStorage } from "../utils";
+import { provideFileLinkOpener } from "../platform/stayInApp";
 import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
@@ -1133,6 +1134,21 @@ export default function AppShell({
     },
     [active.id, currentDockLayout, updateDockLayout],
   );
+
+  // A link in an answer that names a file: a project's opens in its pane, any other in its own program.
+  const openFileLink = useCallback(
+    async (path: string) => {
+      const inProject = active.rootPath ? await window.draggy?.files.read(active.id, path) : undefined;
+      if (inProject?.success) {
+        handleOpenFile(inProject.path ?? path);
+        return;
+      }
+      const opened = await window.draggy?.openFile?.(path, active.rootPath ? active.id : `chat:${currentChatId}`);
+      if (!opened?.success) store.setStorageWarning(fileLinkProblem(t, path));
+    },
+    [active.id, active.rootPath, currentChatId, handleOpenFile, store, t],
+  );
+  useEffect(() => provideFileLinkOpener((path) => void openFileLink(path)), [openFileLink]);
 
   const handleOpenBrowser = useCallback(() => {
     updateDockLayout(openPane(currentDockLayout, "browser"));
