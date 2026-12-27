@@ -1087,7 +1087,61 @@ const NO_CHOICE: [(&str, &str); 3] = [
     ("OPENAI_API_KEY", ""),
 ];
 
-/// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
+/// A database that is there and cannot be read may hold a hook or a rule against any call, so none runs until it can.
+#[test]
+fn hooks_and_rules_that_cannot_be_read_block_every_call_until_they_can() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let folder = data.path().join("Draggy");
+    let dir = project();
+    let write = || Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"}));
+    let provider = MockProvider::start(vec![
+        write(),
+        Reply::text("One."),
+        write(),
+        Reply::text("Two."),
+        write(),
+        Reply::text("Three."),
+    ]);
+    let appdata = data.path().to_str().expect("utf-8");
+    let mut editor = Editor::with_env(
+        &provider,
+        dir.path(),
+        &["--tools", "write_file", "--mode", "yolo"],
+        &[("APPDATA", appdata)],
+    );
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let written = |editor: &mut Editor| {
+        let prompt = editor.prompt(&session, "Write it");
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+        dir.path().join("out.txt").exists()
+    };
+
+    std::fs::create_dir_all(&folder).expect("data folder");
+    let database = folder.join("draggy.db");
+    std::fs::write(&database, "not a database ".repeat(400)).expect("damaged database");
+    assert!(!written(&mut editor), "a call ran past a damaged database");
+    let told = |editor: &Editor| editor.told().matches("Your hooks and").count();
+    assert_eq!(told(&editor), 1, "{:?}", editor.seen);
+    let second = provider.requests()[1].to_string();
+    assert!(second.contains("This call was blocked"), "{second}");
+
+    std::fs::remove_file(&database).expect("remove");
+    let storage = draggy_storage::Storage::open(&folder).expect("storage");
+    storage
+        .set_value("draggy_settings", "{\"hooks\": [")
+        .expect("settings");
+    assert!(!written(&mut editor), "a call ran past broken settings");
+    assert_eq!(told(&editor), 2, "{:?}", editor.seen);
+
+    storage
+        .set_value("draggy_settings", "{}")
+        .expect("settings");
+    assert!(written(&mut editor), "a readable database still blocks");
+    assert_eq!(told(&editor), 2, "told again: {:?}", editor.seen);
+    assert_eq!(editor.finish(), Some(0));
+}
+
 /// Saves the app's settings with these hooks, and `dir` as a project whose hooks file is trusted by `digest`.
 #[cfg(unix)]
 fn save_hooks(data: &Path, dir: &Path, hooks: &Value, digest: &str) {
@@ -1222,6 +1276,59 @@ fn a_session_start_hook_runs_once_and_a_loaded_session_still_knows_what_it_said(
     assert_eq!(editor.finish(), Some(0));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_session_start_hook_runs_on_the_first_prompt_whose_hooks_can_be_read() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let dir = project();
+    let database = data.path().join("Draggy/draggy.db");
+    std::fs::create_dir_all(database.parent().expect("folder")).expect("data folder");
+    std::fs::write(&database, "not a database ".repeat(400)).expect("damaged database");
+    let replies = ["One.", "Two.", "Three.", "Four."].map(Reply::text);
+    let provider = MockProvider::start(replies.into());
+    let appdata = data.path().to_str().expect("utf-8");
+    let start = || {
+        let mut editor = Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        );
+        editor.init(false);
+        editor
+    };
+    let ask = |editor: &mut Editor, session: &str| {
+        let prompt = editor.prompt(session, "Go on");
+        assert_eq!(editor.response(prompt)["result"]["stopReason"], "end_turn");
+    };
+    let mut editor = start();
+    let session = editor.session(dir.path());
+    ask(&mut editor, &session);
+    ask(&mut editor, &session);
+    assert_eq!(editor.finish(), Some(0));
+
+    std::fs::remove_file(&database).expect("remove");
+    let command = "echo run >> starts.txt; echo 'Use tabs here.'";
+    let hooks = json!([{"event": "SessionStart", "matcher": "", "command": command, "timeout": 30, "enabled": true}]);
+    save_hooks(data.path(), dir.path(), &hooks, "");
+    let mut editor = start();
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    ask(&mut editor, &session);
+    ask(&mut editor, &session);
+    let starts = std::fs::read_to_string(dir.path().join("starts.txt")).expect("starts");
+    assert_eq!(starts, "run\n");
+    let told = provider.requests().into_iter().map(|request| {
+        let messages = request["messages"].to_string();
+        messages.matches("Use tabs here.").count()
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [0, 0, 1, 1]);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Saves a key under `owner` as the app's keystore does. False where this machine cannot make the keystore's key.
 fn save_key(folder: &Path, owner: &str, key: &str) -> bool {
     use draggy_storage::secrets::keyring::Ask;
     use draggy_storage::secrets::{SecretStore, WindowsVault, load_or_create_key};
@@ -1973,6 +2080,62 @@ fn a_loaded_session_shows_its_earlier_tool_calls_and_the_model_still_knows_them(
         .map(|call| call["toolCallId"].clone())
         .collect();
     assert_eq!(ids, ["call_1", "call_2"]);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Calls that go out together are all shown before the first runs, so a stop finds some that never start.
+#[test]
+fn a_stop_ends_every_call_of_a_batch_in_the_editor_and_in_the_saved_session() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    // More than run at the same time.
+    let batch = draggy_agent::parallel_calls::MAX_PARALLEL_TOOLS + 2;
+    let read = ("read_file".to_owned(), json!({"path": "notes.txt"}));
+    let provider = MockProvider::start(vec![Reply::Stream {
+        reasoning: Vec::new(),
+        text: Vec::new(),
+        calls: vec![read; batch],
+        finish: "tool_calls".to_owned(),
+    }]);
+    let start = || {
+        Editor::with_env(
+            &provider,
+            dir.path(),
+            &["--tools", "read_file"],
+            &[("APPDATA", appdata)],
+        )
+    };
+    let mut editor = start();
+    editor.init(true);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Read them all");
+    editor.until(is_request("fs/read_text_file"));
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    // Other reads of the batch may still ask for the file before the stop reaches them.
+    let done = editor.until(|message| message["id"] == prompt && message.get("method").is_none());
+    assert_eq!(done["result"]["stopReason"], "cancelled");
+    let shown = editor.updates("tool_call");
+    assert_eq!(shown.len(), batch, "{shown:?}");
+    let updates = editor.updates("tool_call_update");
+    for call in &shown {
+        let id = &call["toolCallId"];
+        let last = updates.iter().rfind(|update| update["toolCallId"] == *id);
+        assert_eq!(last.expect("an end")["status"], "failed", "{id}");
+    }
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let again = editor.updates("tool_call");
+    assert_eq!(again.len(), batch, "{again:?}");
+    for call in &again {
+        assert_eq!(call["status"], "failed", "{call}");
+    }
     assert_eq!(editor.finish(), Some(0));
 }
 
