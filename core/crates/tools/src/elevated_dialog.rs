@@ -59,7 +59,7 @@ fn has_gap(text: &str) -> bool {
 }
 
 /// `text` with each character that would hide or reorder it written as its number.
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for ch in text.chars() {
         let hides = matches!(ch,

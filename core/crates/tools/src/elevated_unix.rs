@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
+use crate::elevated_dialog::visible;
 use crate::shell::{Clipped, OUTPUT_LIMITS, render};
 use crate::spawn::{self, CancelToken, Captured, Child, SpawnOptions};
 
@@ -13,6 +14,10 @@ const OSASCRIPT: &str = "/usr/bin/osascript";
 
 /// How long the password prompt may stay open. The command's own limit starts after it.
 const PROMPT_TIME: Duration = Duration::from_secs(300);
+
+/// Polkit's window shows the last 37 bytes of a long command line. `ASKS` is longer, so that cut never halves a letter.
+const PROMPT_TAIL: usize = 37;
+const ASKS: &str = "Draggy wants to run this as administrator: ";
 
 /// The system program that asks for the password and then runs something as root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +58,10 @@ impl RootPrompt {
             Self::Pkexec => {
                 // Its other way to ask is in the terminal Draggy was started from, where nobody looks.
                 line.insert(0, "--disable-internal-agent");
-                (PKEXEC, line.into_iter().map(str::to_owned).collect())
+                let mut call: Vec<String> = line.into_iter().map(str::to_owned).collect();
+                // The script never reads this argument. It is there for the window to show.
+                call.push(label(args[4]));
+                (PKEXEC, call)
             }
             Self::Osascript => {
                 let quoted: Vec<String> = line.into_iter().map(quoted).collect();
@@ -70,6 +78,19 @@ impl RootPrompt {
             ),
         }
     }
+}
+
+/// The start of `command` on one line, as the last thing the password window shows.
+fn label(command: &str) -> String {
+    let line = visible(&command.split_whitespace().collect::<Vec<_>>().join(" "));
+    if line.len() <= PROMPT_TAIL {
+        return format!("{ASKS}{line}");
+    }
+    let mut end = PROMPT_TAIL - '…'.len_utf8();
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{ASKS}{}…", &line[..end])
 }
 
 /// The time in `after` as the script's `date +%s` tells it.
@@ -368,10 +389,36 @@ mod tests {
         let args = ["t", "1", "9", "/it's", "echo 'a b'", "77"];
         let (program, call) = RootPrompt::Pkexec.call(&args);
         assert_eq!(program, PKEXEC);
+        let (label, call) = call.split_last().expect("a label");
         assert_eq!(call[call.len() - 6..], args);
+        assert_eq!(label, &format!("{ASKS}echo 'a b'"));
         let (program, call) = RootPrompt::Osascript.call(&args);
         assert_eq!(program, OSASCRIPT);
         let line = call.last().expect("a command line");
         assert!(line.ends_with(r"'draggy' 't' '1' '9' '/it'\''s' 'echo '\''a b'\''' '77'"));
+    }
+
+    /// What polkit's window shows of a command line this long: its last bytes, wherever they fall.
+    #[test]
+    fn the_password_window_ends_with_the_start_of_the_command() {
+        let window = |command: &str| {
+            let label = label(command);
+            let tail = &label.as_bytes()[label.len() - PROMPT_TAIL..];
+            String::from_utf8(tail.to_vec()).expect("whole letters")
+        };
+        let long = format!("apt-get install {}", "very-long-name ".repeat(9));
+        assert_eq!(window(&long), "apt-get install very-long-name ver…");
+        assert_eq!(window(&"é".repeat(60)), format!("{}…", "é".repeat(17)));
+        assert!(window("id -u").ends_with(" as administrator: id -u"));
+        assert!(window("echo a\n\t\u{202e}echo b").ends_with(r": echo a \u{202e}echo b"));
+    }
+
+    #[test]
+    fn the_script_never_reads_the_label() {
+        assert!(
+            !["$7", "${7", "$@", "$*", "shift", "eval"]
+                .iter()
+                .any(|reads| SCRIPT.contains(reads))
+        );
     }
 }
