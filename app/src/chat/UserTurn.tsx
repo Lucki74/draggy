@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
-import { Button, Icon, IconButton, Lightbox } from "../ui";
+import { Button, IconButton, Lightbox } from "../ui";
+import { composing, modHeld } from "../ui/shortcuts";
+import { AttachedFile } from "./AttachedFile";
 import { looksLikeImage } from "./attachments";
 import { VideoTurnCard } from "./VideoAttachment";
 import { videoRefOf } from "./videoRef";
@@ -113,14 +115,7 @@ export function UserTurn({
                 {file.content ? <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" /> : <span className="block w-40 h-40 bg-surface-raised" />}
               </button>
             ) : (
-              <span
-                key={fIdx}
-                title={file.name}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule bg-surface-base text-[0.8125rem] text-text-secondary"
-              >
-                <Icon name={file.type.startsWith("video/") ? "film-strip" : "file-text"} size={14} />
-                <span className="truncate max-w-[180px] text-text-primary">{file.name}</span>
-              </span>
+              <AttachedFile key={fIdx} file={file} t={t} />
             );
           })}
         </div>
