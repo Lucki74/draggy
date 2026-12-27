@@ -2,24 +2,9 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { DiffLine, ParsedFileDiff } from "./diffParser";
 import { SYNTAX_THEME } from "../chat/syntaxTheme";
 import { prismLanguageOf } from "../canvas/drafts";
+import { highlightLines, type Highlighter, type Segment } from "./highlightLines";
 
-/** A run of text and the Prism token classes around it. */
-export interface Segment {
-  text: string;
-  classes: string[];
-}
-
-interface HastNode {
-  type: string;
-  value?: string;
-  properties?: { className?: unknown };
-  children?: HastNode[];
-}
-
-interface Highlighter {
-  registered: (language: string) => boolean;
-  highlight: (value: string, language: string) => HastNode;
-}
+export type { Segment };
 
 let loading: Promise<Highlighter> | null = null;
 
@@ -37,31 +22,6 @@ function loadHighlighter(): Promise<Highlighter> {
     return core.refractor as unknown as Highlighter;
   });
   return loading;
-}
-
-function flatten(node: HastNode, classes: string[], out: Segment[]) {
-  if (node.type === "text") {
-    out.push({ text: node.value ?? "", classes });
-    return;
-  }
-  const own = node.properties?.className;
-  const next = Array.isArray(own) ? [...classes, ...own.map(String)] : classes;
-  for (const child of node.children ?? []) flatten(child, next, out);
-}
-
-/** Highlights lines together, so strings and comments that span lines keep their colour. */
-export function highlightLines(highlighter: Highlighter, language: string, lines: string[]): Segment[][] {
-  const flat: Segment[] = [];
-  flatten(highlighter.highlight(lines.join("\n"), language), [], flat);
-  const result: Segment[][] = [[]];
-  for (const segment of flat) {
-    segment.text.split("\n").forEach((part, index) => {
-      if (index > 0) result.push([]);
-      if (part) result[result.length - 1].push({ text: part, classes: segment.classes });
-    });
-  }
-  while (result.length < lines.length) result.push([]);
-  return result;
 }
 
 export const LINE_TINTS: Record<DiffLine["kind"], string> = {
