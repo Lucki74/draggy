@@ -149,6 +149,23 @@ fn failed(error: impl std::fmt::Display) -> OpenError {
     OpenError::Failed(error.to_string())
 }
 
+/// Whether the shell edits a line at its prompt. bash and zsh read keys one by one there and give the terminal its
+/// line mode back for whatever they run, also for a loop, which starts no program. Plain sh never leaves line mode.
+#[cfg(unix)]
+fn edits_a_line(session: &Session) -> bool {
+    use nix::sys::termios::LocalFlags;
+    session
+        .master
+        .get_termios()
+        .is_some_and(|mode| !mode.local_flags.contains(LocalFlags::ICANON))
+}
+
+/// Windows has no such mode to read. The page looks at the prompt on the screen instead.
+#[cfg(not(unix))]
+fn edits_a_line(_session: &Session) -> bool {
+    true
+}
+
 /// The new session's id and process id.
 pub struct Opened {
     pub id: String,
@@ -323,12 +340,12 @@ impl Host {
         }
     }
 
-    /// The sessions whose shell runs a program, in front or in the background. Where the system does not say,
-    /// every session counts, so nobody ends one believing it idle.
+    /// The sessions whose shell is at work: it runs a program, in front or in the background, or a command of its
+    /// own. Where the system does not say, a session counts, so nobody ends one believing it idle.
     pub fn busy(&self) -> Vec<String> {
-        let shells: Vec<(String, Option<u32>)> = lock(&self.sessions)
+        let shells: Vec<(String, Option<u32>, bool)> = lock(&self.sessions)
             .iter()
-            .map(|(id, session)| (id.clone(), session.pid))
+            .map(|(id, session)| (id.clone(), session.pid, edits_a_line(session)))
             .collect();
         if shells.is_empty() {
             return Vec::new();
@@ -336,11 +353,11 @@ impl Host {
         let parents = super::parents::parents();
         shells
             .into_iter()
-            .filter(|(_, pid)| match (&parents, pid) {
-                (Some(parents), Some(pid)) => parents.contains(pid),
+            .filter(|(_, pid, waits)| match (&parents, pid) {
+                (Some(parents), Some(pid)) => !waits || parents.contains(pid),
                 _ => true,
             })
-            .map(|(id, _)| id)
+            .map(|(id, ..)| id)
             .collect()
     }
 
@@ -486,14 +503,14 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_shell_is_busy_only_while_a_program_runs_in_it() {
+    fn a_shell_is_busy_only_while_something_runs_in_it() {
         let host = Host::default();
         assert!(host.busy().is_empty());
         let env: BTreeMap<String, String> = crate::env_vars().collect();
         let cwd = std::env::temp_dir();
         let launch = Launch {
-            file: Path::new("/bin/sh"),
-            args: &[],
+            file: Path::new("/bin/bash"),
+            args: &["--noprofile".to_string(), "--norc".to_string()],
             cwd: &cwd,
             env: &env,
             cols: 80,
@@ -517,7 +534,13 @@ mod tests {
         assert!(becomes(true), "a program in front");
         host.write(&opened.id, "\u{3}");
         assert!(becomes(false), "stopped with Ctrl+C");
-        host.write(&opened.id, "sleep 60 &\n");
+        host.write(&opened.id, "while :; do :; done\n");
+        assert!(becomes(true), "a loop, which starts no program");
+        host.write(&opened.id, "\u{3}");
+        assert!(becomes(false), "the loop stopped");
+        host.write(&opened.id, "half a comm");
+        assert!(becomes(false), "a line not sent yet");
+        host.write(&opened.id, "\u{15}sleep 60 &\n");
         assert!(becomes(true), "a program in the background");
         host.write(&opened.id, "kill $!\n");
         assert!(becomes(false), "ended");

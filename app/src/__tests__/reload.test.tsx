@@ -18,6 +18,12 @@ vi.mock("../agent/agentLoop", async (importOriginal) => {
   return { ...actual, runAgentTurn: vi.fn(actual.runAgentTurn) };
 });
 
+/** The line each terminal's cursor is on, as its screen would show it. */
+let cursorLine = "";
+vi.mock("../terminal/xtermView", () => ({
+  createTerminalView: async () => ({ write() {}, focus() {}, fit: () => null, size: () => ({ cols: 80, rows: 24 }), selection: () => "", cursorLine: () => cursorLine, dispose() {} }),
+}));
+
 const en = translations.en;
 const load = vi.fn();
 let stops: (() => void)[] = [];
@@ -184,6 +190,26 @@ describe("a reload that would cut something off", () => {
     await press();
     expect(load).toHaveBeenCalledOnce();
     expect(close.mock.calls).toEqual([["pty-1"], ["pty-2"]]);
+  });
+
+  it("asks on Windows unless the shell is at its prompt, since a loop or a cmdlet starts no program", async () => {
+    system("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const open = async () => ({ success: true, id: "pty-1", shell: "powershell" });
+    Object.assign(window.draggy!, { shell: { open, busy: async () => [], close: async () => ({ success: true }), onData: () => () => {}, onExit: () => () => {} } });
+    render(<ReloadGuard />);
+    await openSession("default", undefined, undefined);
+    stops.push(resetSessions);
+    await settle();
+
+    // Enter was pressed after `Start-Sleep 600`: the cursor waits below the prompt.
+    cursorLine = "";
+    await press();
+    expect(screen.getByText(en.reloadHeld)).toBeTruthy();
+    expect(load).not.toHaveBeenCalled();
+
+    cursorLine = "PS C:\\Users\\you> Start-Sl";
+    await press();
+    expect(load).toHaveBeenCalledOnce();
   });
 
   it("asks the same from the command palette", async () => {

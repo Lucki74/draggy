@@ -1,6 +1,7 @@
 import { logBreadcrumb, logRendererEvent, logSwallow } from "../logger";
 import { createTerminalView, type TerminalView } from "./xtermView";
 import { promptText } from "./terminalBus";
+import { atPrompt, screenTells } from "./atPrompt";
 import type { ShellId } from "./shells";
 import { holdReload } from "../reload/unfinished";
 
@@ -33,17 +34,19 @@ const active = new Map<string, string>();
 const listeners = new Set<() => void>();
 let disposers: Array<() => void> = [];
 
-/** Shells at their prompt when Rust last looked. One it has not answered for counts as at work. */
+/** Shells at their prompt at the last look. One that nothing is known about counts as at work. */
 let idle = new Set<string>();
 
 // A reloaded window cannot show a shell opened before it, and nothing else would ever close that shell.
 holdReload({
   look: async () => {
     if (!sessions.length) return;
-    const open = sessions.map((session) => session.id);
+    const open = sessions;
     idle = new Set();
     const busy = await api()?.busy?.();
-    if (busy) idle = new Set(open.filter((id) => !busy.includes(id)));
+    if (!busy) return;
+    const waits = ({ id, shell, view }: TerminalSession) => !busy.includes(id) && (!screenTells(shell) || atPrompt(shell, view?.cursorLine()));
+    idle = new Set(open.filter(waits).map((session) => session.id));
   },
   list: () => sessions.filter((session) => !session.exited && !idle.has(session.id)).map(() => "terminal" as const),
   // Their tabs stay until the page goes, or the app would see a terminal missing and start a new shell.
