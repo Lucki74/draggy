@@ -9,7 +9,7 @@ use lopdf::{Document, Encoding, LoadOptions, Object, ObjectId};
 use crate::js::{Pattern, compile, replace_all, trim};
 use crate::office_error::OfficeError;
 use crate::office_files::{DOCUMENT_TEXT_LIMIT, MAX_PDF_PAGES};
-use crate::office_pdf_letters::{Encodings, limit_tables};
+use crate::office_pdf_letters::{FontLetters, Letters, limit_tables};
 
 /// The most one stream, or one page's content, may inflate to. A few kilobytes of flate, filters chained, can inflate
 /// to gigabytes.
@@ -69,6 +69,10 @@ pub fn normalize_page_text(raw: &str) -> String {
 /// How the text of a PDF ends when some of its pages were not read.
 pub(crate) const PAGES_NOT_READ: &str = "further pages were not read ---";
 
+/// Stands after the pages when some text was left out.
+const TEXT_NOT_READ: &str =
+    "--- Some text could not be read, because its font does not say which letters it shows ---";
+
 /// The text of a PDF, one section per page, up to the text limit and the page limit. A last line counts the pages left out.
 pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     // lopdf reports a file it cannot parse in its own words. The reference's generic message covers all of them.
@@ -85,18 +89,19 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     pages.retain(|&number, _| number as usize <= MAX_PDF_PAGES);
     let readable = limit_tables(&mut document, &pages.values().copied().collect::<Vec<_>>());
     let document = document;
-    let mut encodings = Encodings::default();
+    let mut letters = FontLetters::default();
     let mut reached = 0;
     let mut sections = Vec::new();
     let mut length = 0;
     let mut budget = MAX_PDF_DOCUMENT_BYTES;
+    let mut unread = false;
 
     for (number, page_id) in pages.into_iter().take(readable) {
         if budget == 0 {
             tracing::debug!(target: "files.documents", "pdf inflate budget spent");
             break;
         }
-        let text = page_content_text(&document, page_id, &mut encodings, &mut budget);
+        let text = page_content_text(&document, page_id, &mut letters, &mut budget, &mut unread);
         let text = normalize_page_text(&text);
         reached += 1;
         if text.is_empty() {
@@ -110,7 +115,14 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
     }
 
     if sections.is_empty() {
-        return Err(OfficeError::PdfNoText);
+        return Err(if unread {
+            OfficeError::PdfUnknownLetters
+        } else {
+            OfficeError::PdfNoText
+        });
+    }
+    if unread {
+        sections.push(TEXT_NOT_READ.to_owned());
     }
     if total > reached {
         sections.push(format!("--- {} {PAGES_NOT_READ}", total - reached));
@@ -122,17 +134,19 @@ pub fn read_pdf(bytes: &[u8]) -> Result<String, OfficeError> {
 /// The text shown on one page, in content order. A text line that moves to a new height starts a new line. A page
 /// whose content cannot be decoded, or inflates past the limit, has no text here, as pdf.js reads on past such damage.
 /// What the content inflates to comes out of `budget`; a page that hits its limit spends all of it. The text may grow to
-/// the same limit, and the part of it that is longer than the content comes out of `budget` too.
+/// the same limit, and the part of it that is longer than the content comes out of `budget` too. `unread` is set when the
+/// page shows text whose letters are not known.
 fn page_content_text<'a>(
     document: &'a Document,
     page_id: ObjectId,
-    encodings: &mut Encodings<'a>,
+    letters: &mut FontLetters<'a>,
     budget: &mut usize,
+    unread: &mut bool,
 ) -> String {
     let limit = MAX_PDF_STREAM_BYTES.min(*budget);
     let fonts = document.get_page_fonts(page_id).unwrap_or_default();
     for &font in fonts.values() {
-        encodings.read(document, font);
+        letters.read(document, font);
     }
     let inflated = document.get_page_content_with_limit(page_id, limit).ok();
     let size = inflated
@@ -146,7 +160,7 @@ fn page_content_text<'a>(
     };
 
     let mut text = String::new();
-    let mut encoding: Option<&Encoding<'_>> = None;
+    let mut font: Option<&Letters<'_>> = None;
     let mut line_y = 0.0_f32;
     let mut leading = 0.0_f32;
     let mut shown_at: Option<f32> = None;
@@ -157,11 +171,11 @@ fn page_content_text<'a>(
             "BT" => line_y = 0.0,
             "ET" => end_line(&mut text),
             "Tf" => {
-                encoding = operands
+                font = operands
                     .first()
                     .and_then(|font| font.as_name().ok())
                     .and_then(|name| fonts.get(name))
-                    .and_then(|font| encodings.get(font));
+                    .and_then(|font| letters.get(font));
             }
             "TL" => leading = number(operands, 0).unwrap_or(leading),
             "Td" | "TD" => {
@@ -182,8 +196,10 @@ fn page_content_text<'a>(
                     end_line(&mut text);
                 }
                 shown_at = Some(line_y);
-                if let Some(encoding) = encoding {
-                    show(&mut text, limit, encoding, operands);
+                match font {
+                    Some(Letters::Unknown) => *unread = true,
+                    Some(font) => show(&mut text, limit, font, operands),
+                    None => {}
                 }
             }
             _ => {}
@@ -234,14 +250,14 @@ fn end_line(text: &mut String) {
 }
 
 /// The decoded strings of a text-showing operation. A large negative kern inside an array reads as a space.
-fn show(text: &mut String, limit: usize, encoding: &Encoding<'_>, operands: &[Object]) {
+fn show(text: &mut String, limit: usize, font: &Letters<'_>, operands: &[Object]) {
     for operand in operands {
         match operand {
-            Object::String(bytes, _) => push_decoded(text, limit, encoding, bytes),
+            Object::String(bytes, _) => push_decoded(text, limit, font, bytes),
             Object::Array(items) => {
                 for item in items {
                     match item {
-                        Object::String(bytes, _) => push_decoded(text, limit, encoding, bytes),
+                        Object::String(bytes, _) => push_decoded(text, limit, font, bytes),
                         Object::Integer(kern) if *kern < -100 => text.push(' '),
                         Object::Real(kern) if *kern < -100.0 => text.push(' '),
                         _ => {}
@@ -254,17 +270,34 @@ fn show(text: &mut String, limit: usize, encoding: &Encoding<'_>, operands: &[Ob
 }
 
 /// Adds the text of `bytes`, up to the part in which `text` passes `limit`.
-fn push_decoded(text: &mut String, limit: usize, encoding: &Encoding<'_>, bytes: &[u8]) {
+fn push_decoded(text: &mut String, limit: usize, font: &Letters<'_>, bytes: &[u8]) {
     for part in bytes.chunks(DECODED_AT_ONCE) {
         if text.len() >= limit {
             tracing::debug!(target: "files.documents", "pdf page text limit reached");
             return;
         }
-        match Document::decode_text(encoding, part) {
-            Ok(decoded) => text.push_str(&decoded),
-            Err(error) => {
-                tracing::debug!(target: "files.documents", error = %error, "pdf text not decoded")
+        match font {
+            Letters::Table(Encoding::UnicodeMapEncoding(table), Some(names)) => {
+                for &code in part {
+                    match table.get(u32::from(code), 1) {
+                        Some(units) => text.push_str(&String::from_utf16_lossy(&units)),
+                        None => push_encoded(text, names, &[code]),
+                    }
+                }
             }
+            Letters::Table(encoding, _) | Letters::Named(encoding) => {
+                push_encoded(text, encoding, part);
+            }
+            Letters::Unknown => return,
+        }
+    }
+}
+
+fn push_encoded(text: &mut String, encoding: &Encoding<'_>, bytes: &[u8]) {
+    match Document::decode_text(encoding, bytes) {
+        Ok(decoded) => text.push_str(&decoded),
+        Err(error) => {
+            tracing::debug!(target: "files.documents", error = %error, "pdf text not decoded")
         }
     }
 }
@@ -409,7 +442,10 @@ mod tests {
         ];
         let bytes = pdf_with_letter_tables(&tables, 3);
         assert!(bytes.len() < 4 * 1024);
-        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nY\nZ");
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            format!("--- Page 1 ---\nY\nZ\n\n{TEXT_NOT_READ}")
+        );
     }
 
     // Under test the limit for the document holds three tables of this size.
@@ -427,7 +463,10 @@ mod tests {
     #[test]
     fn a_first_page_past_the_document_limit_reads_the_fonts_that_fit() {
         let bytes = pdf_with_letter_tables(&[FULL_TABLE; 5], 5);
-        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nX\nX\nX");
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            format!("--- Page 1 ---\nX\nX\nX\n\n{TEXT_NOT_READ}")
+        );
     }
 
     #[test]
@@ -523,6 +562,56 @@ mod tests {
             read_pdf(&bytes).expect("reads"),
             "--- Page 1 ---\nX\n\n--- 2 further pages were not read ---"
         );
+    }
+
+    /// `content` on a page with two fonts: /F1 is WinAnsi with a table for `table`, /F2 has codes that only number glyphs.
+    fn pdf_with_two_fonts(content: &str, table: &str) -> Vec<u8> {
+        use lopdf::{Stream, dictionary};
+        let mut document = Document::load_mem(&pdf_with_page(content.into(), 0)).expect("loads");
+        let table = document.add_object(Stream::new(dictionary! {}, table.into()));
+        let page = document.page_iter().next().expect("a page");
+        let fonts = dictionary! {
+            "F1" => dictionary! {
+                "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "Some", "Encoding" => "WinAnsiEncoding",
+                "ToUnicode" => table,
+            },
+            "F2" => dictionary! {
+                "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Other", "Encoding" => "Identity-H",
+            },
+        };
+        let page = document.get_dictionary_mut(page).expect("a page");
+        page.set("Resources", dictionary! { "Font" => fonts });
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("saves");
+        bytes
+    }
+
+    #[test]
+    fn a_letter_the_table_leaves_out_comes_from_the_encoding() {
+        let table = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n\
+            1 begincodespacerange\n<00> <FF>\nendcodespacerange\n\
+            1 beginbfchar\n<01> <00660066>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+        let bytes = pdf_with_two_fonts("BT /F1 12 Tf (o\\001ice) Tj ET", table);
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\noffice");
+    }
+
+    #[test]
+    fn text_in_unknown_letters_is_said_to_be_missing() {
+        let bytes = pdf_with_two_fonts("BT /F1 12 Tf (Hi) Tj /F2 12 Tf <00240025> Tj ET", "");
+        assert_eq!(
+            read_pdf(&bytes).expect("reads"),
+            format!("--- Page 1 ---\nHi\n\n{TEXT_NOT_READ}")
+        );
+
+        // Only the text counts, not a font that shows none.
+        let bytes = pdf_with_two_fonts("BT /F1 12 Tf (Hi) Tj ET", "");
+        assert_eq!(read_pdf(&bytes).expect("reads"), "--- Page 1 ---\nHi");
+
+        let bytes = pdf_with_two_fonts("BT /F2 12 Tf <00240025> Tj ET", "");
+        assert!(matches!(
+            read_pdf(&bytes),
+            Err(OfficeError::PdfUnknownLetters)
+        ));
     }
 
     #[test]
@@ -660,11 +749,25 @@ mod tests {
         let fonts = [untyped_id, bad_map_id, missing_id, good_id].repeat(2);
         let document = with_page_fonts(document, fonts.into_iter().map(Object::from).collect());
 
-        // The standard encoding stands in for a map that cannot be parsed; the other two have no encoding.
+        // The standard encoding stands in for a map that cannot be parsed. The composite font without a map shows text
+        // in unknown letters.
         assert_eq!(
             read(document),
-            "--- Page 2 ---\nAN\n\n--- Page 4 ---\nZ\u{4E01}\n\n--- Page 6 ---\nAN\n\n--- Page 8 ---\nZ\u{4E01}"
+            format!(
+                "--- Page 2 ---\nAN\n\n--- Page 4 ---\nZ\u{4E01}\n\n--- Page 6 ---\nAN\n\n--- Page 8 ---\nZ\u{4E01}\n\n\
+                 {TEXT_NOT_READ}"
+            )
         );
+    }
+
+    #[test]
+    fn a_font_that_is_not_marked_as_composite_keeps_its_two_byte_codes() {
+        let mut document = Document::with_version("1.5");
+        let mut font = font_showing(&mut document, 'P');
+        font.set("Subtype", "TrueType");
+        let font_id = document.add_object(font);
+        let document = with_page_fonts(document, vec![font_id.into()]);
+        assert_eq!(read(document), "--- Page 1 ---\nP\u{4E01}");
     }
 
     #[test]
