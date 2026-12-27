@@ -10,6 +10,7 @@ use url::Url;
 
 use crate::adapters::common::Connection;
 use crate::catalog::{Catalog, CatalogEntry};
+use crate::facts::{self, FactBook, Learned, ModelFacts};
 use crate::js::{slice_units, to_string};
 use crate::models::ConnectionSource;
 use crate::remote_catalog::InstanceUse;
@@ -554,6 +555,21 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             entry: self.catalog.find(&instance.provider_type).cloned(),
             instance,
         })
+    }
+
+    /// What a model's own answers have taught about it.
+    pub fn facts_of(&self, base_url: &str, model: &str) -> ModelFacts {
+        FactBook::read(self.storage.get(facts::KEY).as_deref()).of(base_url, model)
+    }
+
+    pub fn learn(&mut self, learned: Vec<Learned>, now: u64) {
+        let mut book = FactBook::read(self.storage.get(facts::KEY).as_deref());
+        for lesson in learned {
+            book.learn(lesson, now);
+        }
+        if let Ok(text) = serde_json::to_string(&book) {
+            self.storage.set(facts::KEY, &text);
+        }
     }
 
     /// The addresses of the switched-on instances, for the gateway.
