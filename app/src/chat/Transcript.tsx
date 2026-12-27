@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
@@ -146,8 +146,9 @@ export function Transcript({
   };
 
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
-  // Scrolling up clears isAtBottom, which leaves the view where the user put it.
-  useEffect(() => {
+  // Scrolling up clears isAtBottom, which leaves the view where the user put it. Before the first paint, or the
+  // start of the chat would show for a moment.
+  useLayoutEffect(() => {
     isAtBottom.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets jump state on conversation switch
     setScrolledAway(false);
