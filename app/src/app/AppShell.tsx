@@ -1107,13 +1107,20 @@ export default function AppShell({
     hasPlan,
   ]);
 
+  const saveDockLayout = useCallback(
+    (next: DockLayout) => {
+      if (!currentChatId) return;
+      setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
+      store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
+    },
+    [currentChatId, store],
+  );
+
+  /** Saves a layout someone or the app changed. A pane missing from it was closed, so it is forgotten too. */
   const updateDockLayout = useCallback(
     (next: DockLayout) => {
-      if (currentChatId) {
-        setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
-        store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
-        if (currentDockLayout.hidden && !next.hidden) setShownHere((chats) => [...chats, currentChatId]);
-      }
+      saveDockLayout(next);
+      if (currentChatId && currentDockLayout.hidden && !next.hidden) setShownHere((chats) => [...chats, currentChatId]);
       const closed = closedPanes(currentDockLayout, next);
       if (closed.length) forgetOpen(closed);
       // However the Browser pane closes, the agent's browser closes with it.
@@ -1121,7 +1128,7 @@ export default function AppShell({
         void window.draggy?.browserPane?.closed().catch(swallowed("browser", "main already logged the pane close"));
       }
     },
-    [currentChatId, currentDockLayout, forgetOpen, store],
+    [currentChatId, currentDockLayout, forgetOpen, saveDockLayout],
   );
 
   /** Opens a pane someone picked, here and in every other chat. */
@@ -1913,6 +1920,7 @@ export default function AppShell({
             <Dock
               layout={currentDockLayout}
               onLayoutChange={updateDockLayout}
+              onShellsGone={saveDockLayout}
               onNewPane={openStartPage}
               start={{
                 onOpenFiles: () => void handleOpenFiles(),
