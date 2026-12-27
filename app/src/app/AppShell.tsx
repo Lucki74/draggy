@@ -12,6 +12,7 @@ import SettingsPage from "../settings/SettingsPage";
 import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
 import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
+import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
 import { planProgress, type PlanItem } from "../plan/plan";
@@ -1271,7 +1272,7 @@ export default function AppShell({
     });
   }, [wantsShell, currentChatId, restoreShell, shellInFront, forgetOpen]);
 
-  // The context wheel's usage link opens the Statistics page in Settings.
+  // The context wheel's usage link opens the Usage and costs page in Settings.
   const handleOpenUsage = useCallback(() => openSettings("usage"), [openSettings]);
 
   // A link clicked anywhere in the app loads in the Browser pane; main asks for the pane to show.
@@ -1507,6 +1508,7 @@ export default function AppShell({
           label: `${t("settings")}: ${t(page.label)}`,
           category: t("paletteSectionSettings"),
           icon: page.icon,
+          words: wordsFor(OLD_PLACES, page.label, settings.language).join(" "),
           onSelect: () => {
             setPaletteOpen(false);
             openSettings(page.id);
@@ -1567,6 +1569,7 @@ export default function AppShell({
     return items;
   }, [
     mode,
+    settings.language,
     codeHome,
     t,
     handleNewProject,

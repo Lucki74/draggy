@@ -75,7 +75,7 @@ export interface UseChatSessionOptions {
     seedDraft?: string;
     onSeedUsed?: () => void;
     onNewChat: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     onMeasureContext?: (
         draft: string,

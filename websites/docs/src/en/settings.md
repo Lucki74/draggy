@@ -4,7 +4,7 @@ description: "Every page of settings, and what each one changes."
 section: customize
 ---
 
-Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side's own. `/settings` opens the side you are on.
+Five groups: **App**, **AI models**, **Chat and Code**, **Knowledge and tools** and **Safety**. The search box above them finds a setting by its name or by an everyday word for it. `/settings` opens the Chat or the Code page, whichever side you are on.
 
 ## App
 
@@ -12,28 +12,51 @@ Three groups. **App** is Draggy as a whole, **Chat** and **Code** are each side'
 | --- | --- |
 | General | Interface language (English, French, Spanish or Russian), the speed and memory line under each reply, and on macOS and in the Linux AppImage, the `draggy` command line tool, which links `draggy` for [`draggy acp`](doc:acp). Under **Updates**: the version of Draggy and its parts, **Check for updates**, **Auto-update at startup**, and the **Channel**: **Releases**, or **Main (dev builds)** for the latest dev build as soon as it is out |
 | Appearance | Theme, accent color and text size: see [Appearance](doc:appearance) |
-| Models | Every installed model, the Hugging Face browser to add more, [context window](doc:glossary#context-window), [compaction limit](doc:glossary#compaction), and an Unload button, plus the image model (local or cloud), image size and the **Side model** |
-| Providers | Servers on this computer, API keys, and plan sign-ins |
-| Web search | Automatic, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo or Startpage |
-| Statistics | Cost, tokens and replies over time, how much of each plan's limits is used, speed by model, budgets and editable prices. Local replies are priced at the OpenRouter rate of the model they are based on |
-| Memory | **Use memory**, **Save on its own**, and what the assistant remembers about you and your projects, which you can add to, edit and delete |
+| Usage and costs | Cost, tokens and replies over time, how much of each plan's limits is used, speed by model, budgets and editable prices. Local replies are priced at the OpenRouter rate of the model they are based on |
 | Data | What is stored, and clearing history |
-| Diagnostics | The log folder, and Export diagnostics for bug reports. The export replaces your home folder and user name |
-| Extensions | Servers, remote servers and skills |
 | Remote access | Pairing a phone or another computer, the devices already paired, and the relay |
-| Local API | An OpenAI-compatible API on this computer, off by default |
+| Diagnostics | The log folder, and Export diagnostics for bug reports. The export replaces your home folder and user name |
 
 ![Draggy's general settings: language, and the switch that shows speed and memory while it answers.](shot:app-settings-general)
 
+## AI models
+
+| Page | Holds |
+| --- | --- |
+| Providers | Servers on this computer, API keys, and plan sign-ins |
+| Models | Every installed model, the Hugging Face browser to add more, [context window](doc:glossary#context-window), [compaction limit](doc:glossary#compaction), and an Unload button, plus the image model (local or cloud), image size and the **Side model** |
+| API | An OpenAI-compatible API on this computer, off by default |
+
 ## Chat and Code
 
-Each has **Preferences**: its model, thinking mode, web access and custom instructions. Chat adds **Talk** and **Library**. Code adds **Permissions** and **Projects**, where each project keeps its permission mode, its `AGENTS.md` or `DRAGGY.md` and everything you have always-allowed.
-
-The Library page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder. When a different model takes over, the folders you added earlier are indexed again with it.
+| Page | Holds |
+| --- | --- |
+| Chat | Chat's model, thinking effort, web access and custom instructions |
+| Code | The same for Code, plus **Subagents**, **Subagent models** and language servers. [Subagents](doc:chat-and-code#subagents) explains the first two |
+| Talk | The voice, its speed and how you speak to Draggy: see [Voice mode](doc:voice) |
+| Projects | Each project's name, folder, permission mode and `AGENTS.md` or `DRAGGY.md` |
+| Routines | Tasks that run on a schedule |
+| Hooks | Your own commands that run around tool calls: see [Permissions](doc:permissions) |
 
 Custom instructions are added to every conversation on that side.
 
-Code's Preferences also holds **Subagents** and **Subagent models**. [Subagents](doc:chat-and-code#subagents) explains both.
+## Knowledge and tools
+
+| Page | Holds |
+| --- | --- |
+| Web | Which search engine to use, the agent's browser and what it may do there, and research: whether the model may start it, how long it may run, and when its saved pages and notes are deleted |
+| Documents | **Use my documents**, the folders to search, and the embedding model |
+| Memory | **Use memory**, **Save on its own**, and what the assistant remembers about you and your projects, which you can add to, edit and delete |
+| Extensions | Servers, remote servers and skills |
+
+The Documents page indexes a folder of documents by meaning, so searches in Chat find the relevant passages. Indexing needs an embedding model. Draggy uses the one you chose, or picks one sized to your graphics card and downloads it the first time you add a folder. When a different model takes over, the folders you added earlier are indexed again with it.
+
+## Safety
+
+| Page | Holds |
+| --- | --- |
+| Permissions | The mode new projects start in, **Smart approvals**, and what is always or never allowed: see [Permissions](doc:permissions) |
+| Sandbox | Whether commands run in a sandbox, which one, and what is installed in it: see [Permissions](doc:permissions) |
 
 ## Remote access {#remote-access}
 
