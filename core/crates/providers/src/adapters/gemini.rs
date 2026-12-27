@@ -127,9 +127,13 @@ fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>>
         config.insert("thinkingLevel".to_owned(), json!(level));
         config.insert("includeThoughts".to_owned(), json!(true));
     } else {
+        // None of these can stop thinking. "minimal" is refused by Pro and by Gemini 3.8 Flash and newer.
+        // Names without a version take it, such as `gemini-helium`, but `gemini-flash-latest` can be any Flash.
+        let unversioned = version >= 99.0 && family != "flash";
+        let takes_minimal = family != "pro" && (version < 3.8 || unversioned);
         config.insert(
             "thinkingLevel".to_owned(),
-            json!(if family == "pro" { "low" } else { "minimal" }),
+            json!(if takes_minimal { "minimal" } else { "low" }),
         );
     }
     Some(config)

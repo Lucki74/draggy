@@ -6408,6 +6408,300 @@
           "model": "qwen3:8b"
         }
       }
+    },
+    {
+      "name": "Anthropic: Sonnet 5.6 refuses `between_tools`, so off is the least effort",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-sonnet-5-6",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-sonnet-5-6",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini 4 cannot stop and refuses `minimal`, so off is low",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-4-neon",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "low"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini 3.8 Flash refuses `minimal`, so off is low",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-3.8-flash",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "low"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini 3.6 Flash takes `minimal` when off",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-3.6-flash",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "minimal"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini Helium has no version in its name and takes `minimal` when off",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-helium",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "minimal"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: the latest Flash can be one that refuses `minimal`, so off is low",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-flash-latest",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "low"
+            }
+          }
+        }
+      }
     }
   ]
 }
