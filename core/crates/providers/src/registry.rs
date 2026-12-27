@@ -783,12 +783,17 @@ fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
     items.filter(|item| seen.insert(item.clone())).collect()
 }
 
-/// Models an earlier sign-in ticked that the listing no longer offers: Claude's `default` named `opus`, and the
-/// ChatGPT backend refuses gpt-5.5 to plan accounts.
+/// Ticked models the provider no longer offers, and what took their place: Claude's `default` named `opus`, the
+/// ChatGPT backend refuses gpt-5.5 to plan accounts, and OpenAI and DeepSeek shut theirs down.
 fn retired_for(provider_type: &str) -> &'static [(&'static str, Option<&'static str>)] {
     match provider_type {
         "claude" => &[("default", Some("opus"))],
         "chatgpt" => &[("gpt-5.5", None)],
+        "openai" => &[("gpt-5-mini", Some("gpt-6-luna"))],
+        "deepseek" => &[
+            ("deepseek-chat", Some("deepseek-flash")),
+            ("deepseek-reasoner", Some("deepseek-flash")),
+        ],
         _ => &[],
     }
 }
