@@ -339,6 +339,7 @@ export function installFakeDraggyApi(): FakeApi {
     },
     git: {
       status: async () => ({ success: true, available: false, isRepo: false }),
+      changes: async () => ({ success: true, files: [] }),
     },
     workspaces: {
       list: async () => ({ success: true, workspaces: fake.workspaces }),

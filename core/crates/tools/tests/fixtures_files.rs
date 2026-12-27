@@ -18,7 +18,9 @@ use draggy_tools::files::{
     StoreError,
 };
 use draggy_tools::fs_guard::{self, Guard, MAX_READ_BYTES, ReadError, ResolveOptions};
-use draggy_tools::git::{self, FileChange, Git, GitError, GitRun, GitRunner, Kind, RepoState};
+use draggy_tools::git::{
+    self, ChangedFile, FileChange, Git, GitError, GitRun, GitRunner, Kind, RepoState,
+};
 use draggy_tools::skills::{self, ReadOptions, Roots, Skills};
 use serde_json::{Map, Value, json};
 use tracing::instrument::WithSubscriber;
@@ -90,6 +92,12 @@ async fn run_case(file: &str, input: &Value) -> Value {
         )),
         "git-status.json" => status_case(&input).await,
         "git-diff.json" => diff_case(&input).await,
+        "git-described-changes.json" => {
+            let files: Vec<ChangedFile> =
+                serde_json::from_value(input["files"].clone()).expect("changed files");
+            let times = input["repeat"].as_u64().unwrap_or(1) as usize;
+            json!(git::describe_changes(&vec![files; times].concat()))
+        }
         "skills-frontmatter.json" => to_value(skills::parse_skill(str_at(&input, "text"))),
         "skills-summary.json" => json!(skills::summarize(str_at(&input, "description"))),
         "skills-list.json" => list_case(&input, &base),
@@ -851,9 +859,11 @@ impl Scripted {
             .iter()
             .map(String::as_str)
             .find(|arg| SUBCOMMANDS.contains(arg));
-        let listing = sub == Some("diff") && args.iter().any(|arg| arg == "--name-only");
-        let key = if listing {
+        let listing = |flag: &str| sub == Some("diff") && args.iter().any(|arg| arg == flag);
+        let key = if listing("--name-only") {
             Some("diff --name-only")
+        } else if listing("--numstat") {
+            Some("diff --numstat")
         } else {
             sub
         };
@@ -966,6 +976,7 @@ async fn diff_case(input: &Value) -> Value {
             "staged": diff.staged,
             "files": diff.files,
             "skipped": diff.skipped,
+            "changes": diff.changes,
         }),
         Err(error) => json!({ "success": false, "error": error.to_string() }),
     };

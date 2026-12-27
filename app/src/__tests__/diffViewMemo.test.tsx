@@ -35,6 +35,13 @@ const TWO_FILES = `${diffTo("new")}diff --git a/other.txt b/other.txt
 +after
 `;
 
+/** The list the backend makes of a diff: each file with its own patch. */
+const changesIn = (diff: string) =>
+  diff.split(/^(?=diff --git )/m).map((patch) => {
+    const [{ newPath: path, added, removed }] = parseDiff(patch);
+    return { path, kind: "modified", added, removed, diff: patch };
+  });
+
 beforeEach(() => {
   viewRenders.mockClear();
 });
@@ -70,8 +77,13 @@ describe.each([
   it("colours the code once the highlighter loads", async () => {
     const [fileDiff] = parseDiff(diffTo("const answer = 42;").replaceAll("notes.txt", "notes.ts"));
     const { container } = render(<View fileDiff={fileDiff} />);
-    expect(container.querySelector("[style*='--syn-keyword']")).toBeNull();
     await vi.waitFor(() => expect(container.querySelector("[style*='--syn-keyword']")?.textContent).toBe("const"));
+
+    // Once the highlighter is there, code opened later has its colours from the start.
+    viewRenders.mockClear();
+    const next = render(<View fileDiff={parseDiff(diffTo("const next = 43;").replaceAll("notes.txt", "notes.ts"))[0]} />);
+    expect(next.container.querySelector("[style*='--syn-keyword']")).toBeTruthy();
+    expect(viewRenders).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -81,7 +93,7 @@ describe("DiffPane", () => {
   beforeEach(() => {
     diff = TWO_FILES;
     const git = {
-      diff: vi.fn(async () => ({ success: true, diff })),
+      changes: vi.fn(async () => ({ success: true, files: changesIn(diff) })),
       status: vi.fn().mockResolvedValue({ success: true, files: [] }),
       log: vi.fn().mockResolvedValue({ success: true, commits: [] }),
       branches: vi.fn().mockResolvedValue({ success: true, branches: [] }),
