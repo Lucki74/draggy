@@ -221,3 +221,62 @@ describe("transcriptFilename", () => {
     expect(transcriptFilename(session({ title: "Tax questions" }), "md", at)).toBe("Tax questions 2026-09-06.md");
   });
 });
+
+describe("pictures placed in a reply", () => {
+  const drew = (file: string): SearchStep =>
+    step({ id: file, type: "image", content: "", image: { prompt: file, status: "done", path: `C:/private/${file}`, location: "created" } });
+  const reply = (content: string, steps: SearchStep[] = [], more: Partial<Message> = {}) => message({ id: "a", role: "assistant", content, steps, ...more });
+  const asked = message({ content: "Draw it", attachments: [{ name: "sketch.png", type: "image/png", content: "AAAA" }] });
+  const exported = (messages: Message[], options = {}) => {
+    const chat = session({ messages });
+    return [chatToMarkdown(chat, { now: at, steps: false, ...options }), chatToHtml(chat, { now: at, steps: false, ...options })];
+  };
+
+  it("stand as their title and file name, without the mark or the folder", () => {
+    const [markdown, html] = exported([asked, reply("Look:\n\n{image}img_2|Red fox{image}\n\nNice? {image}img_1{image}", [drew("fox.png")])]);
+    expect(markdown).toContain("Look:\n\n*Picture: Red fox (fox.png)*\n\nNice?");
+    expect(markdown).toContain("*Picture: sketch.png*");
+    expect(html).toContain("<em>Picture: Red fox (fox.png)</em>");
+    for (const text of [markdown, html]) {
+      expect(text).not.toContain("{image}");
+      expect(text).not.toContain("private");
+    }
+  });
+
+  it("are named when the model wrote plain Markdown or a created file, and left out when the chat has none", () => {
+    const [markdown] = exported([reply('![Fox](img_1)\n\n{image}created/cat.png|A [small] cat{image}\n\n{image}img_9|Ghost{image}\n\nEnd', [drew("fox.png")])]);
+    expect(markdown).toContain("*Picture: Fox (fox.png)*\n\n*Picture: A \\[small\\] cat (cat.png)*\n\nEnd");
+  });
+
+  it("keep their address when they are from the web", () => {
+    const [markdown] = exported([reply("{image}https://example.com/a.png|A tower{image}")]);
+    expect(markdown).toContain('![A tower](<https://example.com/a.png> "A tower")');
+  });
+
+  it("leave code and what the user typed as written", () => {
+    const [markdown] = exported([message({ content: "What is {image}img_1{image}?" }), reply("Write `{image}img_1{image}`.", [drew("fox.png")])]);
+    expect(markdown).toContain("What is {image}img_1{image}?");
+    expect(markdown).toContain("Write `{image}img_1{image}`.");
+  });
+
+  it("are named in text written between tool calls", () => {
+    const steps = [drew("fox.png"), step({ id: "t", type: "text", content: "First:\n\n{image}img_1|Fox{image}" })];
+    const [markdown, html] = exported([reply("Done.", steps)], { steps: true });
+    expect(markdown).toContain("First: *Picture: Fox (fox.png)*");
+    expect(html).not.toContain("{image}");
+  });
+
+  it("are counted along the version they belong to", () => {
+    const mark = "{image}img_1|Shown{image}";
+    const later = (steps: SearchStep[]) => [message({ id: "u2", content: "Again" }), reply("{image}img_2|Later{image}", steps, { id: "b" })];
+    const versions = [
+      { content: mark, steps: [drew("old.png")], tail: later([drew("after-old.png")]) },
+      { content: mark, steps: [drew("new.png")] },
+    ];
+    const [markdown] = exported([message({ content: "Draw" }), reply(mark, versions[1].steps, { versions, currentVersionIndex: 1 } as Partial<Message>), ...later([drew("after-new.png")])]);
+    expect(markdown.match(/Picture: .*?\)/g)).toEqual(["Picture: Shown (new.png)", "Picture: Shown (old.png)", "Picture: Later (after-new.png)"]);
+
+    const [back] = exported([message({ content: "Draw" }), reply(mark, versions[1].steps, { versions, currentVersionIndex: 0 } as Partial<Message>)]);
+    expect(back.match(/Picture: .*?\)/g)).toEqual(["Picture: Shown (old.png)", "Picture: Shown (new.png)", "Picture: Later (after-old.png)"]);
+  });
+});

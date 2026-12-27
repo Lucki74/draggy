@@ -6,6 +6,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import geologicaFont from "@fontsource-variable/geologica/files/geologica-latin-wght-normal.woff2?inline";
 import monoFont from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?inline";
+import { shownMessage } from "../agent/turnHistory";
+import { trackImages } from "../images/imageTracker";
+import { withPicturesNamed } from "./AnswerImage";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -119,7 +122,7 @@ function metricsRows(metrics: TurnMetrics): Field[] {
   return rows;
 }
 
-function stepView(step: SearchStep): StepView {
+function stepView(step: SearchStep, prose: (text: string) => string): StepView {
   const rows: Field[] = [];
   const blocks: Block[] = [];
 
@@ -186,7 +189,7 @@ function stepView(step: SearchStep): StepView {
 
   return {
     label: humanize(step.type),
-    summary: oneLine(step.content ?? ""),
+    summary: oneLine(step.type === "text" ? prose(step.content ?? "") : (step.content ?? "")),
     blocks,
     failed: Boolean(step.failed || step.reason),
     tookMs: step.tookMs,
@@ -194,10 +197,14 @@ function stepView(step: SearchStep): StepView {
 }
 
 /** What the reader saw of one version, or of the message itself when it has none. */
-function bodyOf(shown: Shown, attachments: Attachment[] | undefined, options: TranscriptOptions): Body {
-  const text = (shown.textContent ?? shown.content ?? "").trim();
+function bodyOf(message: Message, shown: Shown, options: TranscriptOptions, before: Message[]): Body {
+  // A picture's ID counts every picture up to and including this version of the reply.
+  const images = () => trackImages([...before, { ...message, steps: shown.steps }]);
+  const prose = (written: string) => (message.role === "assistant" ? withPicturesNamed(written, images) : written);
+  const attachments = shown.attachments ?? message.attachments;
+  const text = prose(shown.textContent ?? shown.content ?? "").trim();
   const thinking = options.thinking === false ? "" : (shown.thinkingContent ?? "").trim();
-  const steps = options.steps === false ? [] : (shown.steps ?? []).filter((step) => step.type !== "tool_call").map(stepView);
+  const steps = options.steps === false ? [] : (shown.steps ?? []).filter((step) => step.type !== "tool_call").map((step) => stepView(step, prose));
 
   const notes: string[] = [];
   if (shown.failed) notes.push(`Failed: ${shown.error ?? "unknown error"}`);
@@ -222,12 +229,18 @@ function headingOf(message: Message, assistantName: string): string {
   return assistantName;
 }
 
-function messageView(message: Message, assistantName: string, options: TranscriptOptions): MessageView {
+function messageViews(messages: Message[], assistantName: string, options: TranscriptOptions, before: Message[] = []): MessageView[] {
+  const history = [...before, ...messages.map(shownMessage)];
+  return messages.map((message, position) => messageView(message, assistantName, options, history.slice(0, before.length + position)));
+}
+
+/** `before` is the conversation up to this message, as shown. */
+function messageView(message: Message, assistantName: string, options: TranscriptOptions, before: Message[]): MessageView {
   const versions: MessageVersion[] | undefined = message.versions;
   const index = message.currentVersionIndex ?? (versions ? versions.length - 1 : 0);
   const shown: Shown = versions && index < versions.length ? versions[index] : message;
 
-  const body = bodyOf(shown, shown.attachments ?? message.attachments, options);
+  const body = bodyOf(message, shown, options, before);
   if (message.role === "assistant" && !body.text && body.steps.length === 0 && body.notes.length === 0) {
     body.notes.push("No reply");
   }
@@ -241,10 +254,10 @@ function messageView(message: Message, assistantName: string, options: Transcrip
     .filter(({ position }) => position !== index)
     .map(({ version, position }) => ({
       label: `Version ${position + 1}`,
-      body: bodyOf(version, version.attachments ?? message.attachments, options),
+      body: bodyOf(message, version, options, before),
     }));
 
-  const tail = (shown.tail ?? message.tail ?? []).filter(shownInTranscript).map((next) => messageView(next, assistantName, options));
+  const tail = messageViews((shown.tail ?? message.tail ?? []).filter(shownInTranscript), assistantName, options, [...before, shownMessage(message)]);
 
   return {
     heading: headingOf(message, assistantName),
@@ -277,7 +290,7 @@ function transcriptView(session: ChatSession, options: TranscriptOptions): Trans
   const assistantName =
     lastAssistant?.metrics?.model || session.generation?.model || "Assistant";
 
-  const messages = session.messages.filter(shownInTranscript).map((message) => messageView(message, assistantName, options));
+  const messages = messageViews(session.messages.filter(shownInTranscript), assistantName, options);
   return {
     title: oneLine(session.title || "Conversation"),
     date: now.toISOString().slice(0, 10),
