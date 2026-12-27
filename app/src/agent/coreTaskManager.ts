@@ -413,6 +413,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
           messages,
           compaction: session?.compaction,
           workspaceId: session?.workspaceId ?? host.getWorkspaceId(),
+          noLimits: noLimitsOf(chatId, session).noLimits,
         },
         options,
       );
