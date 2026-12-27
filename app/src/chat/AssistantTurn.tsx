@@ -203,7 +203,7 @@ export function AssistantTurn({
       if (!step.content.trim()) return null;
 
       return (
-        <div key={`prose-${step.id}`} className="mb-4">
+        <div key={`prose-${step.id}`} dir="auto" className="mb-4">
           {live ? (
             <StreamingMarkdown
               source={withImageTokens(withoutControlChars(step.content), isGenerating && !step.isComplete)}
@@ -238,7 +238,7 @@ export function AssistantTurn({
           <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
           <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
             <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
-            {step.content}
+            <bdi>{step.content}</bdi>
           </span>
         </div>
       );
@@ -421,11 +421,11 @@ export function AssistantTurn({
         </div>
       )}
 
-      {/* wrap-anywhere, not break-words: only anywhere reduces min-content for long words. */}
+      {/* wrap-anywhere, not break-words: only anywhere reduces min-content for long words.
+          No direction here: the app's own words, such as "Worked 3s", come first and would decide it for the answer. */}
       <div
         className="leading-6 text-text-primary wrap-anywhere max-w-full markdown-body"
         style={{ fontSize: "var(--chat-font-size)" }}
-        dir="auto"
         onCopy={copyAsMarkdown}
       >
         {[
@@ -448,7 +448,7 @@ export function AssistantTurn({
           ...rest.map(renderSegment),
           isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           (!isFailed || hasGeneratedText) && !bodyInStep ? (
-            <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>
+            <div key={bodyKey} dir="auto" className={isFailed ? "mb-3" : undefined}>
               {live ? (
                 <StreamingMarkdown
                   source={withImageTokens(withoutControlChars(text), isGenerating)}
