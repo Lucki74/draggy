@@ -16,7 +16,7 @@ import { useVoicePack, voicePackProgress, type VoicePack } from "../voice/useVoi
 import { isSystemVoiceSupported, listVoices } from "../voice/systemVoice";
 import { DEFAULT_WORKSPACE_ID } from "../workspaces";
 import { formatBytes } from "../formatBytes";
-import { modelKey, modelOptions, resolveChoice, splitModelKey, voiceOptions, type CloudProvider } from "./cloudChoice";
+import { modelKey, modelOptions, offeredProviders, resolveChoice, splitModelKey, voiceOptions, type CloudProvider } from "./cloudChoice";
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
 import { logSwallow, swallowed } from "../logger";
@@ -262,7 +262,8 @@ function CloudVoiceRows({
   state,
   t,
 }: Pick<ChatPageProps, "settings" | "onUpdate" | "t"> & { state: CloudState }) {
-  const choice = resolveChoice(state.providers, {
+  const providers = offeredProviders(state.providers, settings.cloudProvider);
+  const choice = resolveChoice(providers, {
     provider: settings.cloudProvider,
     model: settings.cloudModel,
     voice: settings.cloudVoice,
@@ -301,7 +302,7 @@ function CloudVoiceRows({
         <Select
           label={t("cloudVoiceModel")}
           value={modelKey(choice.provider, choice.model)}
-          options={modelOptions(state.providers)}
+          options={modelOptions(providers)}
           onChange={(key) => {
             const next = splitModelKey(key);
             onUpdate({ cloudProvider: next.provider, cloudModel: next.model, cloudVoice: "" });
@@ -312,7 +313,7 @@ function CloudVoiceRows({
         <Select
           label={t("cloudVoiceName")}
           value={choice.voice}
-          options={voiceOptions(state.providers, choice, t("automatic"))}
+          options={voiceOptions(providers, choice, t("automatic"))}
           onChange={(cloudVoice) => onUpdate({ cloudVoice })}
         />
       </Row>
