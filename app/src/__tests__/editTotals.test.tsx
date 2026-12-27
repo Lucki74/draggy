@@ -108,6 +108,7 @@ describe("a reply streaming under finished edits", () => {
     title: "Chat",
     updatedAt: 1,
     isGenerating: true,
+    view: "thinking",
     messages: [
       { id: "ask", role: "user", content: "Refactor the storage layer" },
       { id: "reply", role: "assistant", content: "", steps: [...edits, { id: "prose", type: "text", content: text, isComplete: false }] },

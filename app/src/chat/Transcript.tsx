@@ -70,6 +70,8 @@ export function Transcript({
   const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   const scrollKeyAt = useRef(-Infinity);
+  /** A row was just opened or closed, so scrolling that keeps it in place is not the user coming back to the end. */
+  const holdsPlace = useRef(false);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
   const prevGenerating = useRef(chat.isGenerating);
@@ -131,6 +133,21 @@ export function Transcript({
     box.scrollTo?.({ top: box.scrollTop + offset - lead, behavior });
   };
 
+  /** How much of the content lies above the lower edge of the view. */
+  const shownHeight = (box: HTMLElement, content: HTMLElement) =>
+    content.offsetHeight - (box.scrollHeight - box.scrollTop - box.clientHeight);
+
+  // A row that opens or closes stays under the pointer: the view stops following the end, and blank space stands in
+  // for what a closing row takes away, or the end of the transcript would pull everything down.
+  const holdPlace = (event: React.MouseEvent) => {
+    const box = scrollContainerRef.current;
+    const content = contentRef.current;
+    if (!box || !content || !(event.target as Element).closest("[aria-expanded]:not([aria-haspopup]), summary")) return;
+    isAtBottom.current = false;
+    holdsPlace.current = true;
+    content.style.minHeight = `${shownHeight(box, content)}px`;
+  };
+
   const scrollBoxToEnd = (behavior: ScrollBehavior) => {
     const box = scrollContainerRef.current;
     box?.scrollTo?.({ top: box.scrollHeight, behavior });
@@ -151,6 +168,7 @@ export function Transcript({
     const box = scrollContainerRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
+    content.style.minHeight = "";
     box.scrollTop = box.scrollHeight;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -161,7 +179,7 @@ export function Transcript({
       else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
         isAtBottom.current = true;
         setScrolledAway(false);
-      }
+      } else setScrolledAway(true);
     });
     observer.observe(content);
     observer.observe(box);
@@ -186,9 +204,13 @@ export function Transcript({
   }, []);
 
   const handleScroll = () => {
-    if (!scrollContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } =
-      scrollContainerRef.current;
+    const box = scrollContainerRef.current;
+    if (!box) return;
+    // Blank space a closed row left goes as soon as it is scrolled out of view.
+    const content = contentRef.current;
+    const held = parseFloat(content?.style.minHeight ?? "");
+    if (content && held > shownHeight(box, content)) content.style.minHeight = `${shownHeight(box, content)}px`;
+    const { scrollTop, scrollHeight, clientHeight } = box;
     const distance = scrollHeight - scrollTop - clientHeight;
     // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
     const resized = scrollHeight !== lastScrollHeight.current;
@@ -196,7 +218,7 @@ export function Transcript({
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
     if (scrollTop < lastScrollTop.current && distance > 1) {
       if (!resized || byUser) setAtBottom(false);
-    } else if (distance < 100) setAtBottom(true);
+    } else if (distance < (holdsPlace.current && !byUser ? 1 : 100)) setAtBottom(true);
     lastScrollTop.current = scrollTop;
     lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
@@ -204,6 +226,7 @@ export function Transcript({
 
   const scrollInput = {
     onWheel: (event: React.WheelEvent) => {
+      holdsPlace.current = false;
       if (event.deltaY < 0) setAtBottom(false);
     },
     onPointerDown: () => {
@@ -235,6 +258,7 @@ export function Transcript({
   const chatImages = useMemo(() => trackImages(chat.messages), [chat.messages]);
 
   const jumpToLatest = () => {
+    if (contentRef.current) contentRef.current.style.minHeight = "";
     setAtBottom(true);
     scrollBoxToEnd("smooth");
   };
@@ -304,6 +328,7 @@ export function Transcript({
         data-scroller
         onScroll={handleScroll}
         {...scrollInput}
+        onClickCapture={holdPlace}
         className="flex-1 overflow-y-auto p-6 pt-10"
         // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
         style={{ overflowAnchor: scrolledAway ? undefined : "none" }}

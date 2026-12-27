@@ -640,6 +640,8 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;

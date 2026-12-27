@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hostnameOf } from "../utils";
 import type { SearchStep } from "../types";
+import { StepLine } from "./StepLine";
 import { advanceReveal, type RevealState } from "./streamReveal";
+import { useRow } from "./transcriptView";
 
-/** A value longer than this, or with a line break, goes in the tail box instead of a row. */
+/** A value longer than this, or with a line break, goes in the box under the line. */
 const SHORT_VALUE = 80;
 /** A burst that has not finished showing after this long is shown whole. */
 const REPLAY_CAP_MS = 600;
@@ -80,11 +82,12 @@ function ShortValue({ entry, live }: { entry: Entry; live: boolean }) {
 }
 
 function LongValue({ entry, live }: { entry: Entry; live: boolean }) {
-  return <TailBox text={useRevealed(entry.value, live && entry.open)} open={entry.open} />;
+  return <div className="whitespace-pre-wrap break-words font-mono text-[0.75rem] leading-[1.6] text-text-secondary">{useRevealed(entry.value, live && entry.open)}</div>;
 }
 
-/** A tool call the model is still writing, as one rail line: the verb, then its arguments so far. */
-export default function LiveArgs({ step }: { step: SearchStep }) {
+/** A tool call the model is still writing, as one line: the verb, then its arguments so far. */
+export default function LiveArgs({ step, t }: { step: SearchStep; t: (key: string) => string }) {
+  const row = useRow("step");
   const args = step.liveArgs;
   const live = !args?.complete;
   // A page address is not a file: it reads as the site, the way the finished step does.
@@ -93,21 +96,21 @@ export default function LiveArgs({ step }: { step: SearchStep }) {
   const short = address ? [] : (args?.entries ?? []).filter((entry) => !isLong(entry));
   const long = address ? [] : (args?.entries ?? []).filter(isLong);
   return (
-    <div className="step-rise" data-testid="live-args">
-      <div className="flex min-h-6 min-w-0 items-center gap-[7px] text-[0.875rem] text-text-secondary">
-        <span className="live-sweep flex-none">{toolLabel(step.tool)}</span>{" "}
-        <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
-          {site ?? (args?.invalid ? "…" : short.map((entry, index) => (
-            <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
-              {index > 0 && "  "}
-              <ShortValue entry={entry} live={live} />
-            </span>
-          )))}
-        </span>
-      </div>
-      {long.map((entry, index) => (
-        <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />
-      ))}
+    <div data-testid="live-args">
+      <StepLine
+        row={row}
+        verb={toolLabel(step.tool)}
+        target={site ?? (args?.invalid ? "…" : short.map((entry, index) => (
+          <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
+            {index > 0 && "  "}
+            <ShortValue entry={entry} live={live} />
+          </span>
+        )))}
+        mono
+        active
+        details={long.length > 0 ? long.map((entry, index) => <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />) : undefined}
+        t={t}
+      />
     </div>
   );
 }

@@ -971,8 +971,7 @@ main h2:focus {
   }
 }
 
-.step-fade,
-.soft-words .stream-word {
+.step-fade {
   animation: step-fade 0.24s linear backwards;
 }
 @keyframes step-fade {
@@ -982,23 +981,20 @@ main h2:focus {
 }
 @media (prefers-reduced-motion: reduce) {
   .step-fade,
-  .soft-words .stream-word,
   .stream-word {
     animation: none;
   }
 }
 
-/* The turn rail: one hairline, a node per step, and only the live node in the accent. */
+/* A reply's steps one under another, each with its icon before the line. */
 .rail {
-  padding-block: 8px 6px;
+  padding-block: 2px;
 }
 /* A rail that ends its block leaves the gap to whatever holds it, so margins do not stack. */
 .rail:last-child {
   margin-bottom: 0;
 }
 .rail-item {
-  --rail-x: 7.5px;
-  --rail-y: 12px;
   --rail-open: 0.45s;
   position: relative;
   display: grid;
@@ -1015,60 +1011,31 @@ main h2:focus {
 }
 .rail-pad {
   padding-inline-start: 24px;
-  padding-block-end: 8px;
+  padding-block: 3px;
+}
+.rail-item.k-card .rail-pad {
+  padding-inline-start: 0;
+  padding-block: 5px;
 }
 .rail-pad > * {
   margin-block: 0;
-}
-.rail-item.k-think .rail-pad,
-.rail-item.k-card .rail-pad {
-  padding-block-end: 10px;
 }
 /* The rail draws each step's mark, so details line up with the step's own text. */
 .rail-pad .ms-5 {
   margin-inline-start: 0;
 }
-.rail-item::before {
-  content: "";
+.rail-icon {
   position: absolute;
-  inset-inline-start: calc(var(--rail-x) - 0.5px);
-  inset-block: 0;
-  width: 1px;
-  background: var(--rule);
+  inset-inline-start: 0;
+  inset-block-start: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+  color: var(--text-tertiary);
 }
-.rail-item.rail-first::before {
-  inset-block-start: var(--rail-y);
-}
-.rail-item.rail-last::before {
-  inset-block-end: auto;
-  block-size: var(--rail-y);
-}
-.rail-item.rail-first.rail-last::before {
-  display: none;
-}
-.rail-item.rail-last.is-live::before {
-  background: linear-gradient(var(--rule), color-mix(in srgb, var(--accent) 70%, transparent));
-}
-/* An open chain with a rail right after it: one line runs through both, with no break between them. */
-.fold-joins:has(.rail) {
-  margin-block-end: 0;
-}
-.fold-joins .rail {
-  margin-block-end: 0;
-  padding-block-end: 0;
-}
-.fold-joins .rail-item:last-child::before,
-.fold-joins:has(.rail) + .rail > .rail-item:first-child::before {
-  display: block;
-  inset-block: 0;
-  block-size: auto;
-}
-.fold-joins:has(.rail) + .rail {
-  padding-block-start: 0;
-}
-.fold-joins:has(.rail) + .rail > .rail-item:first-child.rail-last::before {
-  inset-block-end: auto;
-  block-size: var(--rail-y);
+.rail-item.is-failed .rail-icon {
+  color: var(--danger);
 }
 .rail-item.rail-gone {
   grid-template-rows: 0fr;
@@ -1077,68 +1044,6 @@ main h2:focus {
 .rail-item.rail-gone > .rail-body {
   overflow: hidden;
   transition: none;
-}
-.rail-item.k-card {
-  --rail-y: 17px;
-}
-.rail-node {
-  position: absolute;
-  z-index: 1;
-  inset-inline-start: calc(var(--rail-x) - 3.5px);
-  inset-block-start: calc(var(--rail-y) - 3.5px);
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-  opacity: 0.5;
-  transition: background-color 0.4s, opacity 0.4s;
-}
-.rail-item.k-think .rail-node {
-  opacity: 0.3;
-}
-.rail-item.is-live .rail-node {
-  background: var(--accent);
-  opacity: 1;
-  animation: rail-breathe 1.8s ease-out infinite;
-}
-.rail-item.is-failed .rail-node {
-  display: grid;
-  place-items: center;
-  width: 11px;
-  height: 11px;
-  inset-inline-start: calc(var(--rail-x) - 5.5px);
-  inset-block-start: calc(var(--rail-y) - 5.5px);
-  background: none;
-  color: var(--danger);
-  opacity: 1;
-}
-.rail-item.k-counter .rail-node {
-  width: 9px;
-  height: 9px;
-  inset-inline-start: calc(var(--rail-x) - 4.5px);
-  inset-block-start: calc(var(--rail-y) - 4.5px);
-  background: none;
-  border: 1px solid var(--text-tertiary);
-  opacity: 0.6;
-}
-@keyframes rail-breathe {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
-  }
-  70%,
-  100% {
-    box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent);
-  }
-}
-/* While a turn runs the live step reads larger and the finished ones step back. */
-.rail-running .rail-item.is-live .rail-row {
-  font-size: 0.875rem;
-  color: var(--text-primary);
-}
-.rail-running .rail-item.is-done .rail-row,
-.rail-running .rail-item.is-done .thought {
-  opacity: 0.62;
-  transition: opacity 0.5s;
 }
 /* A step's caret shows on hover and while its details are open. */
 .step-caret {
@@ -1172,23 +1077,27 @@ main h2:focus {
   line-height: 1.25rem;
   color: var(--text-secondary);
 }
-/* A thought while it streams: the newest three lines, the older ones fading out at the top. */
-.thought-tail {
-  max-height: 60px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  overflow: hidden;
+/* The box a row opens to. It scrolls inside and hands nothing on to the transcript at its ends. */
+.step-box.is-limited {
+  --fade-above: 0px;
+  --fade-below: 0px;
+  max-height: min(18rem, 45vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 12px;
+  -webkit-mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+  mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
 }
-.thought-tail.is-over {
-  -webkit-mask-image: linear-gradient(transparent, #000 26px);
-  mask-image: linear-gradient(transparent, #000 26px);
+.step-box.more-above {
+  --fade-above: 20px;
 }
-.thought-brief {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.step-box.more-below {
+  --fade-below: 28px;
+}
+.step-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* Code never scrolls sideways: a long line wraps under itself, indented past its own indent. */
 .code-wrap > *,
@@ -1202,8 +1111,6 @@ main h2:focus {
 @media (prefers-reduced-motion: reduce) {
   .rail-item,
   .rail-item > .rail-body,
-  .rail-node,
-  .rail-item.is-live .rail-node,
   .live-sweep {
     animation: none;
     transition: none;

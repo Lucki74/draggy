@@ -11,8 +11,9 @@ import WorkingStatus from "./WorkingStatus";
 import WorkBlock from "./WorkBlock";
 import Rail, { type RailEntry } from "./Rail";
 import { TaskChip } from "./TaskChip";
-import { isWorkStep, processFoldLength } from "./workSummary";
+import { isWorkStep, stepIcon } from "./workSummary";
 import ProcessFold from "./ProcessFold";
+import TurnTime from "./TurnTime";
 import { CitationContext, runOf } from "./citationContext";
 import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
 import SubagentChat from "./SubagentChat";
@@ -24,6 +25,7 @@ import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
+import { awaitsApproval } from "../agent/allSteps";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
@@ -197,7 +199,7 @@ export function AssistantTurn({
       ? `prose-${proseId}`
       : "prose-body";
 
-  const renderStep = (step: SearchStep, inChain = false) => {
+  const renderStep = (step: SearchStep) => {
     // Prose the model wrote before a tool call, rendered exactly like reply body.
     if (step.type === "text") {
       if (!step.content.trim()) return null;
@@ -222,9 +224,7 @@ export function AssistantTurn({
       return (
         <ThinkingRow
           key={step.id}
-          inline={inChain}
           step={step}
-          live={live}
           isGenerating={isGenerating}
           t={t}
         />
@@ -265,10 +265,11 @@ export function AssistantTurn({
 
   // Steps that draw nothing never split a group.
   const invisible = (step: SearchStep) =>
-    (step.type === "text" && !step.content.trim()) || (step.type === "thinking" && !step.content);
+    (step.type === "text" && !step.content.trim()) || (step.type === "thinking" && !step.content && !step.hiddenTokens);
 
-  // Consecutive tool steps fold into one work block; prose, reasoning, notes and questions stand alone.
   const isWork = (step: SearchStep) => isWorkStep(step) && step.type !== "steer";
+  // Consecutive thoughts and tool steps share one rail; prose, notes and questions stand alone.
+  const chains = (step: SearchStep) => step.type === "thinking" || (isWork(step) && step.type !== "question");
   const segments: SearchStep[][] = [];
   // In a research reply the run block lists what was searched and read, so those rows stay out of the chain.
   const run = runOf(steps);
@@ -317,62 +318,56 @@ export function AssistantTurn({
       ? { ...entry, tookMs: before.tookMs }
       : entry;
     const last = segments[segments.length - 1];
-    if (isWork(step) && last && isWork(last[0])) last.push(step);
+    // A wait between two steps belongs with them; one before any step stands alone.
+    if ((chains(step) || step.type === "loading") && last && chains(last[0])) last.push(step);
     else segments.push([step]);
   }
 
-  // Reasoning and tool calls from the start of the turn go in one chain: open while it runs, folded under a summary after.
-  const candidate = processFoldLength(segments);
-  const foldedSegments = segments.slice(0, candidate);
-  const foldLength = foldedSegments.some((segment) => isWork(segment[0])) ? candidate : 0;
-  const foldedSteps = foldedSegments.flat();
-  // Outside the chain, finished reasoning draws nothing in the normal view.
-  const rest = segments
-    .slice(foldLength)
-    .filter((segment) => !(segment[0].type === "thinking" && segment[0].isComplete && view === "normal"))
-    // Reasoning that drew nothing must not leave the rail in pieces, so the work on either side joins up again.
-    .reduce<SearchStep[][]>((joined, segment) => {
-      const last = joined[joined.length - 1];
-      if (last && isWork(last[0]) && isWork(segment[0])) joined[joined.length - 1] = [...last, ...segment];
-      else joined.push(segment);
-      return joined;
-    }, []);
-
   // A yes to an approval shows as the call it allowed, so only the verbose view keeps the card.
   const drawsNothing = (step: SearchStep) =>
-    step.type === "approval" && Boolean(step.answer) && step.answer !== "no" && view !== "verbose";
-  const toEntries = (chain: SearchStep[], inChain: boolean): RailEntry[] =>
+    (step.type === "approval" && Boolean(step.answer) && step.answer !== "no" && view !== "verbose") ||
+    // A subagent has its own card, which follows its call.
+    (step.type === "tool_call" && step.tool === "run_subagent");
+  const drawsCard = (step: SearchStep) =>
+    step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !step.failed;
+  const toEntries = (chain: SearchStep[]): RailEntry[] =>
     chain
       .filter((step) => !drawsNothing(step))
       .map((step) => ({
         key: step.id,
+        icon: drawsCard(step) ? undefined : stepIcon(step),
         state: step.type === "error" || step.failed || step.image?.status === "error" ? "failed" : runningNow && !step.isComplete ? "live" : "done",
-        kind:
-          step.type === "thinking"
-            ? "think"
-            : step.type === "text" || step.type === "steer"
-              ? "prose"
-              : step.type === "edit_file" && step.before !== undefined && step.after !== undefined && !step.failed
-                ? "card"
-                : "step",
+        waits: awaitsApproval([step]) || (step.type === "research_plan" && !step.isComplete),
         node:
           run && step.type === "reading" && step.retryUrl && !step.failed ? (
-            <ResearchReadRow key={step.id} step={step} run={run} verbose={view === "verbose"} t={t} />
+            <ResearchReadRow key={step.id} step={step} run={run} t={t} />
           ) : (
-            renderStep(step, inChain)
+            renderStep(step)
           ),
       }));
 
-  const drawsRail = (segment: SearchStep[]) =>
-    isWork(segment[0]) || segment[0].type === "create_file" || segment[0].type === "research_run";
-  const renderSegment = (segment: SearchStep[]) =>
-    segment[0].type === "research_run" ? (
-      <Rail key={segment[0].id} entries={toEntries(segment, true)} focus={view === "normal" && runLive} pinFirst running={runningNow} t={t} />
-    ) : drawsRail(segment) ? (
-      <Rail key={segment[0].id} entries={toEntries(segment, false)} running={runningNow} t={t} />
-    ) : (
-      renderStep(segment[0])
-    );
+  const drawsRail = (step: SearchStep) =>
+    isWork(step) || step.type === "create_file" || step.type === "research_run";
+  const drawSegment = (segment: SearchStep[], index: number) => {
+    const [first] = segment;
+    if (chains(first)) {
+      return (
+        <ProcessFold
+          // By place, since the first step of a stretch can still give way to another.
+          key={`work-${index}`}
+          steps={segment}
+          entries={toEntries(segment)}
+          live={runningNow && index === segments.length - 1}
+          view={view}
+          language={settings.language}
+          t={t}
+        />
+      );
+    }
+    if (!drawsRail(first)) return renderStep(first);
+    const isRun = first.type === "research_run";
+    return <Rail key={first.id} entries={toEntries(segment)} focus={isRun && view === "normal" && runLive} pinFirst={isRun} t={t} />;
+  };
 
   return (
     <CitationContext.Provider value={run}>
@@ -429,23 +424,10 @@ export function AssistantTurn({
         onCopy={copyAsMarkdown}
       >
         {[
-          ...(foldLength > 0
-            ? [
-                <ProcessFold
-                  key="process"
-                  steps={foldedSteps}
-                  entries={toEntries(foldedSteps, true)}
-                  live={runningNow}
-                  durationMs={displayMsg.metrics?.totalMs}
-                  turnId={msg.id}
-                  view={view}
-                  language={settings.language}
-                  joinsNext={rest.length > 0 && drawsRail(rest[0])}
-                  t={t}
-                />,
-              ]
-            : []),
-          ...rest.map(renderSegment),
+          segments.some(([first]) => chains(first)) ? (
+            <TurnTime key="time" turnId={msg.id} running={runningNow} durationMs={displayMsg.metrics?.totalMs} t={t} />
+          ) : null,
+          ...segments.map(drawSegment),
           isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           (!isFailed || hasGeneratedText) && !bodyInStep ? (
             <div key={bodyKey} className={isFailed ? "mb-3" : undefined}>

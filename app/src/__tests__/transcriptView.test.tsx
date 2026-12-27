@@ -13,8 +13,6 @@ import { translations } from "../translations";
 import type { ResearchRunView } from "../research/runView";
 import type { ChatSession, SearchStep } from "../types";
 
-/** Normal hides finished reasoning, Thinking shows it folded, Verbose opens everything. */
-
 afterEach(cleanup);
 
 const t = (key: string) => translations.en[key] || key;
@@ -31,45 +29,11 @@ const inViewTree = (view: TranscriptView, node: React.ReactNode) => (
   <TranscriptViewContext.Provider value={view}>{node}</TranscriptViewContext.Provider>
 );
 
-const inView = (view: TranscriptView, node: React.ReactNode) => render(inViewTree(view, node));
-
 describe("nextView", () => {
   it("steps through the three views and wraps", () => {
     expect(nextView("normal")).toBe("thinking");
     expect(nextView("thinking")).toBe("verbose");
     expect(nextView("verbose")).toBe("normal");
-  });
-});
-
-describe("reasoning excerpt", () => {
-  it("keeps the underscores inside tool names", () => {
-    const step = { ...thought, content: "I will call **run_subagent** and _then_ wait" };
-    inView("normal", <ThinkingRow step={step} live={false} isGenerating={false} inline t={t} />);
-    expect(screen.getByText("I will call run_subagent and then wait")).toBeTruthy();
-  });
-});
-
-describe("finished reasoning", () => {
-  const row = <ThinkingRow step={thought} live={false} isGenerating={false} t={t} />;
-
-  it("is hidden in Normal", () => {
-    inView("normal", row);
-    expect(screen.queryByText("Thought for 3s")).toBeNull();
-  });
-
-  it("shows folded in Thinking and open in Verbose", () => {
-    const { container } = inView("thinking", row);
-    expect(screen.getByText("Thought for 3s")).toBeTruthy();
-    expect(container.querySelector("details")?.open).toBe(false);
-    cleanup();
-
-    const verbose = inView("verbose", row);
-    expect(verbose.container.querySelector("details")?.open).toBe(true);
-  });
-
-  it("stays visible in Normal while it is still thinking", () => {
-    inView("normal", <ThinkingRow step={{ ...thought, isComplete: false }} live isGenerating t={t} />);
-    expect(screen.getByRole("status").textContent).toBe("Thinking");
   });
 });
 
@@ -114,16 +78,21 @@ describe("switching the view", () => {
       t={t}
     />
   );
-  const foldToggle = () => within(screen.getByTestId("process-fold")).getAllByRole("button")[0];
-  const stepStates = () => screen.getAllByTestId("step-details-toggle").map((toggle) => toggle.getAttribute("aria-expanded"));
-  const clickEveryStep = () => screen.getAllByTestId("step-details-toggle").forEach((toggle) => fireEvent.click(toggle));
+  // The first turn is a thought alone, which is its own line; the second folds under a summary.
+  const workFold = () => screen.getAllByTestId("process-fold").at(-1)!;
+  const foldToggle = () => within(workFold()).getAllByRole("button")[0];
+  /** The tool rows of the second turn, after its thought. */
+  const stepToggles = () => within(workFold()).getAllByTestId("step-details-toggle").slice(1);
+  const stepStates = () => stepToggles().map((toggle) => toggle.getAttribute("aria-expanded"));
+  const clickEveryStep = () => stepToggles().forEach((toggle) => fireEvent.click(toggle));
   const diffBox = () => screen.getByText(t("gitShowDiff")).closest("details")!;
-  const thoughtBox = () => screen.queryByText("Thought for 3s")?.closest("details") ?? null;
+  const thoughtRow = () => screen.getAllByTestId("step-details-toggle").find((toggle) => /Weighing|Thought for 3s/.test(toggle.textContent!))!;
+  const thoughtOpen = () => thoughtRow().getAttribute("aria-expanded") === "true";
 
   it("updates finished turns at once and keeps clicks working after each switch", () => {
     const { rerender } = render(transcriptIn("normal"));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
-    expect(thoughtBox()).toBeNull();
+    expect(thoughtOpen()).toBe(false);
     fireEvent.click(foldToggle());
     expect(stepStates()).toEqual(["false", "false", "false", "false", "false"]);
     clickEveryStep();
@@ -134,35 +103,44 @@ describe("switching the view", () => {
     rerender(transcriptIn("thinking"));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
     expect(stepStates()).toEqual(["false", "false", "false", "false", "false"]);
-    expect(diffBox().open).toBe(false);
-    expect(thoughtBox()?.open).toBe(false);
-    fireEvent.click(screen.getByText("Thought for 3s"));
-    expect(thoughtBox()?.open).toBe(true);
+    expect(screen.queryByText(t("gitShowDiff"))).toBeNull();
+    expect(thoughtOpen()).toBe(true);
+    fireEvent.click(thoughtRow());
+    expect(thoughtOpen()).toBe(false);
 
     rerender(transcriptIn("verbose"));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
     expect(stepStates()).toEqual(["true", "true", "true", "true", "true"]);
     expect(diffBox().open).toBe(true);
-    expect(thoughtBox()?.open).toBe(true);
-    fireEvent.click(screen.getAllByTestId("step-details-toggle")[0]);
+    expect(thoughtOpen()).toBe(true);
+    fireEvent.click(stepToggles()[0]);
     expect(stepStates()[0]).toBe("false");
-    fireEvent.click(screen.getByText("Thought for 3s"));
-    expect(thoughtBox()?.open).toBe(false);
+    fireEvent.click(thoughtRow());
+    expect(thoughtOpen()).toBe(false);
 
     rerender(transcriptIn("normal"));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
-    expect(thoughtBox()).toBeNull();
+    expect(thoughtOpen()).toBe(false);
 
     rerender(transcriptIn("verbose"));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
     expect(stepStates()).toEqual(["true", "true", "true", "true", "true"]);
-    expect(thoughtBox()?.open).toBe(true);
+    expect(thoughtOpen()).toBe(true);
     fireEvent.click(foldToggle());
     expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
   });
 
   const foldIn = (view: TranscriptView) => (
-    <ProcessFold steps={work} entries={[{ key: "w-read", state: "done", kind: "step", node: "Read notes.md" }]} live={false} turnId="a2" view={view} language="en" t={t} />
+    <ProcessFold
+      steps={work}
+      entries={[
+        { key: "w-read", state: "done", node: "Read notes.md" },
+        { key: "w-run", state: "done", node: "Ran npm test" },
+      ]}
+      live={false}
+      view={view} language="en"
+      t={t}
+    />
   );
 
   it("drops a click when the view picked is picked again", () => {
@@ -170,19 +148,19 @@ describe("switching the view", () => {
       <TranscriptViewContext.Provider value="thinking">
         <TranscriptViewRevisionContext.Provider value={revision}>
           {foldIn("thinking")}
-          <ThinkingRow step={thought} live={false} isGenerating={false} t={t} />
+          <ThinkingRow step={thought} isGenerating={false} t={t} />
         </TranscriptViewRevisionContext.Provider>
       </TranscriptViewContext.Provider>
     );
     const { rerender } = render(tree(0));
     fireEvent.click(foldToggle());
-    fireEvent.click(screen.getByText("Thought for 3s"));
+    fireEvent.click(thoughtRow());
     expect(foldToggle().getAttribute("aria-expanded")).toBe("false");
-    expect(thoughtBox()?.open).toBe(true);
+    expect(thoughtOpen()).toBe(false);
 
     rerender(tree(1));
     expect(foldToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(thoughtBox()?.open).toBe(false);
+    expect(thoughtOpen()).toBe(true);
   });
 
   it("does not bring back a click when the view returns to the one it was made in", () => {
@@ -195,13 +173,14 @@ describe("switching the view", () => {
   });
 
   it("opens reasoning still streaming that was folded by hand", () => {
-    const row = <ThinkingRow step={{ ...thought, isComplete: false }} live isGenerating t={t} />;
-    const { container, rerender } = render(inViewTree("normal", row));
-    expect(container.querySelector("details")?.open).toBe(true);
-    fireEvent.click(screen.getByRole("status"));
-    expect(container.querySelector("details")?.open).toBe(false);
+    const row = <ThinkingRow step={{ ...thought, isComplete: false }} isGenerating t={t} />;
+    const toggle = () => screen.getByTestId("step-details-toggle");
+    const { rerender } = render(inViewTree("thinking", row));
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
     rerender(inViewTree("verbose", row));
-    expect(container.querySelector("details")?.open).toBe(true);
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
   });
 
   it("folds a git diff opened by hand when the view changes", () => {
@@ -211,7 +190,7 @@ describe("switching the view", () => {
     fireEvent.click(screen.getByText(t("gitShowDiff")));
     expect(diffBox().open).toBe(true);
     rerender(inViewTree("normal", git));
-    expect(diffBox().open).toBe(false);
+    expect(screen.queryByText(t("gitShowDiff"))).toBeNull();
     rerender(inViewTree("verbose", git));
     expect(diffBox().open).toBe(true);
     fireEvent.click(screen.getByText(t("gitShowDiff")));
@@ -225,7 +204,7 @@ describe("switching the view", () => {
       notes: [{ id: "n1", sourceId: "s1", quote: "The answer is 42." }],
       questions: [],
     } as unknown as ResearchRunView;
-    const row = (view: TranscriptView) => inViewTree(view, <ResearchReadRow step={read} run={run} verbose={view === "verbose"} t={t} />);
+    const row = (view: TranscriptView) => inViewTree(view, <ResearchReadRow step={read} run={run} t={t} />);
     const { rerender } = render(row("normal"));
     fireEvent.click(screen.getByTestId("step-details-toggle"));
     expect(screen.getByTestId("step-details-toggle").getAttribute("aria-expanded")).toBe("true");
@@ -249,13 +228,13 @@ describe("switching the view", () => {
   });
 
   it("hides the earlier steps again after the view changes", () => {
-    const entries: RailEntry[] = ["one", "two", "three", "four", "five"].map((key) => ({ key, state: "done", kind: "step", node: key }));
+    const entries: RailEntry[] = ["one", "two", "three", "four", "five"].map((key) => ({ key, state: "done", node: key }));
     const rail = (view: TranscriptView) => inViewTree(view, <Rail entries={entries} focus={view === "normal"} t={t} />);
     const { rerender } = render(rail("normal"));
-    fireEvent.click(screen.getByText("2 earlier steps"));
-    expect(screen.queryByText("2 earlier steps")).toBeNull();
+    fireEvent.click(screen.getByText("4 earlier steps"));
+    expect(screen.queryByText("4 earlier steps")).toBeNull();
     rerender(rail("verbose"));
     rerender(rail("normal"));
-    expect(screen.getByText("2 earlier steps")).toBeTruthy();
+    expect(screen.getByText("4 earlier steps")).toBeTruthy();
   });
 });

@@ -30,9 +30,13 @@ afterEach(() => {
 const bridge = () =>
   window.draggy as unknown as { sd: Record<string, unknown>; files: Record<string, unknown> } & Record<string, unknown>;
 
+/** The picture is drawn once its row is opened. */
+const openRow = () => fireEvent.click(screen.getByTestId("step-details-toggle"));
+
 describe("the image card", () => {
   it("shows a message, not a broken image, when the picture cannot load", () => {
     render(<ImageCard step={step({ prompt: "a pear", status: "done", filename: "a-pear.png", location: "created", path: "C:/a-pear.png", model: "sd15-q8" })} t={t} />);
+    openRow();
     fireEvent.error(screen.getByAltText("a pear"));
     expect(screen.queryByAltText("a pear")).toBeNull();
     expect(screen.getByText(translations.en.imageUnavailable)).toBeTruthy();
@@ -67,6 +71,7 @@ describe("the image card", () => {
         t={t}
       />,
     );
+    openRow();
     const image = screen.getByAltText("a fox") as HTMLImageElement;
     expect(image.getAttribute("src")).toBe("draggy://images/2026%20fox.png");
     expect(screen.getByText("Generated image")).toBeTruthy();
@@ -85,7 +90,8 @@ describe("the image card", () => {
         t={t}
       />,
     );
-    await waitFor(() => expect(screen.getByAltText("logo")).toBeTruthy());
+    await waitFor(() => openRow());
+    expect(screen.getByAltText("logo")).toBeTruthy();
     expect(read).toHaveBeenCalledWith("w1", "C:/p/public/logo.png");
   });
 
@@ -112,6 +118,7 @@ describe("the image card", () => {
 
   it("opens the picture full screen and minimizes it again with Escape", () => {
     render(<ImageCard step={step({ prompt: "a fox", title: "Fox", status: "done", location: "created", filename: "f.png", path: "C:/f.png" })} t={t} />);
+    openRow();
     fireEvent.click(screen.getByRole("button", { name: "Show full size: Fox" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Minimize/ })).toBeTruthy();

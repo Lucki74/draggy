@@ -16,6 +16,7 @@ import { Icon } from "../icons/Icon";
 import { ComposerPreview } from "./ComposerPreview";
 import { QueueComposer, QueueTranscript } from "./QueuePreview";
 import { LongTranscriptPreview, TranscriptPreview } from "./TranscriptPreview";
+import { StepsPreview } from "./StepsPreview";
 import { SidebarPreview } from "./SidebarPreview";
 import { DockPreview } from "./DockPreview";
 import { PlanPreview } from "./PlanPreview";
@@ -383,6 +384,9 @@ function Gallery() {
           <h2 className="text-sm font-semibold text-text-secondary">Transcript</h2>
           <div className="rounded-lg bg-surface-canvas">
             <TranscriptPreview />
+          </div>
+          <div className="rounded-lg bg-surface-canvas" data-gallery="steps">
+            <StepsPreview />
           </div>
           <div className="rounded-lg bg-surface-canvas" data-gallery="transcript-long">
             <LongTranscriptPreview />
