@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   modelKey,
   modelOptions,
+  offeredProviders,
   resolveChoice,
   splitModelKey,
   usableProviders,
@@ -35,6 +36,13 @@ const providers: CloudProvider[] = [
 describe("cloud voice choice", () => {
   it("lists only configured providers that have a model", () => {
     expect(usableProviders(providers).map((provider) => provider.id)).toEqual(["openai", "groq"]);
+  });
+
+  it("offers OpenAI's ending voice only to someone who already speaks through it", () => {
+    const ids = (saved: string) => offeredProviders(providers, saved).map((provider) => provider.id);
+    expect(ids("openai")).toEqual(["openai", "gemini", "groq"]);
+    expect(ids("groq")).toEqual(["gemini", "groq"]);
+    expect(resolveChoice(offeredProviders(providers, ""), { provider: "", model: "", voice: "" }).provider).toBe("groq");
   });
 
   it("keeps a saved choice that still resolves", () => {
