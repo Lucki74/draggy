@@ -466,6 +466,24 @@ fn a_later_runtime_can_use_the_shared_client() {
     }
 }
 
+#[test]
+fn a_store_on_this_computer_is_reached_without_the_proxy() {
+    // Nobody listens on port 1, so a request to this proxy fails.
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "a_later_runtime_can_use_the_shared_client"])
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("http_proxy", "http://127.0.0.1:1")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .expect("the child runs");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+}
+
 #[tokio::test]
 async fn a_redirect_is_not_followed() {
     let (target, reached) = serve_keep_alive(EMPTY_ANSWER.into(), usize::MAX);

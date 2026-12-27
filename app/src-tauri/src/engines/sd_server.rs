@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::locked;
+use super::net::local_client;
 use super::sd::{self, SdError};
 
 const POLL: Duration = Duration::from_millis(400);
@@ -62,10 +63,7 @@ impl SdServer {
         Self {
             supervisor: Supervisor::new(),
             served: Mutex::new(None),
-            http: reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .build()
-                .unwrap_or_default(),
+            http: local_client(reqwest::Client::builder().timeout(REQUEST_TIMEOUT)),
             queue: AsyncMutex::new(()),
             pending: AtomicUsize::new(0),
             jobs: Mutex::new(HashMap::new()),

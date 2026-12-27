@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use draggy_web::policy::{is_private_hostname, is_private_ip};
+use draggy_web::proxy::Clients;
 use draggy_web::public_net::PublicNet;
 use reqwest::ClientBuilder;
 use reqwest::redirect::Policy;
@@ -29,7 +30,7 @@ enum Follow {
 /// Sends MCP and registry requests over one shared connection pool.
 #[derive(Clone)]
 pub struct ReqwestHttp {
-    client: reqwest::Client,
+    clients: Clients,
     /// Connects to public addresses only.
     guarded: reqwest::Client,
     net: PublicNet,
@@ -60,21 +61,21 @@ impl ReqwestHttp {
         net: PublicNet,
         builder: impl Fn() -> ClientBuilder,
     ) -> Result<Self, String> {
-        let finish = |builder: ClientBuilder| {
+        let settings = |builder: ClientBuilder| {
             draggy_web::tls::platform_roots(builder)
                 .connect_timeout(Duration::from_secs(15))
                 .user_agent(concat!("Draggy/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .map_err(|error| error.without_url().to_string())
         };
-        let policy = if follow == Follow::SameOrigin {
-            same_origin()
-        } else {
-            Policy::none()
+        let failed = |error: reqwest::Error| error.without_url().to_string();
+        let policy = || match follow {
+            Follow::SameOrigin => same_origin(),
+            _ => Policy::none(),
         };
         Ok(Self {
-            client: finish(builder().redirect(policy))?,
-            guarded: finish(net.guard(builder().redirect(Policy::none())))?,
+            clients: Clients::new(|| settings(builder().redirect(policy()))).map_err(failed)?,
+            guarded: settings(net.guard(builder().redirect(Policy::none())))
+                .build()
+                .map_err(failed)?,
             net,
             follow,
         })
@@ -88,7 +89,11 @@ impl ReqwestHttp {
                 let reason = "a public server may not lead to an address on the local network";
                 return Err(NetError::Failed(reason.to_owned()));
             }
-            let client = if public { &self.guarded } else { &self.client };
+            let client = if public {
+                &self.guarded
+            } else {
+                self.clients.for_url(&request.url)
+            };
             let response = build_request(client, &request)
                 .send()
                 .await
@@ -544,6 +549,32 @@ mod tests {
             assert!(!reached.is_finished(), "the local address was contacted");
             reached.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_server_on_this_computer_is_reached_without_the_proxy_and_a_named_one_through_it() {
+        let (proxy, heard) = serve_and_hear(json_answer("{}")).await;
+        let proxy = format!("http://127.0.0.1:{proxy}");
+        for follow in [Follow::Checked, Follow::SameOrigin] {
+            let http = ReqwestHttp::build(follow, PublicNet::default(), || {
+                ClientBuilder::new().proxy(reqwest::Proxy::all(&proxy).expect("a proxy"))
+            })
+            .expect("client");
+            for host in ["127.0.0.1", "localhost"] {
+                let port = serve_once(json_answer("direct")).await;
+                let request = get(format!("http://{host}:{port}/mcp"));
+                assert_eq!(http.send(request).await.expect("answer").body, "direct");
+            }
+            if follow == Follow::SameOrigin {
+                let named = get("http://server.invalid/mcp".to_owned());
+                assert_eq!(http.send(named).await.expect("answer").body, "{}");
+            }
+        }
+        let heard = heard.await.expect("a request");
+        assert!(
+            heard.starts_with("get http://server.invalid/mcp"),
+            "{heard}"
+        );
     }
 
     #[tokio::test]

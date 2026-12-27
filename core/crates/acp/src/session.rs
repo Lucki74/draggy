@@ -387,7 +387,7 @@ impl Session {
     ) -> Result<Self, Refused> {
         let connected = connect::connect_default(options)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
-        let no_proxy = model::is_loopback(&connected.target.connection.base_url);
+        let no_proxy = draggy_web::proxy::is_loopback(&connected.target.connection.base_url);
         let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)
             .map_err(Refused::Failed)?;
         let notices = Notices::default();

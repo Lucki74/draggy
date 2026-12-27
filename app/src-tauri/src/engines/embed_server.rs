@@ -15,6 +15,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use draggy_engine::llama_flags::engine_flags;
 
+use super::net::local_client;
 use super::{ENGINE_FLAGS, EngineSetup, RUNNER, locked};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -206,10 +207,7 @@ impl EmbedServer {
             generation: Arc::new(AtomicU64::new(0)),
             in_flight: Arc::new(AtomicUsize::new(0)),
             starting: AsyncMutex::new(()),
-            http: reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .build()
-                .unwrap_or_default(),
+            http: local_client(reqwest::Client::builder().timeout(REQUEST_TIMEOUT)),
         }
     }
 
