@@ -6,7 +6,7 @@ import StreamingMarkdown from "./StreamingMarkdown";
 import { copyAsMarkdown } from "./copyMarkdown";
 import BrowserConsentCard from "./BrowserConsentCard";
 import ThinkingRow from "./ThinkingRow";
-import { showsTailMark } from "./indicator";
+import { showsTailMark, textAboveMark, useQuiet } from "./indicator";
 import WorkingStatus from "./WorkingStatus";
 import WorkBlock from "./WorkBlock";
 import Rail, { type RailEntry } from "./Rail";
@@ -185,6 +185,7 @@ export function AssistantTurn({
     if (undone) setReverted((prev) => new Set(prev).add(checkpointId));
   };
 
+  const quiet = useQuiet(textAboveMark(steps, text));
   // Prose being written stays in the timeline until complete, then becomes reply body.
   const lastStep = steps[steps.length - 1];
   const writingId =
@@ -502,7 +503,7 @@ export function AssistantTurn({
           ) : null,
         ]}
 
-        {showsTailMark(steps, isGenerating, isLast) && <WorkingStatus language={settings.language} />}
+        {showsTailMark(steps, isGenerating, isLast) && quiet && <WorkingStatus language={settings.language} />}
       </div>
 
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
