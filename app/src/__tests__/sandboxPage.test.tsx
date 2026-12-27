@@ -85,8 +85,8 @@ afterEach(async () => {
 });
 
 describe("the page in each state", () => {
-  it("is in the group for the whole app, since Chat and Code both use it", () => {
-    expect(SETTINGS_GROUPS.find((group) => group.id === "app")?.pages.map((page) => page.id)).toContain("sandbox");
+  it("is not among the pages of Chat and Code, since both use it", () => {
+    expect(SETTINGS_GROUPS.find((group) => group.id === "safety")?.pages.map((page) => page.id)).toContain("sandbox");
   });
 
   it("says only that it checks before the status arrives", async () => {

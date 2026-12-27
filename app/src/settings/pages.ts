@@ -1,8 +1,8 @@
 import { DEPTH_IDS, DEPTHS } from "../research/run";
 import type { IconName } from "../ui/icons/Icon";
 
-/** Every settings page, in three groups: the app as a whole, Chat, and Code. Nothing on a Chat page
- * changes Code, and the reverse. Labels are translation keys. */
+/** Every settings page, by what it is about. The Chat page changes nothing in Code, and the reverse;
+ * a setting both use is in another group. Labels are translation keys. */
 
 export type SettingsTab =
   | "general"
@@ -34,7 +34,7 @@ export interface SettingsPageEntry {
 }
 
 export interface SettingsGroupEntry {
-  id: "app" | "chat" | "code";
+  id: "app" | "models" | "work" | "knowledge" | "safety";
   label: string;
   pages: SettingsPageEntry[];
 }
@@ -46,37 +46,49 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
     pages: [
       { id: "general", label: "settingsGeneral", icon: "gear-six" },
       { id: "appearance", label: "appearance", icon: "palette" },
-      { id: "models", label: "models", icon: "cpu" },
-      { id: "providers", label: "providers", icon: "cloud" },
-      { id: "web", label: "webSearchPage", icon: "globe-simple" },
       { id: "usage", label: "statistics", icon: "chart-bar" },
-      { id: "memory", label: "memoryPage", icon: "brain" },
       { id: "data", label: "data", icon: "database" },
-      { id: "diagnostics", label: "diagnostics", icon: "terminal-window" },
-      { id: "sandbox", label: "sandboxTitle", icon: "shield" },
-      { id: "extensions", label: "extensions", icon: "puzzle-piece" },
       { id: "remote", label: "remoteAccess", icon: "scan" },
+      { id: "diagnostics", label: "diagnostics", icon: "terminal-window" },
+    ],
+  },
+  {
+    id: "models",
+    label: "settingsAiModels",
+    pages: [
+      { id: "providers", label: "providers", icon: "cloud" },
+      { id: "models", label: "models", icon: "cpu" },
       { id: "api", label: "apiServer", icon: "plug" },
     ],
   },
   {
-    id: "chat",
-    label: "chatMode",
+    id: "work",
+    label: "settingsChatAndCode",
     pages: [
-      { id: "chat", label: "preferences", icon: "chat-circle" },
+      { id: "chat", label: "chatMode", icon: "chat-circle" },
+      { id: "code", label: "codeMode", icon: "code" },
       { id: "talk", label: "talk", icon: "waveform" },
-      { id: "library", label: "library", icon: "books" },
+      { id: "projects", label: "projects", icon: "folder-simple" },
+      { id: "routines", label: "routinesPage", icon: "clock" },
+      { id: "hooks", label: "hooksPage", icon: "plug" },
     ],
   },
   {
-    id: "code",
-    label: "codeMode",
+    id: "knowledge",
+    label: "settingsKnowledge",
     pages: [
-      { id: "code", label: "preferences", icon: "code" },
-      { id: "projects", label: "projects", icon: "folder-simple" },
-      { id: "hooks", label: "hooksPage", icon: "plug" },
-      { id: "routines", label: "routinesPage", icon: "clock" },
+      { id: "web", label: "webPage", icon: "globe-simple" },
+      { id: "library", label: "library", icon: "books" },
+      { id: "memory", label: "memoryPage", icon: "brain" },
+      { id: "extensions", label: "extensions", icon: "puzzle-piece" },
+    ],
+  },
+  {
+    id: "safety",
+    label: "settingsSafety",
+    pages: [
       { id: "permissions", label: "permissions", icon: "shield-check" },
+      { id: "sandbox", label: "sandboxTitle", icon: "shield" },
     ],
   },
 ];
@@ -102,7 +114,7 @@ export const effortOptions = (
 /** The web search engines a user can choose, "auto" first. Every one is keyless. */
 export const SEARCH_PROVIDER_IDS = ["auto", "bing", "brave-html", "duckduckgo", "ecosia", "mojeek", "yahoo", "startpage"] as const;
 
-/** The web search engines, for the Web search page and the setup's Preferences step alike. */
+/** The web search engines, for the Web page and the setup's Preferences step alike. */
 export const searchProviderOptions = (t: Translate) =>
   SEARCH_PROVIDER_IDS.map((id) => ({
     id,
@@ -136,7 +148,3 @@ export const webOptions = (t: Translate) => [
   { id: "on" as const, label: t("webOn") },
   { id: "off" as const, label: t("webOff") },
 ];
-
-export function groupOf(tab: SettingsTab): SettingsGroupEntry {
-  return SETTINGS_GROUPS.find((group) => group.pages.some((page) => page.id === tab)) ?? SETTINGS_GROUPS[0];
-}

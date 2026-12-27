@@ -27,7 +27,7 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | La connexion avec ChatGPT ou Claude | OpenAI ou Anthropic, par l'outil ou le protocole de ce fournisseur |
 | Claude Code, au démarrage d'une connexion Claude | L'API d'Anthropic, une requête de démarrage |
 | L'utilisation d'un forfait Claude ou ChatGPT connecté | Anthropic ou OpenAI, par l'outil de ce fournisseur, quand le forfait est affiché |
-| Les icônes des modèles dans Statistiques | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
+| Les icônes des modèles dans Utilisation et coûts | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
 | La liste des fournisseurs | draggy.org, au plus une fois par jour, une fois un fournisseur cloud activé |
 | L'agent browser sur macOS et Linux | Google (storage.googleapis.com), le téléchargement de Chrome for Testing, après votre accord |
 | Les outils GitHub | api.github.com pour les pull requests, issues et CI |

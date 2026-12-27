@@ -3,7 +3,7 @@ import type { SettingEntry } from "../../scripts/settingsRows";
 import { translate } from "../i18n";
 import type { IconName } from "../ui/icons/Icon";
 import { SETTINGS_GROUPS, type SettingsTab } from "./pages";
-import { SEARCH_WORDS, WORD_LANGUAGES } from "./searchWords";
+import { OLD_PLACES, SEARCH_WORDS, wordsFor } from "./searchWords";
 
 /** Finds a setting from what someone types. Each word counts for where it matched (FIELDS) times how
  * well (`closeness`), and one that matched nothing counts as zero. */
@@ -87,7 +87,8 @@ function buildCandidate(entry: SettingEntry, order: number, language: string): C
     const name = settingName(language, key);
     const card = entry.group && settingName(language, entry.group);
     const place = [translate(language, group.label), ...(isPage ? [] : [translate(language, page.label)]), ...(card ? [card] : [])];
-    const said = (wanted: string) => phrases((SEARCH_WORDS[key]?.[WORD_LANGUAGES.findIndex((one) => one === wanted)] ?? "").split(", "));
+    const said = (wanted: string) => phrases([...wordsFor(SEARCH_WORDS, key, wanted), ...(isPage ? wordsFor(OLD_PLACES, key, wanted) : [])]);
+    const oldPlaces = isPage ? [] : [page.label, key].flatMap((one) => wordsFor(OLD_PLACES, one, language));
     const description = sentence(language, entry.description);
     return {
       result: { id: `${page.id}/${isPage ? "" : key}`, page: page.id, icon: page.icon, name, place, card, isPage },
@@ -97,7 +98,7 @@ function buildCandidate(entry: SettingEntry, order: number, language: string): C
         englishName: language === "en" ? [] : phrases([settingName("en", key)]),
         words: said(language),
         englishWords: language === "en" ? [] : said("en"),
-        place: phrases(place),
+        place: phrases([...place, ...oldPlaces]),
         description: phrases([description]),
         contents: phrases(entry.contents.map((one) => sentence(language, one))),
       },

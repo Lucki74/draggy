@@ -195,7 +195,7 @@ impl Hooks {
 /// What the editor is told when the hooks and rules cannot be read, on each prompt until they can.
 pub fn unreadable_notice(error: &str) -> String {
     format!(
-        "Your hooks and \"Never allow\" rules cannot be read from the Draggy app's database, so every tool call in this reply is blocked: {error}. Open the Draggy app and check Settings > Code > Hooks. If the app is busy with the database, close it. Then send your message again."
+        "Your hooks and \"Never allow\" rules cannot be read from the Draggy app's database, so every tool call in this reply is blocked: {error}. Open the Draggy app and check Settings > Hooks. If the app is busy with the database, close it. Then send your message again."
     )
 }
 
@@ -291,13 +291,13 @@ fn whole(output: &Captured) -> String {
 fn words(key: &str) -> &str {
     match key {
         "hooksUntrustedNotice" => {
-            "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks."
+            "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks."
         }
         "hookFailedNotice" => "A hook failed and was skipped:",
         "hookCannotStart" => "The hook \"{command}\" cannot start: {error}.",
         "hookTimedOut" => "The hook \"{command}\" timed out after {seconds} s.",
         "hookKilled" => "The hook \"{command}\" was stopped before it finished.",
-        "hookFixInSettings" => "Fix it or turn it off in Settings > Code > Hooks.",
+        "hookFixInSettings" => "Fix it or turn it off in Settings > Hooks.",
         "hookFixInProject" => "Fix it or turn it off in the project's .draggy/hooks.json.",
         "hooksFileUnreadable" => {
             "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."

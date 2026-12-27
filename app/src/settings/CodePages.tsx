@@ -41,7 +41,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
   // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
   const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
   return (
-    <Page title={t("preferences")}>
+    <Page title={t("codeMode")}>
       <Group>
         <Row label={t("model")}>
           <Select
@@ -136,17 +136,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <LanguageServersGroup t={t} />
-
-      <Group title={t("defaultPermission")}>
-        <Block>
-          <PermissionChoice
-            label={t("defaultPermission")}
-            value={settings.codePermissionMode}
-            onChange={(codePermissionMode) => onUpdate({ codePermissionMode })}
-            t={t}
-          />
-        </Block>
-      </Group>
 
       <Group title={t("customInstructions")}>
         <Block>
@@ -512,6 +501,16 @@ export function PermissionsPage({
 
   return (
     <Page title={t("permissions")}>
+      <Group title={t("defaultPermission")}>
+        <Block>
+          <PermissionChoice
+            label={t("defaultPermission")}
+            value={settings.codePermissionMode}
+            onChange={(codePermissionMode) => onUpdate({ codePermissionMode })}
+            t={t}
+          />
+        </Block>
+      </Group>
       <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
       <Group title={t("alwaysAllow")}>
         <AddRule effect="allow" projects={projects} onAdd={addRules} t={t} />
