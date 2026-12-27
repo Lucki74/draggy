@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { onSecond, useNow } from "../clock";
 import { Icon, Spark } from "../ui";
 import ResearchRunCard from "./ResearchRunCard";
@@ -15,7 +15,7 @@ import ApprovalCard from "./ApprovalCard";
 import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
-import { useTranscriptView, useViewOverride } from "./transcriptView";
+import { useRow, useTranscriptView, useViewOverride } from "./transcriptView";
 import { ApprovalCardContext } from "./approvalCardContext";
 import { OpenFileContext, OpenOutsideContext, ProjectRootContext } from "./openFileContext";
 import { relativePath } from "../files/tree";
@@ -31,7 +31,7 @@ import { useModelLoad } from "./modelLoad";
 import { stepTotals } from "./workSummary";
 import { stepView } from "./stepView";
 import { TailBox } from "./LiveArgs";
-import { StepLine, linkClass } from "./StepLine";
+import { StepLine, linkClass, timeClass } from "./StepLine";
 import type { ApprovalAnswer, LibraryPassage, SearchStep } from "../types";
 import { keyLabel } from "../ui/shortcuts";
 
@@ -171,19 +171,13 @@ function GitDiffOutput({ diff, t }: { diff: string; t: (key: string) => string }
 const lineTone = (line: string) =>
   /✓|√/.test(line) ? "text-ok" : /×|✗|\bFAIL\b|Error\b|exit code [1-9]/.test(line) ? "text-danger" : undefined;
 
-/** Command output one line per row: a long line wraps under itself, and the box scrolls only down. */
-function OutputLines({ text, tone, label, follow }: { text: string; tone: string; label?: string; follow: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  // While the command runs the newest line stays in view.
-  useLayoutEffect(() => {
-    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight;
-  });
+/** Command output one line per row, where a long line wraps under itself. */
+function OutputLines({ text, tone, label }: { text: string; tone: string; label?: string }) {
   const lines = text.replace(/\r?\n$/, "").split(/\r?\n/);
   return (
     <div
-      ref={box}
       data-testid="command-output"
-      className={`max-h-[360px] overflow-y-auto overflow-x-hidden rounded-xs bg-surface-tint px-3 py-2 font-mono text-[0.75rem] leading-[1.1875rem] ${tone}`}
+      className={`rounded-xs bg-surface-tint px-3 py-2 font-mono text-[0.75rem] leading-[1.1875rem] ${tone}`}
     >
       {label && <div className="mb-1 font-sans text-text-secondary">{label}</div>}
       <div className="code-wrap">
@@ -198,14 +192,10 @@ function OutputLines({ text, tone, label, follow }: { text: string; tone: string
 }
 
 function CodeRunOutput({ step, t }: { step: SearchStep; t: (key: string) => string }) {
-  const hasOutput = Boolean(step.stdout || step.stderr);
-  if (!hasOutput) return null;
-  const follow = !step.isComplete;
-
   return (
     <div className="space-y-2">
-      {step.stdout && <OutputLines text={step.stdout} tone="text-text-secondary" follow={follow} />}
-      {step.stderr && <OutputLines text={step.stderr} tone="text-danger" label={t("stderr")} follow={follow} />}
+      {step.stdout && <OutputLines text={step.stdout} tone="text-text-secondary" />}
+      {step.stderr && <OutputLines text={step.stderr} tone="text-danger" label={t("stderr")} />}
     </div>
   );
 }
@@ -223,7 +213,7 @@ function StepTime({ step }: { step: SearchStep }) {
   const seconds = useSeconds(step.startedAt, live);
   const text = live ? (seconds >= 1 ? `${seconds}s` : "") : verbose && step.tookMs !== undefined ? `${(step.tookMs / 1000).toFixed(1)}s` : "";
   if (!text) return null;
-  return <span className="ms-auto flex-none ps-2 text-[0.75rem] tabular-nums text-text-tertiary">{text}</span>;
+  return <span className={timeClass}>{text}</span>;
 }
 
 /** A file edit as a folded card: the file and counts on one line, the diff inside. */
@@ -436,6 +426,8 @@ function useReadingTime(prompt: SearchStep["prompt"]): TimeLeft {
 }
 
 function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string }) {
+  const row = useRow("quiet");
+  const onRail = useContext(RailContext);
   const load = useModelLoad(step.model);
   const reading = useReadingTime(step.prompt);
   const phase = waitPhase(step, load, { t, displayName: (model) => displayModelName(engineFileName(model)) });
@@ -448,6 +440,14 @@ function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string
     phase.percent ? timeLeftText(seconds, t) : "",
   ].filter(Boolean);
 
+  if (onRail) {
+    return (
+      <>
+        <span role="status" className="sr-only">{phase.name}</span>
+        <StepLine row={row} verb={phase.name} target={figures.length > 0 && <span aria-hidden="true" className="tabular-nums">{figures.join(" · ")}</span>} active t={t} />
+      </>
+    );
+  }
   return (
     <div className="flex items-center gap-2 min-h-7 mb-2 text-[0.8125rem] text-text-secondary">
       <Spark />
@@ -465,6 +465,8 @@ function LoadingStep({ step, t }: { step: SearchStep; t: (key: string) => string
 }
 
 function RetryStep({ retry, t }: { retry: NonNullable<SearchStep["retry"]>; t: (key: string) => string }) {
+  const row = useRow("quiet");
+  const onRail = useContext(RailContext);
   const [now, setNow] = useState(() => Date.now());
   // On the time, not the object: a chat written again hands over an equal retry in a new object.
   const { until } = retry;
@@ -473,15 +475,15 @@ function RetryStep({ retry, t }: { retry: NonNullable<SearchStep["retry"]>; t: (
     return () => clearInterval(timer);
   }, [until]);
 
+  const text = t("providerRetrying")
+    .replace("{seconds}", String(Math.max(0, Math.ceil((until - now) / 1000))))
+    .replace("{attempt}", String(retry.attempt))
+    .replace("{of}", String(retry.of));
+  if (onRail) return <StepLine row={row} verb={text} active t={t} />;
   return (
     <div className="flex items-center gap-2 h-7 mb-2 text-[0.8125rem] text-text-secondary">
       <Spark />
-      <span className="tabular-nums">
-        {t("providerRetrying")
-          .replace("{seconds}", String(Math.max(0, Math.ceil((until - now) / 1000))))
-          .replace("{attempt}", String(retry.attempt))
-          .replace("{of}", String(retry.of))}
-      </span>
+      <span className="tabular-nums">{text}</span>
     </div>
   );
 }
@@ -511,12 +513,10 @@ export function WorkBlock({
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
   const drawApproval = useContext(ApprovalCardContext);
-  // null follows the step: details show while it runs and fold once it is done. A click overrides it until the view changes.
-  const [clicked, setClicked] = useViewOverride();
+  const row = useRow("step");
   if (step.type === "results" && step.results && step.results.length > 0) {
     const resultsView = stepView(step, t);
     const query = resultsView?.args[0]?.[1];
-    const open = clicked ?? verbose;
     const list = (
       <div role="list" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
         {step.results.map((result, rIdx) => {
@@ -545,12 +545,12 @@ export function WorkBlock({
     );
     return (
       <StepLine
+        row={row}
         verb={t("searchedFor")}
         target={query ? t("quotedQuery").replace("{q}", query) : undefined}
+        repeatTarget
         meta={resultsView?.result}
         active={false}
-        open={open}
-        onToggle={() => setClicked(!open)}
         time={<StepTime step={step} />}
         details={list}
         t={t}
@@ -612,7 +612,7 @@ export function WorkBlock({
   if (step.type === "tool_call") {
     // A subagent has its own card; a plain row for the call would show first and then vanish.
     if (step.tool === "run_subagent") return null;
-    return <LiveArgs key={step.id} step={step} />;
+    return <LiveArgs key={step.id} step={step} t={t} />;
   }
 
   if (step.type === "create_file") {
@@ -641,7 +641,7 @@ export function WorkBlock({
   const payload =
     step.type === "library" && step.libraryHits?.length ? (
       <LibraryHits hits={step.libraryHits} t={t} />
-    ) : step.type === "run_code" || step.type === "command" ? (
+    ) : step.stdout || step.stderr ? (
       <CodeRunOutput step={step} t={t} />
     ) : step.type === "git" && step.fileContent ? (
       <GitDiffOutput diff={step.fileContent} t={t} />
@@ -658,7 +658,6 @@ export function WorkBlock({
   }
 
   const target = view?.args[0]?.[1];
-  const longTarget = Boolean(target && (target.includes("\n") || target.length > 80));
   const fileInfo = openable ? (
     <div className="flex items-center gap-3 font-mono text-[0.75rem] text-text-tertiary">
       <span className="min-w-0 break-all">{root ? relativePath(root, step.filepath!) : step.filepath}</span>
@@ -667,10 +666,7 @@ export function WorkBlock({
       </button>
     </div>
   ) : null;
-  const details = payload || fileInfo ? <>{payload}{fileInfo}</> : null;
-  const hasOutput = step.type === "run_code" || step.type === "command" ? Boolean(step.stdout || step.stderr) : Boolean(payload);
-  const hasDetails = hasOutput || Boolean(fileInfo) || longTarget;
-  const open = clicked ?? (hasDetails && (verbose || (isActive && hasOutput)));
+  const details = payload || fileInfo ? <div className="flex flex-col gap-2">{payload}{fileInfo}</div> : undefined;
   const mono = ["command", "run_code", "reading", "library", "error"].includes(step.type);
   const verb = view ? view.name : (
     <span className="markdown-inline">
@@ -721,15 +717,15 @@ export function WorkBlock({
 
   return (
     <StepLine
+      row={row}
       verb={verb}
       target={target}
       mono={mono}
+      repeatTarget
       meta={reason ? undefined : failed ? (view?.result ?? t("stepFailed")) : view?.result}
       reason={reason}
       failed={failed}
       active={isActive}
-      open={open}
-      onToggle={hasDetails ? () => setClicked(!open) : undefined}
       time={<StepTime step={step} />}
       actions={hasActions ? actions : undefined}
       details={details}

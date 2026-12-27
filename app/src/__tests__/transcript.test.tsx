@@ -261,6 +261,27 @@ describe("opening a saved chat", () => {
     expect(gap()).toBeLessThanOrEqual(1);
   });
 
+  it("stays put when a row is opened at the end of the chat", () => {
+    withLayout();
+    const chat = savedChat("c1");
+    const steps = [{ id: "think", type: "thinking", content: "The counts come first.", isComplete: true }];
+    chat.messages[chat.messages.length - 1] = { id: "last", role: "assistant", content: "Fewer trips.", steps } as ChatSession["messages"][number];
+    render(transcript(chat));
+    grow(2600);
+    expect(top).toBe(2200);
+
+    fireEvent.click(screen.getByTestId("step-details-toggle"));
+    act(() => grow(2900));
+    expect(top).toBe(2200);
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
+
+    // The scroll that keeps a row in place ends near the bottom, which is not the user going back there.
+    top = 2450;
+    fireEvent.scroll(document.querySelector("[data-scroller]")!);
+    act(() => grow(3000));
+    expect(top).toBe(2450);
+  });
+
   it("stays where the user scrolled while the rest loads", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));

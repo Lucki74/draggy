@@ -66,10 +66,10 @@ import {
   migrateFilePane,
   openFilePane,
   openPane,
-  setDockHidden,
   type DockLayout,
   type PaneId,
 } from "./dockLayout";
+import { closedPanes, keepWithChat, rememberPane, viewPaneOf, withRememberedPanes, type ViewPane } from "./rememberedPanes";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
 import {
   LAST_PROJECT_KEY,
@@ -101,7 +101,7 @@ import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, QueuedMessage, SessionImportRefusal, Workspace } from "../types";
-import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
+import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, viewOf, type TranscriptView } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
@@ -998,23 +998,22 @@ export default function AppShell({
     [active.id, currentChatId, runs, store, t],
   );
 
-  const transcriptView = currentSession?.view ?? "normal";
+  const transcriptView = viewOf(settings.transcriptView, currentSession);
   // Panes live beside the transcript: not in Settings or other pages, and diff and plan only in Code.
   const panesUsable = viewMode === "chat";
   const codePanes = panesUsable && mode === "code";
-  const canChangeView = Boolean(currentSession) && viewMode === "chat";
+  const canChangeView = viewMode === "chat";
   // Every pick of a view counts, the one already shown included, so open rows follow it again.
   const [viewRevision, setViewRevision] = useState(0);
   const setTranscriptView = useCallback(
-    (view: TranscriptView, id = currentChatId) => {
-      if (!id) return;
-      if (id === currentChatId) setViewRevision((count) => count + 1);
-      store.updateSession(id, (session) => ((session.view ?? "normal") === view ? session : { ...session, view }));
+    (view: TranscriptView) => {
+      setViewRevision((count) => count + 1);
+      updateSettings({ transcriptView: view });
     },
-    [currentChatId, store],
+    [updateSettings],
   );
 
-  // Ctrl+O steps through Normal, Thinking and Verbose for the open chat.
+  // Ctrl+O steps through Normal, Thinking and Verbose for every chat.
   useEffect(() => {
     if (!canChangeView) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1045,6 +1044,32 @@ export default function AppShell({
   const runningHere = runningInMode(runs.running, store.sessions, workspaces.workspaces, mode);
   const hasPlan = Boolean(currentSession?.plan && currentSession.plan.length > 0);
 
+  // A chat with no project keeps its files in its own folder; the dock reads it as the `chat:<id>` workspace.
+  const [chatFiles, setChatFiles] = useState<{ chatId: string; path: string } | null>(null);
+  const chatFilesHere = chatFiles && chatFiles.chatId === currentChatId ? chatFiles : null;
+  const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
+  const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
+
+  // The panes someone picks are open in every chat and after a restart, and so is the choice to hide the sidebar.
+  const openPanes = settings.openPanes;
+  const rememberOpen = useCallback(
+    (pane: ViewPane) => onUpdateSettings((current) => ({ ...current, openPanes: rememberPane(current.openPanes ?? [], pane), dockHidden: false })),
+    [onUpdateSettings],
+  );
+  const forgetOpen = useCallback(
+    (closed: ViewPane[]) =>
+      onUpdateSettings((current) =>
+        current.openPanes?.some((pane) => closed.includes(pane))
+          ? { ...current, openPanes: current.openPanes.filter((pane) => !closed.includes(pane)) }
+          : current,
+      ),
+    [onUpdateSettings],
+  );
+
+  // Chats where the app or a clicked link opened something while the sidebar was hidden: it shows there alone.
+  const [shownHere, setShownHere] = useState<readonly string[]>([]);
+  const dockHidden = Boolean(settings.dockHidden) && !(currentChatId && shownHere.includes(currentChatId));
+
   const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>({});
 
   const currentDockLayout = useMemo<DockLayout>(() => {
@@ -1059,18 +1084,24 @@ export default function AppShell({
         width: rightPaneWidth,
       });
     if (canvasPath && !base.panes.includes(filePane(canvasPath))) {
-      // A file open in another chat of the project adds its tab here, and a dock hidden here stays hidden.
-      base = { ...openFilePane(base, canvasPath), hidden: base.hidden };
+      base = openFilePane(base, canvasPath);
     } else if (canvasPath && base.file !== canvasPath) {
       base = { ...base, file: canvasPath };
     }
-    return { ...base, width: rightPaneWidth };
+    const canShow = (pane: ViewPane) =>
+      pane === "browser" || (pane === "files" ? Boolean(dockRootPath) : mode === "code" && (pane !== "plan" || hasPlan));
+    return { ...withRememberedPanes(base, openPanes ?? [], canShow), width: rightPaneWidth, hidden: dockHidden };
   }, [
     currentSession?.dock,
     currentChatId,
     dockLayoutsByChat,
     canvasPath,
     rightPaneWidth,
+    openPanes,
+    dockHidden,
+    dockRootPath,
+    mode,
+    hasPlan,
   ]);
 
   const updateDockLayout = useCallback(
@@ -1078,31 +1109,48 @@ export default function AppShell({
       if (currentChatId) {
         setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
         store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
+        if (currentDockLayout.hidden && !next.hidden) setShownHere((chats) => [...chats, currentChatId]);
       }
+      const closed = closedPanes(currentDockLayout, next);
+      if (closed.length) forgetOpen(closed);
       // However the Browser pane closes, the agent's browser closes with it.
       if (currentDockLayout.panes.includes("browser") && !next.panes.includes("browser")) {
         void window.draggy?.browserPane?.closed().catch(swallowed("browser", "main already logged the pane close"));
       }
     },
-    [currentChatId, currentDockLayout, store],
+    [currentChatId, currentDockLayout, forgetOpen, store],
+  );
+
+  /** Opens a pane someone picked, here and in every other chat. */
+  const pickPane = useCallback(
+    (pane: Exclude<ViewPane, "terminal">) => {
+      updateDockLayout(openPane(currentDockLayout, pane));
+      rememberOpen(pane);
+    },
+    [currentDockLayout, rememberOpen, updateDockLayout],
   );
 
   const dockUsable = panesUsable && !codeHome;
   const dockOpen = dockUsable && isDockOpen(currentDockLayout);
   const hideDock = useCallback(() => {
-    updateDockLayout(setDockHidden(currentDockLayout, true));
-    // The open file would bring the dock up again in the project's next chat; its tab here keeps it.
+    updateSettings({ dockHidden: true });
+    setShownHere([]);
+    // The open file would add its tab in the project's next chat. The tab saved here keeps it.
+    updateDockLayout(currentDockLayout);
     closeCanvas();
-  }, [closeCanvas, currentDockLayout, updateDockLayout]);
+  }, [closeCanvas, currentDockLayout, updateDockLayout, updateSettings]);
 
   const openStartPage = useCallback(() => {
+    updateSettings({ dockHidden: false });
     updateDockLayout(openPane(currentDockLayout, "start"));
     focusStartPage();
-  }, [currentDockLayout, updateDockLayout]);
+  }, [currentDockLayout, updateDockLayout, updateSettings]);
   const toggleDock = () => {
     if (dockOpen) return hideDock();
-    if (!currentDockLayout.panes.length) return openStartPage();
-    updateDockLayout(setDockHidden(currentDockLayout, false));
+    // A remembered terminal has no tab until the sidebar shows, which is when its shell starts.
+    const startsShell = dockHidden && Boolean(openPanes?.includes("terminal")) && Boolean(active.rootPath);
+    if (!currentDockLayout.panes.length && !startsShell) return openStartPage();
+    updateSettings({ dockHidden: false });
     if (currentDockLayout.active === "start") focusStartPage();
   };
 
@@ -1111,8 +1159,8 @@ export default function AppShell({
   useEffect(() => {
     const prev = prevPlan.current;
     prevPlan.current = { chat: currentChatId, has: hasPlan };
-    if (prev.chat === currentChatId && !prev.has && hasPlan && !currentDockLayout.panes.includes("plan")) {
-      updateDockLayout(openPane(currentDockLayout, "plan"));
+    if (prev.chat === currentChatId && !prev.has && hasPlan && currentDockLayout.active !== "plan") {
+      updateDockLayout(keepWithChat(openPane(currentDockLayout, "plan"), "plan"));
     }
   }, [currentChatId, hasPlan, currentDockLayout, updateDockLayout]);
 
@@ -1141,32 +1189,44 @@ export default function AppShell({
 
   const handleOpenDiff = useCallback(
     (filePath?: string) => {
-      updateDockLayout(openPane(currentDockLayout, "diff", { diffFile: filePath, file: filePath }));
+      // One file's changes, opened from a reply, are for this chat. The Diff pane itself is a pick.
+      if (!filePath) return pickPane("diff");
+      updateDockLayout(keepWithChat(openPane(currentDockLayout, "diff", { diffFile: filePath, file: filePath }), "diff"));
     },
-    [currentDockLayout, updateDockLayout],
+    [currentDockLayout, pickPane, updateDockLayout],
   );
-
-  // A chat with no project keeps its files in its own folder; the dock reads it as the `chat:<id>` workspace.
-  const [chatFiles, setChatFiles] = useState<{ chatId: string; path: string } | null>(null);
-  const chatFilesHere = chatFiles && chatFiles.chatId === currentChatId ? chatFiles : null;
-  const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
-  const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
 
   const handleOpenFiles = useCallback(async () => {
     if (active.rootPath) {
-      updateDockLayout(openPane(currentDockLayout, "files"));
+      pickPane("files");
       return;
     }
     if (mode === "chat" && currentChatId && window.draggy?.chats?.folder) {
       const folder = await window.draggy.chats.folder(currentChatId, false);
       if (folder?.success && folder.path) {
         setChatFiles({ chatId: currentChatId, path: folder.path });
-        updateDockLayout(openPane(currentDockLayout, "files"));
+        pickPane("files");
         return;
       }
     }
     setViewMode("files");
-  }, [active.rootPath, currentChatId, currentDockLayout, mode, updateDockLayout]);
+  }, [active.rootPath, currentChatId, mode, pickPane]);
+
+  // The remembered Files pane needs the folder of each chat that has no project.
+  const wantsChatFiles = Boolean(openPanes?.includes("files")) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
+  useEffect(() => {
+    if (!wantsChatFiles || !currentChatId) return;
+    let live = true;
+    window.draggy?.chats
+      ?.folder(currentChatId, false)
+      .then((folder) => {
+        if (live && folder?.success && folder.path) setChatFiles({ chatId: currentChatId, path: folder.path });
+      })
+      .catch(swallowed("app", "the chat opens without its Files pane"));
+    return () => {
+      live = false;
+    };
+  }, [wantsChatFiles, currentChatId]);
 
   const handleOpenFile = useCallback(
     (path: string) => {
@@ -1176,12 +1236,10 @@ export default function AppShell({
     [active.id, currentDockLayout, updateDockLayout],
   );
 
-  const handleOpenBrowser = useCallback(() => {
-    updateDockLayout(openPane(currentDockLayout, "browser"));
-  }, [currentDockLayout, updateDockLayout]);
+  const handleOpenBrowser = useCallback(() => pickPane("browser"), [pickPane]);
 
   // Each shell is a dock tab. A Run button in a code block also lands here, with a command for a prompt.
-  const { openShell } = useShellTabs({
+  const { openShell, restoreShell } = useShellTabs({
     workspaceId: active.id,
     defaultShell: settings.defaultShell || undefined,
     layout: currentDockLayout,
@@ -1191,13 +1249,34 @@ export default function AppShell({
     t,
   });
 
+  const handleOpenTerminal = useCallback(async () => {
+    if (await openShell()) rememberOpen("terminal");
+  }, [openShell, rememberOpen]);
+
+  // A remembered terminal needs a shell. One that cannot start is forgotten, or every chat would say so again.
+  const wantsShell =
+    Boolean(openPanes?.includes("terminal")) &&
+    panesUsable &&
+    !dockHidden &&
+    Boolean(active.rootPath) &&
+    Boolean(currentChatId) &&
+    !currentDockLayout.panes.some((pane) => viewPaneOf(pane) === "terminal");
+  const shellInFront = openPanes?.at(-1) === "terminal";
+  useEffect(() => {
+    if (!wantsShell) return;
+    void restoreShell(shellInFront).then((id) => {
+      if (!id) forgetOpen(["terminal"]);
+    });
+  }, [wantsShell, currentChatId, restoreShell, shellInFront, forgetOpen]);
+
   // The context wheel's usage link opens the Statistics page in Settings.
   const handleOpenUsage = useCallback(() => openSettings("usage"), [openSettings]);
 
   // A link clicked anywhere in the app loads in the Browser pane; main asks for the pane to show.
-  const openBrowserRef = useRef(handleOpenBrowser);
+  const showBrowserHere = () => updateDockLayout(keepWithChat(openPane(currentDockLayout, "browser"), "browser"));
+  const openBrowserRef = useRef(showBrowserHere);
   useEffect(() => {
-    openBrowserRef.current = handleOpenBrowser;
+    openBrowserRef.current = showBrowserHere;
   });
   useEffect(() => window.draggy?.browserPane?.onOpen(() => openBrowserRef.current()), []);
 
@@ -1219,7 +1298,7 @@ export default function AppShell({
       } else if (key === "b") {
         togglePane("browser", handleOpenBrowser);
       } else if (key === "l" && mode === "code" && viewMode === "chat") {
-        togglePane("plan", () => updateDockLayout(openPane(currentDockLayout, "plan")));
+        togglePane("plan", () => pickPane("plan"));
       } else if (key === "x") {
         e.preventDefault();
         handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1231,18 +1310,18 @@ export default function AppShell({
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, updateDockLayout, currentDockLayout, dockOpen, hideDock]);
+  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, pickPane, currentDockLayout, dockOpen, hideDock]);
 
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
     const handleTerminal = (e: KeyboardEvent) => {
       if (!modHeld(e) || e.altKey || !e.shiftKey || e.key.toLowerCase() !== "t" || !active.rootPath) return;
       e.preventDefault();
-      void openShell();
+      void handleOpenTerminal();
     };
     window.addEventListener("keydown", handleTerminal);
     return () => window.removeEventListener("keydown", handleTerminal);
-  }, [active.rootPath, openShell]);
+  }, [active.rootPath, handleOpenTerminal]);
 
   // Task events reach the chip and the Tasks tab from the first command on.
   useEffect(() => watchTasks(), []);
@@ -1386,7 +1465,7 @@ export default function AppShell({
               shortcut: keyLabel("Mod+Shift+T"),
               onSelect: () => {
                 setPaletteOpen(false);
-                void openShell();
+                void handleOpenTerminal();
               },
             },
           ]
@@ -1414,7 +1493,7 @@ export default function AppShell({
         shortcut: keyLabel("Mod+Shift+L"),
         onSelect: () => {
           setPaletteOpen(false);
-          updateDockLayout(openPane(currentDockLayout, "plan"));
+          pickPane("plan");
         },
       },
     ];
@@ -1485,7 +1564,8 @@ export default function AppShell({
     handleOpenFiles,
     handleOpenDiff,
     handleOpenBrowser,
-    openShell,
+    handleOpenTerminal,
+    pickPane,
     active.rootPath,
     updateDockLayout,
     currentDockLayout,
@@ -1521,7 +1601,7 @@ export default function AppShell({
             : null
         }
         onOpenDiff={codePanes ? () => handleOpenDiff() : undefined}
-        onOpenPlan={codePanes ? () => updateDockLayout(openPane(currentDockLayout, "plan")) : undefined}
+        onOpenPlan={codePanes ? () => pickPane("plan") : undefined}
         planProgress={
           codePanes && currentChatId && runs.running.includes(currentChatId) && currentSession?.plan?.length
             ? planProgress(currentSession.plan, t)
@@ -1664,7 +1744,8 @@ export default function AppShell({
           onRenameChat={(id, newTitle) => {
             store.updateSession(id, (s) => ({ ...s, title: newTitle }));
           }}
-          onChangeChatView={(id, view) => setTranscriptView(view, id)}
+          transcriptView={settings.transcriptView}
+          onChangeChatView={setTranscriptView}
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
@@ -1821,8 +1902,8 @@ export default function AppShell({
                 onOpenFiles: () => void handleOpenFiles(),
                 onOpenDiff: codePanes ? () => handleOpenDiff() : undefined,
                 onOpenBrowser: handleOpenBrowser,
-                onOpenTerminal: active.rootPath ? () => void openShell() : undefined,
-                onOpenPlan: codePanes ? () => updateDockLayout(openPane(currentDockLayout, "plan")) : undefined,
+                onOpenTerminal: active.rootPath ? () => void handleOpenTerminal() : undefined,
+                onOpenPlan: codePanes ? () => pickPane("plan") : undefined,
                 hasPlan,
               }}
               canvasPath={canvasPath}

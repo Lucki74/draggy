@@ -33,7 +33,9 @@ export interface DockLayout {
   split?: PaneId | null;
   /** Tabs shown over the whole chat area; each tab keeps its own state. */
   maximized?: PaneId[];
-  /** Put away with its tabs kept: pages and shells go on, and opening any pane shows it again. */
+  /** Panes the app opened by itself in this chat, which other chats do not show. */
+  ownPanes?: PaneId[];
+  /** Put away with its tabs kept: pages and shells go on, and opening any pane shows it again. The setting decides it. */
   hidden?: boolean;
 }
 
@@ -144,6 +146,7 @@ export function closePane(layout: DockLayout, pane: PaneId): DockLayout {
     split: nextSplit,
     file: nextFile,
     diffFile: nextDiffFile,
+    ownPanes: layout.ownPanes?.filter((one) => one !== pane),
   };
 }
 
@@ -183,11 +186,6 @@ export function unsplit(layout: DockLayout): DockLayout {
 export function setDockWidth(layout: DockLayout, width: number): DockLayout {
   const clamped = Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, Math.round(width)));
   return clamped === layout.width ? layout : { ...layout, width: clamped };
-}
-
-/** Hides the dock or shows it again; tabs, split and width stay as they are. */
-export function setDockHidden(layout: DockLayout, hidden: boolean): DockLayout {
-  return { ...layout, hidden };
 }
 
 /** Returns true when the dock has an open pane and is not hidden. */

@@ -99,7 +99,7 @@ describe("Sidebar chat menu", () => {
       [en.transcriptVerbose, "false"],
     ]);
     fireEvent.click(views[2]);
-    expect(onChangeChatView).toHaveBeenCalledWith("s1", "verbose");
+    expect(onChangeChatView).toHaveBeenCalledWith("verbose");
   });
 
   it("puts Import beside the view options, not in the row menu", () => {

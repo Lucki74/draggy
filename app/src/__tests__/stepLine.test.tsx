@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import WorkBlock from "../chat/WorkBlock";
-import { StepLine } from "../chat/StepLine";
 import type { SearchStep } from "../types";
 
 const keys = (key: string) => key;
@@ -21,9 +20,9 @@ describe("a failed step's row", () => {
   });
 
   it("gives the step's toggle its reason as a description", () => {
-    render(<StepLine verb="Reading" target="report.docx" reason="Not found." failed active={false} open={false} onToggle={() => {}} t={keys} />);
-    const toggle = screen.getByTestId("step-details-toggle");
-    const described = toggle.getAttribute("aria-describedby");
+    const target = "projects/bike-counter/reports/2026/quarterly/third-quarter/regional/north/report-final.docx";
+    render(<WorkBlock step={{ id: "s", type: "error", isComplete: true, content: `Reading **${target}**`, filename: target, reason: "Not found." } as SearchStep} t={keys} />);
+    const described = screen.getByTestId("step-details-toggle").getAttribute("aria-describedby");
     expect(described && document.getElementById(described)?.textContent).toBe("Not found.");
   });
 

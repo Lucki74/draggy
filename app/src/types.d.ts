@@ -640,6 +640,8 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
@@ -2291,6 +2293,12 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }

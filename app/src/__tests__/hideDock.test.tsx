@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import App from "../App";
 import { SETTINGS_KEY } from "../storage";
 import { resetSessions } from "../terminal/terminalSessions";
-import type { DockLayout } from "../app/dockLayout";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { FakeApi } from "./helpers/draggyApi";
 import { FIRST_LOAD } from "./helpers/waits";
@@ -26,8 +25,8 @@ const PROJECT = "/projects/weather-cli";
 const workspace = (id: string, name: string, kind: string, rootPath: string | null) => ({
   id, name, kind, rootPath, permissionMode: "ask", settings: {}, grants: [], createdAt: 0, updatedAt: 0,
 });
-const chat = (id: string, title: string, updatedAt: number, dock?: DockLayout) => ({
-  id, title, updatedAt, dock, workspaceId: "weather", isGenerating: false,
+const chat = (id: string, title: string, updatedAt: number) => ({
+  id, title, updatedAt, workspaceId: "weather", isGenerating: false,
   messages: [{ id: `${id}-1`, role: "user", content: `Question in ${title}` }],
 });
 
@@ -88,7 +87,7 @@ const switchTo = async (title: string) => {
 async function openApp(...chats: ReturnType<typeof chat>[]) {
   Object.assign(window.draggy!.db, { loadChats: async () => ({ success: true, chats }) });
   render(<App />);
-  await screen.findByRole("button", { name: SHOW }, FIRST_LOAD);
+  await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
   if (chats.length) await screen.findByText(`Question in ${chats[0].title}`, undefined, FIRST_LOAD);
 }
 
@@ -182,20 +181,20 @@ describe("hiding the right sidebar", () => {
     }
   });
 
-  it("stays hidden in one chat while another shows its own", async () => {
+  it("hides in every chat, and a pane picked in one of them shows it in all", async () => {
     await openApp(chat("one", "First", 2), chat("two", "Second", 1));
     await press("B");
     await press("B");
     expect(dock()).toBeNull();
 
     await switchTo("Second");
+    expect(dock()).toBeNull();
     await press("F");
     await openMainFile();
-    expect(tabNames()).toEqual(["Files", "main.ts"]);
+    expect(tabNames()).toEqual(["Browser", "Files", "main.ts"]);
 
     await switchTo("First");
-    expect(dock()).toBeNull();
-    expect(titleBar().getByRole("button", { name: SHOW })).toBeTruthy();
+    expect(titleBar().getByRole("button", { name: HIDE })).toBeTruthy();
   });
 
   it("does not come up in another chat with the file that was open", async () => {
@@ -213,8 +212,9 @@ describe("hiding the right sidebar", () => {
     expect(frontTab()).toBe("main.ts");
   });
 
-  it("shows a layout saved before the sidebar could be hidden", async () => {
-    await openApp(chat("one", "First", 2, { panes: ["files", "browser"], active: "browser", width: 500 }));
+  it("shows the remembered panes when nothing says the sidebar was hidden", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", openPanes: ["files", "browser"] }));
+    await openApp(chat("one", "First", 2));
     expect(tabNames()).toEqual(["Files", "Browser"]);
   });
 });

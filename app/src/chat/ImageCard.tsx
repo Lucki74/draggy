@@ -5,6 +5,7 @@ import type { ImageStepInfo, SearchStep } from "../types";
 import { INLINE_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
 import { swallowed } from "../logger";
 import { StepLine } from "./StepLine";
+import { useRow } from "./transcriptView";
 import { NoiseThumb } from "./NoiseThumb";
 import { ImageViewer } from "./ImageViewer";
 
@@ -59,7 +60,7 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
   const [reveal] = useState(() => Boolean(info && RUNNING.includes(info.status)));
   const [origin, setOrigin] = useState<HTMLElement | null>(null);
   // The answer shows the picture itself, so the step keeps its thumbnail folded away until asked.
-  const [open, setOpen] = useState(false);
+  const row = useRow("quiet");
 
   if (!info) return null;
 
@@ -101,13 +102,13 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
   return (
     <div className="img-step" data-testid="image-card">
       <StepLine
+        row={row}
         verb={verb}
         target={target}
         meta={meta}
         failed={unloadable}
         active={running}
-        open={open && Boolean(shownThumb)}
-        onToggle={shownThumb ? () => setOpen((value) => !value) : undefined}
+        whole
         details={shownThumb}
         actions={
           info.status === "generating" && info.requestId ? (

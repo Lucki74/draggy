@@ -34,6 +34,8 @@ type Block =
 interface StepView {
   label: string;
   summary: string;
+  /** The model's raw notes, which may hold HTML or Markdown that is not meant as such. */
+  thought?: boolean;
   blocks: Block[];
   failed: boolean;
   tookMs?: number;
@@ -119,6 +121,8 @@ function metricsRows(metrics: TurnMetrics): Field[] {
   return rows;
 }
 
+const thoughtBlock = (text: string): Block => ({ kind: "code", title: "Thinking", text, lang: "text" });
+
 function stepView(step: SearchStep): StepView {
   const rows: Field[] = [];
   const blocks: Block[] = [];
@@ -184,9 +188,12 @@ function stepView(step: SearchStep): StepView {
   }
   if (step.app?.html) blocks.push({ kind: "code", title: "Widget HTML", text: step.app.html, lang: "html" });
 
+  const thought = step.type === "thinking";
+  if (thought && step.content) blocks.unshift(thoughtBlock(step.content));
   return {
     label: humanize(step.type),
     summary: oneLine(step.content ?? ""),
+    thought,
     blocks,
     failed: Boolean(step.failed || step.reason),
     tookMs: step.tookMs,
@@ -197,7 +204,9 @@ function stepView(step: SearchStep): StepView {
 function bodyOf(shown: Shown, attachments: Attachment[] | undefined, options: TranscriptOptions): Body {
   const text = (shown.textContent ?? shown.content ?? "").trim();
   const thinking = options.thinking === false ? "" : (shown.thinkingContent ?? "").trim();
-  const steps = options.steps === false ? [] : (shown.steps ?? []).filter((step) => step.type !== "tool_call").map(stepView);
+  const steps = options.steps === false ? [] : (shown.steps ?? [])
+    .filter((step) => step.type !== "tool_call" && (options.thinking !== false || step.type !== "thinking"))
+    .map(stepView);
 
   const notes: string[] = [];
   if (shown.failed) notes.push(`Failed: ${shown.error ?? "unknown error"}`);
@@ -342,7 +351,8 @@ function replyFacts(body: Body): string[] {
 }
 
 function stepLine(step: StepView): string {
-  return [step.summary, step.tookMs !== undefined ? seconds(step.tookMs) : "", step.failed ? "failed" : ""]
+  // A thought stands under its row in a fence, which keeps it plain text.
+  return [step.thought ? "" : step.summary, step.tookMs !== undefined ? seconds(step.tookMs) : "", step.failed ? "failed" : ""]
     .filter(Boolean)
     .join(" · ");
 }
@@ -378,7 +388,7 @@ function writeBodyMarkdown(lines: string[], body: Body): void {
   for (const note of body.notes) lines.push(`*${note}*`, "");
   if (body.attachments.length > 0) lines.push(`*Attached: ${body.attachments.join(", ")}*`, "");
 
-  if (body.thinking) writeFold(lines, "Thinking", () => lines.push(closeFences(body.thinking), ""));
+  if (body.thinking) writeFold(lines, "Thinking", () => lines.push(fence(body.thinking, "text"), ""));
 
   if (body.steps.length > 0) {
     const count = body.steps.length;
@@ -621,7 +631,7 @@ function htmlMetrics(body: Body): string {
 function htmlReply(heading: string, body: Body): string {
   const parts: string[] = [];
   if (body.thinking) {
-    const thought = `<details class="step"><summary class="row"><span class="tn mono">thinking</span><span class="sm">${escapeHtml(oneLine(body.thinking))}</span></summary><div class="inner prose">${markdownHtml(body.thinking)}</div></details>`;
+    const thought = `<details class="step"><summary class="row"><span class="tn mono">thinking</span><span class="sm">${escapeHtml(oneLine(body.thinking))}</span></summary><div class="inner">${htmlBlock(thoughtBlock(body.thinking))}</div></details>`;
     parts.push(event("tool", "", thought));
   }
   for (const step of body.steps) parts.push(htmlStep(step));
