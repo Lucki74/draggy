@@ -757,7 +757,8 @@ export function Composer({
                                 inProject={surface === "code" && Boolean(onProjectMemory)}
                                 t={t}
                             />
-                            <StarNotice generating={chat.isGenerating} t={t} />
+                            {/* Keyed, so leaving a chat that is still writing is not taken for a finished answer. */}
+                            <StarNotice key={chat.id} generating={chat.isGenerating} messages={chat.messages} t={t} />
                         </div>
 
                         {queued && (queue.length > 0 || steers.length > 0 || chat.isGenerating) && (
