@@ -304,6 +304,30 @@ describe("opening a saved chat", () => {
     vi.restoreAllMocks();
   });
 
+  it("goes back deep into a long reply, whose row is short until it is drawn", () => {
+    withLayout();
+    let long = 100;
+    const topOf = (index: number) => index * 100 + (index > 12 ? long - 100 : 0);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement?.className === "space-y-6" ? [...this.parentElement.children].indexOf(this) : -1;
+      return new DOMRect(0, index < 0 ? 0 : topOf(index) - top, 100, index === 12 ? long : 100);
+    });
+    const stops = [
+      providePlace(() => ({ chatId: "c1", view: "chat", settingsTab: "general", docks: {}, dockWidth: 400, canvas: null })),
+      provideReading(() => ({ chatId: "c1", row: 12, offset: 1880 })),
+    ];
+    keepPlace();
+    stops.forEach((stop) => stop());
+    render(transcript(savedChat("c1")));
+    grow(4000);
+    // The end of the stand-in is at the top edge, so the row is near enough to be drawn.
+    expect(top).toBe(1300);
+    long = 2300;
+    grow(6200);
+    expect(top).toBe(1200 + 1880);
+    vi.restoreAllMocks();
+  });
+
   it("drops Jump to latest when a rewind cuts the transcript back to where the user is", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));

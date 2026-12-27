@@ -171,7 +171,9 @@ export function Transcript({
       if (!row) return;
       isAtBottom.current = false;
       setScrolledAway(true);
-      box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top + reading.offset;
+      const { top, height } = row.getBoundingClientRect();
+      // A row that is not drawn yet is only a stand-in. Going past its end would leave it out of view, never drawn.
+      box.scrollTop += top - box.getBoundingClientRect().top + Math.min(reading.offset, height);
       arrived ??= setTimeout(arrive, RETURN_MS);
     };
     if (returning) goBack();
