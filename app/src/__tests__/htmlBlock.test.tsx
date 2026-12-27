@@ -1,0 +1,279 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { defaultSettings } from "../app/settings";
+import AssistantTurn from "../chat/AssistantTurn";
+import { copyAsMarkdown } from "../chat/copyMarkdown";
+import { MARKDOWN_COMPONENTS, REPLY_COMPONENTS } from "../chat/markdown";
+import { SettledMarkdown } from "../chat/SettledMarkdown";
+import StreamingMarkdown from "../chat/StreamingMarkdown";
+import { translations } from "../translations";
+import type { Message } from "../types";
+
+/** HTML in a reply: drawn in a frame that runs nothing and loads nothing, with its code one click away. */
+
+const en = translations.en;
+const CARD = `<div style="padding: 20px; background: #f8fafc; color: #1e293b">\n  <h3>Hello</h3>\n  <a href="#">Click me</a>\n</div>`;
+const fenced = (code: string, language = "html") => `Here it is:\n\n\`\`\`${language}\n${code}\n\`\`\``;
+
+const show = (source: string, components = REPLY_COMPONENTS) => render(<SettledMarkdown source={source} components={components} />).container;
+const frames = () => [...document.querySelectorAll("iframe")];
+/** The page in the frame, read the way a browser reads it. */
+const page = (at = 0) => new DOMParser().parseFromString(frames()[at].srcdoc, "text/html");
+const code = () => [...document.querySelectorAll("[data-code] code")].map((element) => element.textContent);
+
+beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("an HTML block in a finished reply", () => {
+  it("is drawn, and Code and Preview change between the two", () => {
+    show(fenced(CARD));
+    expect(frames()).toHaveLength(1);
+    expect(page().querySelector("h3")?.textContent).toBe("Hello");
+    expect(code()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.htmlShowCode }));
+    expect(frames()).toHaveLength(0);
+    expect(code()).toEqual([CARD]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.preview }));
+    expect(frames()).toHaveLength(1);
+  });
+
+  it("copies its code, drawn or not, and a copied selection holds the code and no page", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const root = show(fenced(CARD));
+    fireEvent.click(screen.getByRole("button", { name: en.copyCode }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(CARD));
+
+    getSelection()!.selectAllChildren(root);
+    const copied = new Map<string, string>();
+    const event = { clipboardData: { setData: (type: string, value: string) => copied.set(type, value) }, preventDefault: vi.fn() };
+    copyAsMarkdown(event as never);
+    expect(copied.get("text/plain")).toBe(fenced(CARD));
+    expect(copied.get("text/html")).not.toMatch(/<iframe|srcdoc/);
+    expect(copied.get("text/html")).toContain("&lt;h3&gt;Hello");
+  });
+
+  it("is a drawing too when it is an SVG, gradients and labels included", () => {
+    show(fenced(`<svg viewBox="0 0 9 9"><defs><linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient></defs><g fill="url(#g)"><rect width="9" height="9"/></g><text x="1" y="2" text-anchor="middle">Q1</text></svg>`, "svg"));
+    expect(page().querySelector("g")?.getAttribute("fill")).toBe("url(#g)");
+    expect(page().querySelector("linearGradient stop")).toBeTruthy();
+    expect(page().querySelector("text")?.textContent).toBe("Q1");
+  });
+
+  it("starts as code when it has no look of its own or nothing to see, with Preview beside it", () => {
+    for (const source of ["<label>Name</label>\n<input>", "<style>p{color:red}</style>", '<canvas style="width:9px"></canvas><script>draw()</script>']) {
+      show(fenced(source));
+      expect(frames(), source).toHaveLength(0);
+      expect(screen.getByRole("button", { name: en.preview })).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("stays code in other languages, in files and release notes, and when it is very long", () => {
+    show(fenced(CARD, "xml"));
+    show(fenced(CARD), MARKDOWN_COMPONENTS as typeof REPLY_COMPONENTS);
+    show(fenced(`<p style="color:red">${"x".repeat(200_001)}</p>`));
+    expect(frames()).toHaveLength(0);
+  });
+
+  it("says that scripts are off when it has some, and only then", () => {
+    for (const source of [`${CARD}<script>alert(1)</script>`, '<button style="color:red" onclick="go()">x</button>', '<a style="color:red" href="javascript:go()">x</a>']) {
+      show(fenced(source));
+      expect(screen.getByText(en.htmlScriptsOff)).toBeTruthy();
+      expect(frames()[0].srcdoc).not.toMatch(/<script|onclick|javascript:/i);
+      cleanup();
+    }
+    show(fenced(CARD));
+    expect(screen.queryByText(en.htmlScriptsOff)).toBeNull();
+  });
+
+  it("keeps the style sheets of a page, in the head or before the first tag", () => {
+    for (const source of ["<html><head><style>p{color:red}</style></head><body><p>x</p></body></html>", "<style>p{color:red}</style><p>x</p>"]) {
+      show(fenced(source));
+      expect([...page().querySelectorAll("style")].at(-1)?.textContent).toBe("p{color:red}");
+      cleanup();
+    }
+  });
+
+  it("keeps the style and class a page gives its body", () => {
+    show(fenced('<!doctype html><html><head><style>.night{color:#fff}</style></head><body class="night" style="background:#111" onload="go()"><p>x</p></body></html>'));
+    expect(page().body.className).toBe("night");
+    expect(page().body.getAttribute("style")).toBe("background:#111");
+    expect(page().body.hasAttribute("onload")).toBe(false);
+  });
+
+  it("keeps what a page gives its body inside the body tag, whatever is in it", () => {
+    show(fenced('<body class="a><i title=x>" lang="en"><p style="color:red">x</p></body>'));
+    expect(page().body.className).toBe("a><i title=x>");
+    expect(page().body.lang).toBe("en");
+    expect(page().querySelector("i")).toBeNull();
+  });
+});
+
+describe("a whole reply with HTML", () => {
+  const ignore = () => undefined;
+  const reply = (isGenerating: boolean) => {
+    const message: Message = { id: "a1", role: "assistant", content: `${fenced(CARD)}\n\nDone.` };
+    const step = { id: "s1", type: "text" as const, content: fenced(CARD), isComplete: true };
+    render(
+      <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={isGenerating} isGenerating={isGenerating}
+        isLast onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
+        settings={defaultSettings} totalVersions={1} currentVersionIndex={0} t={(key) => key} />,
+    );
+  };
+
+  it.each([false, true])("draws it in the text before a tool call and in the answer (still writing: %s)", (isGenerating) => {
+    reply(isGenerating);
+    expect(frames()).toHaveLength(2);
+  });
+});
+
+describe("the frame of an HTML block", () => {
+  it("may run no script, whatever the page holds", () => {
+    show(fenced(`${CARD}<script>x()</script>`));
+    expect(frames()[0].getAttribute("sandbox")).toBe("allow-same-origin");
+    expect(frames()[0].hasAttribute("src")).toBe(false);
+  });
+
+  it("has a policy that lets in inline styles and pictures and nothing else", () => {
+    show(fenced(CARD));
+    const policy = page().querySelector('meta[http-equiv="Content-Security-Policy"]');
+    expect(policy?.getAttribute("content")).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'");
+    // It has to come before everything it holds back.
+    expect(frames()[0].srcdoc.indexOf("Content-Security-Policy")).toBeLessThan(frames()[0].srcdoc.indexOf("<style"));
+  });
+
+  const OUT = "https://outside.example/a";
+  it.each([
+    ["links", `<a style="color:red" href="${OUT}" target="_blank" ping="${OUT}">x</a><svg><a href="${OUT}" xlink:href="${OUT}"><rect/></a></svg><map><area href="${OUT}"></map>`],
+    ["forms", `<form style="color:red" action="${OUT}"><button formaction="${OUT}">x</button><input type="image" src="${OUT}"></form>`],
+    ["page rules", `<meta http-equiv="refresh" content="0;url=${OUT}"><base href="${OUT}"><p style="color:red">x</p>`],
+    ["link tags", `<link rel="preconnect" href="${OUT}"><link rel="stylesheet" href="${OUT}"><p style="color:red">x</p>`],
+    ["frames", `<iframe src="${OUT}" srcdoc="<img src='${OUT}'>"></iframe><object data="${OUT}"></object><embed src="${OUT}"><p style="color:red">x</p>`],
+    ["pictures and media", `<img style="color:red" src="${OUT}" srcset="${OUT} 2x"><video src="${OUT}" poster="${OUT}"></video><table background="${OUT}"></table>`],
+    ["CSS", `<style>@import "${OUT}";@font-face{font-family:a;src:url(${OUT})}p{background:image-set("${OUT}" 1x)}</style><p style="background:url(${OUT})">x</p>`],
+    ["an SVG", `<svg><image href="${OUT}"/><use href="${OUT}#a"/><filter><feImage href="${OUT}"/></filter><rect fill="url(${OUT}#a)"/></svg>`],
+    ["a stolen caret", `<input style="color:red" autofocus tabindex="1" value="x">`],
+    ["the app's own hooks", `<div style="color:red" data-tauri-drag-region contenteditable>x</div>`],
+  ])("gets %s without anything that loads, leaves or takes the keyboard", (_, source) => {
+    show(fenced(source));
+    const drawn = page();
+    for (const element of drawn.body.querySelectorAll("*")) {
+      for (const { name } of element.attributes) {
+        expect(name).not.toMatch(/^(href|xlink:href|action|formaction|ping|srcset|poster|background|autofocus|tabindex|contenteditable|data-.*|on.*)$/);
+      }
+    }
+    expect(drawn.querySelector("link, base, iframe, object, embed, video, audio, area, script, meta[http-equiv=refresh]")).toBeNull();
+    expect(frames()[0].srcdoc).not.toMatch(/(?:url\(|@import|src=)[^>;]*outside\.example/);
+  });
+
+  it("holds no name the app would trip over when it measures and colours the page", () => {
+    const names = ["getElementById", "defaultView", "createTreeWalker", "body", "attributes", "parentElement", "closest", "getClientRects"];
+    const parts = names.map((name) => `<img name="${name}"><form style="color:red"><input name="${name}"><input id="${name}"></form>`);
+    show(fenced(`${parts.join("")}<input type="radio" name="tab" id="first"><label for="first">One</label>`));
+    const named = [...page().querySelectorAll("[name], [id]")].filter((element) => element.id !== "draggy-look");
+    expect(named.map((element) => [element.getAttribute("name"), element.id])).toEqual([["tab", "first"]]);
+  });
+
+  it("follows the text size of the settings, also when it changes", async () => {
+    document.documentElement.style.fontSize = "20px";
+    show(fenced(CARD));
+    expect(frames()[0].srcdoc).toContain("font:20px/1.5");
+    // jsdom leaves the frame empty, so the sheet of the page is put there by hand.
+    frames()[0].contentDocument!.body.innerHTML = '<style id="draggy-look"></style>';
+    await act(async () => void fireEvent.load(frames()[0]));
+    await act(async () => void (document.documentElement.style.fontSize = "12px"));
+    expect(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent).toContain("font:12px/1.5");
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("is as tall as its page, up to a limit that Show all lifts", async () => {
+    const load = async (height: number) => {
+      const view = frames()[0].contentWindow as unknown as { Element: typeof Element };
+      Object.defineProperty(view.Element.prototype, "scrollHeight", { configurable: true, get: () => height });
+      await act(async () => void fireEvent.load(frames()[0]));
+    };
+    show(fenced(CARD));
+    await load(300);
+    expect(frames()[0].style.height).toBe("300px");
+    expect(screen.queryByRole("button", { name: en.htmlShowAll })).toBeNull();
+
+    await load(2000);
+    expect(frames()[0].style.height).toBe("480px");
+    fireEvent.click(screen.getByRole("button", { name: en.htmlShowAll }));
+    expect(frames()[0].style.height).toBe("2000px");
+    fireEvent.click(screen.getByRole("button", { name: en.htmlShowLess }));
+    expect(frames()[0].style.height).toBe("480px");
+  });
+});
+
+describe("HTML in a reply without a fence", () => {
+  const after = "\n\nAnd the text goes on.";
+
+  it("is drawn in the same frame when it has a look of its own, blank lines and all", () => {
+    for (const source of [CARD, CARD.replace("\n  <a", "\n\n  <a"), `<style>.a{color:red}</style>\n\n<div class="a">\n\n<h3>Hello</h3>\n</div>`, '<svg width="9" height="9"><circle r="4"/></svg>']) {
+      const root = show(source + after);
+      expect(frames(), source).toHaveLength(1);
+      expect(frames()[0].srcdoc).toMatch(/Hello|circle/);
+      expect(root.querySelector(".markdown-body [style], h3")).toBeNull();
+      expect(screen.getByText("And the text goes on.").tagName).toBe("P");
+      cleanup();
+    }
+  });
+
+  it("stays in the text when it is a small tag or has no look", () => {
+    const root = show('Press <kbd>Ctrl</kbd>, H<sub>2</sub>O and <span style="color: red">red</span>.\n\n<details><summary>More</summary>\n\nHidden **text**\n\n</details>');
+    expect(frames()).toHaveLength(0);
+    expect([...root.querySelectorAll("kbd, sub, span[style], details strong")].map((element) => element.textContent)).toEqual(["Ctrl", "2", "red", "text"]);
+  });
+
+  it("shows a tag nobody closed as it was written, and the text after it stays as it is", () => {
+    const root = show("I can include a link <a> but not <b> here.\n\nThe next paragraph.\n\n<i>\n\nThe last one.");
+    expect(root.querySelector("a, b, i")).toBeNull();
+    expect(root.textContent).toContain("a link <a> but not <b> here.");
+    expect(root.textContent).toContain("<i>");
+    expect(screen.getByText("The last one.").tagName).toBe("P");
+  });
+
+  it("reads long runs of comments and open tags without a pause", () => {
+    const started = performance.now();
+    for (const piece of ["<!-- a -->", "<!--", "<div ", "<div '", "<"]) show(`<!-- b -->${piece.repeat(4000)}`);
+    show(`<!-- b --><${"a".repeat(80_000)}`);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it("does not take the text after a card that is never closed", () => {
+    show(`<div style="color:red">Open${after}`);
+    expect(frames()[0].srcdoc).not.toContain("goes on");
+    expect(screen.getByText("And the text goes on.")).toBeTruthy();
+  });
+});
+
+describe("while the reply is written", () => {
+  const stream = (source: string, streaming = true) => <StreamingMarkdown source={source} streaming={streaming} animateOnMount={false} components={REPLY_COMPONENTS} />;
+
+  it.each([
+    ["a fence", fenced(CARD)],
+    ["a card in the text", CARD.replace("\n  <a", "\n\n  <a")],
+  ])("%s is code, and is drawn once when it is complete", async (_, whole) => {
+    const view = render(stream(whole.slice(0, 80)));
+    for (let end = 80; end < whole.length; end += 7) {
+      view.rerender(stream(whole.slice(0, end)));
+      expect(document.querySelector("[data-code=html]"), `${end}`).toBeTruthy();
+      expect(document.querySelector("iframe, h3")).toBeNull();
+    }
+
+    view.rerender(stream(`${whole}\n\nMore text`));
+    await waitFor(() => expect(frames()).toHaveLength(1), { timeout: 3000 });
+    const [drawn] = frames();
+    view.rerender(stream(`${whole}\n\nMore text and the end.`, false));
+    await screen.findByText("end.");
+    expect(frames()).toEqual([drawn]);
+  });
+});

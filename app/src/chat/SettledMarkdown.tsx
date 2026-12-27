@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
+import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REPLY_REMARK_PLUGINS } from "./markdown";
 
 /** How much source text stays parsed, in characters. */
 const CACHE_MAX_CHARS = 500_000;
@@ -26,7 +26,7 @@ function parsed(source: string, components: Components | undefined): ReactNode {
       : {
           components,
           // Called rather than rendered: it has no hooks, and this keeps what it returns.
-          tree: ReactMarkdown({ children: source, components, remarkPlugins: REMARK_PLUGINS, rehypePlugins: REHYPE_PLUGINS }),
+          tree: ReactMarkdown({ children: source, components, remarkPlugins: REPLY_REMARK_PLUGINS, rehypePlugins: REHYPE_PLUGINS }),
         };
   cache.set(source, entry);
   cachedChars += source.length;
