@@ -19,11 +19,14 @@ export default function Provider({
   providers,
   model,
   onModel,
+  accountsOnly = false,
   t,
 }: {
   providers: Providers;
   model: string | null;
   onModel: (model: string | null) => void;
+  /** Only the accounts to sign in to, and only their models to start with. */
+  accountsOnly?: boolean;
   t: (key: string) => string;
 }) {
   const [justAdded, setJustAdded] = useState<string | null>(null);
@@ -40,8 +43,11 @@ export default function Provider({
 
   const groups = useProviderGroups(true);
   const options = useMemo(
-    () => groups.flatMap((group) => group.models.map((entry) => ({ id: entry.ref, label: entry.name || entry.id, model: entry.id, group: group.label, groupType: group.type }))),
-    [groups],
+    () =>
+      groups
+        .filter((group) => !accountsOnly || group.kind === "account")
+        .flatMap((group) => group.models.map((entry) => ({ id: entry.ref, label: entry.name || entry.id, model: entry.id, group: group.label, groupType: group.type }))),
+    [groups, accountsOnly],
   );
   const picked = useRef(false);
   useEffect(() => {
@@ -59,6 +65,45 @@ export default function Provider({
       void providers.update(instance.id, { pinnedModels: [...instance.pinnedModels, id] });
     }
   };
+
+  const accountGroup = accounts.length > 0 && (
+    <Group boxed title={t("accountsGroup")}>
+      {accounts.map((entry) => (
+        <AccountRow
+          key={entry.id}
+          entry={entry}
+          instance={instances.find((instance) => instance.type === entry.id)}
+          providers={providers}
+          register={register}
+          note={entry.vendor ? fill(t("onbAccountData"), { vendor: VENDOR_NAMES[entry.vendor] }) : undefined}
+          t={t}
+        />
+      ))}
+    </Group>
+  );
+  const startPicker = (
+    <div className="space-y-2">
+      <p className="text-[0.8125rem] font-medium text-text-primary">{t("onbProviderStart")}</p>
+      {options.length > 0 ? (
+        <Select value={model ?? ""} options={options} onChange={choose} label={t("onbProviderStart")} />
+      ) : (
+        <p className="text-[0.8125rem] leading-5 text-text-secondary">{t(accountsOnly ? "onbAccountPick" : "onbProviderPick")}</p>
+      )}
+    </div>
+  );
+
+  if (accountsOnly) {
+    return (
+      <div className="space-y-6">
+        <StepHeader title={t("onbAccountTitle")} body={t("onbAccountBody")} />
+        {accountGroup}
+        {accounts.some((entry) => entry.id === "claude") && (
+          <p className="-mt-3 text-[0.8125rem] leading-5 text-text-tertiary">{t("onbAccountClaudePlan")}</p>
+        )}
+        {startPicker}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -94,21 +139,7 @@ export default function Provider({
         </div>
       </Group>
 
-      {accounts.length > 0 && (
-        <Group boxed title={t("accountsGroup")}>
-          {accounts.map((entry) => (
-            <AccountRow
-              key={entry.id}
-              entry={entry}
-              instance={instances.find((instance) => instance.type === entry.id)}
-              providers={providers}
-              register={register}
-              note={entry.vendor ? fill(t("onbAccountData"), { vendor: VENDOR_NAMES[entry.vendor] }) : undefined}
-              t={t}
-            />
-          ))}
-        </Group>
-      )}
+      {accountGroup}
 
       <Group boxed description={catalog.some((entry) => entry.available === false) ? t("noKeystoreProviders") : undefined}>
         {keyed.map((instance) => (
@@ -134,14 +165,7 @@ export default function Provider({
         {t("onbKeyStored")}
       </p>
 
-      <div className="space-y-2">
-        <p className="text-[0.8125rem] font-medium text-text-primary">{t("onbProviderStart")}</p>
-        {options.length > 0 ? (
-          <Select value={model ?? ""} options={options} onChange={choose}label={t("onbProviderStart")} />
-        ) : (
-          <p className="text-[0.8125rem] leading-5 text-text-secondary">{t("onbProviderPick")}</p>
-        )}
-      </div>
+      {startPicker}
     </div>
   );
 }
