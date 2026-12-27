@@ -3,7 +3,7 @@ import React, { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, u
 import { WorkTab } from "./WorkTab";
 import { EffortBackdrop } from "./EffortBackdrop";
 import { EffortGauge } from "./EffortGauge";
-import { RAIL_BUTTON } from "./railButton";
+import { TOOL_BUTTON } from "./toolButton";
 import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
@@ -722,62 +722,17 @@ export function Composer({
 
                 <form
                     onSubmit={handleSubmit}
-                    className="relative flex rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
+                    className="relative rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
                     <EffortBackdrop level={settings.effort} quiet={thinkingUnavailable} />
-                    {/* The rail holds what shapes a turn; it never clips, so the Ignition spark can rise past the top cell. */}
-                    <div data-testid="composer-rail" className="relative flex w-12 shrink-0 flex-col items-center gap-1 py-2 rounded-s-lg border-e border-rule bg-surface-tint">
-                        <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
-                        <Menu
-                            label={t("composerAdd")}
-                            side="top"
-                            align="start"
-                            items={plusItems}
-                            trigger={(props) => (
-                                <button {...props} type="button" aria-label={t("composerAdd")} title={t("composerAdd")} className={RAIL_BUTTON}>
-                                    <Icon name="plus" size={20} />
-                                </button>
-                            )}
-                        />
-                        <WebSwitch
-                            on={webMode === "on"}
-                            unavailable={toolsUnavailable}
-                            label={t("webAccess")}
-                            title={webTitle}
-                            onToggle={toggleWeb}
-                        />
-                        {showPermission && (
-                            <PermissionPicker
-                                mode={permissionMode!}
-                                {...menuState("permission")}
-                                onPick={onPermissionMode!}
-                                toolsUnavailable={toolsUnavailable}
-                                onEnableTools={(carryOn) => askToForce("tools", carryOn)}
-                                t={t}
-                            />
-                        )}
-                        <div className="flex-1" />
-                        <EffortGauge
-                            value={settings.effort}
-                            sent={sentLevel}
-                            mode={surface}
-                            allowMaxInChat={settings.allowMaxInChat}
-                            unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
-                            onEnableThinking={askForThinking}
-                            onChange={(effort) => onPatchSettings({ effort })}
-                            onAllowMax={() => onOpenSettings("chat")}
-                            t={t}
-                        />
-                    </div>
-
-                    <div className="relative flex min-w-0 flex-1 flex-col">
+                    <div className="flex flex-col">
                         {chat.isGenerating && (
                             <div className="absolute inset-x-4 top-0 pointer-events-none">
                                 <Fuse label={t("working")} />
                             </div>
                         )}
 
-                        <div className="overflow-hidden rounded-se-lg flex-shrink-0">
+                        <div className="overflow-hidden rounded-t-lg flex-shrink-0">
                             <RemoteFilesNotice
                                 model={model}
                                 provider={modelProvider?.label}
@@ -860,7 +815,7 @@ export function Composer({
                             </div>
                         )}
 
-                        <div className="relative flex-1">
+                        <div className="relative">
                             {chipRanges.length > 0 && (
                                 <div
                                     ref={chipLayerRef}
@@ -965,14 +920,57 @@ export function Composer({
                                     }
                                 }}
                                 placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
-                                className="w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
+                                className="block w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
                                 rows={1}
-                                style={{ minHeight: variant === "home" ? "72px" : "48px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
+                                style={{ minHeight: "42px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
                             />
                         </div>
 
-                        {/* End-aligned; a narrow window folds No limits, the context wheel and the mic into the add menu. */}
-                        <div data-testid="composer-row" className="flex flex-wrap items-center justify-end gap-1 px-2 pb-2 pt-1 min-w-0">
+                        {/* A narrow window folds No limits, the context wheel and the mic into the add menu. */}
+                        <div data-testid="composer-row" className="flex items-center justify-end gap-1 px-2 pb-2 min-w-0">
+                            {/* What shapes a turn. It never clips, so the Ignition spark can rise past the last cell. */}
+                            <div data-testid="composer-tools" className="me-auto flex shrink-0 items-center gap-1">
+                                <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
+                                <Menu
+                                    label={t("composerAdd")}
+                                    side="top"
+                                    align="start"
+                                    items={plusItems}
+                                    trigger={(props) => (
+                                        <button {...props} type="button" aria-label={t("composerAdd")} title={t("composerAdd")} className={TOOL_BUTTON}>
+                                            <Icon name="plus" size={20} />
+                                        </button>
+                                    )}
+                                />
+                                <WebSwitch
+                                    on={webMode === "on"}
+                                    unavailable={toolsUnavailable}
+                                    label={t("webAccess")}
+                                    title={webTitle}
+                                    onToggle={toggleWeb}
+                                />
+                                {showPermission && (
+                                    <PermissionPicker
+                                        mode={permissionMode!}
+                                        {...menuState("permission")}
+                                        onPick={onPermissionMode!}
+                                        toolsUnavailable={toolsUnavailable}
+                                        onEnableTools={(carryOn) => askToForce("tools", carryOn)}
+                                        t={t}
+                                    />
+                                )}
+                                <EffortGauge
+                                    value={settings.effort}
+                                    sent={sentLevel}
+                                    mode={surface}
+                                    allowMaxInChat={settings.allowMaxInChat}
+                                    unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
+                                    onEnableThinking={askForThinking}
+                                    onChange={(effort) => onPatchSettings({ effort })}
+                                    onAllowMax={() => onOpenSettings("chat")}
+                                    t={t}
+                                />
+                            </div>
                             <Popover
                                 label={t("model")}
                                 side="top"
@@ -983,7 +981,8 @@ export function Composer({
                                 trigger={(props) => (
                                     <Chip
                                         {...props}
-                                        dropdown
+                                        // Folded, the name needs the caret's room.
+                                        dropdown={!tightToolbar}
                                         icon={modelGlyph}
                                         className="max-w-[220px] min-w-0 shrink"
                                         label={modelLabel(model)}
@@ -1046,6 +1045,7 @@ export function Composer({
                             {noLimits && onNoLimits && !tightToolbar ? (
                                 <Chip
                                     selected
+                                    className="shrink-0"
                                     icon={<Icon name="shield-warning" size={16} />}
                                     label={t("noLimits")}
                                     title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
@@ -1072,13 +1072,13 @@ export function Composer({
                                     size="dense"
                                     disabled={micBusy}
                                     onClick={handleMicClick}
-                                    className={`${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
+                                    className={`shrink-0 ${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
                                 />
                             )}
 
                             {chat.isGenerating ? (
                                 // Stop appears where Send was, so the second click of a double-click on Send lands here.
-                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9" onClick={(e) => e.detail < 2 && onStopGeneration()} />
+                                <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9 shrink-0" onClick={(e) => e.detail < 2 && onStopGeneration()} />
                             ) : (
                                 <IconButton
                                     type="submit"
@@ -1087,7 +1087,7 @@ export function Composer({
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
                                     title={unavailable ?? t("send")}
-                                    className={`!size-9 ${canSend ? "" : "bg-surface-tint"}`}
+                                    className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}
                         </div>
