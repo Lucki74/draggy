@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 async function renderRow(withPane = false) {
-  const { AgentBrowserRow } = await import("../settings/ChatPages");
+  const { AgentBrowserRow } = await import("../settings/BrowserGroup");
   const { default: BrowserPane } = await import("../browser/BrowserPane");
   render(
     <>

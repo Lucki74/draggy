@@ -198,7 +198,7 @@ async function run(page) {
     await app.openWorkspace(page, "default");
     await app.clickText(page, T("settings"), { exact: true });
     await app.sleep(800);
-    await openSettingsPage(page, T("settingsApp"), T("extensions"));
+    await openSettingsPage(page, T("settingsKnowledge"), T("extensions"));
     await app.sleep(2500);
     await shoot(page, "app-extensions");
     await app.clickText(page, T("extensionSkills"), { exact: true });
@@ -294,7 +294,7 @@ async function run(page) {
     const pages = [
       [T("settingsApp"), T("settingsGeneral"), "app-settings-general"],
       [T("settingsApp"), T("appearance"), "app-settings-appearance"],
-      [T("codeMode"), T("preferences"), "app-settings-code"],
+      [T("settingsChatAndCode"), T("codeMode"), "app-settings-code"],
     ];
     for (const [group, label, name] of pages) {
       await openSettingsPage(page, group, label);

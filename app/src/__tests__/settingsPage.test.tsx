@@ -85,7 +85,7 @@ describe("the settings layout", () => {
 });
 
 describe("the settings menu", () => {
-  it("groups its pages under App, Chat and Code, with Extensions under App", () => {
+  it("groups its pages by what they are about", () => {
     renderSettings("general");
 
     const menu = screen.getByRole("navigation", { name: "Settings" });
@@ -94,10 +94,13 @@ describe("the settings menu", () => {
       pages: [...group.querySelectorAll("button")].map((button) => button.textContent),
     }));
 
-    expect(groups.map((group) => group.title)).toEqual(["App", "Chat", "Code"]);
-    expect(groups[0].pages).toContain("Extensions");
-    expect(groups[1].pages).not.toContain("Extensions");
-    expect(groups[2].pages).toEqual(["Preferences", "Projects", "Hooks", "Routines", "Permissions"]);
+    expect(groups).toEqual([
+      { title: "App", pages: ["General", "Appearance", "Usage and costs", "Data", "Remote access", "Diagnostics"] },
+      { title: "AI models", pages: ["Providers", "Models", "API"] },
+      { title: "Chat and Code", pages: ["Chat", "Code", "Talk", "Projects", "Routines", "Hooks"] },
+      { title: "Knowledge and tools", pages: ["Web", "Documents", "Memory", "Extensions"] },
+      { title: "Safety", pages: ["Permissions", "Sandbox"] },
+    ]);
   });
 
   it("moves to the page a later request names", async () => {
@@ -232,9 +235,9 @@ describe("the command line tool row", () => {
   });
 });
 
-describe("Chat's preferences", () => {
+describe("the browser rows", () => {
   it("defaults browser actions to on, without an off-by-default hint", async () => {
-    const { onUpdate } = renderSettings("chat");
+    const { onUpdate } = renderSettings("web");
 
     const toggle = screen.getByRole("switch", { name: "Browser actions" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -266,7 +269,7 @@ describe("the agent browser row", () => {
   }
 
   it("is not there on Windows, where the tools drive WebView2", async () => {
-    renderSettings("chat");
+    renderSettings("web");
 
     await screen.findByRole("switch", { name: "Browser actions" });
     await act(async () => {});
@@ -275,7 +278,7 @@ describe("the agent browser row", () => {
 
   it("downloads Chrome for Testing only after the user agrees", async () => {
     const browserDriver = driver(missing);
-    renderSettings("chat");
+    renderSettings("web");
 
     const setUp = await screen.findByRole("button", { name: "Set up" });
     await act(async () => setUp.click());
@@ -293,7 +296,7 @@ describe("the agent browser row", () => {
     [{ state: "unavailable", reason: "arch" }, "The agent browser is not available on this computer."],
   ])("leaves out Browser actions where the agent browser cannot run: %o", async (status, reason) => {
     driver(status);
-    renderSettings("chat");
+    renderSettings("web");
 
     expect(await screen.findByText(reason)).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Browser actions" })).toBeNull();
@@ -301,7 +304,7 @@ describe("the agent browser row", () => {
 
   it("keeps Browser actions while the agent browser is only not set up", async () => {
     driver(missing);
-    renderSettings("chat");
+    renderSettings("web");
 
     await screen.findByRole("button", { name: "Set up" });
     expect(screen.getByRole("switch", { name: "Browser actions" })).toBeTruthy();
@@ -309,7 +312,7 @@ describe("the agent browser row", () => {
 
   it("removes a ready Chrome for Testing once confirmed", async () => {
     const browserDriver = driver({ state: "ready", engine: "chrome-for-testing", version: "131.0.6778.85" });
-    renderSettings("chat");
+    renderSettings("web");
 
     expect(await screen.findByText("Chrome for Testing 131.0.6778.85")).toBeTruthy();
     await act(async () => screen.getByRole("button", { name: "Remove" }).click());
@@ -338,7 +341,7 @@ describe("a project's settings", () => {
     expect(screen.getByRole("radiogroup", { name: "Permissions" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Extensions" })).toBeNull();
     // The project folder is what Code searches, so it has no library to index.
-    expect(screen.queryByRole("heading", { name: "Library" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Indexed folders" })).toBeNull();
   });
 
   it("changes the permission mode of that project", async () => {

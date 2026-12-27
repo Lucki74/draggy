@@ -13,6 +13,8 @@ export interface PaletteItem {
   /** "logo" is the Draggy mark, for what runs on Draggy's own engine. */
   icon?: IconName | "logo";
   shortcut?: string;
+  /** Other names it is found by, not shown. */
+  words?: string;
   onSelect: () => void;
 }
 
@@ -65,7 +67,7 @@ export function CommandPalette({ open, onClose, items, initialQuery = "", extraI
     if (!q) return items;
     const words = q.split(/\s+/);
     const matched = items.filter((item) => {
-      const text = `${item.category} ${item.label} ${item.hint || ""}`.toLowerCase();
+      const text = `${item.category} ${item.label} ${item.hint || ""} ${item.words || ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     });
     const shown = new Set(matched.map((item) => item.id));

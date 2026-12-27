@@ -44,7 +44,7 @@ interface ChatScreenProps {
   onContinueGeneration: () => void;
   onSelectModel: (name: string) => void;
   onCompare?: () => void;
-  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenSettings: (tab: SettingsTab, setting?: string) => void;
   onNewChat: () => void;
   surface: "chat" | "code";
   skills?: InstalledSkill[];

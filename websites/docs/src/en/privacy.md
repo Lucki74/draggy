@@ -27,7 +27,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Signing in with ChatGPT or Claude | OpenAI or Anthropic, through that provider's tool or protocol |
 | Claude Code, when a Claude sign-in starts | Anthropic's API, one start-up request |
 | Usage of a signed-in Claude or ChatGPT plan | Anthropic or OpenAI, through that provider's tool, when the plan is shown |
-| Model icons in Statistics | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
+| Model icons in Usage and costs | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
 | The list of providers | draggy.org, at most once a day, once a cloud provider is turned on |
 | The agent browser on macOS and Linux | Google (storage.googleapis.com), the Chrome for Testing download, after you agree |
 | Using GitHub tools | api.github.com for pull requests, issues and CI |

@@ -8,7 +8,7 @@ import { useModelManager } from "./useModelManager";
 import ModelsPage from "./ModelsPage";
 import ProvidersPage from "./ProvidersPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
-import { DataPage, ExtensionsPage, GeneralPage, WebSearchPage } from "./GeneralPages";
+import { DataPage, ExtensionsPage, GeneralPage, WebPage } from "./GeneralPages";
 import AppearancePage from "./AppearancePage";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
@@ -54,7 +54,7 @@ interface SettingsPageProps {
   runWorkspaces?: Workspace[];
   onRunRoutine?: (id: string) => void;
   onOpenChat?: (chatId: string) => void;
-  /** Closes settings and starts a chat, from the empty Statistics tab. */
+  /** Closes settings and starts a chat, from the empty Usage and costs page. */
   onNewChat?: () => void;
   onClearChats: () => void;
   /** The chats on hand, for finding the report and the chat a research run came from. */
@@ -74,7 +74,7 @@ interface SettingsPageProps {
 
 const landing = (key: string, t: (key: string) => string) => ({ name: t(key), isPage: false });
 
-/** Settings, in three groups: the app, Chat and Code. It stays mounted for the app's life, since a
+/** The settings menu and the page it opens. It stays mounted for the app's life, since a
  * model download lives here and must not stop when the user looks away. */
 export default function SettingsPage(props: SettingsPageProps) {
   const { settings, request, onUpdate } = props;
@@ -204,8 +204,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             {tab === "providers" && <ProvidersPage engineModels={manager.installed} t={t} />}
 
-            {tab === "web" && <WebSearchPage settings={settings} onUpdate={onUpdate} t={t} />}
-
+            {tab === "web" && <WebPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "usage" && (
               <div className="space-y-8 pb-12">
@@ -230,7 +229,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             {tab === "sandbox" && <SandboxPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "api" && (
-              <Page title={t("apiServer")}>
+              <Page title={t("apiServer")} description={t("apiHint")}>
                 <ApiServerField t={t} models={manager.installed.map((m) => m.name)} />
               </Page>
             )}

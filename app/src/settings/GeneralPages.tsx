@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
+import { BrowserGroup } from "./BrowserGroup";
 import { KeyringGroup } from "./Keyring";
 import { UpdatesGroup } from "./UpdatesGroup";
 import { useConfirm } from "./useConfirm";
@@ -183,11 +184,11 @@ function shellLabel(id: string): string {
   return id[0].toUpperCase() + id.slice(1);
 }
 
-export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
+export function WebPage({ settings, onUpdate, t }: SettingsProps) {
   const provider = settings.searchProvider;
 
   return (
-    <Page title={t("webSearchPage")}>
+    <Page title={t("webPage")}>
       <Group>
         {settings.searxngRemoved && (
           <Row label={t("searxngRemoved")}>
@@ -205,6 +206,8 @@ export function WebSearchPage({ settings, onUpdate, t }: SettingsProps) {
         <ServiceKeyRow id="openalex" label={t("openAlexKey")} hint={t("openAlexKeyHint")} t={t} />
         <ServiceKeyRow id="github" label={t("githubToken")} hint={t("githubTokenHint")} t={t} />
       </Group>
+
+      <BrowserGroup settings={settings} onUpdate={onUpdate} t={t} />
 
       <Group title={t("researchRunTitle")} description={t("researchGroupHint")}>
         <Row label={t("researchModelStart")} description={t("researchModelStartHint")}>

@@ -118,7 +118,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   ];
 
   return (
-    <Page title={t("models")}>
+    <Page title={t("models")} description={t("modelsHint")}>
       <Group title={t("installed")}>
         {manager.installed.length === 0 && imageModels.length === 0 ? (
           <Row label={t("noModelsFound")} />
@@ -190,22 +190,6 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
           <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel)} onChange={(summaryModel) => onUpdate({ summaryModel })} />
         </Row>
         <AuxModelRow value={settings.auxModel ?? ""} installed={manager.installed} chatModel={chatModel} onChange={(auxModel) => onUpdate({ auxModel })} t={t} />
-      </Group>
-
-      <Group title={t("library")}>
-        <Row label={t("embeddingModel")} description={t("embeddingModelHint")}>
-          <Select
-            label={t("embeddingModel")}
-            value={settings.embedModel}
-            options={[
-              { id: "", label: t("automatic") },
-              ...manager.installed
-                .filter((entry) => isEmbeddingModel(entry.capabilities))
-                .map((entry) => ({ id: entry.name, label: displayNames.get(entry.name) || displayModelName(entry.name) })),
-            ]}
-            onChange={(embedModel) => onUpdate({ embedModel })}
-          />
-        </Row>
       </Group>
 
       <Group title={t("capabilityImageGeneration")}>

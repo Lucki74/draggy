@@ -11,7 +11,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   settingsGeneral: ["interface", "interface", "interfaz", "интерфейс"],
   models: ["LLM, AI model, GGUF, local models", "LLM, modèle d'IA, GGUF, modèles locaux", "LLM, modelo de IA, GGUF, modelos locales", "LLM, модель ИИ, нейросеть, локальные модели"],
   providers: ["cloud models, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, LM Studio, account, subscription", "modèles cloud, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, compte, abonnement", "modelos en la nube, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, cuenta, suscripción", "облачные модели, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, аккаунт, подписка"],
-  webSearchPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
+  webPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
   statistics: ["usage, costs, spending, tokens used, history", "utilisation, coûts, dépenses, tokens utilisés, consommation", "uso, costes, gasto, tokens usados, consumo", "использование, расходы, затраты, потрачено токенов"],
   memoryPage: ["remember, what it knows about me, facts", "souvenirs, retenir, ce qu'il sait de moi", "recuerdos, recordar, lo que sabe de mí", "воспоминания, запомнить, что знает обо мне"],
   data: ["storage, disk space, privacy, delete everything, telemetry, tracking, what is saved about me", "stockage, espace disque, vie privée, tout supprimer, télémétrie, suivi, ce qui est enregistré sur moi", "almacenamiento, espacio en disco, privacidad, borrar todo, telemetría, rastreo, lo que se guarda sobre mí", "хранилище, место на диске, приватность, удалить всё, телеметрия, слежка, что хранится обо мне"],
@@ -208,3 +208,21 @@ export const SEARCH_WORDS: Record<string, Words> = {
   alwaysAllow: ["allow list, whitelist, run without asking, trusted commands", "liste blanche, exécuter sans demander, commandes autorisées", "lista blanca, ejecutar sin preguntar, comandos permitidos", "белый список, запускать без вопросов, разрешённые команды"],
   neverAllow: ["block list, blacklist, block a command, deny, forbid a command, protect files", "liste noire, bloquer une commande, interdire une commande, refuser, protéger des fichiers", "lista negra, bloquear un comando, prohibir un comando, denegar, proteger archivos", "чёрный список, заблокировать команду, запретить команду, защитить файлы"],
 };
+
+/** Names a page or a row's page had before, so the old way of asking still finds it. A page's names count for its rows too. */
+export const OLD_PLACES: Record<string, Words> = {
+  statistics: ["Statistics", "Statistiques", "Estadísticas", "Статистика"],
+  library: ["Library", "Bibliothèque", "Biblioteca", "Библиотека"],
+  webPage: ["Web search", "Recherche web", "Búsqueda web", "Поиск в сети"],
+  chatMode: ["Preferences", "Préférences", "Preferencias", "Предпочтения"],
+  codeMode: ["Preferences", "Préférences", "Preferencias", "Предпочтения"],
+  agentBrowser: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  browserActions: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  browserTrustedSites: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  embeddingModel: ["Models, Library", "Modèles, Bibliothèque", "Modelos, Biblioteca", "Модели, Библиотека"],
+  defaultPermission: ["Code, Preferences", "Code, Préférences", "Código, Preferencias", "Код, Предпочтения"],
+};
+
+/** The words one of the tables above holds for a key, in one language. */
+export const wordsFor = (table: Record<string, Words>, key: string, language: string): string[] =>
+  (table[key]?.[WORD_LANGUAGES.findIndex((one) => one === language)] ?? "").split(", ").filter(Boolean);

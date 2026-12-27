@@ -27,7 +27,7 @@ Draggy no tiene cuenta y no envía telemetría. Las solicitudes que hace, como l
 | Iniciar sesión con ChatGPT o Claude | OpenAI o Anthropic, a través de la herramienta o protocolo del proveedor |
 | Claude Code, al iniciar una sesión de Claude | La API de Anthropic, una solicitud de inicio |
 | El uso de un plan de Claude o ChatGPT con sesión iniciada | Anthropic u OpenAI, a través de la herramienta del proveedor, cuando se muestra el plan |
-| Los iconos de los modelos en Estadísticas | Hugging Face, el avatar de la organización de un modelo local cuando ningún icono de familia encaja, guardado en el disco para cada organización |
+| Los iconos de los modelos en Uso y costes | Hugging Face, el avatar de la organización de un modelo local cuando ningún icono de familia encaja, guardado en el disco para cada organización |
 | La lista de proveedores | draggy.org, como máximo una vez al día, una vez activado un proveedor en la nube |
 | El navegador del agente en macOS y Linux | Google (storage.googleapis.com), la descarga de Chrome for Testing, después de que aceptes |
 | Usar las herramientas de GitHub | api.github.com para pull requests, issues y CI |

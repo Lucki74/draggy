@@ -119,7 +119,7 @@ export interface ComposerProps {
     onStopGeneration: () => void;
     onSelectModel: (name: string) => void;
     onCompare?: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     /** This chat runs without the prompt's safety limits. */
     noLimits?: boolean;
@@ -738,7 +738,7 @@ export function Composer({
                             unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
                             onEnableThinking={askForThinking}
                             onChange={(effort) => onPatchSettings({ effort })}
-                            onAllowMax={() => onOpenSettings("chat")}
+                            onAllowMax={() => onOpenSettings("chat", "allowMaxInChat")}
                             t={t}
                         />
                     </div>

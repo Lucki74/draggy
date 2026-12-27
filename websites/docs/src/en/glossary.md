@@ -48,7 +48,7 @@ A folder with a `SKILL.md` file that teaches the model one kind of job. The mode
 
 ### Embedding model {#embedding-model}
 
-A model that turns text into vectors, which the Library uses to search documents by meaning. It cannot hold a conversation. See [Choosing a model](doc:models).
+A model that turns text into vectors, which **Documents** in Settings uses to search your files by meaning. It cannot hold a conversation. See [Choosing a model](doc:models).
 
 ### Talk {#talk}
 
