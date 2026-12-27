@@ -165,9 +165,8 @@ impl<'a> Rules<'a> {
 
     /// The path to look up on the disk for one a call names, or None for one that stays as written.
     fn to_look_up(&self, written: &str) -> Option<PathBuf> {
-        let full = full_path(written, self.home)?;
         let Some(shares) = &self.shares else {
-            return Some(full);
+            return full_path(written, self.home);
         };
         let on_known = |name: String| {
             shares.iter().any(|share| {
@@ -175,6 +174,12 @@ impl<'a> Rules<'a> {
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         };
+        // A share a command names has only one of its slashes left.
+        let share = format!("/{written}");
+        if !written.starts_with("//") && elsewhere(&share).is_some_and(on_known) {
+            return Some(PathBuf::from(share));
+        }
+        let full = full_path(written, self.home)?;
         elsewhere(&full.to_string_lossy())
             .is_none_or(on_known)
             .then_some(full)
@@ -685,6 +690,25 @@ mod tests {
         let allowed = [shared("work/docs/**")];
         let rules = Rules::read(&allowed, None, None, true);
         assert_eq!(led_out_with(&[link], &rules), [local("work/secret.txt")]);
+    }
+
+    #[test]
+    fn a_share_a_command_names_with_one_slash_is_looked_up_as_the_share() {
+        let written = ["//nas/work/secret.txt".to_owned()];
+        let looked_up = |path: &str, windows: bool| {
+            let rules = Rules::read(&written, None, None, windows);
+            let found = rules.to_look_up(path)?;
+            Some(found.to_string_lossy().into_owned())
+        };
+        let share = Some("//nas/work/link.txt".to_owned());
+        assert_eq!(looked_up("/nas/work/link.txt", true), share);
+        assert_eq!(looked_up("//nas/work/link.txt", true), share);
+        assert_eq!(looked_up("//other/work/link.txt", true), None);
+        #[cfg(unix)]
+        assert_eq!(
+            looked_up("/nas/work/link.txt", false),
+            Some("/nas/work/link.txt".to_owned())
+        );
     }
 
     #[test]

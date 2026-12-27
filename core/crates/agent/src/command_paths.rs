@@ -2035,14 +2035,41 @@ fn with_drive(parts: Vec<String>) -> Vec<String> {
     parts
 }
 
+/// The parts of a path on a share as `/server/share`, also from its long form `\\?\UNC\server\share`.
+fn with_share(parts: Vec<String>) -> Vec<String> {
+    let long = parts.get(2).is_some_and(|part| part == "unc")
+        && parts.get(1).is_some_and(|mark| mark.chars().count() == 1);
+    if !long {
+        return parts;
+    }
+    let top = std::iter::once(String::new());
+    top.chain(parts.into_iter().skip(3)).collect()
+}
+
+/// A path without the first of two slashes, which a share has and a path in a command may have lost.
+fn one_slash(path: &str) -> &str {
+    path.strip_prefix('/')
+        .filter(|rest| rest.starts_with('/'))
+        .unwrap_or(path)
+}
+
+/// The parts of a path a command names, written the way the rule's path is.
+fn parts_like(ruled: &str, named: &str) -> Vec<String> {
+    let parts = parts_of(one_slash(named));
+    match on_windows(ruled) {
+        _ if ruled.starts_with("//") => with_share(parts),
+        true => with_drive(parts),
+        false => parts,
+    }
+}
+
 /// Whether a path a command names is the rule's path (as `rule_path` writes it) or lies in it. A wildcard counts when
 /// it could stand for it.
 pub(crate) fn names_path(ruled: &str, named: &str) -> bool {
     let windows = on_windows(ruled);
-    let asked = parts_of(named);
-    let asked = if windows { with_drive(asked) } else { asked };
+    let asked = parts_like(ruled, named);
     let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let parts: Vec<&str> = ruled.split('/').collect();
+    let parts: Vec<&str> = one_slash(ruled).split('/').collect();
     !ruled.is_empty() && takes_in(&parts, &asked, |word, name| stands_for(word, name, windows))
 }
 
@@ -2052,12 +2079,11 @@ pub(crate) fn holds_path(whole: &str, is_folder: bool, folder: &str) -> bool {
     if whole.is_empty() {
         return false;
     }
-    let parts: Vec<&str> = whole.split('/').collect();
+    let parts: Vec<&str> = one_slash(whole).split('/').collect();
     let open = parts.iter().position(|part| *part == "**");
     let ruled = &parts[..open.unwrap_or(parts.len())];
-    let asked = parts_of(if folder == "/" { "" } else { folder });
+    let asked = parts_like(whole, if folder == "/" { "" } else { folder });
     let windows = on_windows(whole);
-    let asked = if windows { with_drive(asked) } else { asked };
     let same = |words: &[String], start: usize| {
         words
             .iter()
