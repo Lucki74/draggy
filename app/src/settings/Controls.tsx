@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import Logo from "../Logo";
 import { ProviderIcon } from "../providers/ProviderIcon";
 import { ModelIcon } from "../providers/ModelIcon";
@@ -252,9 +252,19 @@ export function Select({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  /** The option the arrow keys are on, by id, since the list can change while it is open. */
+  const [activeId, setActiveId] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const activeRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  useDismiss(open, [boxRef], () => setOpen(false));
+  useDismiss(open, [boxRef], (reason) => {
+    setOpen(false);
+    if (reason === "escape") buttonRef.current?.focus();
+  });
+  useEffect(() => {
+    if (open) activeRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
 
   const listed =
     value && !options.some((option) => option.id === value)
@@ -264,17 +274,62 @@ export function Select({
   const listsModels = listed.some((option) => option.model);
   const leadingOf = (option: SelectOption) =>
     option.model ? <ModelIcon model={option.model} type={option.groupType} name={option.group ?? option.label} /> : option.leading;
+  const choosable = listed.filter((option) => !option.disabled);
+  const active = choosable.find((option) => option.id === activeId) ?? choosable[0];
+  const optionId = (option: SelectOption) => `${listId}-${listed.indexOf(option)}`;
+
+  // The focus stays on the button while the list is open. A click alone would not put it there on macOS.
+  const show = () => {
+    setActiveId(value);
+    setOpen(true);
+    buttonRef.current?.focus();
+  };
+  const choose = (option: SelectOption) => {
+    onChange(option.id);
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      show();
+      return;
+    }
+    if (event.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+    const at = choosable.indexOf(active);
+    const last = choosable.length - 1;
+    const moves: Partial<Record<string, number>> = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last };
+    const next = moves[event.key];
+    const picks = event.key === "Enter" || event.key === " ";
+    if (next === undefined && !picks) return;
+    event.preventDefault();
+    if (next !== undefined && active) {
+      setActiveId(choosable[next].id);
+      document.getElementById(optionId(choosable[next]))?.scrollIntoView?.({ block: "nearest" });
+    }
+    // The key that opened the list, still held down, must not choose from it.
+    else if (picks && active && !event.repeat) choose(active);
+  };
 
   return (
     <div className={`relative ${className}`} ref={boxRef}>
       <button
+        ref={buttonRef}
         type="button"
         // On a plain button the label replaces the text inside; a combobox has the text as its value beside the label.
         role="combobox"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onKeyDown}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
+        aria-activedescendant={open && active ? optionId(active) : undefined}
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
@@ -288,7 +343,14 @@ export function Select({
       </button>
 
       {open && (
-        <div id={listId} role="listbox" aria-label={label} className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}>
+        <div
+          id={listId}
+          role="listbox"
+          aria-label={label}
+          // A press in the list would take the focus from the button, and the arrow keys with it.
+          onMouseDown={(event) => event.preventDefault()}
+          className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}
+        >
           {listed.length === 0 ? (
             <p className="px-3 py-1.5 text-text-tertiary">{placeholder}</p>
           ) : (
@@ -305,16 +367,17 @@ export function Select({
               ),
               <button
                 key={option.id || "automatic"}
+                ref={option === active ? activeRef : undefined}
+                id={optionId(option)}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={option.id === value}
                 aria-disabled={option.disabled || undefined}
                 disabled={option.disabled}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className={`${listsModels ? SKIP_UNSEEN : ""} flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent`}
+                onClick={() => choose(option)}
+                onMouseMove={() => setActiveId(option.id)}
+                className={`${listsModels ? SKIP_UNSEEN : ""} flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none disabled:text-text-tertiary ${option === active ? "bg-surface-raised" : ""}`}
               >
                 {leadingOf(option) ?? (listsModels && <span className="w-4 flex-shrink-0" />)}
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
