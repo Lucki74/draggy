@@ -1,3 +1,4 @@
+import type { CloudImageList } from "./images/cloudImageOptions";
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
@@ -3035,7 +3036,7 @@ declare global {
       };
 
       images: {
-        cloudModels: () => Promise<{ providers: { id: string; name: string; models: string[] }[] }>;
+        cloudModels: () => Promise<CloudImageList>;
         cloudGenerate: (request: {
           provider: string;
           model: string;

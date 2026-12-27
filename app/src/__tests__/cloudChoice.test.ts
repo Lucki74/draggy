@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   modelKey,
@@ -63,6 +65,15 @@ describe("cloud voice choice", () => {
       model: "gpt-4o-mini-tts",
       voice: "",
     });
+  });
+
+  it("moves the two old Gemini voice models to the current one and keeps the voice", () => {
+    const file = path.resolve(import.meta.dirname, "../../../core/crates/providers/src/bundled_catalog.json");
+    const catalog = JSON.parse(fs.readFileSync(file, "utf8")) as (CloudProvider & { speech?: { models: CloudProvider["models"] } })[];
+    const gemini = catalog.filter((entry) => entry.id === "gemini").map((entry) => ({ ...entry, configured: true, models: entry.speech?.models ?? [] }));
+    for (const model of ["gemini-3.1-flash-tts-preview", "gemini-2.5-pro-preview-tts"]) {
+      expect(resolveChoice(gemini, { provider: "gemini", model, voice: "Kore" })).toEqual({ provider: "gemini", model: "gemini-3.8-flash-tts", voice: "Kore" });
+    }
   });
 
   it("resolves to nothing when no provider can speak", () => {

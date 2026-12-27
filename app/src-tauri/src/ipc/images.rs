@@ -24,12 +24,19 @@ fn stored_key(app: &AppHandle, id: &str) -> String {
     keys::stored(app, &format!("provider:{id}"))
 }
 
-/// Providers with an image protocol and a stored key, with their default image models.
 async fn cloud_models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let catalog = Catalog::bundled();
-    let providers: Vec<Value> = catalog
+    Ok(listed(&Catalog::bundled(), |id| {
+        !stored_key(&app, id).is_empty()
+    }))
+}
+
+/// Providers with an image protocol: those with a stored key and their default image models, then those without a key.
+fn listed(catalog: &Catalog, has_key: impl Fn(&str) -> bool) -> Value {
+    let (connected, unconnected): (Vec<_>, Vec<_>) = catalog
         .image_entries()
-        .filter(|entry| !stored_key(&app, &entry.id).is_empty())
+        .partition(|entry| has_key(&entry.id));
+    let providers: Vec<Value> = connected
+        .iter()
         .map(|entry| {
             json!({
                 "id": entry.id,
@@ -38,7 +45,11 @@ async fn cloud_models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
             })
         })
         .collect();
-    Ok(json!({ "providers": providers }))
+    let unconnected: Vec<Value> = unconnected
+        .iter()
+        .map(|entry| json!({ "id": entry.id, "name": entry.name }))
+        .collect();
+    json!({ "providers": providers, "unconnected": unconnected })
 }
 
 /// One picture from a cloud provider with its stored key. The error is a short code the renderer translates.
@@ -105,4 +116,21 @@ async fn cloud_generate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
         }
         Err(code) => failure(code),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_without_a_key_is_listed_apart_from_one_that_makes_no_pictures() {
+        let list = listed(&Catalog::bundled(), |id| id == "openai");
+        let ids = |part: &str| -> Vec<String> {
+            let part = list[part].as_array().into_iter().flatten();
+            part.map(|provider| text(Some(&provider["id"]))).collect()
+        };
+        assert_eq!(ids("providers"), ["openai"]);
+        assert!(ids("unconnected").contains(&"gemini".to_owned()));
+        assert!(!ids("unconnected").contains(&"together".to_owned()));
+    }
 }

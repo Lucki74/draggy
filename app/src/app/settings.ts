@@ -128,7 +128,9 @@ export function migrateImageModel(value: unknown): AppSettings["imageModel"] {
   if (value && typeof value === "object" && typeof (value as { model?: unknown }).model === "string") {
     const saved = value as { source?: unknown; provider?: unknown; model: string };
     const provider = typeof saved.provider === "string" && saved.provider ? saved.provider : undefined;
-    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model: saved.model };
+    // No provider on OpenRouter serves openai/gpt-5-image any more.
+    const model = provider === "openrouter" && saved.model === "openai/gpt-5-image" ? "openai/gpt-5.4-image-2" : saved.model;
+    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model };
     return { source: "local", model: saved.model };
   }
   return { source: "local", model: "" };

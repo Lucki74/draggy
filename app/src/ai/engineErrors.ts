@@ -102,6 +102,7 @@ const IMAGE_ERRORS: Record<string, { key: string; slug?: string }> = {
   "unsupported-platform": { key: "imageErrorUnsupportedPlatform" },
   "download-failed": { key: "imageErrorEngineDownload" },
   E_MODEL_MISSING: { key: "imageErrorNoModel" },
+  E_MODEL_GONE: { key: "imageErrorModelGone" },
   E_MODEL_HASH: { key: "imageErrorModelDamaged", slug: "image-model-damaged" },
   E_BUSY: { key: "imageErrorBusy" },
   E_EXISTS: { key: "imageErrorExists" },

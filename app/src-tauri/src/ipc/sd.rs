@@ -769,6 +769,16 @@ pub(crate) async fn sd_generate(app: AppHandle, args: Vec<Value>) -> Result<Valu
     Ok(saved)
 }
 
+/// The reply for a failed cloud job. A provider that no longer makes pictures names the saved model as gone.
+fn cloud_failure(code: &str, model: &str) -> Value {
+    if code != "unknown-provider" {
+        return failure("E_CLOUD", code);
+    }
+    let mut reply = failure("E_MODEL_GONE", code);
+    reply["params"] = json!({ "model": model });
+    reply
+}
+
 /// The cloud model the Settings picked: provider id and model id.
 #[derive(Clone, Default)]
 struct CloudChoice {
@@ -809,7 +819,7 @@ async fn cloud_job(
         Ok(bytes) => bytes,
         Err(code) => {
             progress(json!({ "status": "error", "error": code }));
-            return failure("E_CLOUD", code);
+            return cloud_failure(code, &cloud.model);
         }
     };
     let meta = json!({ "width": width, "height": height, "model": cloud.model });
@@ -1004,5 +1014,18 @@ mod loaded_chat_tests {
         let gb = loaded_chat_gb(true, Some(&file));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!((gb - 1.0 / 1024.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_without_pictures_names_the_saved_model() {
+        let gone = cloud_failure("unknown-provider", "black-forest-labs/FLUX.2-pro");
+        assert_eq!(gone["code"], "E_MODEL_GONE");
+        assert_eq!(gone["params"]["model"], "black-forest-labs/FLUX.2-pro");
+        assert_eq!(cloud_failure("no-key", "m")["code"], "E_CLOUD");
     }
 }

@@ -449,7 +449,7 @@ mod tests {
         assert!(openai.speech_voices("missing").is_empty());
         let gemini = catalog.find("gemini").unwrap();
         assert_eq!(gemini.speech_protocol(), Some("gemini-tts"));
-        assert_eq!(gemini.speech_voices("gemini-2.5-pro-preview-tts").len(), 30);
+        assert_eq!(gemini.speech_voices("gemini-3.8-flash-tts").len(), 30);
         assert!(catalog.find("anthropic").unwrap().image.is_none());
         assert!(catalog.image_entries().any(|e| e.id == "openrouter"));
         assert!(catalog.speech_entries().all(|e| e.speech.is_some()));
