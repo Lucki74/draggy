@@ -4,6 +4,8 @@ import { registerBuiltinTools } from "../tools/builtin";
 import { annotationsFor, availableTools, resetRegistry, runTool, withoutTools } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import { defaultProjectPath } from "../images/imageCommand";
+import imageResults from "../../../shared/fixtures/tools/image-result.json";
+import type { TrackedImage } from "../images/imageTracker";
 import type { AppSettings, ImageProgress, ImageRequest, ImageResult, ImageStepInfo, SearchStep } from "../types";
 
 /** The image tool as the model meets it: offered only when it can work, stopped
@@ -108,6 +110,22 @@ describe("when the tool is offered", () => {
   it("does not claim to only read, so a project asks before it writes", () => {
     expect(annotationsFor("generate_image").readOnly).toBeFalsy();
     expect(annotationsFor("generate_image").sandboxed).toBeFalsy();
+  });
+});
+
+/** What the model reads after a picture; app/src-tauri/src/agent/media/tests.rs reads the same cases. */
+describe("what it tells the model", () => {
+  it.each(imageResults.cases)("$name", async ({ input, expected }) => {
+    const sd = installSd();
+    const environment = "target" in input ? CODE : CHAT;
+    const { context } = harness(undefined, environment);
+    const earlier = Number(input.imageId.slice(4)) - 1;
+    context.images = Array.from({ length: earlier }, (_, at): TrackedImage => ({ id: `img_${at + 1}`, origin: "generated", messageId: "m", label: "a fox", path: `/p/${at}.png`, location: "created" }));
+
+    const running = runTool("generate_image", { prompt: "a red fox", title: input.title, reference_image: input.reference, path: input.target }, context, environment);
+    await tick();
+    sd.finish(input.result as ImageResult);
+    expect(await running).toBe(expected.text);
   });
 });
 

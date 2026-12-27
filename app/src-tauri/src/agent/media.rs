@@ -515,7 +515,7 @@ fn image_result(
             String::new()
         };
         return format!(
-            "TOOL RESULT (generate_image): Saved {} as {image_id}{size}. The user can already see the picture; do not describe it as if they cannot. To show it in your answer, put {{image}}{image_id}|{}{{image}} on a line of its own.{dropped}",
+            "TOOL RESULT (generate_image): Saved {} as {image_id}{size}. The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {{image}}{image_id}|{}{{image}} on a line of its own.{dropped}",
             shown("path"),
             title.unwrap_or("A short title"),
         );
