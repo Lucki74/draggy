@@ -75,14 +75,10 @@ export function planAttachment(
   const extension = extensionOf(file.name);
 
   if (looksLikeImage(file)) {
-    // Refused before the size check: telling someone their photo is too large
-    // when the model could not have read it at any size is a worse message.
-    if (!options.visionSupported) {
-      if (extension === "svg") {
-        if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
-        return { kind: "text", extension };
-      }
-      return { kind: "reject", reason: "visionUnsupported" };
+    // A model without vision can still read an SVG's text. Any other picture waits in the box for one that sees.
+    if (!options.visionSupported && extension === "svg") {
+      if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
+      return { kind: "text", extension };
     }
     if (file.size > MAX_IMAGE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
     return { kind: "image", extension };
