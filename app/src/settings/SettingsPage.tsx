@@ -115,6 +115,13 @@ export default function SettingsPage(props: SettingsPageProps) {
     logBreadcrumb("settings:page", { page: tab });
   }, [tab]);
 
+  const navRef = useRef<HTMLElement>(null);
+  const active = props.active !== false;
+  // The list is longer than a small window, and a page is often opened from elsewhere, like the search.
+  useEffect(() => {
+    if (active) navRef.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest" });
+  }, [active, tab, request.id]);
+
   // Escape returns to the active session when no inner control consumes it.
   useEffect(() => {
     if (!onClose) return;
@@ -135,7 +142,7 @@ export default function SettingsPage(props: SettingsPageProps) {
         forget();
       }}
       aria-current={tab === page.id ? "page" : undefined}
-      className={`flex w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+      className={`flex w-full scroll-my-6 items-center gap-2.5 rounded-sm px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
         tab === page.id ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised hover:text-text-primary"
       }`}
     >
@@ -168,7 +175,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             <SettingsSearch
               language={settings.language}
-              active={props.active !== false}
+              active={active}
               onChoose={(result) => {
                 setTab(result.page);
                 reveal(result);
@@ -177,7 +184,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             />
           </div>
 
-          <nav aria-label={t("settings")} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+          <nav ref={navRef} aria-label={t("settings")} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
             {SETTINGS_GROUPS.map((group) => (
               <div key={group.id} className="pt-4">
                 <p className="px-2 pb-1 text-[0.75rem] font-medium leading-4 text-text-tertiary">{t(group.label)}</p>
