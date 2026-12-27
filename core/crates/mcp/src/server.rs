@@ -29,7 +29,7 @@ use crate::ports::Ports;
 use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
 use crate::result::{render_tool_result, widget_uri};
-use crate::signin::vault_key;
+use crate::signin::forget_sign_in;
 use crate::stdio::{Conn, Health};
 
 /// How long a server may take to answer `initialize` and `tools/list`.
@@ -356,6 +356,7 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
             return;
         };
         let mut pause = LISTEN_PAUSE;
+        let mut broken = false;
         loop {
             let request = match &*self.link {
                 Link::Http(transport) => transport.lock().await.listen_request(self.limit).await,
@@ -380,16 +381,22 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
                     }
                     // Whatever changed until the next stream is open goes unheard, so the list is read again.
                     self.stale.notify_one();
+                    broken = false;
                 }
                 // The session or the token can be a new one next time, and a busy server can recover.
                 Ok(answer) if !matches!(answer.status, 401 | 404 | 408 | 429 | 500..) => return,
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                Err(_) => broken = true,
             }
             if opened.elapsed() >= MAX_LISTEN_PAUSE {
                 pause = LISTEN_PAUSE;
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(MAX_LISTEN_PAUSE);
+            // A server that broke off is often restarting, so the list is read again with each new try, not at once.
+            if broken {
+                self.stale.notify_one();
+            }
         }
     }
 
@@ -878,7 +885,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
 
     /// Forgets a remote server's sign-in and stops it. The record goes first, so a stop never leaves a token behind.
     pub async fn sign_out(&self, id: &str) -> bool {
-        self.ports.vault.remove(&vault_key(id));
+        forget_sign_in(&self.ports, id);
         self.stop(id).await
     }
 

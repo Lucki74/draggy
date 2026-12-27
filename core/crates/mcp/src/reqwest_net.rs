@@ -105,6 +105,8 @@ impl ReqwestHttp {
             if status == 303 || (matches!(status, 301 | 302) && request.method == Method::Post) {
                 request.method = Method::Get;
                 request.body = None;
+                let of_body = |name: &str| name.eq_ignore_ascii_case("content-type");
+                request.headers.retain(|(name, _)| !of_body(name));
             }
             if !keeps_headers(&from, &next) {
                 request.headers.retain(|(name, _)| {
@@ -255,7 +257,24 @@ mod tests {
     use super::*;
     use hyper_util::client::proxy::matcher::Matcher;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// Reads one request to the end of its body and gives it back in lower case. Closing a connection with bytes unread
+    /// resets it, and the client can then lose the answer.
+    async fn read_request(socket: &mut TcpStream) -> String {
+        let mut request = Vec::new();
+        loop {
+            let read = socket.read_buf(&mut request).await.expect("a request");
+            let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            let (head, body) = text.split_once("\r\n\r\n").unwrap_or_default();
+            let mut headers = head.lines();
+            let length = headers.find_map(|line| line.strip_prefix("content-length:"));
+            let length = length.map_or(0, |length| length.trim().parse().expect("a length"));
+            if read == 0 || (!head.is_empty() && body.len() >= length) {
+                return text;
+            }
+        }
+    }
 
     /// Serves one canned response on a loopback port and returns the port.
     async fn serve_once(reply: &'static str) -> u16 {
@@ -263,8 +282,7 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         tokio::spawn(async move {
             if let Ok((mut socket, _)) = listener.accept().await {
-                let mut buffer = [0_u8; 4096];
-                let _ = socket.read(&mut buffer).await;
+                read_request(&mut socket).await;
                 let _ = socket.write_all(reply.as_bytes()).await;
             }
         });
@@ -471,10 +489,9 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let heard = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.expect("a request");
-            let mut buffer = [0_u8; 4096];
-            let read = socket.read(&mut buffer).await.expect("a request");
+            let request = read_request(&mut socket).await;
             let _ = socket.write_all(reply.as_bytes()).await;
-            String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase()
+            request
         });
         (port, heard)
     }
@@ -545,6 +562,24 @@ mod tests {
         assert!(heard.starts_with("post /mcp"), "{heard}");
         assert!(heard.contains("the-call") && heard.contains("accept: application/json"));
         assert!(!heard.contains("secret"), "{heard}");
+    }
+
+    #[tokio::test]
+    async fn a_post_that_a_redirect_turns_into_a_get_leaves_its_body_behind() {
+        let (last, heard) = serve_and_hear(json_answer("{}")).await;
+        let reply = redirect_to(&format!("http://127.0.0.1:{last}/mcp"));
+        let port = serve_once(reply.replace("307 Temporary Redirect", "302 Found").leak()).await;
+        let mut request = tool_call(format!("http://127.0.0.1:{port}/mcp"));
+        let kind = ("Content-Type".to_owned(), "application/json".to_owned());
+        request.headers.push(kind);
+
+        let http = ReqwestHttp::new().expect("client");
+        http.send(request).await.expect("answer");
+
+        let heard = heard.await.expect("a request");
+        assert!(heard.starts_with("get /mcp"), "{heard}");
+        assert!(!heard.contains("content-type") && !heard.contains("the-call"));
+        assert!(heard.contains("accept: application/json"), "{heard}");
     }
 
     #[test]

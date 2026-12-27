@@ -93,6 +93,7 @@ impl Host {
         let resource_dir = app.path().resource_dir().ok();
         let ports = Ports {
             vault: Arc::new(KeystoreVault { app: app.clone() }),
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NpmProvisioner::new(
                 Some(user_data.join("mcp-servers")),
                 npm::resolve_npm(
