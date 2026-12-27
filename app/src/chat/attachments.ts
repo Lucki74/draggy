@@ -34,6 +34,8 @@ export const ACCEPTED_EXTENSIONS = [
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Pasted and dropped videos cross IPC as text, and `staging.rs` takes 64MB of it. The picker copies larger ones by path. */
+export const MAX_PASTED_VIDEO_BYTES = 45 * 1024 * 1024;
 /** Videos are copied into storage by path and never read into memory, so the cap is the indexer's. */
 export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 

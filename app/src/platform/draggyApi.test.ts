@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDraggyApi } from "./draggyApi";
 import type { IpcLike } from "./draggyApi";
+import { MAX_DOCUMENT_BYTES, MAX_PASTED_VIDEO_BYTES } from "../chat/attachments";
 
 
 type Listener = (event: unknown, value: unknown) => void;
@@ -105,5 +106,21 @@ describe("createDraggyApi", () => {
       off();
       expect(count(channel)).toBe(0);
     }
+  });
+
+  it("sends a file small enough that the shell takes the largest one allowed", async () => {
+    const { ipc } = fakeIpc();
+    const calls: unknown[][] = [];
+    const api = createDraggyApi({ ...ipc, invoke: async (...call) => void calls.push(call) });
+    const file = Uint8Array.from({ length: 300_000 }, (_, at) => at % 256);
+    await api.readDocument("a.pdf", file);
+    await api.video.importBytes("a.mp4", file);
+
+    const [document, video] = [calls[0][2], (calls[1][1] as { bytes: unknown }).bytes];
+    for (const sent of [document, video]) expect(Buffer.from(sent as string, "base64").equals(file)).toBe(true);
+    // MAX_BYTES in staging.rs.
+    const staged = 64 * 1024 * 1024;
+    const textPerByte = JSON.stringify(video).length / file.length;
+    expect(Math.max(MAX_DOCUMENT_BYTES, MAX_PASTED_VIDEO_BYTES) * textPerByte).toBeLessThan(staged);
   });
 });

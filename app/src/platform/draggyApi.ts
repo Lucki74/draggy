@@ -1,6 +1,7 @@
 /** The renderer's whole native API, built on any transport that matches `IpcLike`. */
 
 import { whileUnfinished, type Unfinished } from "../reload/unfinished";
+import { toBase64 } from "../utils";
 
 /** The four calls the API needs. Listeners get `(event, value)`. */
 export interface IpcLike {
@@ -207,11 +208,11 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     readCreatedFile: (filepath) => ipc.invoke("read-created-file", filepath),
     revealCreatedFile: (filepath) => ipc.invoke("reveal-created-file", filepath),
     deleteCreatedFile: (filepath) => ipc.invoke("delete-created-file", filepath),
-    readDocument: (filename, data) => ipc.invoke("read-document", filename, data),
+    readDocument: (filename, data) => ipc.invoke("read-document", filename, toBase64(data)),
     video: {
       pick: (extensions) => ipc.invoke("video:pick", { extensions }),
       import: (path, name) => ipc.invoke("video:import", { path, name }),
-      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes }),
+      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes) }),
       index: (hash) => ipc.invoke("video:index", { hash }),
       indexStatus: (hash) => ipc.invoke("video:index-status", { hash }),
       getIndex: (hash) => ipc.invoke("video:get-index", { hash }),
