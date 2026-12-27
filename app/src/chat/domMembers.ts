@@ -4,8 +4,7 @@
  */
 
 function getter<Owner extends Node, Key extends keyof Owner>(owner: { prototype: Owner }, key: Key): (from: Owner) => Owner[Key] {
-  const get = Object.getOwnPropertyDescriptor(owner.prototype, key)?.get;
-  if (!get) throw new Error(`The DOM has no ${String(key)}`);
+  const get = Object.getOwnPropertyDescriptor(owner.prototype, key)!.get!;
   return (from) => get.call(from) as Owner[Key];
 }
 
