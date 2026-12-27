@@ -2680,6 +2680,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     {
         crate::browser::adblock::install(&page);
         watch_tab(app, &page);
+        crate::unseen_menu::keep_shut(&window);
     }
     #[cfg(not(windows))]
     crate::browser::content_rules::apply(&page);

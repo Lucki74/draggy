@@ -26,6 +26,8 @@ pub mod terminals;
 pub mod theme;
 pub mod tray;
 pub mod tts;
+#[cfg(windows)]
+mod unseen_menu;
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -234,6 +236,8 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     let _window = window.build()?;
     #[cfg(any(target_os = "linux", windows))]
     page_crash::watch(&_window);
+    #[cfg(windows)]
+    unseen_menu::keep_shut(&_window.as_ref().window());
     Ok(())
 }
 
