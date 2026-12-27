@@ -232,6 +232,12 @@ body.dark,
         font-family: var(--font-mono);
         font-variant-ligatures: none;
     }
+
+    /* WebKitGTK loads the system's icons for this cross before it shows the field, and the window stands still for
+     * about two seconds. One of our own costs the same. */
+    input[type="search"]::-webkit-search-cancel-button {
+        display: none;
+    }
 }
 
 /* The toolbar view grows over the page to fit an open menu, so anything it does not draw
