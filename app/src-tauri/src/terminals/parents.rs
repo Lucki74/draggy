@@ -2,14 +2,17 @@
 
 use std::collections::HashSet;
 
-/// The pid of every process with a child. None when the system does not say.
+/// The pid of every process with a child. None when the system does not say. A child that has ended but that
+/// its shell has not cleared away yet (state Z) does not count.
 #[cfg(unix)]
 pub(super) fn parents() -> Option<HashSet<u32>> {
-    let args = ["-A", "-o", "ppid="].map(String::from);
+    let args = ["-A", "-o", "ppid=", "-o", "stat="].map(String::from);
     let out = draggy_tools::spawn::output_blocking("ps", &args).ok()?;
     let parents: HashSet<u32> = String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .filter_map(|pid| pid.parse().ok())
+        .lines()
+        .filter_map(|line| line.trim().split_once(' '))
+        .filter(|(_, state)| !state.trim_start().starts_with('Z'))
+        .filter_map(|(parent, _)| parent.parse().ok())
         .collect();
     (out.status.success() && !parents.is_empty()).then_some(parents)
 }
