@@ -16,6 +16,7 @@ use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
+#[cfg(not(target_os = "linux"))]
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::oneshot;
 
@@ -114,11 +115,18 @@ fn confirm_text(language: &str) -> [&'static str; 4] {
 fn ask(app: &AppHandle, shown: &Shown) -> oneshot::Receiver<bool> {
     let [question, folder, run, stop] = confirm_text(&crate::page_crash::language(app));
     let (answer, answered) = oneshot::channel();
+    let text = format!(
+        "{question}\n\n{folder} {}\n\n{}",
+        shown.folder, shown.command
+    );
+    open(app, text, run, stop, answer);
+    answered
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open(app: &AppHandle, text: String, run: &str, stop: &str, answer: oneshot::Sender<bool>) {
     app.dialog()
-        .message(format!(
-            "{question}\n\n{folder} {}\n\n{}",
-            shown.folder, shown.command
-        ))
+        .message(text)
         .title("Draggy")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -128,7 +136,47 @@ fn ask(app: &AppHandle, shown: &Shown) -> oneshot::Receiver<bool> {
         .show(move |yes| {
             let _ = answer.send(yes);
         });
-    answered
+}
+
+/// The plugin's dialog takes every click from Draggy's window on Linux, so Stop could not be pressed. This one leaves
+/// them alone, stays above that window, and closes when nobody waits for its answer any more.
+#[cfg(target_os = "linux")]
+fn open(
+    app: &AppHandle,
+    text: String,
+    run: &'static str,
+    stop: &'static str,
+    mut answer: oneshot::Sender<bool>,
+) {
+    use gtk::prelude::*;
+    use tauri::Manager;
+
+    let window = app.get_webview_window("main");
+    // A dialog that could not open drops `answer`, which is a no.
+    let _ = app.run_on_main_thread(move || {
+        let parent = window.and_then(|window| window.gtk_window().ok());
+        let dialog = gtk::MessageDialog::new(
+            parent.as_ref(),
+            gtk::DialogFlags::empty(),
+            gtk::MessageType::Warning,
+            gtk::ButtonsType::None,
+            "Draggy",
+        );
+        dialog.set_title("Draggy");
+        dialog.set_secondary_text(Some(&text));
+        dialog.add_button(run, gtk::ResponseType::Ok);
+        dialog.add_button(stop, gtk::ResponseType::Cancel);
+        gtk::glib::MainContext::default().spawn_local(async move {
+            let yes = tokio::select! {
+                biased;
+                () = answer.closed() => false,
+                pressed = dialog.run_future() => pressed == gtk::ResponseType::Ok,
+            };
+            let _ = answer.send(yes);
+            // SAFETY: nothing uses the dialog after this.
+            unsafe { dialog.destroy() };
+        });
+    });
 }
 
 /// The answer, or no once the run is stopped: a later Run then has nobody to tell. No answer at all is a no.
