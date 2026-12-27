@@ -25,6 +25,11 @@ impl NetDownloader {
     }
 }
 
+/// A client for the servers Draggy starts itself. They listen on this computer only, so no proxy is asked.
+pub fn local_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
+    builder.no_proxy().build().unwrap_or_default()
+}
+
 fn transfer(error: impl std::fmt::Display) -> BinaryError {
     BinaryError::Transfer(error.to_string())
 }
@@ -75,6 +80,25 @@ impl Downloader for NetDownloader {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn a_local_client_asks_no_proxy() {
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 1024]).await;
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+            stream.write_all(answer).await.unwrap();
+        });
+        // Nobody listens on port 1, so a request to this proxy fails.
+        let proxy = reqwest::Proxy::all("http://127.0.0.1:1").unwrap();
+        let client = local_client(reqwest::Client::builder().proxy(proxy));
+        let response = client.get(format!("http://{address}/")).send().await;
+        assert_eq!(response.unwrap().status(), 200);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_but_steady_list_is_read_to_the_end() {

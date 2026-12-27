@@ -14,6 +14,7 @@ use draggy_engine::supervisor::{SpawnPlan, StartResult, Supervisor};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::embed_server::{failure_reason, free_port, gguf_names, resolve_model_file};
+use super::net::local_client;
 use super::{EngineSetup, locked};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -127,7 +128,7 @@ impl AuxServer {
             generation: Arc::new(AtomicU64::new(0)),
             in_flight: Arc::new(AtomicUsize::new(0)),
             starting: AsyncMutex::new(()),
-            http: reqwest::Client::new(),
+            http: local_client(reqwest::Client::builder()),
         }
     }
 

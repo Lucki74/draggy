@@ -2458,7 +2458,8 @@ fn http_mcp_server_sends_custom_headers_and_closes_session_on_shutdown() {
     let session = editor.session_with(
         dir.path(),
         json!([
-            {"type": "http", "name": "docs", "url": format!("http://127.0.0.1:{port}/mcp"),
+            // Not /mcp: some security software rewrites the answers on that path.
+            {"type": "http", "name": "docs", "url": format!("http://127.0.0.1:{port}/docs"),
                 "headers": [{"name": "X-Auth", "value": secrets[0]}]},
             {"type": "http", "name": "broken", "url": format!("http://127.0.0.1:{closed_port}/mcp"),
                 "headers": [{"name": "X-Auth", "value": secrets[1]}]},
