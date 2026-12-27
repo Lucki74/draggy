@@ -175,7 +175,8 @@ export default function ChatScreen({
     return () => observer.disconnect();
   }, []);
 
-  const tightToolbar = toolbarWidth < 420;
+  // Below this the composer's one row leaves the model's name no room; the No limits chip takes its share too.
+  const tightToolbar = toolbarWidth < (noLimits ? 580 : 480);
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();

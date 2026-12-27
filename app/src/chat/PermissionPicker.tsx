@@ -3,7 +3,7 @@ import { commandsOnTheMac, permissionModes, yoloConfirm } from "../app/modes";
 import { useSandbox } from "../app/sandbox";
 import { Button, Dialog, Icon, Menu, type MenuEntry } from "../ui";
 import type { IconName } from "../ui/icons/Icon";
-import { RAIL_BUTTON } from "./railButton";
+import { TOOL_BUTTON } from "./toolButton";
 import type { PermissionMode } from "../types";
 import { keyLabel } from "../ui/shortcuts";
 
@@ -21,7 +21,7 @@ interface PermissionPickerProps {
   t: (key: string) => string;
 }
 
-/** The shield on the rail follows the mode; the two that act without asking wear the warning shield. */
+/** The shield in the composer follows the mode; the two that act without asking wear the warning shield. */
 const SHIELD: Record<PermissionMode, IconName> = {
   plan: "lightbulb",
   ask: "shield",
@@ -83,7 +83,7 @@ export default function PermissionPicker({
             aria-label={title}
             title={title}
             data-mode={mode}
-            className={`${RAIL_BUTTON} ${warn ? "!text-warn" : ""}`}
+            className={`${TOOL_BUTTON} ${warn ? "!text-warn" : ""}`}
           >
             {toolsUnavailable ? (
               <span data-testid="no-tools-warning" role="img" aria-label={t("needsToolModel")} className="flex text-warn">
