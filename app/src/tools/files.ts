@@ -163,6 +163,12 @@ const editFile: ToolSpec = {
     '{"path": "src/App.tsx", "find": "const x = 1;", "replace": "const x = 2;"} → edits the file in place',
   annotations: toolFlags({}),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  change: (args, ctx) => ({
+    workspaceId: workspaceOf(ctx),
+    find: String(args.find),
+    text: String(args.replace ?? ""),
+    times: Number(args.expected) || 1,
+  }),
   run: async (args, ctx) => {
     const target = String(args.path);
     const stepId = ctx.newId();
@@ -227,6 +233,7 @@ const writeFile: ToolSpec = {
   usage: '{"path": "src/new.ts", "content": "export const x = 1;\\n"} → writes the file',
   annotations: toolFlags({ idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
+  change: (args, ctx) => ({ workspaceId: workspaceOf(ctx), text: String(args.content ?? "") }),
   run: async (args, ctx) => {
     const target = String(args.path);
     const contents = String(args.content ?? "");

@@ -7,7 +7,7 @@ import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
 import type { HookDecision } from "../../agent/hooks";
 import type { ToolAnnotations } from "../../agent/permissions";
 import type { ToolSpec } from "../../tools/registry";
-import type { AppSettings, Message, SearchStep } from "../../types";
+import type { AppSettings, AskedChange, Message, SearchStep } from "../../types";
 
 type Json = Record<string, unknown>;
 
@@ -30,6 +30,8 @@ interface FixtureTool {
   step?: string;
   /** How long the tool works under its row, which it shows first and completes after. */
   runMs?: number;
+  /** What a call would write to a file, as the file tools say it. */
+  fileChange?: AskedChange;
 }
 
 interface FixtureCall {
@@ -179,6 +181,7 @@ function stepShape(step: SearchStep): Json {
             reason: step.approval.reason,
             ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
             ...(step.approval.rerouted ? { rerouted: true } : {}),
+            ...(step.approval.change ? { change: step.approval.change } : {}),
             // What "Always" would remember, so a card that offers it where it must not differs.
             ...(step.approval.allows?.length ? { allows: step.approval.allows } : {}),
           },
@@ -322,6 +325,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       usage: tool.usage,
       annotations: tool.annotations ?? {},
       ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
+      ...(tool.fileChange ? { change: () => tool.fileChange! } : {}),
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
@@ -423,7 +427,9 @@ export async function driveTurn(input: Json): Promise<Json> {
           requestApproval: async (request) => {
             const shape = { tool: request.tool, target: request.target, reason: request.reason };
             approvals.push(shape);
-            events.push({ type: "approval", ...shape });
+            // What the card on screen shows of the change while it waits.
+            const change = shown.steps.at(-1)?.approval?.change;
+            events.push({ type: "approval", ...shape, ...(change ? { change } : {}) });
             const answer = answers.shift();
             if (answer === undefined) throw new Error("the fixture has no approval answer left");
             return answer as never;

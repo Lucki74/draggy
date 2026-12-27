@@ -130,6 +130,10 @@ pub trait ToolGroup {
     fn hidden(&self) -> &[ToolSpec] {
         &[]
     }
+    /// What a call of one of this group's tools would write to a file, for the card that asks about it.
+    fn file_change(&self, _name: &str, _args: &Value) -> Option<Value> {
+        None
+    }
     /// Runs one of this group's tools. Required arguments are already checked.
     fn run(
         &mut self,
@@ -501,6 +505,11 @@ impl ToolRuntime for ToolRegistry {
             }
             _ => ToolAnnotations::default(),
         }
+    }
+
+    fn file_change(&self, name: &str, args: &Value) -> Option<Value> {
+        let (at, _) = self.find(name)?;
+        self.groups[at].file_change(name, args)
     }
 
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
