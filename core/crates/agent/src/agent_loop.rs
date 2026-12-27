@@ -3779,7 +3779,11 @@ impl<'a> Turn<'a> {
             led_out(&paths, &allowed)
         };
         if !blocked.is_empty() && !paths.is_empty() {
-            paths.extend(blocked_aliases(&paths, &blocked).concat());
+            let root = self
+                .project_root
+                .as_ref()
+                .map(|root| root.to_string_lossy());
+            paths.extend(blocked_aliases(&paths, &blocked, root.as_deref()).concat());
         }
         paths.extend(led);
         let mut in_command = CommandPaths::default();
@@ -4042,7 +4046,8 @@ impl<'a> Turn<'a> {
             Some(root) if matches!(name, "code_search" | "repo_map") => {
                 without_blocked_files(output, &self.rules, |path, blocked| {
                     let mut names = in_folder(root, path.to_owned());
-                    names.extend(blocked_aliases(&names, blocked).concat());
+                    let root = root.to_string_lossy();
+                    names.extend(blocked_aliases(&names, blocked, Some(&root)).concat());
                     names
                 })
             }
