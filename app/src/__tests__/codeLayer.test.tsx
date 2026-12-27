@@ -178,3 +178,42 @@ describe("a long file", () => {
     expect(lineNumbers()).toHaveLength(LONG.split("\n").length);
   });
 });
+
+describe("a file with a very long line", () => {
+  const coloured = () => document.querySelectorAll("span[style]").length > 0;
+  const lineOf = (length: number) => `const a = "${"x".repeat(length - 13)}";`;
+
+  it("is coloured up to 10,000 characters in a line, and plain above", async () => {
+    await show(`${lineOf(10_000)}\nconst b = 1;`);
+    expect(coloured()).toBe(true);
+    cleanup();
+
+    await show(`${lineOf(10_001)}\nconst b = 1;`);
+    expect(coloured()).toBe(false);
+    expect(shownText()).toBe(`${lineOf(10_001)}\nconst b = 1;`);
+  });
+
+  it("starts no worker, also when the long line is the last one", async () => {
+    await show(LONG + lineOf(10_001));
+    expect(FakeWorker.all).toHaveLength(0);
+  });
+
+  it.each([
+    ["short", ""],
+    ["long", LONG],
+  ])("loses its colours when a line of a %s file grows too long and gets them back when it shrinks", async (_, before) => {
+    const { change } = await show(before + lineOf(10_000));
+    await FakeWorker.all[0]?.answer();
+    expect(coloured()).toBe(true);
+
+    await change(before + lineOf(10_001));
+    expect(coloured()).toBe(false);
+    expect(FakeWorker.all.every((worker) => worker.terminated)).toBe(true);
+
+    await change(before + lineOf(10_000));
+    const latest = FakeWorker.all.at(-1);
+    expect(latest?.terminated ?? false).toBe(false);
+    await latest?.answer();
+    expect(colourOf("const")).toBe(KEYWORD);
+  });
+});

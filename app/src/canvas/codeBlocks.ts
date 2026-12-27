@@ -12,6 +12,19 @@ export interface CodeBlock {
 const BLOCK_LINES = 50;
 const NO_CLASSES: string[] = [];
 
+/** A longer line stays plain. Its thousands of coloured runs are laid out again for every letter, which takes seconds. */
+export const LONGEST_COLOURED_LINE = 10_000;
+
+export function hasOverlongLine(text: string): boolean {
+  let start = 0;
+  while (text.length - start > LONGEST_COLOURED_LINE) {
+    const end = text.indexOf("\n", start);
+    if (end < 0 || end - start > LONGEST_COLOURED_LINE) return true;
+    start = end + 1;
+  }
+  return false;
+}
+
 let lastId = 0;
 
 const isHalfPair = (code: number) => code >= 0xd800 && code <= 0xdfff;

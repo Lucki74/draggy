@@ -4,7 +4,7 @@ import { createViewWatcher, type ViewWatcher } from "../chat/viewWatcher";
 import { segmentStyle } from "../diff/diffHighlight";
 import { highlightLines, type Highlighter, type Segment } from "../diff/highlightLines";
 import { logSwallow } from "../logger";
-import { blockStarts, colourBlocks, editBlocks, splitBlocks, type CodeBlock } from "./codeBlocks";
+import { blockStarts, colourBlocks, editBlocks, hasOverlongLine, splitBlocks, type CodeBlock } from "./codeBlocks";
 import { createColourReader, type ColourReader } from "./colourReader";
 
 /** Up to this length the colours are read with the letter itself, so they are right in the same frame. */
@@ -39,7 +39,8 @@ interface Shown {
 
 function show(before: Shown, text: string, highlighter: Highlighter | null, language: string | null): Shown {
   const blocks = editBlocks(before.blocks, text);
-  if (!highlighter || !language || !highlighter.registered(language)) return { text, highlighter, blocks };
+  if (!language) return { text, highlighter, blocks: blocks.map((block) => (block.colours ? { ...block, colours: null } : block)) };
+  if (!highlighter || !highlighter.registered(language)) return { text, highlighter, blocks };
   const lines = highlightLines(highlighter, language, text.split("\n"));
   const starts = blockStarts(blocks);
   const colours = new Map(blocks.map(({ id, lineCount }, index) => [id, lines.slice(starts[index], starts[index] + lineCount)]));
@@ -87,7 +88,8 @@ function useCodeBlocks(text: string, language: string | null) {
     readColours();
   }, [shown, readColours]);
 
-  useEffect(
+  // Before the layout effect of a new language, which would otherwise have its own worker closed here.
+  useLayoutEffect(
     () => () => {
       reader.current?.close();
       reader.current = null;
@@ -174,7 +176,7 @@ const BlockLines = memo(function BlockLines({ block, firstLine, watcher, onView 
 /** The text behind the code editor's field, in the same places, with its colours and line numbers. Every line is
  * there as text, and only the lines near the view have elements of their own. */
 export default function CodeLayer({ text, language }: { text: string; language: string | null }) {
-  const { blocks, onView } = useCodeBlocks(text, language);
+  const { blocks, onView } = useCodeBlocks(text, hasOverlongLine(text) ? null : language);
   const [watcher] = useState(() => createViewWatcher({ root: "[data-code-scroller]", margin: AHEAD }));
   const starts = blockStarts(blocks);
   return blocks.map((block, index) => (
