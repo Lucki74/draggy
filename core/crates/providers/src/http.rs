@@ -115,13 +115,19 @@ pub trait HttpClient {
             status: response.status,
             headers: response.headers,
         };
-        let body: Box<dyn ByteStream> = Box::new(Whole(Some(response.body.into_bytes())));
+        let body: Box<dyn ByteStream> = Box::new(Whole::from(response.body));
         Ok((head, body))
     }
 }
 
 /// A body that arrived whole, handed out as one chunk.
-struct Whole(Option<Vec<u8>>);
+pub(crate) struct Whole(Option<Vec<u8>>);
+
+impl From<String> for Whole {
+    fn from(body: String) -> Self {
+        Self(Some(body.into_bytes()))
+    }
+}
 
 impl ByteStream for Whole {
     fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
