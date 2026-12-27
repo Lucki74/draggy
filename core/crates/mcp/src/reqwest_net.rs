@@ -4,10 +4,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use draggy_web::policy::{is_private_hostname, is_private_ip};
+use draggy_web::proxy::Clients;
 use draggy_web::public_net::PublicNet;
 use reqwest::ClientBuilder;
 use reqwest::redirect::Policy;
-use url::{Host, Url};
+use url::Url;
 
 use crate::http::is_event_stream;
 use crate::net::{Http, Method, NetError, Request, Response};
@@ -29,9 +30,7 @@ enum Follow {
 /// Sends MCP and registry requests over one shared connection pool.
 #[derive(Clone)]
 pub struct ReqwestHttp {
-    client: reqwest::Client,
-    /// For servers on this computer, which a proxy may not reach or may not be meant to see.
-    direct: reqwest::Client,
+    clients: Clients,
     /// Connects to public addresses only.
     guarded: reqwest::Client,
     net: PublicNet,
@@ -62,21 +61,21 @@ impl ReqwestHttp {
         net: PublicNet,
         builder: impl Fn() -> ClientBuilder,
     ) -> Result<Self, String> {
-        let finish = |builder: ClientBuilder| {
+        let settings = |builder: ClientBuilder| {
             draggy_web::tls::platform_roots(builder)
                 .connect_timeout(Duration::from_secs(15))
                 .user_agent(concat!("Draggy/", env!("CARGO_PKG_VERSION")))
-                .build()
-                .map_err(|error| error.without_url().to_string())
         };
+        let failed = |error: reqwest::Error| error.without_url().to_string();
         let policy = || match follow {
             Follow::SameOrigin => same_origin(),
             _ => Policy::none(),
         };
         Ok(Self {
-            client: finish(builder().redirect(policy()))?,
-            direct: finish(builder().redirect(policy()).no_proxy())?,
-            guarded: finish(net.guard(builder().redirect(Policy::none())))?,
+            clients: Clients::new(|| settings(builder().redirect(policy()))).map_err(failed)?,
+            guarded: settings(net.guard(builder().redirect(Policy::none())))
+                .build()
+                .map_err(failed)?,
             net,
             follow,
         })
@@ -92,10 +91,8 @@ impl ReqwestHttp {
             }
             let client = if public {
                 &self.guarded
-            } else if is_loopback(&request.url) {
-                &self.direct
             } else {
-                &self.client
+                self.clients.for_url(&request.url)
             };
             let response = build_request(client, &request)
                 .send()
@@ -133,16 +130,6 @@ impl ReqwestHttp {
         }
         let peer = answer.remote_addr();
         peer.is_some_and(|peer| is_private_ip(peer.ip()))
-    }
-}
-
-/// Whether an address is written as this computer's own. Another name for it follows the proxy settings, as in a browser.
-fn is_loopback(url: &str) -> bool {
-    match Url::parse(url).ok().as_ref().and_then(Url::host) {
-        Some(Host::Domain(name)) => name == "localhost" || name.ends_with(".localhost"),
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
     }
 }
 
@@ -571,24 +558,6 @@ mod tests {
             heard.starts_with("get http://server.invalid/mcp"),
             "{heard}"
         );
-    }
-
-    #[test]
-    fn only_this_computers_own_addresses_skip_the_proxy() {
-        for (url, own) in [
-            ("http://localhost:3000/mcp", true),
-            ("http://LOCALHOST/mcp", true),
-            ("http://mcp.localhost/", true),
-            ("http://127.0.0.1:8080/mcp", true),
-            ("http://127.1.2.3/", true),
-            ("http://[::1]:8080/", true),
-            ("http://192.168.1.20/mcp", false),
-            ("http://nas.local/mcp", false),
-            ("http://localhost.example.com/", false),
-            ("http://notlocalhost/", false),
-        ] {
-            assert_eq!(is_loopback(url), own, "{url}");
-        }
     }
 
     #[tokio::test]

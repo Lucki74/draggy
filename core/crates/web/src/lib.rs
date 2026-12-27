@@ -12,6 +12,7 @@ pub mod http;
 pub mod oa_rescue;
 pub mod page;
 pub mod policy;
+pub mod proxy;
 pub mod public_net;
 pub mod readable;
 pub mod search;
