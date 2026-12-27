@@ -40,7 +40,7 @@ Run every command below from `app/`.
 npm run check
 ```
 
-Typecheck, lint, and run the test suite (`tsc -b`, `eslint .`, `vitest run`). Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS. It runs the same three in `app/sandbox/` on Linux and macOS.
+Typecheck, lint, and run the test suite (`tsc`, `eslint .`, `vitest run`). The typecheck uses TypeScript 7, installed as `typescript-native`, while `typescript` stays on 6 for ESLint. Use `npm run typecheck`, since `npx tsc` runs 6. Run it before concluding work. CI runs the same check on Node 24, the version in `app/.nvmrc`. CI also runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test -q` in `app/src-tauri/`, on Windows, Linux and macOS. It runs the same three in `app/sandbox/` on Linux and macOS.
 
 ```bash
 npm run tauri:dev
