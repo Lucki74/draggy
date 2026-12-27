@@ -1,4 +1,4 @@
-import { UpdatesView } from "../../settings/UpdatesPage";
+import { UpdatesView } from "../../settings/UpdatesGroup";
 import { translations } from "../../translations";
 import type { UpdaterState } from "../../types";
 
@@ -44,7 +44,7 @@ export function UpdatesPreview() {
     <div className="flex flex-wrap gap-6">
       {STATES.map(([name, state]) => (
         <div key={name} data-gallery={`updates-${name}`} className="h-[760px] w-[968px] overflow-y-auto bg-surface-canvas">
-          <div className="mx-auto max-w-[720px] px-8 py-8">
+          <div className="mx-auto max-w-[720px] space-y-8 px-8 py-8">
             <UpdatesView
               state={state}
               version="3.0.18"

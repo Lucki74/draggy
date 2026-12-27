@@ -10,9 +10,8 @@ Tres grupos. **Aplicación** es Draggy en conjunto; **Chat** y **Code** son cada
 
 | Página | Contiene |
 | --- | --- |
-| General | Idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp) |
+| General | Idioma de la interfaz (inglés, francés, español o ruso), la línea de velocidad y memoria bajo cada respuesta, y en macOS y en el AppImage de Linux, la herramienta de línea de comandos, que enlaza `draggy` para [`draggy acp`](doc:acp). En **Actualizaciones**: la versión de Draggy y de sus partes, **Buscar actualizaciones**, **Actualizar automáticamente al iniciar**, y el **Canal**: **Versiones publicadas**, o **Main (versiones de desarrollo)** para la última versión de desarrollo en cuanto está lista |
 | Apariencia | Tema, color de acento y tamaño del texto: consulta [Apariencia](doc:appearance) |
-| Actualizaciones | La versión de Draggy y de sus partes, **Buscar actualizaciones**, **Actualizar automáticamente al iniciar**, y el **Canal**: **Versiones publicadas**, o **Main (versiones de desarrollo)** para la última versión de desarrollo en cuanto está lista |
 | Modelos | Cada modelo instalado, el explorador de Hugging Face para añadir más, [la ventana de contexto](doc:glossary#context-window), [el límite de compactación](doc:glossary#compaction) y un botón Descargar, además del modelo de imágenes (local o en la nube), el tamaño de las imágenes y el **Modelo auxiliar** |
 | Proveedores | Servidores en este ordenador, claves de API y planes con inicio de sesión |
 | Búsqueda web | Automática, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo o Startpage |

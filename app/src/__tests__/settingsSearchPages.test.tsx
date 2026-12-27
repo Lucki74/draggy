@@ -87,7 +87,7 @@ describe("every setting on a page", () => {
 
 describe("the search box", () => {
   it("lists settings with their place, moves with the arrows and opens the one chosen", async () => {
-    open("updates");
+    open("general");
     type("text size");
     const list = screen.getByRole("listbox", { name: "Search settings" });
     const options = within(list).getAllByRole("option");

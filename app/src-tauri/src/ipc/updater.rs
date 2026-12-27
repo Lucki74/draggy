@@ -144,7 +144,7 @@ impl State {
         }
     }
 
-    /// Applies an engine update check outcome to the state shown on the Updates tab.
+    /// Applies an engine update check outcome to the state shown under Updates in Settings.
     /// Background `Recent` leaves a standing notice or failure intact so it does not vanish inside the three-day window.
     fn apply_engine_status(&mut self, status: UpdateStatus, user_triggered: bool) {
         self.engine_installing = false;
