@@ -58,9 +58,9 @@ function type(value: string, selection: [number, number] = [value.length, value.
 /** True when the browser is left to write the paste into the box itself. */
 const paste = (text: string) => fireEvent.paste(box(), { clipboardData: { items: [], getData: () => text } });
 
-const press = (keyCode: number, extra: object = {}) => fireEvent.keyDown(box(), { keyCode, ctrlKey: true, ...extra });
-const undo = () => press(90);
-const redo = () => press(90, { shiftKey: true });
+const press = (key: string, extra: object = {}) => fireEvent.keyDown(box(), { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, ...extra });
+const undo = () => press("z");
+const redo = () => press("Z", { shiftKey: true });
 
 describe("a long paste", () => {
   it("becomes a card, and leaves the sentence it was pasted into alone", () => {
@@ -218,6 +218,17 @@ describe("undo", () => {
     expect(box().value).toBe("Look");
   });
 
+  it("works on a Russian keyboard, which the Linux app gives no key codes", () => {
+    render(screenFor(chatWith()));
+    paste(LOG);
+    press("я", { code: "KeyZ", keyCode: 0 });
+    expect(card()).toBeNull();
+    press("Я", { code: "KeyZ", keyCode: 0, shiftKey: true });
+    expect(card()).toBeTruthy();
+    press("М", { code: "KeyV", keyCode: 0, shiftKey: true });
+    expect(paste(LOG)).toBe(true);
+  });
+
   it("first undoes what was typed after the paste", () => {
     render(screenFor(chatWith()));
     type("Look");
@@ -262,9 +273,9 @@ describe("what stays text in the message box", () => {
 
   it("is a paste without formatting", () => {
     render(screenFor(chatWith()));
-    press(86, { shiftKey: true });
+    press("V", { shiftKey: true });
     stays("", LOG);
-    press(86);
+    press("v");
     expect(paste(LOG)).toBe(false);
   });
 

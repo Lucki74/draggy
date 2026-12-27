@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { Attachment } from "../types";
-import { modHeld, onMac } from "../ui/shortcuts";
+import { letterKey, modHeld, onMac } from "../ui/shortcuts";
 import { cardText, pastedFile, pastedLabel } from "./pastedText";
 import { replaceSelection } from "./replaceSelection";
 
@@ -20,10 +20,6 @@ interface PasteHistory {
 
 /** A paste comes with its key press or right after it, never this much later. */
 const PLAIN_PASTE_MS = 1000;
-
-const KEY_V = 86;
-const KEY_Y = 89;
-const KEY_Z = 90;
 
 const emptyHistory = (chatId: string): PasteHistory => ({ chatId, field: null, done: [], undone: [] });
 
@@ -94,15 +90,15 @@ export function usePastedText({
     return step;
   };
 
-  // By key code, since a Cyrillic layout names these keys "м", "я" and "н".
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (!modHeld(event)) return;
-    if (event.keyCode === KEY_V) plainPasteAt.current = event.shiftKey ? performance.now() : -Infinity;
+    const letter = letterKey(event);
+    if (letter === "v") plainPasteAt.current = event.shiftKey ? performance.now() : -Infinity;
     const past = historyHere();
     if (event.altKey || !past.field || event.target !== past.field) return;
 
-    const undoes = event.keyCode === KEY_Z && !event.shiftKey;
-    const redoes = (event.keyCode === KEY_Z && event.shiftKey) || (event.keyCode === KEY_Y && !event.shiftKey && !onMac());
+    const undoes = letter === "z" && !event.shiftKey;
+    const redoes = (letter === "z" && event.shiftKey) || (letter === "y" && !event.shiftKey && !onMac());
     const step = undoes ? undo(past, past.field.value) : redoes ? redo(past, past.field.value) : null;
     if (!step) return;
     event.preventDefault();
