@@ -10,8 +10,8 @@ export const IGNITION_MS = 720;
 const CAP_NOTE_MS = 6000;
 /** The cells, start to end. Off is no cell lit. */
 const CELLS = EFFORT_ORDER.slice(1);
-/** Ember tone per cell: the two lowest, the two middle, then Max. */
-const TONES = [1, 1, 2, 2, 3];
+/** Ember tone per cell: the two lowest, High, then Max. */
+const TONES = [1, 1, 2, 3];
 /** How long a rise keeps its dither and embers on screen. */
 export const BURST_MS = 900;
 /** Where each ember leaves from, in px off the gauge's middle, and how far it rises. */

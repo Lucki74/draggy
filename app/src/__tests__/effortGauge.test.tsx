@@ -67,6 +67,12 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("aria-orientation")).toBe("horizontal");
   });
 
+  it("gives Max a tone no other level has", () => {
+    renderGauge({ value: "max" });
+    const tones = [...gauge().querySelectorAll<HTMLElement>(".effort-cell")].map((el) => el.dataset.tone);
+    expect(tones).toEqual(["1", "1", "2", "3"]);
+  });
+
   it("names the level and its shortcut in the tooltip, with no flyout", () => {
     renderGauge({ value: "medium" });
     fireEvent.pointerEnter(gauge().parentElement!);
