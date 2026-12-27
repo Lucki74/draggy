@@ -217,6 +217,10 @@ function useActiveOptionInView(open: boolean, index: number) {
     return listRef;
 }
 
+/** A quiet link at the foot of the model menu. */
+const MENU_LINK =
+    "rounded-xs px-2 py-1 text-[0.75rem] text-text-secondary outline-none hover:bg-surface-raised hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40 disabled:cursor-not-allowed";
+
 export function Composer({
     model,
     chat,
@@ -1113,7 +1117,7 @@ export function Composer({
                                 label={t(openMenu === "seeing-model" ? "chooseSeeingModel" : "model")}
                                 side="top"
                                 align="end"
-                                className="w-72 p-2 flex flex-col gap-2"
+                                className="w-[22rem] p-2 flex flex-col gap-2"
                                 anchorClassName="inline-flex min-w-0"
                                 {...menuState("model")}
                                 open={openMenu === "model" || openMenu === "seeing-model"}
@@ -1149,37 +1153,37 @@ export function Composer({
                                         />
                                         {modelProvider?.type === ROUTED_PROVIDER && <RoutingModes instance={modelProvider} model={model} t={t} />}
                                         <div className="border-t border-rule -mx-2" />
-                                        <div className="flex items-center gap-1">
+                                        <div className="flex flex-wrap items-center gap-x-1">
                                             {(["models", "providers"] as const).map((tab) => (
                                                 <button
                                                     key={tab}
                                                     type="button"
+                                                    aria-label={t(tab === "models" ? "manageModels" : "providers")}
+                                                    title={t(tab === "models" ? "manageModels" : "providers")}
                                                     onClick={() => {
                                                         close();
                                                         onOpenSettings(tab);
                                                     }}
-                                                    className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[0.6875rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised"
+                                                    className={MENU_LINK}
                                                 >
-                                                    <Icon name={tab === "models" ? "cpu" : "plug"} size={12} />
-                                                    {t(tab === "models" ? "manageModels" : "providers")}
+                                                    {t(tab)}
                                                 </button>
                                             ))}
+                                            {onCompare && (
+                                                <button
+                                                    type="button"
+                                                    disabled={chat.isGenerating}
+                                                    title={chat.isGenerating ? t("compareBusy") : undefined}
+                                                    onClick={() => {
+                                                        close();
+                                                        onCompare();
+                                                    }}
+                                                    className={`ms-auto ${MENU_LINK}`}
+                                                >
+                                                    {t("compareModels")}
+                                                </button>
+                                            )}
                                         </div>
-                                        {onCompare && (
-                                            <button
-                                                type="button"
-                                                disabled={chat.isGenerating}
-                                                title={chat.isGenerating ? t("compareBusy") : undefined}
-                                                onClick={() => {
-                                                    close();
-                                                    onCompare();
-                                                }}
-                                                className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-xs text-[0.6875rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-40 disabled:cursor-not-allowed"
-                                            >
-                                                <Icon name="git-diff" size={12} />
-                                                {t("compareModels")}
-                                            </button>
-                                        )}
                                     </>
                                 )}
                             </Popover>
