@@ -73,10 +73,11 @@ describe("cloud voice choice", () => {
   it("groups model names under their provider with the id as the option", () => {
     const options = modelOptions(providers);
     expect(options).toEqual([
-      { id: "openai|gpt-4o-mini-tts", label: "gpt-4o-mini-tts", group: "OpenAI", groupType: "openai" },
+      { id: "openai|gpt-4o-mini-tts", label: "gpt-4o-mini-tts", model: "gpt-4o-mini-tts", group: "OpenAI", groupType: "openai" },
       {
         id: "groq|canopylabs/orpheus-v1-english",
         label: "canopylabs/orpheus-v1-english",
+        model: "canopylabs/orpheus-v1-english",
         group: "Groq",
         groupType: "groq",
       },

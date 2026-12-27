@@ -11,7 +11,7 @@ import { formatMoney, type PriceTable } from "./cost";
 import { useDisplayMoney } from "./displayMoney";
 import { installedBaseModels } from "./baseModelIndex";
 import { legacyPricer, localPricer } from "./pricing";
-import { orgOf } from "./modelFamily";
+import { orgOf } from "./useOrgAvatar";
 import { useReadout, type ReadoutApi } from "./useReadout";
 import UsageChart from "./UsageChart";
 import PlanUsage, { type PlanState } from "./PlanUsage";

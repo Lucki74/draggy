@@ -47,7 +47,7 @@ export default function Provider({
 
   const groups = useProviderGroups(true);
   const options = useMemo(
-    () => groups.flatMap((group) => group.models.map((entry) => ({ id: entry.ref, label: entry.name || entry.id, group: group.label }))),
+    () => groups.flatMap((group) => group.models.map((entry) => ({ id: entry.ref, label: entry.name || entry.id, model: entry.id, group: group.label, groupType: group.type }))),
     [groups],
   );
   const picked = useRef(false);

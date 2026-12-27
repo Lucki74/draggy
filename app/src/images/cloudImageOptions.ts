@@ -47,11 +47,11 @@ export function imageModelOptions({
 }): SelectOption[] {
   const options: SelectOption[] = [{ id: "", label: automaticLabel }];
   for (const model of localModels) {
-    options.push({ id: `${LOCAL_PREFIX}${model.id}`, label: model.label, group: localLabel, groupType: "draggy" });
+    options.push({ id: `${LOCAL_PREFIX}${model.id}`, label: model.label, model: model.label, group: localLabel, groupType: "draggy" });
   }
   for (const provider of cloud) {
     for (const model of provider.models) {
-      options.push({ id: `${CLOUD_PREFIX}${provider.id}:${model}`, label: model, group: provider.name, groupType: provider.id });
+      options.push({ id: `${CLOUD_PREFIX}${provider.id}:${model}`, label: model, model, group: provider.name, groupType: provider.id });
     }
   }
   return options;

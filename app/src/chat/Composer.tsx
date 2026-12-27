@@ -12,6 +12,7 @@ import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import { modelLogo } from "../providers/modelLogo";
 import { RoutingModes } from "../providers/RoutingModes";
 import { ROUTED_PROVIDER } from "../providers/routing";
 import Logo from "../Logo";
@@ -551,8 +552,8 @@ export function Composer({
         slowBlocksThinking: false,
     }).sent;
 
-    const modelGlyph = modelProvider ? (
-        <ProviderIcon type={modelProvider.type} name={modelProvider.label} size="w-4 h-4" />
+    const modelGlyph = modelLogo(model) || modelProvider ? (
+        <ProviderIcon type={modelLogo(model) ?? modelProvider?.type} name={modelProvider?.label ?? model} size="w-4 h-4" />
     ) : isRemote(model) ? (
         <Icon name="cloud" size={16} />
     ) : (

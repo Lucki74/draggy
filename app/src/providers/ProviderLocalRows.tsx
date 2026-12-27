@@ -5,7 +5,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import Logo from "../Logo";
 import { formatBytes } from "../formatBytes";
 import { installedModelDisplayNames, type InstalledModel } from "../llama";
-import { modelVendor } from "./modelVendor";
+import { ModelIcon } from "./ModelIcon";
 import type { Providers, ScanState } from "./useProviders";
 import type { DiscoveredServer } from "../types";
 import { type Translate, GENERIC, hostOf } from "./providerFacts";
@@ -36,7 +36,7 @@ export function EngineRow({ models, pane, t }: { models: InstalledModel[]; pane:
             <ul className="divide-y divide-rule overflow-hidden rounded-[12px] shadow-[0_0_0_1px_var(--rule)]">
               {models.map((model) => (
                 <li key={model.name} className="flex items-center gap-3 px-3 py-2.5 text-[0.8125rem]" title={model.name}>
-                  <ProviderIcon type={modelVendor(model.name)} name={names.get(model.name) ?? model.name} size="w-4 h-4" />
+                  <ModelIcon model={model.name} name={name} />
                   <span className="min-w-0 flex-1 truncate font-medium text-text-primary" dir="ltr">
                     {names.get(model.name) ?? model.name}
                   </span>

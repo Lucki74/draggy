@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { logSwallow } from "../logger";
 
+/** The organization of a Hugging Face repo id such as "Qwen/Qwen3.6-27B". */
+export function orgOf(repo: string | null | undefined): string | null {
+  const org = repo?.split("/")[0]?.trim();
+  return org && repo?.includes("/") ? org : null;
+}
+
 /** Avatars already read this run, by organization; a miss is not kept, so a failed read is asked again later. */
 const known = new Map<string, string | null>();
 const asking = new Map<string, Promise<string | null>>();
