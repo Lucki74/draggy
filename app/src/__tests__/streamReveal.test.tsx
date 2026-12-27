@@ -26,6 +26,15 @@ describe("where the next word ends", () => {
     expect(nextWordEnd("one   two", 0, true)).toBe(6);
   });
 
+  it("shows a lone dash with the word after it", () => {
+    expect(nextWordEnd("- one\n  - ", 6, true)).toBe(6);
+    expect(nextWordEnd("- one\n  - tw", 6, true)).toBe(6);
+    expect(nextWordEnd("- one\n  - two ", 6, true)).toBe(14);
+    expect(nextWordEnd("- one\n  - ", 6, false)).toBe(10);
+    expect(nextWordEnd("Title\n---\nText", 6, true)).toBe(10);
+    expect(nextWordEnd("ten - two", 4, true)).toBe(6);
+  });
+
   it("cuts a run with no space in it at the width", () => {
     expect(nextWordEnd("õ¢á".repeat(100), 0, true)).toBe(MAX_WORD_CHARS);
   });
@@ -252,6 +261,47 @@ describe("the streaming component", () => {
 
     const markup = (container: HTMLElement) => container.innerHTML.replace(/>\s+</g, "><");
     expect(markup(live.container)).toBe(markup(settled.container));
+  });
+
+  /** Streams a reply a few letters at a time and calls back after every frame. */
+  const stream = async (reply: string, look: (container: HTMLElement) => void) => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout", "clearTimeout"] });
+    const view = (length: number) => <StreamingMarkdown source={reply.slice(0, length)} streaming animateOnMount />;
+    const { container, rerender } = render(view(0));
+    for (let length = 3; length < reply.length + 60; length += 3) {
+      rerender(view(length));
+      for (let frame = 0; frame < 3; frame++) {
+        await frames(16);
+        look(container);
+      }
+    }
+  };
+
+  // Text further down can move words into another element, and a new element starts its fade over.
+  it.each([
+    ["a list that gets space between its items", "- Alpha beta\n\n- Gamma delta\n\n- Epsilon zeta. "],
+    ["a table's header", "| Alpha | Beta |\n| --- | --- |\n| Gamma | Delta |\n\nEpsilon zeta. "],
+    ["a table right under a line", "Alpha beta:\n| Gamma | Delta |\n| --- | --- |\n| Epsilon | Zeta |\n\n"],
+    ["bold text over two lines", "Alpha\nbeta **gamma delta** epsilon zeta. "],
+    ["marks written with a backslash", "Alpha\nbeta\\* gamma\\_ delta\n\nEpsilon zeta. "],
+  ])("fades each word in once: %s", async (_, reply) => {
+    const faded = new Map<string, Set<Element>>();
+    await stream(reply, (container) => {
+      for (const word of container.querySelectorAll(".stream-word")) {
+        const name = word.textContent?.replace(/[\W_]/g, "") ?? "";
+        if (name) faded.set(name, (faded.get(name) ?? new Set()).add(word));
+      }
+    });
+
+    expect([...faded.keys()].map((word) => word.toLowerCase())).toEqual(["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]);
+    expect([...faded].filter(([, elements]) => elements.size > 1).map(([word]) => word)).toEqual([]);
+  });
+
+  it.each(["- Alpha\n  - beta gamma\n", "> Alpha\n> - beta gamma\n"])("never shows the line above a new list as a heading", async (reply) => {
+    const headings = new Set<string>();
+    await stream(reply, (container) => container.querySelectorAll("h1, h2").forEach((title) => headings.add(title.outerHTML)));
+
+    expect([...headings]).toEqual([]);
   });
 
   it("asks for no more frames once everything is shown", async () => {
