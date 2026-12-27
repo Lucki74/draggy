@@ -3,6 +3,8 @@ import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { changePath } from "../project/gitView";
 import { FileChanges } from "./FileChanges";
+import { SplitDiffView } from "./SplitDiffView";
+import { UnifiedDiffView } from "./UnifiedDiffView";
 import { GitGraph } from "./GitGraph";
 import { TaskBar } from "./TaskBar";
 import { PrCard } from "./PrCard";
@@ -87,7 +89,14 @@ function FileRow({
           </button>
         )}
       </div>
-      {open && <FileChanges change={change} split={split} load={load} t={t} />}
+      {open && (
+        <div className="border-t border-rule bg-surface-canvas">
+          <FileChanges change={change} load={load} t={t}>
+            {/* A file with one side has nothing to put beside it. */}
+            {(file) => (split && !file.created && !file.deleted ? <SplitDiffView fileDiff={file} /> : <UnifiedDiffView fileDiff={file} />)}
+          </FileChanges>
+        </div>
+      )}
     </div>
   );
 }

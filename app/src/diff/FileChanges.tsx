@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GitFileChange } from "../types";
 import { uiLocale } from "../i18n";
 import { changedLines, DRAWN_LINES, firstLines, lineCount, LONG_FILE_LINES, patchOf } from "./changes";
-import { SplitDiffView } from "./SplitDiffView";
-import { UnifiedDiffView } from "./UnifiedDiffView";
+import type { ParsedFileDiff } from "./diffParser";
 
 interface FileChangesProps {
   change: GitFileChange;
-  split: boolean;
   /** Reads this file by itself. Resolves to null when even then there is no text to show. */
   load: (change: GitFileChange) => Promise<string | null>;
+  /** Draws the lines, or the first of them when there are very many. */
+  children: (file: ParsedFileDiff) => ReactNode;
   t: (key: string) => string;
 }
 
@@ -44,7 +44,7 @@ function Note({ children }: { children: ReactNode }) {
 const LINK = "text-text-secondary underline underline-offset-2 hover:text-text-primary";
 
 /** One file's changed lines. A text that did not come with the list is read when it comes into view, a long one when asked. */
-export function FileChanges({ change, split, load, t }: FileChangesProps) {
+export function FileChanges({ change, load, children, t }: FileChangesProps) {
   const { ref, near } = useNear();
   const [asked, setAsked] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -85,11 +85,9 @@ export function FileChanges({ change, split, load, t }: FileChangesProps) {
       const [before, after] = change.modes ?? [];
       return <Note>{after ? t("reviewModes").replace("{before}", before ?? "").replace("{after}", after) : t("gitNoDiff")}</Note>;
     }
-    // A file with one side has nothing to put beside it.
-    const View = split && !shown.created && !shown.deleted ? SplitDiffView : UnifiedDiffView;
     return (
       <>
-        <View fileDiff={shown} />
+        {children(shown)}
         {rest > 0 && (
           <Note>
             <button type="button" className={LINK} onClick={() => setDrawn(drawn + DRAWN_LINES)}>
@@ -101,9 +99,5 @@ export function FileChanges({ change, split, load, t }: FileChangesProps) {
     );
   };
 
-  return (
-    <div ref={ref} className="border-t border-rule bg-surface-canvas">
-      {near ? body() : <Note>{t("loading")}</Note>}
-    </div>
-  );
+  return <div ref={ref}>{near ? body() : <Note>{t("loading")}</Note>}</div>;
 }
