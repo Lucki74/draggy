@@ -47,9 +47,9 @@ describe("a page the model saved as a file", () => {
     const view = drawing()!.contentWindow as unknown as { Element: typeof Element };
     Object.defineProperty(view.Element.prototype, "scrollHeight", { configurable: true, get: () => 9000 });
     await act(async () => void fireEvent.load(drawing()!));
-    expect(drawing()!.style.height).toBe("480px");
+    expect(drawing()!.parentElement!.style.height).toBe("480px");
     fireEvent.click(screen.getByRole("button", { name: en.htmlShowAll }));
-    expect(drawing()!.style.height).toBe("6000px");
+    expect(drawing()!.parentElement!.style.height).toBe("6000px");
   });
 
   it.each([
