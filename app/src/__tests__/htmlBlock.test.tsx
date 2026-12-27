@@ -107,6 +107,13 @@ describe("an HTML block in a finished reply", () => {
     expect(page().body.getAttribute("style")).toBe("background:#111");
     expect(page().body.hasAttribute("onload")).toBe(false);
   });
+
+  it("keeps what a page gives its body inside the body tag, whatever is in it", () => {
+    show(fenced('<body class="a><i title=x>" lang="en"><p style="color:red">x</p></body>'));
+    expect(page().body.className).toBe("a><i title=x>");
+    expect(page().body.lang).toBe("en");
+    expect(page().querySelector("i")).toBeNull();
+  });
 });
 
 describe("a whole reply with HTML", () => {
@@ -224,6 +231,12 @@ describe("HTML in a reply without a fence", () => {
     expect(root.textContent).toContain("a link <a> but not <b> here.");
     expect(root.textContent).toContain("<i>");
     expect(screen.getByText("The last one.").tagName).toBe("P");
+  });
+
+  it("reads long runs of comments and open tags without a pause", () => {
+    const started = performance.now();
+    for (const piece of ["<!-- a -->", "<!--", "<div ", "<div '", "<"]) show(`<!-- b -->${piece.repeat(4000)}`);
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("does not take the text after a card that is never closed", () => {

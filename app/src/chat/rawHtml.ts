@@ -15,11 +15,12 @@ const RUNS_ON = new Set(["a", "b", "big", "code", "em", "font", "i", "s", "small
 const AROUND = new Set(["link", "meta", "script", "style", "title"]);
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
-const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
-const FIRST_TAG = /^\s*(?:<!--[\s\S]*?-->\s*)*<(!doctype\s+html|[a-z][\w:-]*)/i;
+// Each of these has one way to read a text, so a long reply with odd tags takes no longer than any other.
+const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)((?:"[^"]*"|'[^']*'|[^'"<>])*)>/gi;
+const FIRST_TAG = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(!doctype\s+html|[a-z][\w:-]*)/i;
 
 /** Whether HTML says how it looks. Plain tags are an example of code, or text the app already shows well. */
-export const hasOwnLook = (html: string): boolean => /<[^>]*\sstyle\s*=|<style\b|<svg\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
+export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\b|<svg\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
 
 const firstTag = (text: string): string | null => {
   const name = FIRST_TAG.exec(text)?.[1].toLowerCase();

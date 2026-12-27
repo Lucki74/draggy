@@ -31,7 +31,10 @@ function bodyAttributes(page: Document): string {
     const value = page.body.getAttribute(name) ?? page.documentElement.getAttribute(name);
     if (value) stand.setAttribute(name, value);
   }
-  return /^<div([^>]*)>/.exec(sanitizeHtml(stand.outerHTML, false, true))?.[1] ?? "";
+  // Cut off by length: some engines leave a > in a value as it is, so it does not mark the end of the tag.
+  const [open, close] = ["<div", "></div>"];
+  const clean = sanitizeHtml(stand.outerHTML, false, true);
+  return clean.startsWith(open) && clean.endsWith(close) ? clean.slice(open.length, -close.length) : "";
 }
 
 export function drawHtml(source: string): HtmlDrawing | null {
