@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chatToHtml, chatToMarkdown, escapeHtml, transcriptFilename } from "../chat/transcriptExport";
+import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
+import { escapeHtml } from "../utils";
 import type { ChatSession, Message, SearchStep } from "../types";
 
 const at = new Date("2026-09-06T12:00:00Z");

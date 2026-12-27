@@ -22,7 +22,7 @@ export interface MessageItemProps {
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   settings: AppSettings;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;

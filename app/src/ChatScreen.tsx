@@ -8,6 +8,7 @@ import { useToollessPlan } from "./chat/useToollessPlan";
 import { pickGreeting } from "./greetings";
 import TypedGreeting from "./TypedGreeting";
 import { copyText } from "./utils";
+import { copyReply } from "./chat/replyHtml";
 import { translations } from "./translations";
 import { Icon } from "./ui";
 import type { SettingsTab } from "./settings/pages";
@@ -239,8 +240,8 @@ export default function ChatScreen({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [chat.isGenerating, onStopGeneration, onNewChat]);
 
-  const copyToClipboard = useCallback(async (text: string, idx: number) => {
-    if (!(await copyText(text))) return;
+  const copyToClipboard = useCallback(async (text: string, idx: number, isReply = false) => {
+    if (!(await (isReply ? copyReply(text) : copyText(text)))) return;
     setCopiedIndex(idx);
     setTimeout(() => setCopiedIndex(null), 2000);
   }, []);
