@@ -83,6 +83,7 @@ export interface MainColumnProps {
     /** Opens Talk from the empty chat's home. */
     onTalkTurn: (turn: Utterance) => void;
     onLeaveTalk: () => void;
+    onUpdateSettings: (patch: Partial<AppSettings>) => void;
     onSeedUsed?: () => void;
     patchFromComposer: (patch: Partial<AppSettings>) => void;
     noLimits?: boolean;
@@ -141,6 +142,7 @@ export function MainColumn({
     onNewChat,
     onTalkTurn,
     onLeaveTalk,
+    onUpdateSettings,
     onSeedUsed,
     patchFromComposer,
     noLimits,
@@ -190,6 +192,7 @@ export function MainColumn({
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
                     onLeave={onLeaveTalk}
+                    onUpdateSettings={onUpdateSettings}
                 />
             ) : currentChatId ? (
                 <div ref={observeWorkArea} className="flex-1 flex min-h-0 min-w-0 relative">

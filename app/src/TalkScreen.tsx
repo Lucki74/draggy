@@ -15,6 +15,7 @@ import TalkControls from "./voice/TalkControls";
 import { hearthHeat, isMicBlocked } from "./voice/talkHeat";
 import { emptyConversationView, openConversation, planFor } from "./voice/conversation";
 import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveNeuralVoice } from "./voice/neuralVoice";
+import { cloudVoiceEnded, LOCAL_VOICE } from "./voice/endedVoice";
 import { isSystemVoiceSupported } from "./voice/systemVoice";
 import { createEarconPlayer, type Earcon, type EarconPlayer } from "./voice/earcons";
 import type { InstalledModel } from "./llama";
@@ -38,12 +39,22 @@ interface TalkScreenProps {
   onTurn: (turn: Utterance) => void;
   /** Back to the chat, from End, Cancel or Show chat. */
   onLeave: () => void;
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
 }
 
 type Failure = { kind: "mic" } | { kind: "error"; message: string } | null;
 
 
-export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScreenProps) {
+export default function TalkScreen({ settings: saved, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
+  // A voice that has ended is not asked again: the conversation starts with the app's own and says why. One that is
+  // already running when the day comes keeps its settings.
+  const [voiceEnded] = useState(() => cloudVoiceEnded(saved));
+  const moving = voiceEnded && cloudVoiceEnded(saved);
+  const settings = useMemo(() => (moving ? { ...saved, ...LOCAL_VOICE } : saved), [saved, moving]);
+  useEffect(() => {
+    if (moving) onUpdateSettings?.(LOCAL_VOICE);
+  }, [moving, onUpdateSettings]);
+
   const t = useCallback(
     (key: string) => translations[settings.language]?.[key] || translations["en"][key] || key,
     [settings.language],
@@ -352,6 +363,12 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave }: TalkScre
             onSkip={() => talkRef.current?.skip()}
             onShowChat={end}
           />
+        )}
+
+        {voiceEnded && (
+          <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
+            {t("cloudVoiceEnded")}
+          </p>
         )}
 
         {live && view.fallback && (

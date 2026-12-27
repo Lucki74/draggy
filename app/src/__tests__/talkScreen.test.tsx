@@ -81,6 +81,47 @@ describe("TalkScreen", () => {
   });
 });
 
+describe("a cloud voice that ends", () => {
+  const last = Date.UTC(2027, 0, 6);
+  const openai = { ...settings, voiceEngine: "cloud", cloudProvider: "openai", cloudModel: "gpt-4o-mini-tts", cloudVoice: "nova" } as AppSettings;
+
+  async function talkOn(now: number, saved: AppSettings) {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const onUpdateSettings = vi.fn();
+    const talk = (current: AppSettings) => <TalkScreen settings={current} seed={[]} onTurn={() => {}} onLeave={() => {}} onUpdateSettings={onUpdateSettings} />;
+    const { rerender } = render(talk(saved));
+    await act(async () => {});
+    return { onUpdateSettings, rerender: (current: AppSettings) => rerender(talk(current)) };
+  }
+
+  it("keeps speaking until its last day", async () => {
+    const { onUpdateSettings } = await talkOn(last - 1, openai);
+    expect(opened[0].config.engine).toBe("cloud");
+    expect(onUpdateSettings).not.toHaveBeenCalled();
+    expect(screen.queryByText(t("cloudVoiceEnded"))).toBeNull();
+  });
+
+  it("gives way to the app's own voice from that day on, and says so in that conversation only", async () => {
+    const { onUpdateSettings, rerender } = await talkOn(last, openai);
+    expect(opened[0].config.engine).toBe("neural");
+    const moved = { ...openai, ...onUpdateSettings.mock.calls[0][0] };
+    expect(moved).toMatchObject({ voiceEngine: "neural", cloudProvider: "" });
+    rerender(moved);
+    expect(screen.getByText(t("cloudVoiceEnded"))).toBeTruthy();
+    expect(onUpdateSettings).toHaveBeenCalledOnce();
+
+    cleanup();
+    await talkOn(last, moved);
+    expect(screen.queryByText(t("cloudVoiceEnded"))).toBeNull();
+  });
+
+  it("leaves another provider's voice alone", async () => {
+    const { onUpdateSettings } = await talkOn(last, { ...openai, cloudProvider: "gemini" });
+    expect(opened[0].config.engine).toBe("cloud");
+    expect(onUpdateSettings).not.toHaveBeenCalled();
+  });
+});
+
 describe("hearthHeat", () => {
   const live = { live: true, muted: false };
 

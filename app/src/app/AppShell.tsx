@@ -1692,6 +1692,7 @@ export default function AppShell({
           onNewChat={handleNewChat}
           onTalkTurn={handleTalkTurn}
           onLeaveTalk={() => setViewMode("chat")}
+          onUpdateSettings={updateSettings}
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
           noLimits={noLimits.noLimits}
