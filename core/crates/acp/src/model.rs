@@ -60,22 +60,6 @@ pub struct Sampling {
     pub temperature: Option<f64>,
 }
 
-/// True when `base_url` points at this machine, so an HTTP proxy cannot intercept its traffic.
-pub fn is_loopback(base_url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(base_url) else {
-        return false;
-    };
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    host.trim_matches(['[', ']'])
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|addr| addr.is_loopback())
-}
-
 /// The HTTP client of a run. Its own timeout is the run's limit; the run's deadline stops it sooner.
 pub fn client(limit: Duration, no_proxy: bool) -> Result<reqwest::blocking::Client, String> {
     let mut builder = reqwest::blocking::Client::builder()

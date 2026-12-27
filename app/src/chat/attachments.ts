@@ -3,7 +3,11 @@
 
 export const IMAGE_EXTENSIONS = [
   "png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "ico", "cur", "avif", "apng", "tiff", "tif",
+  "heic", "heif",
 ];
+
+/** Pictures only the web view of a Mac can read, so no other picker offers them. */
+export const MAC_ONLY_EXTENSIONS = ["heic", "heif", "tiff", "tif"];
 
 export const VIDEO_EXTENSIONS = [
   "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts", "ogv",
@@ -75,14 +79,10 @@ export function planAttachment(
   const extension = extensionOf(file.name);
 
   if (looksLikeImage(file)) {
-    // Refused before the size check: telling someone their photo is too large
-    // when the model could not have read it at any size is a worse message.
-    if (!options.visionSupported) {
-      if (extension === "svg") {
-        if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
-        return { kind: "text", extension };
-      }
-      return { kind: "reject", reason: "visionUnsupported" };
+    // A model without vision can still read an SVG's text. Any other picture waits in the box for one that sees.
+    if (!options.visionSupported && extension === "svg") {
+      if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
+      return { kind: "text", extension };
     }
     if (file.size > MAX_IMAGE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
     return { kind: "image", extension };

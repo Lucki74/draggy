@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+pub mod paths;
+
 /// JavaScript's `\s` set: white space and line terminators. Unlike `char::is_whitespace` it has U+FEFF, not U+0085.
 pub fn is_space(c: char) -> bool {
     matches!(

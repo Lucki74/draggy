@@ -56,6 +56,7 @@ export function modelOptions(providers: CloudProvider[]): SelectOption[] {
     provider.models.map((model) => ({
       id: modelKey(provider.id, model.id),
       label: model.id,
+      model: model.id,
       group: provider.name,
       groupType: provider.id,
     })),

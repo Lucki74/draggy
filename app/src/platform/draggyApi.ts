@@ -101,8 +101,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     aux: {
       route: (model) => ipc.invoke("aux:route", model),
     },
-    notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
+    notifyDone: (title, body, chatId) => ipc.invoke("notify:done", title, body, chatId),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
+    onNotifyOpen: (callback) => subscribe("notify-open", callback),
     agent: {
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),
@@ -233,7 +234,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
-      blockedAliases: (paths, blocked) => ipc.invoke("fs:blockedAliases", paths, blocked),
+      blockedAliases: (paths, blocked, root) => ipc.invoke("fs:blockedAliases", paths, blocked, root),
       blockedInCommand: (paths, blocked, root) => ipc.invoke("fs:blockedInCommand", paths, blocked, root),
       ledOut: (paths, allowed) => ipc.invoke("fs:ledOut", paths, allowed),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),

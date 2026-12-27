@@ -1,7 +1,8 @@
-//! Finds local model servers on this computer: loopback only, a short timeout, and never Draggy's own ports, where its
-//! engine would pass for llama.cpp and its API server for an OpenAI-compatible one.
+//! Finds model servers on this computer: its own addresses only, GET only, no key ever sent, and never Draggy's own
+//! ports, where its engine would pass for llama.cpp and its API server for an OpenAI-compatible one.
 
 use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
@@ -12,12 +13,20 @@ use serde_json::Value;
 use tracing::info;
 use url::Url;
 
+use crate::adapters::openai;
 use crate::catalog::{Catalog, CatalogEntry};
-use crate::http::{ByteStream, HttpClient, HttpRequest, Method};
+use crate::http::{ByteStream, HttpClient, HttpRequest, Method, TransportError};
 use crate::js::truthy;
+use crate::listening::{Listener, hosts_of, may_ask};
 
-const HOST: &str = "127.0.0.1";
-const TIMEOUT_MS: u64 = 400;
+/// How long a usual port may take to list its models. A server can be reading a large model folder first.
+const USUAL_LISTING_MS: u64 = 5_000;
+/// The same for any other listening port, where most that stay silent do not speak HTTP.
+const LISTING_MS: u64 = 2_000;
+/// How long each question about a server's kind may take, once it has had its time to list.
+const SIGNATURE_MS: u64 = 1_000;
+/// The `code` of a `TransportError` when nothing accepted the connection.
+pub const REFUSED: &str = "refused";
 /// The most of an answer a probe reads. A local server could stream megabytes within the timeout.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// The dev server's port, which is never probed while Draggy runs in development.
@@ -28,12 +37,14 @@ const COMMON_PORTS: [u16; 26] = [
     1235, 3000, 3001, 4000, 4001, 5005, 5050, 7000, 7860, 7861, 8001, 8002, 8008, 8010, 8081, 8082,
     8088, 8181, 8188, 8888, 9000, 9001, 9090, 11436, 12345, 30001,
 ];
-/// How many ports are probed at once. A port that hangs costs its timeout once per probe, so they must overlap.
-const WORKERS: usize = 16;
+/// How many ports are asked at once. One that hangs costs its whole wait, so they must overlap.
+const WORKERS: usize = 64;
 /// The catalog entry a listing on a port the catalog does not know is named after.
 const GENERIC: &str = "openai-compatible";
+/// The type that takes any address. The local types take loopback only.
+const CUSTOM: &str = "custom";
 
-/// A server found on this computer. `guessed` means it only answered a model listing.
+/// A server found on this computer. `guessed` means it only answered a model listing, or asked for a key there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Server {
@@ -43,6 +54,25 @@ pub struct Server {
     pub port: u16,
     pub base_url: String,
     pub guessed: bool,
+    /// It refused a request for want of a key. The scan has none to send.
+    pub needs_key: bool,
+}
+
+/// A port to ask and the addresses it answers at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub port: u16,
+    pub hosts: Vec<IpAddr>,
+    /// A port model servers are known to use, which gets a longer wait and is named when it stays silent.
+    pub usual: bool,
+}
+
+/// What a scan learned: the servers, how many ports were open, and the usual ones that never answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Scan {
+    pub servers: Vec<Server>,
+    pub open: usize,
+    pub silent: Vec<u16>,
 }
 
 /// How far a scan has got: ports checked out of the total, and servers found so far.
@@ -53,10 +83,45 @@ pub struct Progress {
     pub found: usize,
 }
 
-/// What a probe learned: the server did not answer at all, or it answered with this JSON and text.
+/// What one request learned.
 enum Probe {
+    /// Nothing accepted the connection.
     Refused,
-    Answer { json: Option<Value>, text: String },
+    /// The connection was accepted and the time ran out.
+    Silent,
+    /// The connection broke, or what came back was not HTTP.
+    Broken,
+    Answer(Answer),
+}
+
+/// An answer's status, whether it asks for a key, and the JSON and text of a 2xx one.
+struct Answer {
+    status: u16,
+    asks_for_key: bool,
+    json: Option<Value>,
+    text: String,
+}
+
+/// What a port said when asked for its models.
+enum Listing {
+    /// It listed them under this prefix.
+    Open(&'static str),
+    /// It wants a key before it lists them under this prefix.
+    Locked(&'static str),
+    /// It answered, but with no list. `maybe_tls` when a TLS server would have reacted this way to plain HTTP.
+    None {
+        maybe_tls: bool,
+    },
+    Refused,
+    Silent,
+}
+
+/// What asking one port at one address came to.
+enum Found {
+    Server(Server),
+    Nothing,
+    Silent,
+    Closed,
 }
 
 /// The test a server type's answer must pass.
@@ -116,35 +181,58 @@ fn colibri_metrics_line(text: &str) -> bool {
         .is_some_and(|re| re.is_match(text))
 }
 
-/// The address of an entry's server on a given port: its own address with the port swapped in, no trailing slash.
-fn with_port(base_url: &str, port: u16) -> Option<String> {
+/// The address of an entry's server on a given host and port: its own path, no trailing slash.
+fn moved_to(base_url: &str, host: IpAddr, port: u16) -> Option<String> {
     let mut url = Url::parse(base_url).ok()?;
+    url.set_ip_host(host).ok()?;
     url.set_port(Some(port)).ok()?;
     Some(url.as_str().trim_end_matches('/').to_owned())
 }
 
-/// An OpenAI model list: `data` holds objects with a string `id`, and `object`, when given, is `list`. A web page or
-/// another JSON answer on the same path is not one.
+/// A list Draggy could read models from: OpenAI's `data` with ids, or `models` with ids or names. An `object` other
+/// than `list` is something else, and one odd entry among real models does not hide the rest.
 fn is_model_list(json: Option<&Value>) -> bool {
     let Some(json) = json else {
         return false;
     };
-    let items = json.get("data").and_then(Value::as_array);
-    json.get("object").is_none_or(|object| object == "list")
-        && items.is_some_and(|items| {
-            items
-                .iter()
-                .all(|item| item.get("id").is_some_and(Value::is_string))
-        })
+    let kind = json.get("object").filter(|object| !object.is_null());
+    if kind.is_some_and(|object| object != "list") {
+        return false;
+    }
+    match json.get("data").filter(|data| !data.is_null()) {
+        Some(data) => data.as_array().is_some_and(|items| {
+            items.is_empty()
+                || items
+                    .iter()
+                    .any(|item| item.get("id").is_some_and(Value::is_string))
+        }),
+        None => !openai::parse_models(json).is_empty(),
+    }
 }
 
-/// The ports a scan touches: every local server's usual port, then the common ones, minus the excluded ones and the
-/// dev port in development.
-pub fn ports(catalog: &Catalog, excluded: &[u16], is_dev: bool) -> Vec<u16> {
-    let mut own: HashSet<u16> = excluded.iter().copied().collect();
-    if is_dev {
-        own.insert(DEV_PORT);
+/// Whether a refusal asks for an API key, as model servers do, and not for a password or an account.
+fn asks_for_key(status: u16, scheme: Option<&str>, text: &str) -> bool {
+    if status != 401 && status != 403 {
+        return false;
     }
+    if let Some(scheme) = scheme {
+        return scheme
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("bearer");
+    }
+    let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let text = text.to_ascii_lowercase();
+    answer.contains_key("error")
+        || ["api key", "api_key", "api-key", "apikey", "authenticated"]
+            .iter()
+            .any(|words| text.contains(words))
+}
+
+/// The ports model servers usually use: every local server's own in the catalog, then the common ones.
+fn usual_ports(catalog: &Catalog) -> Vec<u16> {
     let mut seen = HashSet::new();
     catalog
         .entries()
@@ -153,11 +241,42 @@ pub fn ports(catalog: &Catalog, excluded: &[u16], is_dev: bool) -> Vec<u16> {
         .filter_map(|entry| entry.discovery.as_ref().map(|discovery| discovery.port))
         .chain(COMMON_PORTS)
         .filter(|port| seen.insert(*port))
-        .filter(|port| !own.contains(port))
         .collect()
 }
 
-/// Probes loopback through an HTTP client, with the short timeout discovery uses.
+/// What a scan asks: the usual ports first, listed as listening or not, since a virtual machine's may be missing from
+/// the table, then every other listening port. `own` ports are left out, and the dev port in development.
+pub fn targets(
+    catalog: &Catalog,
+    listeners: &[Listener],
+    own: &[u16],
+    is_dev: bool,
+) -> Vec<Target> {
+    let is_own = |port: &u16| own.contains(port) || (is_dev && *port == DEV_PORT);
+    let usual = usual_ports(catalog);
+    let mut others: Vec<u16> = listeners
+        .iter()
+        .map(|listener| listener.port)
+        .filter(|port| may_ask(*port) && !usual.contains(port))
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    let usual = usual.into_iter().map(|port| (port, true));
+    let others = others.into_iter().map(|port| (port, false));
+    usual
+        .chain(others)
+        .filter(|(port, _)| !is_own(port))
+        .filter_map(|(port, usual)| {
+            let mut hosts = hosts_of(listeners, port);
+            if hosts.is_empty() && usual {
+                hosts.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            }
+            (!hosts.is_empty()).then_some(Target { port, hosts, usual })
+        })
+        .collect()
+}
+
+/// Asks this computer's ports through an HTTP client, with the short waits discovery uses.
 pub struct Discovery<H: HttpClient> {
     http: H,
 }
@@ -167,149 +286,289 @@ impl<H: HttpClient> Discovery<H> {
         Self { http }
     }
 
-    /// Every server found on `scanned`, in its order. Ports are probed side by side, and `progress` hears after each.
+    /// Asks every target, side by side, and keeps their order. `progress` hears after each port.
     pub fn scan(
         &self,
         catalog: &Catalog,
-        scanned: &[u16],
+        targets: &[Target],
         progress: impl Fn(Progress) + Sync,
-    ) -> Vec<Server>
+    ) -> Scan
     where
         H: Sync,
     {
-        let total = scanned.len();
+        let total = targets.len();
         let next = AtomicUsize::new(0);
-        let results = Mutex::new((
-            vec![None; total],
-            Progress {
-                checked: 0,
-                total,
-                found: 0,
-            },
-        ));
+        let start = Progress {
+            checked: 0,
+            total,
+            found: 0,
+        };
+        let answers: Vec<Option<Found>> = targets.iter().map(|_| None).collect();
+        let results = Mutex::new((answers, start));
         thread::scope(|scope| {
             for _ in 0..WORKERS.min(total) {
                 scope.spawn(|| {
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(&port) = scanned.get(index) else {
+                        let Some(target) = targets.get(index) else {
                             break;
                         };
-                        let server = self.identify(catalog, port);
+                        let found = self.identify(catalog, target);
                         // Reported under the lock, so the counts reach `progress` in order.
                         let mut guard = results.lock().unwrap_or_else(PoisonError::into_inner);
-                        let (servers, state) = &mut *guard;
+                        let (answers, state) = &mut *guard;
                         state.checked += 1;
-                        state.found += usize::from(server.is_some());
-                        servers[index] = server;
+                        state.found += usize::from(matches!(found, Found::Server(_)));
+                        answers[index] = Some(found);
                         progress(*state);
                     }
                 });
             }
         });
-        let (servers, _) = results.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let found: Vec<Server> = servers.into_iter().flatten().collect();
-        let types: Vec<&str> = found
+        let (answers, _) = results.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut scan = Scan::default();
+        for (target, found) in targets.iter().zip(answers.into_iter().flatten()) {
+            scan.open += usize::from(!matches!(found, Found::Closed));
+            match found {
+                Found::Server(server) => scan.servers.push(server),
+                Found::Silent if target.usual => scan.silent.push(target.port),
+                _ => {}
+            }
+        }
+        let types: Vec<&str> = scan
+            .servers
             .iter()
             .map(|server| server.server_type.as_str())
             .collect();
-        info!(target: "providers.discovery", ports = scanned.len(), found = found.len(), ?types, "scan done");
-        found
+        info!(target: "providers.discovery", ports = total, open = scan.open, silent = ?scan.silent, found = types.len(), ?types, "scan done");
+        scan
     }
 
-    fn probe(&self, port: u16, path: &str) -> Probe {
+    fn probe(&self, url: String, timeout_ms: u64) -> Probe {
         let request = HttpRequest {
             method: Method::Get,
-            url: format!("http://{HOST}:{port}{path}"),
+            url,
             headers: Default::default(),
             body: None,
-            timeout_ms: Some(TIMEOUT_MS),
+            timeout_ms: Some(timeout_ms),
             silence_ms: None,
         };
-        match self.http.open(&request) {
-            Err(_) => Probe::Refused,
-            Ok((head, _)) if !head.ok() => Probe::Answer {
+        let failed = |error: TransportError| match error.code.as_deref() {
+            Some(REFUSED) => Probe::Refused,
+            _ if error.is_silent() => Probe::Silent,
+            _ => Probe::Broken,
+        };
+        let (head, mut body) = match self.http.open(&request) {
+            Ok(answer) => answer,
+            Err(error) => return failed(error),
+        };
+        // Any other answer's body says nothing the scan uses.
+        if !head.ok() && !matches!(head.status, 401 | 403) {
+            body.cancel();
+            return Probe::Answer(Answer {
+                status: head.status,
+                asks_for_key: false,
                 json: None,
                 text: String::new(),
-            },
-            Ok((_, mut body)) => read_capped(body.as_mut()).map_or(Probe::Refused, answer_of),
+            });
+        }
+        let text = match read_capped(body.as_mut()) {
+            Ok(text) => text,
+            Err(error) => return failed(error),
+        };
+        if head.ok() {
+            return Probe::Answer(Answer {
+                status: head.status,
+                asks_for_key: false,
+                json: serde_json::from_str(&text).ok(),
+                text,
+            });
+        }
+        let scheme = head.headers.get("www-authenticate").map(String::as_str);
+        Probe::Answer(Answer {
+            status: head.status,
+            asks_for_key: asks_for_key(head.status, scheme, &text),
+            json: None,
+            text: String::new(),
+        })
+    }
+
+    /// Most servers list at `/v1/models`, a few at `/models`, and the address keeps that prefix.
+    fn listing(&self, origin: &str, wait_ms: u64) -> Listing {
+        let mut maybe_tls = false;
+        for prefix in ["/v1", ""] {
+            match self.probe(format!("{origin}{prefix}/models"), wait_ms) {
+                Probe::Refused => return Listing::Refused,
+                Probe::Silent => return Listing::Silent,
+                Probe::Broken => maybe_tls = true,
+                Probe::Answer(answer) if is_model_list(answer.json.as_ref()) => {
+                    return Listing::Open(prefix);
+                }
+                Probe::Answer(answer) if answer.asks_for_key => return Listing::Locked(prefix),
+                Probe::Answer(answer) => maybe_tls |= answer.status == 400,
+            }
+        }
+        Listing::None { maybe_tls }
+    }
+
+    /// Asks one port at each of its addresses until one turns out to be a server.
+    fn identify(&self, catalog: &Catalog, target: &Target) -> Found {
+        let mut outcome = Found::Closed;
+        for host in &target.hosts {
+            match self.identify_at(catalog, target, *host) {
+                Found::Server(server) => return Found::Server(server),
+                Found::Closed => {}
+                Found::Nothing if matches!(outcome, Found::Silent) => {}
+                other => outcome = other,
+            }
+        }
+        outcome
+    }
+
+    fn identify_at(&self, catalog: &Catalog, target: &Target, host: IpAddr) -> Found {
+        let port = target.port;
+        let wait_ms = if target.usual {
+            USUAL_LISTING_MS
+        } else {
+            LISTING_MS
+        };
+        let origin = format!("http://{}:{port}", in_url(host));
+        let listing = self.listing(&origin, wait_ms);
+        if matches!(listing, Listing::Refused) {
+            return Found::Closed;
+        }
+        let mut needs_key = matches!(listing, Listing::Locked(_));
+        // The listing comes first, so a server that stalls on a question about its kind is still found by its models.
+        if let Some(mut server) = self.named(catalog, port, host, &origin, &mut needs_key) {
+            server.needs_key = needs_key;
+            return Found::Server(server);
+        }
+        let guess = |origin: &str, prefix: &str, needs_key: bool| {
+            guessed(catalog, port, host, format!("{origin}{prefix}"), needs_key)
+                .map_or(Found::Nothing, Found::Server)
+        };
+        match listing {
+            Listing::Open(prefix) | Listing::Locked(prefix) => guess(&origin, prefix, needs_key),
+            Listing::None { maybe_tls: true } => {
+                // Certificates are checked, as every later request does, and `localhost` is the name most of them carry.
+                let named = is_loopback(host).then(|| "localhost".to_owned());
+                for name in named.into_iter().chain([in_url(host)]) {
+                    let origin = format!("https://{name}:{port}");
+                    match self.listing(&origin, wait_ms) {
+                        Listing::Open(prefix) => return guess(&origin, prefix, needs_key),
+                        Listing::Locked(prefix) => return guess(&origin, prefix, true),
+                        _ => {}
+                    }
+                }
+                Found::Nothing
+            }
+            Listing::Silent => Found::Silent,
+            Listing::None { .. } | Listing::Refused => Found::Nothing,
         }
     }
 
-    fn identify(&self, catalog: &Catalog, port: u16) -> Option<Server> {
-        let entries: Vec<&CatalogEntry> = catalog
-            .entries()
-            .iter()
-            .filter(|entry| entry.kind == "local")
-            .collect();
-        // A port the catalog does not know gets only the listing probe: a catch-all server there passes loose
-        // signatures such as LM Studio's bare `data` array.
-        let known = entries
-            .iter()
-            .any(|entry| entry.discovery.as_ref().is_some_and(|d| d.port == port));
-        let signatures = if known { &SIGNATURES[..] } else { &[] };
-        for &(server_type, path, check) in signatures {
-            let (json, text) = match self.probe(port, path) {
-                Probe::Refused => return None,
-                Probe::Answer { json, text } => (json, text),
-            };
-            if !passes(check, json.as_ref(), &text) {
-                continue;
-            }
-            let entry = entries.iter().find(|entry| entry.id == server_type)?;
-            return Some(Server {
-                server_type: entry.id.clone(),
-                name: entry.name.clone(),
-                port,
-                base_url: with_port(&entry.base_url, port)?,
-                guessed: false,
-            });
+    /// The server a signature names. Only the catalog's own ports are asked for one: a catch-all server elsewhere passes
+    /// loose signatures such as LM Studio's bare `data` array.
+    fn named(
+        &self,
+        catalog: &Catalog,
+        port: u16,
+        host: IpAddr,
+        origin: &str,
+        needs_key: &mut bool,
+    ) -> Option<Server> {
+        let known = locals(catalog).any(|entry| {
+            entry
+                .discovery
+                .as_ref()
+                .is_some_and(|usual| usual.port == port)
+        });
+        if !known || !is_loopback(host) {
+            return None;
         }
-        // Only a listing to go on: most servers list at /v1/models, a few at /models, and the address keeps that prefix.
-        for prefix in ["/v1", ""] {
-            let json = match self.probe(port, &format!("{prefix}/models")) {
-                Probe::Refused => return None,
-                Probe::Answer { json, .. } => json,
+        for (server_type, path, check) in SIGNATURES {
+            let answer = match self.probe(format!("{origin}{path}"), SIGNATURE_MS) {
+                Probe::Refused | Probe::Silent => return None,
+                Probe::Broken => continue,
+                Probe::Answer(answer) => answer,
             };
-            if !is_model_list(json.as_ref()) {
-                continue;
+            *needs_key |= answer.asks_for_key;
+            if passes(check, answer.json.as_ref(), &answer.text) {
+                let entry = locals(catalog).find(|entry| entry.id == server_type)?;
+                return Some(Server {
+                    server_type: entry.id.clone(),
+                    name: entry.name.clone(),
+                    port,
+                    base_url: moved_to(&entry.base_url, host, port)?,
+                    guessed: false,
+                    needs_key: false,
+                });
             }
-            // Named after the catalog's usual server on this port, else a generic one, and marked a guess.
-            let usual = entries.iter().find(|entry| {
-                entry
-                    .discovery
-                    .as_ref()
-                    .is_some_and(|d| d.port == port && d.probe == "/v1/models")
-            });
-            let entry = usual.or_else(|| entries.iter().find(|entry| entry.id == GENERIC))?;
-            return Some(Server {
-                server_type: entry.id.clone(),
-                name: entry.name.clone(),
-                port,
-                base_url: format!("http://{HOST}:{port}{prefix}"),
-                guessed: true,
-            });
         }
         None
     }
 }
 
-/// A body as text, or None when reading fails. One that would pass `MAX_BODY_BYTES` is aborted and read as empty,
-/// so the next probe on the port still runs.
-fn read_capped(body: &mut dyn ByteStream) -> Option<String> {
+fn locals(catalog: &Catalog) -> impl Iterator<Item = &CatalogEntry> {
+    catalog
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind == "local")
+}
+
+/// A server with only a listing to go on: named after the catalog's usual server on this port, else a generic one. At
+/// an address the local types do not take, it is a custom provider under the generic name.
+fn guessed(
+    catalog: &Catalog,
+    port: u16,
+    host: IpAddr,
+    base_url: String,
+    needs_key: bool,
+) -> Option<Server> {
+    let generic = locals(catalog).find(|entry| entry.id == GENERIC)?;
+    let usual = locals(catalog).find(|entry| {
+        entry
+            .discovery
+            .as_ref()
+            .is_some_and(|usual| usual.port == port && usual.probe == "/v1/models")
+    });
+    let (server_type, name) = if is_loopback(host) {
+        let entry = usual.unwrap_or(generic);
+        (entry.id.clone(), entry.name.clone())
+    } else {
+        (CUSTOM.to_owned(), generic.name.clone())
+    };
+    Some(Server {
+        server_type,
+        name,
+        port,
+        base_url,
+        guessed: true,
+        needs_key,
+    })
+}
+
+/// The two loopback addresses a local provider may have.
+fn is_loopback(host: IpAddr) -> bool {
+    host == Ipv4Addr::LOCALHOST || host == Ipv6Addr::LOCALHOST
+}
+
+fn in_url(host: IpAddr) -> String {
+    match host {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => format!("[{address}]"),
+    }
+}
+
+/// A body as text. One that would pass `MAX_BODY_BYTES` is aborted and read as empty, so the next question still runs.
+fn read_capped(body: &mut dyn ByteStream) -> Result<String, TransportError> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = body.next_chunk().ok()? {
+    while let Some(chunk) = body.next_chunk()? {
         if bytes.len() + chunk.len() > MAX_BODY_BYTES {
             body.cancel();
-            return Some(String::new());
+            return Ok(String::new());
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// The JSON and the text of a 2xx answer. A body that is not JSON (metrics, an empty body) has no JSON.
-fn answer_of(text: String) -> Probe {
-    let json = serde_json::from_str::<Value>(&text).ok();
-    Probe::Answer { json, text }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

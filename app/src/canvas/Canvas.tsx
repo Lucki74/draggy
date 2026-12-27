@@ -16,6 +16,7 @@ import {
   isMediaFile,
   isPdfFile,
   keepMine,
+  lineCount,
   onDiskChange,
   prismLanguageOf,
   readChange,
@@ -26,8 +27,7 @@ import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn,
 import { backendError } from "../backendErrors";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
-import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
-import { SYNTAX_THEME } from "../chat/syntaxTheme";
+import CodeLayer from "./CodeLayer";
 import {
   DOCUMENT_REMARK_PLUGINS,
   MARKDOWN_COMPONENTS,
@@ -36,15 +36,17 @@ import {
 import { OpenOutsideContext } from "../chat/openFileContext";
 import { modHeld } from "../ui/shortcuts";
 
-const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
-const CODE_FONT = {
+/** The field and the coloured text behind it, which have to put every letter in the same place. */
+const CODE_BOX = {
+  padding: "12px",
   fontSize: "0.8125rem",
-  lineHeight: `${LINE_HEIGHT}px`,
+  lineHeight: "1.25rem",
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
   tabSize: 2,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
 } as const;
-const WRAP_STYLE = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
 interface CanvasProps {
   workspaceId: string;
@@ -100,9 +102,6 @@ export default function Canvas({
   const [, setImageBytes] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(1);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const codeRef = useRef<HTMLDivElement>(null);
-  const mirrorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const api = window.draggy?.files;
@@ -205,37 +204,12 @@ export default function Canvas({
     }
     if (event.key === "Tab") {
       event.preventDefault();
-      const textarea = event.currentTarget;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const current = textarea.value;
-      const next = current.substring(0, start) + "  " + current.substring(end);
-      setState((previous) => (previous ? { ...previous, draft: next } : previous));
-      requestAnimationFrame(() => {
-        textarea.selectionStart = textarea.selectionEnd = start + 2;
-      });
+      // Typed by the browser: a value set from code would empty its undo history.
+      document.execCommand("insertText", false, "  ");
     }
   };
 
   const dirty = state ? isDirty(state) : false;
-  const [lineHeights, setLineHeights] = useState<number[]>([]);
-
-  // Long lines wrap, so a line number sits beside the first row of its line and the gutter takes
-  // each line's height from a hidden copy of the text laid out at the same width.
-  useLayoutEffect(() => {
-    const mirror = mirrorRef.current;
-    if (!mirror) return;
-    const measure = () => {
-      const next = Array.from(mirror.children, (child) => (child as HTMLElement).offsetHeight || LINE_HEIGHT);
-      setLineHeights((previous) =>
-        previous.length === next.length && previous.every((h, i) => h === next[i]) ? previous : next,
-      );
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(mirror);
-    return () => observer?.disconnect();
-  }, [state?.draft, activeMode, isPdf, isMedia, isImage]);
 
   // Saving is automatic: a pause in typing writes the file. A change that landed on disk meanwhile
   // is left for the user to settle first.
@@ -565,7 +539,7 @@ export default function Canvas({
           </div>
         ) : (
           <div
-            ref={scrollRef}
+            data-code-scroller
             className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[0.8125rem] leading-5 ${
               isCode ? "bg-surface-base text-text-primary" : "bg-[var(--bg-base)] text-[var(--text-main)]"
             }`}
@@ -580,42 +554,19 @@ export default function Canvas({
                 }`}
                 style={{ minWidth: "3.5rem", padding: "12px 8px 12px 12px" }}
               >
-                {lineHeights.map((height, index) => (
-                  <div key={index} style={{ height: `${height}px`, lineHeight: `${LINE_HEIGHT}px` }}>
-                    {index + 1}
-                  </div>
-                ))}
+                {/* Holds the gutter as wide as its longest number; the numbers themselves stand beside their lines. */}
+                <span className="invisible">{lineCount(state.draft)}</span>
               </div>
-              <div ref={codeRef} className="relative min-w-0 flex-1">
+              <div className="relative min-w-0 flex-1">
                 <div
-                  ref={mirrorRef}
                   aria-hidden="true"
-                  className={`pointer-events-none invisible ${isCode ? "absolute inset-x-0 top-0" : ""}`}
-                  style={{ ...WRAP_STYLE, padding: "12px" }}
+                  className={`pointer-events-none select-none ${
+                    isCode ? "[--line-number:var(--text-tertiary)]" : "invisible [--line-number:var(--text-muted)]"
+                  }`}
+                  style={CODE_BOX}
                 >
-                  {state.draft.split("\n").map((line, index) => (
-                    <div key={index}>{line || "\u200b"}</div>
-                  ))}
+                  <CodeLayer text={state.draft} language={isCode ? prismLanguageOf(path) : null} />
                 </div>
-                {isCode && (
-                  <div aria-hidden="true" className="pointer-events-none m-0">
-                    <SyntaxHighlighter
-                      language={prismLanguageOf(path) || "text"}
-                      style={SYNTAX_THEME}
-                      customStyle={{
-                        ...CODE_FONT,
-                        ...WRAP_STYLE,
-                        margin: 0,
-                        padding: "12px",
-                        background: "transparent",
-                        overflow: "visible",
-                      }}
-                      codeTagProps={{ style: { ...CODE_FONT, ...WRAP_STYLE } }}
-                    >
-                      {state.draft.endsWith("\n") ? `${state.draft} ` : state.draft}
-                    </SyntaxHighlighter>
-                  </div>
-                )}
                 <textarea
                   ref={textareaRef}
                   value={state.draft}
@@ -627,10 +578,10 @@ export default function Canvas({
                   spellCheck={false}
                   wrap="soft"
                   aria-label={baseName(path)}
-                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent p-3 text-[0.8125rem] leading-5 font-mono outline-none ${
+                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent font-mono outline-none ${
                     isCode ? "code-editor-textarea" : "text-[var(--text-main)] caret-[var(--text-main)]"
                   }`}
-                  style={{ ...CODE_FONT, ...WRAP_STYLE }}
+                  style={CODE_BOX}
                 />
               </div>
             </div>

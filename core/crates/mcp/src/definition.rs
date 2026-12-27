@@ -411,6 +411,7 @@ mod tests {
         );
         let ports = Ports {
             vault: vault.clone() as Arc<dyn Vault>,
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NoPackages),
             clock: Arc::new(Zero),
         };

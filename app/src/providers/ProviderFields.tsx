@@ -3,9 +3,8 @@ import { Icon } from "../ui/icons/Icon";
 import { Menu } from "../ui/Menu";
 import { Badge, Button, Check, ConfirmDialog, FIELD, Segmented } from "../settings/Controls";
 import { fill } from "../onboarding/text";
-import { ProviderIcon } from "./ProviderIcon";
 import { forceCapability } from "../llama";
-import { modelVendor } from "./modelVendor";
+import { ModelIcon } from "./ModelIcon";
 import type { Providers } from "./useProviders";
 import type { ProviderCapability, ProviderCatalogEntry, ProviderInstance, ProviderModel } from "../types";
 import { composing } from "../ui/shortcuts";
@@ -356,7 +355,7 @@ export function ModelList({
                   onChange={(next) => pin(model.id, next)}
                   label={cloud ? `${model.id} ${t("cloudModelBadge")}` : model.id}
                 />
-                <ProviderIcon type={modelVendor(model.id) ?? (instance.type === "claude" ? "claude" : undefined)} name={model.name || model.id} size="w-4 h-4" />
+                <ModelIcon model={model.id} type={instance.type} name={instance.label} />
                 <span className="truncate text-[0.8125rem] font-medium" dir="ltr" title={model.name && model.name !== model.id ? model.id : undefined}>
                   {model.name || model.id}
                 </span>

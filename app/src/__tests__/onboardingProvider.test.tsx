@@ -157,7 +157,7 @@ describe("the provider step", () => {
     render(<Harness onFinish={() => {}} />);
     await toProvider("onbSourceProvider");
 
-    expect(await screen.findByText("Checked 37 ports · No local servers found")).toBeTruthy();
+    expect(await screen.findByText("Looked at 37 open ports · No local servers found")).toBeTruthy();
     api.providers.scan.mockRejectedValueOnce(new Error("ipc down"));
     fireEvent.click(screen.getByRole("button", { name: en("scanServers") }));
     expect(await screen.findByText(en("scanFailed"))).toBeTruthy();
@@ -208,6 +208,69 @@ describe("the provider step", () => {
 
     await waitFor(() => expect(onFinish).toHaveBeenCalledWith("have.gguf", expect.objectContaining({ path: "both" })));
     expect(api.onboarding.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe("when Draggy's own engine cannot be installed", () => {
+  const withoutEngine = (options: Parameters<typeof machine>[0]) => {
+    const api = machine(options);
+    api.gguf.status.mockImplementation(async () => ({ hasBinary: false, ready: false, modelsDir: "" }));
+    api.gguf.setupEngine.mockImplementation(async () => ({ success: false }));
+    return api;
+  };
+  const startButton = () => screen.getByRole("button", { name: en("onbStart") }) as HTMLButtonElement;
+
+  it("opens on a provider's model all the same, and says the engine can follow later", async () => {
+    const api = withoutEngine({ instances: [openai()] });
+    const onFinish = vi.fn();
+    render(<Harness onFinish={onFinish} />);
+    await toProvider("onbSourceProvider");
+    await toReady();
+
+    expect(await screen.findByText(en("onbEngineLater"))).toBeTruthy();
+    expect(screen.getByText(en("onbInstallDoneLater"))).toBeTruthy();
+    expect(screen.queryByText(en("onbInstallDone"))).toBeNull();
+    // Nothing to skip, since it holds nothing up. Trying again stays possible.
+    expect(screen.queryByRole("button", { name: en("onbSkipPart") })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en("retry") }));
+    await waitFor(() => expect(api.gguf.setupEngine).toHaveBeenCalledTimes(2));
+
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(onFinish).toHaveBeenCalledWith("@openai/gpt-x", expect.objectContaining({ path: "provider" })));
+  });
+
+  it("opens on the provider's model with both chosen, since Draggy's own cannot answer yet", async () => {
+    const api = withoutEngine({ instances: [openai()], installed: ["have.gguf"] });
+    const onFinish = vi.fn();
+    render(<Harness onFinish={onFinish} />);
+    await toProvider("onbSourceBoth");
+    await toReady();
+
+    expect(await screen.findByText(en("onbEngineLater"))).toBeTruthy();
+    await waitFor(() => expect(startButton().disabled).toBe(false));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(onFinish).toHaveBeenCalledWith("@openai/gpt-x", expect.objectContaining({ path: "provider" })));
+    expect(api.onboarding.complete).toHaveBeenCalledWith("provider");
+  });
+
+  it("still holds the app back when a model of Draggy's own is the only one", async () => {
+    withoutEngine({ installed: ["have.gguf"] });
+    render(<Harness onFinish={() => {}} />);
+    await screen.findByRole("heading", { name: en("onbWelcomeTitle") });
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbSourceTitle") });
+    fireEvent.click(continueButton());
+    await screen.findByRole("heading", { name: en("onbModelTitle") });
+    await toReady();
+
+    expect(await screen.findByText(en("missingGgufEngine"))).toBeTruthy();
+    expect(screen.queryByText(en("onbEngineLater"))).toBeNull();
+    expect(startButton().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));
+    await waitFor(() => expect(startButton().disabled).toBe(false));
   });
 });
 

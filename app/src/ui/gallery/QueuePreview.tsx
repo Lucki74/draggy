@@ -13,17 +13,23 @@ const NOTES: QueuedMessage[] = [
 ];
 
 /** The composer with a live local queue, so reorder, edit, send now and clear all work in the gallery. */
-export function QueueComposer({ initial = NOTES, language = "en" }: { initial?: QueuedMessage[]; language?: keyof typeof translations }) {
+export function QueueComposer({ initial = NOTES, notes = [], language = "en" }: { initial?: QueuedMessage[]; notes?: string[]; language?: keyof typeof translations }) {
   const [queue, setQueue] = useState<QueuedMessage[]>(initial);
+  const [steers, setSteers] = useState(notes);
   const ctx = useMemo<ComposerQueue>(
     () => ({
       chatId: "preview",
+      running: true,
       queue,
-      pendingSteers: [],
-      enqueue: (content) => setQueue((q) => [...q, { id: String(Math.random()), content }]),
-      steer: () => {},
+      pendingSteers: steers,
+      enqueue: (content, _attachments, typedText) => setQueue((q) => [...q, { id: String(Math.random()), content, typedText }]),
+      steer: (content) => setSteers((waiting) => [...waiting, content]),
+      unsteer: (index) => {
+        setSteers((waiting) => waiting.filter((_, at) => at !== index));
+        return true;
+      },
       sendNow: () => {},
-      editQueued: (id, content) => setQueue((q) => q.map((m) => (m.id === id ? { ...m, content } : m))),
+      editQueued: (id, content, typedText) => setQueue((q) => q.map((m) => (m.id === id ? { ...m, content, typedText } : m))),
       removeQueued: (id) => setQueue((q) => q.filter((m) => m.id !== id)),
       moveQueued: (id, offset) =>
         setQueue((q) => {
@@ -37,7 +43,7 @@ export function QueueComposer({ initial = NOTES, language = "en" }: { initial?: 
         }),
       sendQueuedNow: (id) => setQueue((q) => q.filter((m) => m.id !== id)),
     }),
-    [queue],
+    [queue, steers],
   );
   return (
     <ComposerQueueContext.Provider value={ctx}>

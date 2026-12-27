@@ -640,6 +640,8 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
@@ -1279,6 +1281,8 @@ export interface QueuedMessage {
   agent?: AgentTurn;
   /** The paired device that queued this message, if any. */
   deviceId?: string;
+  /** It was queued with files in an earlier run, and they are still being read. */
+  filesUnread?: true;
 }
 
 export interface Message {
@@ -1613,7 +1617,7 @@ export interface ChatSession {
   unread?: boolean;
   /** How much work the transcript shows. Missing means normal. */
   view?: import("./chat/transcriptView").TranscriptView;
-  /** Saved dock panes, active tab and width for this session. */
+  /** Dock panes, active tab and width for this session, kept until the app closes and never stored. */
   dock?: import("./app/dockLayout").DockLayout;
 }
 
@@ -1631,10 +1635,11 @@ export interface ChatMetaPatch {
   plan?: PlanItem[] | null;
 }
 
-/** A queued message as the database keeps it. Attachments are not kept. */
+/** A queued message as the database keeps it. */
 export interface StoredQueueItem {
   id: string;
   content: string;
+  attachments?: Attachment[];
   typedText?: string;
   agent?: AgentTurn;
 }
@@ -1802,6 +1807,8 @@ export interface DiscoveredServer {
   baseUrl: string;
   /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+  /** It refused a request for want of a key, so adding it asks for one. */
+  needsKey: boolean;
 }
 
 /** How far a local scan has got: ports checked out of the total, and servers found so far. */
@@ -2260,6 +2267,8 @@ export interface AppSettings {
   libraryEnabled: boolean;
   embedModel: string;
   showMetrics: boolean;
+  /** Whether a system notification calls the user back to a chat that is ready or waits for them. */
+  answerNotices: boolean;
   /** The shell a new terminal opens. Empty leaves it to the login shell. */
   defaultShell?: string;
   /** Set once the user has flipped the speed line themselves. Until then it stays off, whatever an
@@ -2288,6 +2297,12 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
 }
@@ -2311,7 +2326,9 @@ export interface ModelLocationState {
 declare global {
   interface Window {
     draggy?: {
-      notifyDone: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** A toast unless the window has focus. A click on it brings the window up and opens `chatId`, if one is given. */
+      notifyDone: (title: string, body: string, chatId?: string) => Promise<{ shown: boolean }>;
+      onNotifyOpen?: (callback: (chatId: string) => void) => Unsubscribe;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */
@@ -2710,7 +2727,7 @@ declare global {
           error?: string;
         }>;
         /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
-        blockedAliases?: (paths: string[], blocked: string[]) => Promise<string[][]>;
+        blockedAliases?: (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
         /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
         blockedInCommand?: (paths: CommandPaths, blocked: string[], root?: string) => Promise<CommandPaths>;
         /** Where paths really are when a link takes them out of the allowed ones that cover them. */
@@ -3328,7 +3345,8 @@ declare global {
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** `checked` counts the ports that were open; `silent` lists the usual ones that never answered. */
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number; silent: number[] }>>;
         /** Hears after each port a running scan checks. */
         onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */

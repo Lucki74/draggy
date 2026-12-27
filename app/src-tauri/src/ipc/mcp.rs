@@ -162,8 +162,7 @@ async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": SAVE_FAILED }));
     }
     mcp::forget_owner(&app, &id);
-    mcp::forget_owner(&app, &draggy_mcp::signin::vault_key(&id));
-    host(&app).stop(&id).await;
+    host(&app).sign_out(&id).await;
     Ok(json!({ "success": true }))
 }
 

@@ -1,8 +1,21 @@
 import { logRendererEvent, logSwallow, swallowed } from "./logger";
 
-/** Puts text on the clipboard and says whether it got there, so a copy button only claims what
- * actually happened. */
-export async function copyText(text: string): Promise<boolean> {
+/** Puts text on the clipboard, with HTML beside it for editors that take formatting, and says whether
+ * it got there, so a copy button only claims what actually happened. */
+export async function copyText(text: string, html?: string): Promise<boolean> {
+  // WebKit allows the write only inside the click, so nothing may be awaited before it.
+  if (html && typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
+    try {
+      const item = new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    } catch (error) {
+      logSwallow("clipboard", error, "ClipboardItem write refused, writing the text alone");
+    }
+  }
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -10,6 +23,16 @@ export async function copyText(text: string): Promise<boolean> {
     logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
     return false;
   }
+}
+
+/** Escapes everything that could open markup, quotes included, so no content can break out of the page. */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 /** Copies text still on its way, such as an IPC answer. WebKit allows a clipboard write only inside

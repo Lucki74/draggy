@@ -20,7 +20,7 @@ jobs:
       actions: read
     steps:
       # A step here, not its own job: a failed or skipped upstream job would let the required check pass unscanned.
-      - name: Check for JavaScript or TypeScript changes
+      - name: Check for changes that CodeQL reads
         id: diff
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,7 +37,11 @@ jobs:
           # The compare API lists at most 300 files, so a longer list always scans.
           if [ "$(printf '%s\n' "$files" | wc -l)" -ge 300 ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           run=false
-          if printf '%s\n' "$files" | grep -qE '\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$|(^|/)package(-lock)?\.json$|^\.github/workflows/codeql\.yml$'; then run=true; fi
+          # What CodeQL's JavaScript extractor reads by default: scripts, pages and templates, YAML, and some JSON files. A
+          # name without an extension may be a Node script.
+          code='\.([cm]?[jt]s|[jt]sx|es6?|xsjs(lib)?|x?html?|vue|hbs|ejs|njk|erb|jsp|dot|ya?ml|raml)$'
+          config='(^|/)((package(-lock)?|manifest|xs-app|[^/]*tsconfig[^/]*|codeql-javascript-[^/]*|[^/]*\.view)\.json|\.eslintrc[^/]*|\.xsaccess)$'
+          if printf '%s\n' "$files" | grep -qiE "$code|$config|(^|/)[^./]+$"; then run=true; fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.diff.outputs.run == 'true'

@@ -1,10 +1,10 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import type { Element, Root } from "hast";
 import { visit } from "unist-util-visit";
-import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
+import { rawPages } from "./rawHtml";
+import { remarkDollarMath, remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a streamed reply is shown: a word at a time, at a pace set by how much is waiting.
  * The timing lives here, apart from React, so it can be tested. */
@@ -26,6 +26,9 @@ export const MAX_WORD_CHARS = 24;
 const isSpace = (code: number) =>
   code === 32 || code === 10 || code === 9 || code === 13 || code === 12 || code === 0xa0;
 
+/** A line that is only a dash so far. Until a word follows, Markdown makes the line above it a heading. */
+const LONE_DASH = /^[ \t>]*[-=]+[ \t]+$/;
+
 /** Where the next word ends, trailing spaces included, or `from` itself when none is ready yet. A
  * word still arriving at the end of a live stream waits for the rest of it. */
 export function nextWordEnd(text: string, from: number, streaming: boolean): number {
@@ -40,6 +43,10 @@ export function nextWordEnd(text: string, from: number, streaming: boolean): num
   if (!isSpace(text.charCodeAt(index))) return index;
 
   while (index < text.length && isSpace(text.charCodeAt(index))) index++;
+  if (streaming && LONE_DASH.test(text.slice(text.lastIndexOf("\n", start) + 1, index))) {
+    const next = nextWordEnd(text, index, streaming);
+    return next > index ? next : from;
+  }
   return index;
 }
 
@@ -106,7 +113,7 @@ export function readOpenFence(block: string): OpenFence | null {
   return { language: opening[2].trim().split(/\s/)[0], code: block.slice(opening[0].length) };
 }
 
-const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkTexMath);
+const blockParser = unified().use(remarkParse).use(remarkGfm).use(remarkDollarMath).use(remarkTexMath);
 const unfinishedParser = blockParser().use(remarkUnfinishedCode);
 
 /** Where the code in a Markdown text is, so a rewrite of the text can leave it alone. */
@@ -135,8 +142,11 @@ export function blockStarts(source: string, previous?: { source: string; starts:
     kept = previous.starts.slice(0, -2);
   }
 
-  const tree = blockParser.parse(source.slice(base));
-  const found = tree.children.map((child) => base + (child.position?.start.offset ?? 0));
+  const rest = source.slice(base);
+  const { children } = blockParser.parse(rest);
+  // A page written as HTML is one block, blank lines and all.
+  const inside = new Set<unknown>(rawPages(children, rest, true).flatMap(([first, last]) => children.slice(first + 1, last + 1)));
+  const found = children.filter((child) => !inside.has(child)).map((child) => base + (child.position?.start.offset ?? 0));
 
   const starts = [...kept, ...found];
   if (starts.length === 0 || starts[0] !== 0) starts.unshift(0);
@@ -182,25 +192,30 @@ export function rehypeCaret() {
   };
 }
 
-/** Wraps each word in a span that fades in when it is added. A word already on screen keeps its
- * place in the tree, so its fade never starts over. Code and maths keep their own markup. */
-export function rehypeWordFade() {
+/** Wraps each word in a `stream-word`, which fades it in and knows where in the reply it stands.
+ * `start` is where this block starts. Code and maths keep their own markup. */
+export function rehypeWordFade({ start }: { start: number }) {
+  let source = "";
+  let read = 0;
   const wrap = (parent: Root | Element) => {
     const children: (typeof parent.children)[number][] = [];
     for (const child of parent.children) {
       if (child.type === "text") {
+        // Text a plugin has split has no position of its own, so its words are looked up in the source.
+        read = child.position?.start.offset ?? read;
         for (const piece of child.value.split(/(\s+)/)) {
           if (!piece) continue;
-          children.push(
-            /^\s+$/.test(piece)
-              ? { type: "text", value: piece }
-              : {
-                  type: "element",
-                  tagName: "span",
-                  properties: { className: ["stream-word"] },
-                  children: [{ type: "text", value: piece }],
-                },
-          );
+          const text = { type: "text" as const, value: piece };
+          if (/^\s+$/.test(piece)) {
+            children.push(text);
+            read += piece.length;
+            continue;
+          }
+          // A word with an escape in it looks different in the source. It is the next run of letters there.
+          const found = source.indexOf(piece, read);
+          const at = found < 0 ? read : found;
+          children.push({ type: "element", tagName: "stream-word", properties: { at: start + at }, children: [text] });
+          read = found < 0 ? at + source.slice(at).search(/\s|$/) : at + piece.length;
         }
         continue;
       }
@@ -215,5 +230,9 @@ export function rehypeWordFade() {
     }
     parent.children = children;
   };
-  return (tree: Root) => wrap(tree);
+  return (tree: Root, file: { value: unknown }) => {
+    source = String(file.value);
+    read = 0;
+    wrap(tree);
+  };
 }

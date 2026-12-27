@@ -2,6 +2,7 @@
 //! shape; `ipc` serves its channels.
 
 pub mod agent;
+mod app_pages;
 #[cfg(target_os = "linux")]
 pub mod appimage;
 pub mod browser;
@@ -38,6 +39,8 @@ use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+use app_pages::{Destination, SETUP_QUERY, destination};
 
 pub struct AppState {
     pub agent: Arc<agent::Runs>,
@@ -111,8 +114,6 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
-/// The query that opens the renderer on first-run setup.
-const SETUP_QUERY: &str = "onboarding=true";
 /// Electron's MIN_WINDOW_WIDTH and MIN_WINDOW_HEIGHT; each is clamped to the work area.
 const MIN_WINDOW_WIDTH: f64 = 760.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
@@ -195,15 +196,20 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .shadow(true)
             .visible(false)
             .zoom_hotkeys_enabled(true)
-            .on_navigation(move |url| {
-                if is_app_page(url) || is_about_page(url) {
-                    return true;
+            // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| match destination(url) {
+                Destination::Window => true,
+                Destination::Nowhere => false,
+                Destination::BrowserPane => {
+                    ipc::browser::open_from_main_window(&navigating, url.clone());
+                    false
                 }
-                ipc::browser::open_from_main_window(&navigating, url.clone());
-                false
             })
             .on_new_window(move |url, _features| {
-                ipc::browser::open_from_main_window(&opening, url);
+                if destination(&url) == Destination::BrowserPane {
+                    ipc::browser::open_from_main_window(&opening, url);
+                }
                 tauri::webview::NewWindowResponse::Deny
             })
             // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
@@ -257,23 +263,12 @@ pub(crate) const PAGE_ORIGIN: &str = if cfg!(windows) {
     "tauri://localhost"
 };
 
-/// The renderer's own pages: the asset host, and the dev server in debug builds.
-pub(crate) fn is_app_page(url: &tauri::Url) -> bool {
-    let dev =
-        cfg!(debug_assertions) && url.host_str() == Some("127.0.0.1") && url.port() == Some(5173);
-    dev || url.host_str() == Some("tauri.localhost")
-        || (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-}
-
-fn is_about_page(url: &tauri::Url) -> bool {
-    url.scheme() == "about"
-}
-
-/// The main window, or the splash while the main window does not exist yet.
+/// The main window, or the splash while the main window does not exist yet. Asked for as a plain window, which it
+/// stays with the Browser pane open.
 pub(crate) fn focus_main_window(app: &tauri::AppHandle) {
     let window = app
-        .get_webview_window("main")
-        .or_else(|| app.get_webview_window(splash::LABEL));
+        .get_window("main")
+        .or_else(|| app.get_window(splash::LABEL));
     if let Some(window) = window {
         let _ = window.unminimize();
         let _ = window.show();
@@ -450,6 +445,13 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            if let Err(error) = ipc::shell::open_on_click(app.handle()) {
+                diag.warn(
+                    "app",
+                    &format!("clicks on notifications do nothing: {error}"),
+                    None,
+                );
+            }
             let auto_update = ipc::updater::auto_update(&storage);
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
@@ -715,6 +717,16 @@ mod tests {
     }
 
     #[test]
+    fn the_page_gets_what_is_dropped_on_it() {
+        // A builder's setting can't be read back, and Tauri takes every drop unless each builder says otherwise.
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let read = |file: &str| std::fs::read_to_string(src.join(file)).expect(file);
+        let call = [".disable_drag_drop", "_handler()"].concat();
+        assert_eq!(read("lib.rs").matches(&call).count(), 1);
+        assert_eq!(read("ipc/browser.rs").matches(&call).count(), 2);
+    }
+
+    #[test]
     fn no_source_file_reads_the_environment_with_the_panicking_call() {
         let mut found = Vec::new();
         let mut pending = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
@@ -739,18 +751,6 @@ mod tests {
     fn the_minimum_is_clamped_to_a_small_work_area() {
         assert_eq!(window_minimum(1920.0, 1040.0), (760.0, 480.0));
         assert_eq!(window_minimum(600.0, 400.0), (600.0, 400.0));
-    }
-
-    #[test]
-    fn the_setup_page_stays_an_app_page() {
-        let setup =
-            tauri::Url::parse("http://tauri.localhost/index.html?onboarding=true").expect("url");
-        assert!(is_app_page(&setup));
-        let webkit = tauri::Url::parse("tauri://localhost/index.html").expect("url");
-        assert!(is_app_page(&webkit));
-        let other =
-            tauri::Url::parse("https://example.com/index.html?onboarding=true").expect("url");
-        assert!(!is_app_page(&other));
     }
 
     #[test]

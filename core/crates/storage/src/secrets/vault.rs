@@ -42,7 +42,7 @@ impl SecretVault for WindowsVault {
             .map_err(|_| VaultError("no randomness for the nonce".into()))?;
         let sealed = self
             .cipher()?
-            .encrypt(Nonce::from_slice(&nonce), plain)
+            .encrypt(&Nonce::from(nonce), plain)
             .map_err(|_| VaultError("the encryption failed".into()))?;
 
         let mut out = Vec::with_capacity(PREFIX.len() + NONCE_LEN + sealed.len());
@@ -60,8 +60,10 @@ impl SecretVault for WindowsVault {
             return Err(VaultError("the blob is too short".into()));
         }
         let (nonce, sealed) = body.split_at(NONCE_LEN);
+        let nonce =
+            Nonce::try_from(nonce).map_err(|_| VaultError("the blob is too short".into()))?;
         self.cipher()?
-            .decrypt(Nonce::from_slice(nonce), sealed)
+            .decrypt(&nonce, sealed)
             .map_err(|_| VaultError("the blob failed authentication".into()))
     }
 }

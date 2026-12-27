@@ -221,7 +221,7 @@ fn tool_parsing(input: &Value) -> Value {
             let parser = ToolParser::new(&names).expect("built-in tool patterns compile");
             match op(input) {
                 "detect" => json!(parser.detect(raw)),
-                "strip" => json!(parser.strip(raw)),
+                "strip" => json!(parser.strip(raw, input["thoughtApart"] == true)),
                 _ => match parser.detect(raw) {
                     Some(detected) => call_json(parse_tool_call(&detected)),
                     None => Value::Null,

@@ -9,10 +9,9 @@ type Words = readonly [en: string, fr: string, es: string, ru: string];
 export const SEARCH_WORDS: Record<string, Words> = {
   // Pages
   settingsGeneral: ["interface", "interface", "interfaz", "интерфейс"],
-  settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   models: ["LLM, AI model, GGUF, local models", "LLM, modèle d'IA, GGUF, modèles locaux", "LLM, modelo de IA, GGUF, modelos locales", "LLM, модель ИИ, нейросеть, локальные модели"],
   providers: ["cloud models, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, LM Studio, account, subscription", "modèles cloud, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, compte, abonnement", "modelos en la nube, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, cuenta, suscripción", "облачные модели, OpenAI, Anthropic, Claude, ChatGPT, Gemini, OpenRouter, Ollama, аккаунт, подписка"],
-  webSearchPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
+  webPage: ["internet search, browse the web", "recherche internet, navigation", "buscar en internet, navegar", "поиск в интернете, веб-поиск"],
   statistics: ["usage, costs, spending, tokens used, history", "utilisation, coûts, dépenses, tokens utilisés, consommation", "uso, costes, gasto, tokens usados, consumo", "использование, расходы, затраты, потрачено токенов"],
   memoryPage: ["remember, what it knows about me, facts", "souvenirs, retenir, ce qu'il sait de moi", "recuerdos, recordar, lo que sabe de mí", "воспоминания, запомнить, что знает обо мне"],
   data: ["storage, disk space, privacy, delete everything, telemetry, tracking, what is saved about me", "stockage, espace disque, vie privée, tout supprimer, télémétrie, suivi, ce qui est enregistré sur moi", "almacenamiento, espacio en disco, privacidad, borrar todo, telemetría, rastreo, lo que se guarda sobre mí", "хранилище, место на диске, приватность, удалить всё, телеметрия, слежка, что хранится обо мне"],
@@ -28,6 +27,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   permissions: ["approvals, ask before running, allow list, block list, safety", "approbations, demander avant d'exécuter, liste blanche, liste noire, sécurité", "aprobaciones, preguntar antes de ejecutar, lista blanca, lista negra, seguridad", "подтверждения, спрашивать перед запуском, белый список, чёрный список, безопасность"],
 
   // Updates
+  settingsUpdates: ["check for updates, upgrade, new version, latest version", "mise à niveau, nouvelle version, vérifier les mises à jour", "nueva versión, buscar actualizaciones", "новая версия, проверить обновления, обновить"],
   updateChannel: ["release channel, stable", "canal de publication, stable", "canal de publicación, estable", "канал выпусков, стабильная версия"],
   updateFromMain: ["beta channel, nightly, dev build, preview, early access", "bêta, version de développement, préversion, accès anticipé", "beta, versión de desarrollo, versión preliminar, acceso anticipado", "бета, сборка разработчиков, ранний доступ"],
   updateAutoAtStartup: ["automatic updates, update by itself, stop updating", "mises à jour automatiques, arrêter les mises à jour", "actualizaciones automáticas, dejar de actualizar", "автоматические обновления, автообновление, отключить обновления"],
@@ -42,6 +42,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   textSize: ["font size, bigger text, larger, smaller, zoom, scale, readability", "taille de police, texte plus grand, agrandir, zoom, lisibilité", "tamaño de letra, tamaño de fuente, texto más grande, zoom, agrandar", "размер шрифта, крупный текст, увеличить, масштаб, буквы"],
   language: ["translation, English, French, Spanish, Russian, locale", "traduction, français, anglais, espagnol, russe, language", "traducción, español, inglés, francés, ruso, lengua", "перевод, русский, английский, французский, испанский"],
   showMetrics: ["tokens per second, performance, stats under replies, tok/s, cost per reply", "tokens par seconde, performances, statistiques sous les réponses", "tokens por segundo, rendimiento, estadísticas bajo las respuestas", "токены в секунду, производительность, статистика под ответами"],
+  answerNotices: ["notifications, alerts, notify, toast, popup, answer ready, background", "notifications, alertes, prévenir, réponse prête, arrière-plan", "notificaciones, avisos, alertas, respuesta lista, segundo plano", "уведомления, оповещения, сообщить, ответ готов, в фоне"],
   defaultShell: ["terminal, PowerShell, bash, zsh, cmd, console", "terminal, PowerShell, bash, zsh, console", "terminal, PowerShell, bash, zsh, consola", "терминал, PowerShell, bash, zsh, консоль"],
   cliTool: ["CLI, draggy command, terminal command, PATH, install CLI", "CLI, commande draggy, PATH", "CLI, comando draggy, PATH", "CLI, команда draggy, PATH"],
   onbRunAgain: ["onboarding, first run, wizard, start over, welcome screen", "premier lancement, assistant de configuration, recommencer, accueil", "primer inicio, asistente de configuración, empezar de nuevo, bienvenida", "первый запуск, мастер настройки, начать сначала, приветствие"],
@@ -57,7 +58,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   imageResolution: ["image size, picture size, aspect ratio, landscape, portrait, 16:9", "taille des images, format, paysage, portrait, 16:9", "tamaño de imagen, proporción, horizontal, vertical, 16:9", "размер картинки, соотношение сторон, альбомная, портретная, 16:9"],
   fixedContextSize: ["context length, context size, num_ctx, long chats, how much it remembers, KV cache", "longueur du contexte, taille du contexte, longues discussions", "longitud del contexto, tamaño del contexto, chats largos", "длина контекста, размер контекста, длинные чаты"],
   compactLimitSetting: ["compact, shorten history, auto compact, summarize long chats, when to compact, old messages", "compacter, raccourcir l'historique, résumé automatique, quand compacter, anciens messages", "compactar, acortar el historial, resumen automático, cuándo compactar, mensajes antiguos", "сжатие истории, сократить историю, автосжатие, когда сжимать, старые сообщения"],
-  constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls", "appel de fonctions, grammaire, JSON, format des outils", "llamada a funciones, gramática, JSON, formato de herramientas", "вызов функций, грамматика, JSON, формат инструментов"],
+  constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls, constrained tool calls", "appel de fonctions, grammaire, JSON, format des outils, appels d'outils contraints", "llamada a funciones, gramática, JSON, formato de herramientas, llamadas restringidas", "вызов функций, грамматика, JSON, формат инструментов"],
 
   // Providers
   addProvider: ["API key, OpenAI key, Anthropic key, connect a provider, cloud model, sign in, add account", "clé API, clé OpenAI, clé Anthropic, connecter un fournisseur, modèle cloud, se connecter, ajouter un compte", "clave API, clave de OpenAI, clave de Anthropic, conectar un proveedor, modelo en la nube, iniciar sesión, añadir cuenta", "API-ключ, ключ OpenAI, ключ Anthropic, подключить провайдера, облачная модель, войти, добавить аккаунт"],
@@ -70,13 +71,13 @@ export const SEARCH_WORDS: Record<string, Words> = {
   openAlexKey: ["papers, academic, scholar, science", "articles scientifiques, universitaire", "artículos científicos, académico", "научные статьи, наука"],
   githubToken: ["GitHub search, code search, rate limit", "recherche GitHub, recherche de code", "búsqueda en GitHub, buscar código", "поиск по GitHub, поиск кода"],
   researchRunTitle: ["deep research, reports, sources", "recherche approfondie, rapports, sources", "investigación profunda, informes, fuentes", "глубокое исследование, отчёты, источники"],
-  researchModelStart: ["deep research on its own, automatic research", "recherche approfondie automatique", "investigación automática", "автоматическое исследование"],
-  researchMaxDepth: ["deep research, quick, standard, how thorough", "recherche approfondie, rapide, standard", "investigación profunda, rápida, estándar", "глубокое исследование, быстрое, стандартное"],
-  researchKeep: ["delete old research, reports, retention", "supprimer les anciennes recherches, durée de conservation", "borrar investigaciones antiguas, retención", "удалять старые исследования, срок хранения"],
+  researchModelStart: ["deep research on its own, automatic research, let the model start research, long search", "recherche approfondie automatique, lancer une recherche, recherche longue", "investigación automática, iniciar investigaciones, búsqueda larga", "автоматическое исследование, начинать исследование, долгий поиск"],
+  researchMaxDepth: ["deep research, quick, standard, how thorough, highest depth, deep, how many pages, how many minutes", "recherche approfondie, rapide, standard, profondeur, approfondie, combien de pages, combien de minutes", "investigación profunda, rápida, estándar, profundidad, a fondo, cuántas páginas, cuántos minutos", "глубокое исследование, быстрое, стандартное, глубина, сколько страниц, сколько минут"],
+  researchKeep: ["delete old research, reports, retention, keep research, research library", "supprimer les anciennes recherches, durée de conservation, conserver les recherches", "borrar investigaciones antiguas, retención, conservar las investigaciones", "удалять старые исследования, срок хранения, хранить исследования"],
 
   // Statistics
   budgetTitle: ["budget, spending cap, cost limit, too expensive", "budget, plafond de dépenses, limite de coût", "presupuesto, tope de gasto, límite de coste", "бюджет, предел расходов, лимит затрат"],
-  budgetEnable: ["turn on budget, stop at the limit, overspending, spend too much, block paid models", "activer le budget, bloquer à la limite, dépassement, dépenser trop", "activar el presupuesto, parar en el límite, gastar demasiado, no gastar más", "включить бюджет, остановить при лимите, не тратить больше, перерасход"],
+  budgetEnable: ["turn on budget, stop at the limit, overspending, spend too much, block paid models, enforce limits", "activer le budget, bloquer à la limite, dépassement, dépenser trop, appliquer les limites", "activar el presupuesto, parar en el límite, gastar demasiado, no gastar más, aplicar límites", "включить бюджет, остановить при лимите, не тратить больше, перерасход, соблюдать лимиты"],
   budgetDaily: ["daily budget, daily limit, each day", "budget quotidien, limite journalière", "presupuesto diario, límite diario", "дневной бюджет, лимит в день"],
   budgetMonthly: ["monthly budget, monthly limit, each month", "budget mensuel, limite mensuelle", "presupuesto mensual, límite mensual", "месячный бюджет, лимит в месяц"],
   priceAuto: ["model prices, token price", "prix des modèles, prix des tokens", "precio de los modelos, precio de los tokens", "цены моделей, цена токенов"],
@@ -134,9 +135,9 @@ export const SEARCH_WORDS: Record<string, Words> = {
 
   // Chat and Code preferences
   model: ["default model, switch model, change AI, which model", "modèle par défaut, changer de modèle, changer d'IA", "modelo predeterminado, cambiar de modelo, cambiar la IA", "модель по умолчанию, сменить модель, выбрать модель"],
-  thinking: ["reasoning, effort, think harder, thinking level, smarter", "réflexion, raisonnement, effort, niveau de réflexion", "pensamiento, razonamiento, esfuerzo, nivel de razonamiento", "размышление, рассуждение, усилие, уровень рассуждений, думать"],
+  effort: ["reasoning, effort, think harder, thinking level, smarter, thinking", "réflexion, raisonnement, effort, niveau de réflexion", "pensamiento, razonamiento, esfuerzo, nivel de razonamiento", "размышление, рассуждение, усилие, уровень рассуждений, думать"],
   allowMaxInChat: ["maximum effort, max thinking", "effort maximal, réflexion maximale", "esfuerzo máximo, máximo razonamiento", "максимальное усилие, максимум размышлений"],
-  newChatStart: ["new chat defaults, remember last model, last used", "nouvelle discussion, dernier modèle utilisé", "chat nuevo, último modelo usado", "новый чат, последняя модель"],
+  newChatStart: ["new chat defaults, remember last model, last used, new chats start at", "nouvelle discussion, dernier modèle utilisé, les nouvelles discussions démarrent", "chat nuevo, último modelo usado, los chats nuevos empiezan", "новый чат, последняя модель, новые чаты начинаются с"],
   webAccess: ["internet access, online, offline, go online, search the web, block internet", "accès internet, en ligne, hors ligne, chercher sur le web, bloquer internet", "acceso a internet, en línea, sin conexión, buscar en la web, bloquear internet", "интернет, онлайн, офлайн, искать в сети, запретить интернет"],
   agentBrowser: ["Chrome, set up browser, Chrome for Testing", "Chrome, installer le navigateur", "Chrome, instalar el navegador", "Chrome, установить браузер"],
   browserActions: ["click, scroll, control the browser, fill forms", "cliquer, défiler, contrôler le navigateur, remplir des formulaires", "hacer clic, desplazar, controlar el navegador, rellenar formularios", "клики, прокрутка, управлять браузером, заполнять формы"],
@@ -145,7 +146,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   subagentsTitle: ["helpers, parallel agents, multi-agent, delegate", "agents parallèles, multi-agent, déléguer", "agentes en paralelo, multiagente, delegar", "параллельные агенты, несколько агентов, делегировать"],
   subagentsToggle: ["turn off subagents", "désactiver les sous-agents", "desactivar subagentes", "отключить подагентов"],
   subagentConcurrency: ["how many agents at once, concurrency", "combien d'agents à la fois", "cuántos agentes a la vez", "сколько агентов сразу"],
-  subagentMaxPerTurn: ["subagent limit, how many subagents", "limite de sous-agents", "límite de subagentes", "лимит подагентов"],
+  subagentMaxPerTurn: ["subagent limit, how many subagents, child runs per turn", "limite de sous-agents", "límite de subagentes, subagentes por turno", "лимит подагентов"],
   subagentWorktreesToggle: ["git worktree, separate branch, isolation", "worktree git, branche séparée, isolation", "worktree de git, rama aparte, aislamiento", "git worktree, отдельная ветка, изоляция"],
   subagentModelWeak: ["cheap model, fast model", "modèle économique, modèle rapide", "modelo barato, modelo rápido", "дешёвая модель, быстрая модель"],
   subagentModelMedium: ["balanced model", "modèle équilibré", "modelo equilibrado", "сбалансированная модель"],
@@ -208,3 +209,21 @@ export const SEARCH_WORDS: Record<string, Words> = {
   alwaysAllow: ["allow list, whitelist, run without asking, trusted commands", "liste blanche, exécuter sans demander, commandes autorisées", "lista blanca, ejecutar sin preguntar, comandos permitidos", "белый список, запускать без вопросов, разрешённые команды"],
   neverAllow: ["block list, blacklist, block a command, deny, forbid a command, protect files", "liste noire, bloquer une commande, interdire une commande, refuser, protéger des fichiers", "lista negra, bloquear un comando, prohibir un comando, denegar, proteger archivos", "чёрный список, заблокировать команду, запретить команду, защитить файлы"],
 };
+
+/** Names a page or a row's page had before, so the old way of asking still finds it. A page's names count for its rows too. */
+export const OLD_PLACES: Record<string, Words> = {
+  statistics: ["Statistics", "Statistiques", "Estadísticas", "Статистика"],
+  library: ["Library", "Bibliothèque", "Biblioteca", "Библиотека"],
+  webPage: ["Web search", "Recherche web", "Búsqueda web", "Поиск в сети"],
+  chatMode: ["Preferences", "Préférences", "Preferencias", "Предпочтения"],
+  codeMode: ["Preferences", "Préférences", "Preferencias", "Предпочтения"],
+  agentBrowser: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  browserActions: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  browserTrustedSites: ["Chat, Preferences", "Chat, Préférences", "Chat, Preferencias", "Чат, Предпочтения"],
+  embeddingModel: ["Models, Library", "Modèles, Bibliothèque", "Modelos, Biblioteca", "Модели, Библиотека"],
+  defaultPermission: ["Code, Preferences", "Code, Préférences", "Código, Preferencias", "Код, Предпочтения"],
+};
+
+/** The words one of the tables above holds for a key, in one language. */
+export const wordsFor = (table: Record<string, Words>, key: string, language: string): string[] =>
+  (table[key]?.[WORD_LANGUAGES.findIndex((one) => one === language)] ?? "").split(", ").filter(Boolean);

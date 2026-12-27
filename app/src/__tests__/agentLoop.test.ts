@@ -114,6 +114,7 @@ const SETTINGS = {
   libraryEnabled: true,
   embedModel: "nomic-embed-text",
   showMetrics: true,
+  answerNotices: true,
   fitContext: 8192,
   compactLimit: null,
   fixedContextSize: null,
@@ -4124,7 +4125,7 @@ describe("a blocked path under another name", () => {
       },
       makeHost().host,
     );
-    expect(asked).toHaveBeenCalledOnce();
+    expect(asked).toHaveBeenCalledExactlyOnceWith(["/p/link.txt"], ["/p/secret.txt"], "/p");
     return opened.mock.calls.filter(([, path]) => path === "link.txt").length;
   }
 

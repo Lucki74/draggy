@@ -16,6 +16,7 @@ import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import { summarizeFold } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
 import { modelHistory } from "./turnHistory";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues } from "./turnQueue";
 import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
@@ -206,7 +207,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         return;
       case "ended": {
         contexts.get(event.chatId)?.onEnded?.(event.chatId, { aborted: event.aborted, failed: event.failed, continuing: event.continuing });
-        if (!event.aborted && !event.continuing) host.onFinished?.(event.chatId);
+        if (!event.aborted && !event.continuing) host.onFinished?.(event.chatId, event.failed);
         if (event.idle) host.onIdle?.();
         return;
       }
@@ -344,10 +345,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     run: async () => {},
     send: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "send", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    sendNow: (chatId, content, attachments, typedText?: string, agent?: Parameters<TaskManager["send"]>[4]) =>
+    sendNow: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "sendNow", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    enqueue: (chatId, content, attachments) =>
-      forward({ type: "enqueue", chatId, content, attachments, title: titleFor(content, attachments) }),
+    enqueue: (chatId, content, attachments, typedText, agent) =>
+      forward({ type: "enqueue", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
     steer: (chatId, content) => forward({ type: "steer", chatId, content, title: titleFor(content) }),
     unsteer: (chatId, index) => {
       const notes = steers[chatId] ?? [];
@@ -357,8 +358,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       forward({ type: "unsteer", chatId, note: notes[index] });
       return true;
     },
-    editQueued: (chatId, id, content) => forward({ type: "editQueued", chatId, id, content }),
+    editQueued: (chatId, id, content, typedText, agent) => forward({ type: "editQueued", chatId, id, content, typedText, agent }),
     removeQueued: (chatId, id) => forward({ type: "removeQueued", chatId, id }),
+    restoreQueued: (chatId, items) => forward({ type: "restoreQueued", chatId, items }),
     moveQueued: (chatId, id, offset) => forward({ type: "moveQueued", chatId, id, offset }),
     sendQueuedNow: (chatId, id) => forward({ type: "sendQueuedNow", chatId, id }),
     stop: (chatId) => forward({ type: "stop", chatId }),
@@ -470,8 +472,12 @@ async function importWebQueues() {
     return;
   }
   const kept = loadQueues();
+  const files = await readFiles(kept);
   const stored = Object.fromEntries(
-    Object.entries(kept).map(([chatId, queue]) => [chatId, queue.map(({ id, content, typedText, agent }) => ({ id, content, typedText, agent }))]),
+    Object.entries(kept).map(([chatId, queue]) => [
+      chatId,
+      withFiles(queue, files).map(({ id, content, attachments, typedText, agent }) => ({ id, content, attachments, typedText, agent })),
+    ]),
   );
   const answer = await window.draggy?.chats?.importQueues(stored);
   if (!answer?.success) return;

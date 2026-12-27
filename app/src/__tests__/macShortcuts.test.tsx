@@ -53,6 +53,7 @@ function pressesFor(label: string): KeyboardEventInit {
 function queueFixture(): ComposerQueue {
   return {
     chatId: "preview",
+    running: true,
     queue: [],
     enqueue: vi.fn(),
     steer: vi.fn(),
@@ -86,7 +87,7 @@ describe("the composer's keys while a reply generates", () => {
     actions.forEach((action, index) => {
       const queue = queueFixture();
       const field = renderGenerating(queue);
-      const hints = [...document.querySelectorAll("p kbd")].map((kbd) => kbd.textContent);
+      const hints = [...document.querySelectorAll("form button kbd")].map((kbd) => kbd.textContent);
       expect(hints).toEqual(labels);
 
       fireEvent.keyDown(field, pressesFor(hints[index]!));

@@ -8,6 +8,7 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "katex/dist/katex.min.css";
 import "./index.css";
 import App from "./App.tsx";
+import { ErrorBoundary } from "./ErrorBoundary";
 import BrowserBar from "./BrowserBar.tsx";
 import { translations } from "./translations";
 import { SETTINGS_KEY } from "./storage";
@@ -19,9 +20,13 @@ import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
 import { sendModifierClicksOut } from "./platform/externalLinks";
+import { stayInApp } from "./platform/stayInApp";
+import { undoByKey } from "./platform/undoKeys";
 
 installGlobalHandlers();
+stayInApp();
 sendModifierClicksOut();
+undoByKey();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */
@@ -63,7 +68,9 @@ createRoot(document.getElementById("root")!).render(
     ) : (
       <MotionConfig reducedMotion="user">
         <ReadySignal />
-        <App />
+        <ErrorBoundary scope="window">
+          <App />
+        </ErrorBoundary>
       </MotionConfig>
     )}
   </StrictMode>,

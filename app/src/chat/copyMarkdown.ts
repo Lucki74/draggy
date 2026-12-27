@@ -1,22 +1,8 @@
 import type React from "react";
+import { codeHtml, isSkipped, plainText, toPasteHtml } from "./pasteHtml";
 
 /** Copying part of a rendered reply gives back Markdown, so lists, code, links and emphasis
  * survive a paste into a plain text editor. The HTML stays on the clipboard for rich editors. */
-
-const SKIPPED_TAGS = new Set(["BUTTON", "SCRIPT", "STYLE", "svg", "SVG", "INPUT"]);
-
-const isSkipped = (element: Element) =>
-  SKIPPED_TAGS.has(element.tagName) ||
-  element.hasAttribute("data-copy-skip") ||
-  element.getAttribute("aria-hidden") === "true";
-
-/** Text of an element, leaving out what is skipped, such as a code block's header. */
-function plainText(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-  if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return "";
-  if (node instanceof Element && isSkipped(node)) return "";
-  return [...node.childNodes].map(plainText).join("");
-}
 
 const block = (text: string) => `\n\n${text.trim()}\n\n`;
 
@@ -84,7 +70,7 @@ function convert(node: Node): string {
   }
 
   const language = node.getAttribute("data-code");
-  if (language !== null) return fence(plainText(node), language);
+  if (language !== null) return fence(node.getAttribute("data-source") ?? plainText(node), language);
 
   const tag = node.tagName;
   const heading = /^H([1-6])$/.exec(tag);
@@ -136,6 +122,12 @@ export function toMarkdown(root: Node): string {
   return tidy(children(root));
 }
 
+/** Whether a selection stays within one code block, where every line break is content. */
+function isInCode(selection: Selection): boolean {
+  const around = selection.getRangeAt(0).commonAncestorContainer;
+  return Boolean((around instanceof Element ? around : around.parentElement)?.closest("[data-code]"));
+}
+
 /** Copy handler for a rendered reply. A selection inside one run of text is left to the browser. */
 export function copyAsMarkdown(event: React.ClipboardEvent) {
   const selection = window.getSelection();
@@ -147,10 +139,21 @@ export function copyAsMarkdown(event: React.ClipboardEvent) {
   }
   if (!holder.querySelector("*")) return;
 
+  // What is drawn from code is pasted as the code, never as the page itself.
+  for (const drawn of holder.querySelectorAll("[data-source]")) {
+    const code = document.createElement("code");
+    code.textContent = drawn.getAttribute("data-source");
+    const block = document.createElement("pre");
+    block.dataset.code = drawn.getAttribute("data-code") ?? "";
+    block.append(code);
+    drawn.replaceWith(block);
+  }
+
   const markdown = toMarkdown(holder);
   if (!markdown) return;
 
-  event.clipboardData.setData("text/plain", markdown);
-  event.clipboardData.setData("text/html", holder.innerHTML);
+  const code = isInCode(selection) ? plainText(holder) : null;
+  event.clipboardData.setData("text/plain", code ?? markdown);
+  event.clipboardData.setData("text/html", code === null ? toPasteHtml(holder) : codeHtml(code));
   event.preventDefault();
 }

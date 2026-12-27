@@ -12,6 +12,7 @@ import { defaultSettings, loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import type { ChatSession, ChatStateEvent } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
+import { fakeIndexedDb } from "./helpers/fakeIndexedDb";
 import { latestForeground } from "../tasks/taskStore";
 import { agentBlocks } from "../terminal/terminalBus";
 import SENT_VIEW from "../../../shared/fixtures/agentevents/configure-view.json";
@@ -136,11 +137,14 @@ describe("createCoreTaskManager", () => {
     const agent = { id: "reviewer", tools: ["read_file"], permissions: "ask" as const, errors: [] };
     const calls: [() => unknown, Record<string, unknown>][] = [
       [() => manager.send("chat-1", "Hello there", undefined, "/review Hello", agent), { type: "send", chatId: "chat-1", content: "Hello there", typedText: "/review Hello", agent, title: "/review Hello" }],
-      [() => manager.sendNow("chat-1", "Now"), { type: "sendNow", chatId: "chat-1", content: "Now" }],
+      [() => manager.sendNow("chat-1", "Now", undefined, "/review Now", agent), { type: "sendNow", chatId: "chat-1", content: "Now", typedText: "/review Now", agent }],
       [() => manager.enqueue("chat-1", "Later", []), { type: "enqueue", chatId: "chat-1", content: "Later", attachments: [] }],
+      [() => manager.enqueue("chat-1", "Later", [], "/review Later", agent), { type: "enqueue", chatId: "chat-1", content: "Later", typedText: "/review Later", agent, title: "/review Later" }],
       [() => manager.steer("chat-1", "Note"), { type: "steer", chatId: "chat-1", content: "Note" }],
       [() => manager.editQueued("chat-1", "q1", "Edited"), { type: "editQueued", chatId: "chat-1", id: "q1", content: "Edited" }],
+      [() => manager.editQueued("chat-1", "q1", "Edited", "/review Edited", agent), { type: "editQueued", chatId: "chat-1", id: "q1", content: "Edited", typedText: "/review Edited", agent }],
       [() => manager.removeQueued("chat-1", "q1"), { type: "removeQueued", chatId: "chat-1", id: "q1" }],
+      [() => manager.restoreQueued("chat-1", [{ id: "q1", content: "Later" }]), { type: "restoreQueued", chatId: "chat-1", items: [{ id: "q1", content: "Later" }] }],
       [() => manager.moveQueued("chat-1", "q1", -1), { type: "moveQueued", chatId: "chat-1", id: "q1", offset: -1 }],
       [() => manager.sendQueuedNow("chat-1", "q1"), { type: "sendQueuedNow", chatId: "chat-1", id: "q1" }],
       [() => manager.stop("chat-1"), { type: "stop", chatId: "chat-1" }],
@@ -298,7 +302,7 @@ describe("createCoreTaskManager", () => {
     expect(host.onIdle).not.toHaveBeenCalled();
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: true, continuing: false, idle: true }));
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: true, idle: false }));
-    expect(host.onFinished).toHaveBeenCalledWith("chat-1");
+    expect(host.onFinished).toHaveBeenCalledWith("chat-1", true);
     expect(host.onIdle).toHaveBeenCalledTimes(1);
     expect(onEnded.mock.calls).toEqual([
       ["chat-1", { aborted: true, failed: false, continuing: false }],
@@ -374,7 +378,7 @@ describe("createCoreTaskManager", () => {
     await started({ priceTurn, recordMetrics, onFinished });
     act(() => fake.agentEvents.emit({ runId: "run-1", chatId: "chat-1", type: "done", result: { metrics: null } } as unknown as CoreAgentEvent));
     act(() => fake.agentTasks.emit({ type: "ended", chatId: "chat-1", aborted: false, failed: false, continuing: false, idle: true }));
-    await until(() => expect(onFinished).toHaveBeenCalledWith("chat-1"));
+    await until(() => expect(onFinished).toHaveBeenCalledWith("chat-1", false));
     expect(priceTurn).not.toHaveBeenCalled();
     expect(recordMetrics).not.toHaveBeenCalled();
   });
@@ -436,6 +440,15 @@ describe("createCoreTaskManager", () => {
     expect(localStorage.getItem("queue_chat-9")).not.toBeNull();
     await started();
     expect(fake.chatCalls.filter((call) => call.channel === "importQueues")).toHaveLength(1);
+  });
+
+  it("imports the files of those queues too", async () => {
+    const files = [{ name: "a.txt", type: "text/plain", content: "kept" }];
+    vi.stubGlobal("indexedDB", fakeIndexedDb(new Map([["q1", files]])));
+    localStorage.setItem("queue_chat-9", JSON.stringify([{ id: "q1", content: "Kept", files: true }]));
+    await started();
+    await vi.waitFor(() => expect(fake.chatCalls).toEqual([{ channel: "importQueues", args: [{ "chat-9": [{ id: "q1", content: "Kept", attachments: files }] }] }]));
+    vi.unstubAllGlobals();
   });
 });
 
@@ -584,13 +597,14 @@ describe("the queue card under core", () => {
     // Bound as AppShell binds it; the preview composer shows the queue of its own chat id.
     const queue = (tm: TaskManager): ComposerQueue => ({
       chatId: "preview",
+      running: true,
       queue: tm.queues()["chat-1"] ?? [],
       pendingSteers: tm.pendingSteers()["chat-1"] ?? [],
       enqueue: (content, attachments) => tm.enqueue("chat-1", content, attachments),
       steer: (content) => tm.steer("chat-1", content),
       unsteer: (index) => tm.unsteer("chat-1", index),
       sendNow: (content, attachments) => tm.sendNow("chat-1", content, attachments),
-      editQueued: (id, content) => tm.editQueued("chat-1", id, content),
+      editQueued: (id, content, typedText) => tm.editQueued("chat-1", id, content, typedText),
       removeQueued: (id) => tm.removeQueued("chat-1", id),
       moveQueued: (id, offset) => tm.moveQueued("chat-1", id, offset),
       sendQueuedNow: (id) => tm.sendQueuedNow("chat-1", id),

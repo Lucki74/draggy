@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Group, Page, Row, Toggle } from "./Controls";
+import { Button, Group, Row, Toggle } from "./Controls";
 import { buildLabel, buildNumber, versionLabel } from "../app/buildLabel";
 import { formatBytes } from "../formatBytes";
 import { swallowed } from "../logger";
@@ -119,7 +119,7 @@ export interface UpdatesViewProps {
   onInstallEngine?: () => void;
 }
 
-/** The tab itself, on plain values, so every state can be drawn without the main process. */
+/** The section itself, on plain values, so every state can be drawn without the main process. */
 export function UpdatesView({
   state,
   version,
@@ -162,8 +162,8 @@ export function UpdatesView({
   }
 
   return (
-    <Page title={t("settingsUpdates")}>
-      <Group>
+    <>
+      <Group title={t("settingsUpdates")}>
         <div>
           <Row
             label={status.label}
@@ -236,13 +236,14 @@ export function UpdatesView({
           </Row>
         )}
       </Group>
-    </Page>
+    </>
   );
 }
 
 const logged = () => swallowed("settings", "the main process already logged this call");
 
-export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
+/** The last section of General: a newer Draggy, how updates arrive and the version of each part. */
+export function UpdatesGroup({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<UpdaterState | null>(null);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
@@ -258,7 +259,7 @@ export function UpdatesPage({ settings, onUpdate, t }: { settings: AppSettings; 
       .state()
       .then((current) => {
         setState(current);
-        // Nothing has been asked since launch, so the tab asks rather than show an old answer. The user did not
+        // Nothing has been asked since launch, so the section asks rather than show an old answer. The user did not
         // ask, so the engine keeps its own pace.
         if (current.status === "idle") updater.check({ auto: true }).then(setState).catch(logged());
       })

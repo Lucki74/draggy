@@ -88,7 +88,7 @@ describe("where the AI runs", () => {
   });
 
   it("names a server it found and drops the line about files leaving the machine", async () => {
-    machine({ servers: [{ type: "ollama", name: "Ollama", port: 11434, baseUrl: "http://127.0.0.1:11434/v1", guessed: false }] });
+    machine({ servers: [{ type: "ollama", name: "Ollama", port: 11434, baseUrl: "http://127.0.0.1:11434/v1", guessed: false, needsKey: false }] });
     render(<Harness />);
     await toSource();
 

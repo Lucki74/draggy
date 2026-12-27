@@ -15,6 +15,7 @@ use regex::Regex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::locked;
+use super::net::local_client;
 use crate::engines::tier_planner::is_slow_plan;
 use crate::engines::tier_stats;
 use draggy_engine::binary_manager::{BinaryError, Downloader, Extractor};
@@ -856,10 +857,7 @@ impl ColibriServer {
             live: Mutex::new(None),
             served: Mutex::new(None),
             generation: AtomicU64::new(0),
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_millis(1500))
-                .build()
-                .unwrap_or_default(),
+            http: local_client(reqwest::Client::builder().timeout(Duration::from_millis(1500))),
         }
     }
 

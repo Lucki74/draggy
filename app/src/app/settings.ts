@@ -12,6 +12,8 @@ import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
 import { SEARCH_PROVIDER_IDS } from "../settings/pages";
+import { TRANSCRIPT_VIEWS } from "../chat/transcriptView";
+import { sanitizeOpenPanes } from "./rememberedPanes";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
@@ -77,6 +79,7 @@ export const defaultSettings: AppSettings = {
   libraryEnabled: true,
   embedModel: "",
   showMetrics: false,
+  answerNotices: true,
   compactLimit: null,
   fixedContextSize: null,
   imageModel: { source: "local", model: "" },
@@ -89,6 +92,8 @@ export const defaultSettings: AppSettings = {
   autoUpdate: true,
   displayCurrency: "USD",
   favoriteModels: [],
+  openPanes: [],
+  dockHidden: false,
 };
 
 const DEFAULT_TEXT_SIZE = 13;
@@ -272,6 +277,12 @@ export function loadSettings(): AppSettings {
     if (JSON.stringify(favorites) !== JSON.stringify(parsed.favoriteModels)) migrated = true;
     parsed.favoriteModels = favorites;
   }
+  if ("transcriptView" in parsed && !TRANSCRIPT_VIEWS.some((view) => view === parsed.transcriptView)) {
+    delete parsed.transcriptView;
+    migrated = true;
+  }
+  if ("openPanes" in parsed) parsed.openPanes = sanitizeOpenPanes(parsed.openPanes);
+  if ("dockHidden" in parsed) parsed.dockHidden = parsed.dockHidden === true;
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
     ? ({ ...defaultSettings, ...parsed } as AppSettings)

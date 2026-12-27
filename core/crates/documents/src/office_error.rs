@@ -20,6 +20,10 @@ pub enum OfficeError {
         "This PDF has no text to extract. It is most likely a scan or a set of images, and Draggy does not run OCR."
     )]
     PdfNoText,
+    #[error(
+        "The text of this PDF cannot be read, because its fonts do not say which letters they show."
+    )]
+    PdfUnknownLetters,
     /// A cell past the last worksheet column. The reference's cell address decoder throws this.
     #[error("Out of bounds. Invalid column letter: {0}")]
     ColumnOutOfBounds(String),

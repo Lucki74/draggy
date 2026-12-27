@@ -232,6 +232,12 @@ body.dark,
         font-family: var(--font-mono);
         font-variant-ligatures: none;
     }
+
+    /* WebKitGTK loads the system's icons for this cross before it shows the field, and the window stands still for
+     * about two seconds. One of our own costs the same. */
+    input[type="search"]::-webkit-search-cancel-button {
+        display: none;
+    }
 }
 
 /* The toolbar view grows over the page to fit an open menu, so anything it does not draw
@@ -316,6 +322,11 @@ body.browser-bar {
     text-underline-offset: 3px;
     transition: text-decoration-color 120ms;
 }
+/* One without an address leads nowhere: a link still being written, or one that was not safe to keep. */
+.markdown-body a:not([href]) {
+    color: inherit;
+    text-decoration: none;
+}
 .markdown-body a:hover {
     text-decoration-color: currentColor;
 }
@@ -342,7 +353,8 @@ body.browser-bar {
 [align="left"] {
     text-align: left;
 }
-.markdown-body :not(pre) > code {
+/* Code in a line of text. The highlighter's own <code> names its language and stands in a <div>. */
+.markdown-body :not(pre) > code:not([class*="language-"]) {
     background-color: var(--surface-raised);
     color: var(--text-primary);
     @apply px-1.5 py-0.5 rounded-xs text-[0.875em] font-mono;
@@ -971,8 +983,7 @@ main h2:focus {
   }
 }
 
-.step-fade,
-.soft-words .stream-word {
+.step-fade {
   animation: step-fade 0.24s linear backwards;
 }
 @keyframes step-fade {
@@ -982,23 +993,22 @@ main h2:focus {
 }
 @media (prefers-reduced-motion: reduce) {
   .step-fade,
-  .soft-words .stream-word,
   .stream-word {
     animation: none;
   }
 }
 
-/* The turn rail: one hairline, a node per step, and only the live node in the accent. */
+/* A reply's steps one under another, each with its icon before the line. */
 .rail {
-  padding-block: 8px 6px;
+  padding-block: 2px;
+  /* A message clips at its edges, which would cut the focus ring of a line that runs all the way across. */
+  padding-inline-end: 4px;
 }
 /* A rail that ends its block leaves the gap to whatever holds it, so margins do not stack. */
 .rail:last-child {
   margin-bottom: 0;
 }
 .rail-item {
-  --rail-x: 7.5px;
-  --rail-y: 12px;
   --rail-open: 0.45s;
   position: relative;
   display: grid;
@@ -1015,60 +1025,31 @@ main h2:focus {
 }
 .rail-pad {
   padding-inline-start: 24px;
-  padding-block-end: 8px;
+  padding-block: 3px;
+}
+.rail-item.k-card .rail-pad {
+  padding-inline-start: 0;
+  padding-block: 5px;
 }
 .rail-pad > * {
   margin-block: 0;
-}
-.rail-item.k-think .rail-pad,
-.rail-item.k-card .rail-pad {
-  padding-block-end: 10px;
 }
 /* The rail draws each step's mark, so details line up with the step's own text. */
 .rail-pad .ms-5 {
   margin-inline-start: 0;
 }
-.rail-item::before {
-  content: "";
+.rail-icon {
   position: absolute;
-  inset-inline-start: calc(var(--rail-x) - 0.5px);
-  inset-block: 0;
-  width: 1px;
-  background: var(--rule);
+  inset-inline-start: 0;
+  inset-block-start: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+  color: var(--text-tertiary);
 }
-.rail-item.rail-first::before {
-  inset-block-start: var(--rail-y);
-}
-.rail-item.rail-last::before {
-  inset-block-end: auto;
-  block-size: var(--rail-y);
-}
-.rail-item.rail-first.rail-last::before {
-  display: none;
-}
-.rail-item.rail-last.is-live::before {
-  background: linear-gradient(var(--rule), color-mix(in srgb, var(--accent) 70%, transparent));
-}
-/* An open chain with a rail right after it: one line runs through both, with no break between them. */
-.fold-joins:has(.rail) {
-  margin-block-end: 0;
-}
-.fold-joins .rail {
-  margin-block-end: 0;
-  padding-block-end: 0;
-}
-.fold-joins .rail-item:last-child::before,
-.fold-joins:has(.rail) + .rail > .rail-item:first-child::before {
-  display: block;
-  inset-block: 0;
-  block-size: auto;
-}
-.fold-joins:has(.rail) + .rail {
-  padding-block-start: 0;
-}
-.fold-joins:has(.rail) + .rail > .rail-item:first-child.rail-last::before {
-  inset-block-end: auto;
-  block-size: var(--rail-y);
+.rail-item.is-failed .rail-icon {
+  color: var(--danger);
 }
 .rail-item.rail-gone {
   grid-template-rows: 0fr;
@@ -1077,68 +1058,6 @@ main h2:focus {
 .rail-item.rail-gone > .rail-body {
   overflow: hidden;
   transition: none;
-}
-.rail-item.k-card {
-  --rail-y: 17px;
-}
-.rail-node {
-  position: absolute;
-  z-index: 1;
-  inset-inline-start: calc(var(--rail-x) - 3.5px);
-  inset-block-start: calc(var(--rail-y) - 3.5px);
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-  opacity: 0.5;
-  transition: background-color 0.4s, opacity 0.4s;
-}
-.rail-item.k-think .rail-node {
-  opacity: 0.3;
-}
-.rail-item.is-live .rail-node {
-  background: var(--accent);
-  opacity: 1;
-  animation: rail-breathe 1.8s ease-out infinite;
-}
-.rail-item.is-failed .rail-node {
-  display: grid;
-  place-items: center;
-  width: 11px;
-  height: 11px;
-  inset-inline-start: calc(var(--rail-x) - 5.5px);
-  inset-block-start: calc(var(--rail-y) - 5.5px);
-  background: none;
-  color: var(--danger);
-  opacity: 1;
-}
-.rail-item.k-counter .rail-node {
-  width: 9px;
-  height: 9px;
-  inset-inline-start: calc(var(--rail-x) - 4.5px);
-  inset-block-start: calc(var(--rail-y) - 4.5px);
-  background: none;
-  border: 1px solid var(--text-tertiary);
-  opacity: 0.6;
-}
-@keyframes rail-breathe {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
-  }
-  70%,
-  100% {
-    box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent);
-  }
-}
-/* While a turn runs the live step reads larger and the finished ones step back. */
-.rail-running .rail-item.is-live .rail-row {
-  font-size: 0.875rem;
-  color: var(--text-primary);
-}
-.rail-running .rail-item.is-done .rail-row,
-.rail-running .rail-item.is-done .thought {
-  opacity: 0.62;
-  transition: opacity 0.5s;
 }
 /* A step's caret shows on hover and while its details are open. */
 .step-caret {
@@ -1172,23 +1091,41 @@ main h2:focus {
   line-height: 1.25rem;
   color: var(--text-secondary);
 }
-/* A thought while it streams: the newest three lines, the older ones fading out at the top. */
-.thought-tail {
-  max-height: 60px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  overflow: hidden;
+/* The box a row opens to. It scrolls inside and hands nothing on to the transcript at its ends. */
+.step-box.is-limited {
+  --fade-above: 0px;
+  --fade-below: 0px;
+  max-height: min(18rem, 45vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 12px;
+  scrollbar-gutter: stable;
+  -webkit-mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
+  mask-image: linear-gradient(transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
 }
-.thought-tail.is-over {
-  -webkit-mask-image: linear-gradient(transparent, #000 26px);
-  mask-image: linear-gradient(transparent, #000 26px);
+/* As narrow as the limited box with its scrollbar, so "Show all" breaks no line anew and the text stays put. */
+.step-box.is-full {
+  padding-inline-end: 20px;
 }
-.thought-brief {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.step-box.more-above {
+  --fade-above: 20px;
+}
+.step-box.more-below {
+  --fade-below: 28px;
+}
+.step-box {
+  /* Room for the ring when Tab scrolls the box to an edge of the transcript. */
+  scroll-margin-block: 4px;
+}
+/* Drawn around the box, since the mask that fades its edges would hide a ring of its own. */
+.step-box:focus-visible {
+  outline: none;
+}
+.step-ring:has(> .step-box:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
 }
 /* Code never scrolls sideways: a long line wraps under itself, indented past its own indent. */
 .code-wrap > *,
@@ -1202,8 +1139,6 @@ main h2:focus {
 @media (prefers-reduced-motion: reduce) {
   .rail-item,
   .rail-item > .rail-body,
-  .rail-node,
-  .rail-item.is-live .rail-node,
   .live-sweep {
     animation: none;
     transition: none;
@@ -1258,13 +1193,13 @@ main h2:focus {
   .img-inline, .img-thumb.reveal img { animation: none; }
 }
 
-/* Effort gauge. Cells fill from the bottom; a cell going out fades over 150ms. */
-/* The level chip crosses the line between the button rail and the message box, level with the top lit cell.
-   The line is 9px past the gauge's edge; the chip starts 4px after the gauge so it never covers a cell. */
+/* Effort gauge. Cells fill from the start of the row; a cell going out fades over 150ms. */
+/* The level chip stands beside the gauge, so it covers neither a cell nor the text above the row. */
 .effort-label {
     position: absolute;
     z-index: 10;
     inset-inline-start: calc(100% + 4px);
+    top: calc(50% - 10px);
     height: 20px;
     padding-inline: 6px;
     border-radius: 2px;
@@ -1277,9 +1212,7 @@ main h2:focus {
     text-transform: uppercase;
     color: #14161a;
     background-color: var(--ember-2);
-    transition:
-        bottom 150ms steps(3, end),
-        background-color 150ms steps(3, end);
+    transition: background-color 150ms steps(3, end);
     pointer-events: none;
     white-space: nowrap;
 }
@@ -1297,8 +1230,8 @@ main h2:focus {
 .effort-cell {
     position: relative;
     display: block;
-    width: 18px;
-    height: 6px;
+    width: 6px;
+    height: 18px;
     border-radius: 2px;
     background-color: var(--gauge-off);
     background-size: 2px 2px;
@@ -1346,7 +1279,7 @@ main h2:focus {
     pointer-events: none;
 }
 
-/* Ignition, 720ms: cells light bottom-up 70ms apart, Max flares at 280ms, a spark rises from 300ms. */
+/* Ignition, 720ms: cells light one after another 70ms apart, Max flares at 280ms, a spark rises from 300ms. */
 .effort-gauge.is-igniting .effort-cell[data-lit] {
     animation: gauge-light 120ms cubic-bezier(0.23, 1, 0.32, 1) calc(var(--cell) * 70ms) both;
 }
@@ -1358,7 +1291,7 @@ main h2:focus {
 .effort-gauge.is-igniting .effort-cell[data-lit][data-level="max"]::after {
     animation: gauge-spark 380ms steps(6, end) 300ms both;
 }
-/* A rise below Max: each new cell dithers in, 50% then 75% of its pixels, 60ms after the one under it. */
+/* A rise below Max: each new cell dithers in, 50% then 75% of its pixels, 60ms after the one before it. */
 .effort-gauge:not(.is-igniting) .effort-cell[data-lit][data-fresh] {
     animation: gauge-dither 210ms steps(1, end) calc((var(--cell) - var(--from)) * 60ms) both;
 }
@@ -1380,10 +1313,10 @@ main h2:focus {
         background-image: none;
     }
 }
-/* Embers: 2px pixels off the top lit cell, two per level, rising in pixel steps and blinking out. */
+/* Embers: 2px pixels off the last lit cell, two per level, rising in pixel steps and blinking out. */
 .gauge-embers {
     position: absolute;
-    left: 50%;
+    bottom: 25px;
     width: 0;
     height: 0;
     pointer-events: none;

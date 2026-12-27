@@ -326,6 +326,7 @@ fn filled(dir: &Path) -> Storage {
             &[draggy_storage::StoredQueueItem {
                 id: "q1".to_owned(),
                 content: "send later".to_owned(),
+                attachments: None,
                 typed_text: None,
                 agent: None,
             }],

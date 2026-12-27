@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ResearchPage } from "../settings/ResearchPage";
-import { WebSearchPage } from "../settings/GeneralPages";
+import { WebPage } from "../settings/GeneralPages";
 import { followUpTarget, reportOf, runsMatching } from "../research/libraryView";
 import { defaultSettings } from "../app/settings";
 import type { ChatSession } from "../types";
@@ -143,7 +143,7 @@ describe("web settings", () => {
     const status = vi.fn(async () => ({ hasKey: false, keystore: true }));
     const setServiceKey = vi.fn(async () => ({ success: true, kept: true }));
     install({ serviceKeyStatus: status, setServiceKey });
-    render(<WebSearchPage settings={defaultSettings} onUpdate={vi.fn()} t={t} />);
+    render(<WebPage settings={defaultSettings} onUpdate={vi.fn()} t={t} />);
     const field = screen.getByLabelText("openAlexKey") as HTMLInputElement;
     fireEvent.change(field, { target: { value: "oa-key" } });
     status.mockResolvedValue({ hasKey: true, keystore: true });
@@ -157,7 +157,7 @@ describe("web settings", () => {
   it("writes the research defaults to the settings", () => {
     install();
     const onUpdate = vi.fn();
-    render(<WebSearchPage settings={defaultSettings} onUpdate={onUpdate} t={t} />);
+    render(<WebPage settings={defaultSettings} onUpdate={onUpdate} t={t} />);
     fireEvent.click(screen.getByLabelText("researchModelStart"));
     expect(onUpdate).toHaveBeenCalledWith({ researchModelStart: false });
   });

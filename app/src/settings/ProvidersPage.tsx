@@ -7,17 +7,10 @@ import { AccountRow } from "../providers/ProviderAccountRow";
 import { DiscoveredRow, EngineRow, ScanStatus } from "../providers/ProviderLocalRows";
 import type { Pane } from "../providers/providerParts";
 import { InstanceRow } from "../providers/ProviderRows";
+import { serverOf } from "../providers/providerFacts";
 import { useProviders } from "../providers/useProviders";
 
 type Translate = (key: string) => string;
-
-const hostOf = (baseUrl: string) => {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
-  }
-};
 
 const ENGINE = "engine";
 const ADD = "add";
@@ -46,9 +39,9 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
   const local = instances.filter((instance) => instance.kind === "local");
   const keyed = instances.filter((instance) => instance.kind === "cloud");
   const accounts = catalog.filter((entry) => entry.kind === "account");
-  const addedHosts = new Set(local.map((instance) => hostOf(instance.baseUrl)));
-  const runningHosts = new Set(servers.map((server) => hostOf(server.baseUrl)));
-  const found = servers.filter((server) => !addedHosts.has(hostOf(server.baseUrl)));
+  const addedHosts = new Set(instances.map((instance) => serverOf(instance.baseUrl)));
+  const runningHosts = new Set(servers.map((server) => serverOf(server.baseUrl)));
+  const found = servers.filter((server) => !addedHosts.has(serverOf(server.baseUrl)));
 
   // A pick that is gone falls back: a found server once added becomes its provider, anything else the engine.
   const keys = new Set([
@@ -58,7 +51,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
     ...found.map((server) => FOUND + server.baseUrl),
     ...accounts.map((entry) => ACCOUNT + entry.id),
   ]);
-  const promoted = picked.startsWith(FOUND) ? local.find((instance) => hostOf(instance.baseUrl) === hostOf(picked.slice(FOUND.length)))?.id : undefined;
+  const promoted = picked.startsWith(FOUND) ? instances.find((instance) => serverOf(instance.baseUrl) === serverOf(picked.slice(FOUND.length)))?.id : undefined;
   const selected = keys.has(picked) ? picked : (promoted ?? ENGINE);
   const pane = (key: string): Pane => ({ selected: selected === key, select: () => setPicked(key), target });
 
@@ -78,7 +71,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
                   key={instance.id}
                   instance={instance}
                   entry={entryOf(instance.type)}
-                  running={scanning ? undefined : runningHosts.has(hostOf(instance.baseUrl))}
+                  running={scanning ? undefined : runningHosts.has(serverOf(instance.baseUrl))}
                   providers={providers}
                   pane={pane(instance.id)}
                   t={t}

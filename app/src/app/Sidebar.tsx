@@ -6,6 +6,7 @@ import { Icon, type IconName } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
+import { Kbd } from "../ui/Kbd";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { ConfirmDialog } from "../settings/Controls";
 import { SessionViewMenu } from "./SessionViewMenu";
@@ -16,6 +17,7 @@ import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
 import { awaitsApproval } from "../agent/allSteps";
+import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } from "../chat/transcriptView";
 import type { SettingsTab } from "../settings/pages";
 import { composing, keyLabel } from "../ui/shortcuts";
 
@@ -42,6 +44,10 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
+  /** The view picked for every chat, unset until someone picks one. */
+  transcriptView?: TranscriptView;
+  /** Sets how much of a chat's work the transcripts show. */
+  onChangeChatView?: (view: TranscriptView) => void;
   onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
   onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
   onImportSession?: () => void;
@@ -121,6 +127,8 @@ export function Sidebar({
   onDeleteChat,
   onRenameChat,
   onPinChat,
+  transcriptView,
+  onChangeChatView,
   onExportChat,
   onCopyChat,
   onImportSession,
@@ -315,6 +323,26 @@ export function Sidebar({
     e.preventDefault();
   };
 
+  const transcriptEntries = (session: ChatSession, onChange: (view: TranscriptView) => void): MenuEntry[] => [
+    { type: "separator", id: "sep-transcript" },
+    {
+      type: "heading",
+      id: "transcript",
+      label: (
+        <span className="flex items-center justify-between gap-3">
+          {t("transcript")}
+          <Kbd>{keyLabel("Mod+O")}</Kbd>
+        </span>
+      ),
+    },
+    ...TRANSCRIPT_VIEWS.map((view) => ({
+      id: `transcript-${view}`,
+      label: t(TRANSCRIPT_VIEW_LABEL[view]),
+      checked: viewOf(transcriptView, session) === view,
+      onSelect: () => onChange(view),
+    })),
+  ];
+
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = session.id === currentChatId;
     const isRunning = runningSessionIds.includes(session.id);
@@ -354,6 +382,7 @@ export function Sidebar({
         icon: <Icon name="folder-simple" size={16} />,
         onSelect: () => setMoveFor(session.id),
       },
+      ...(onChangeChatView ? transcriptEntries(session, onChangeChatView) : []),
       { type: "separator", id: "sep" },
       {
         id: "delete",

@@ -13,7 +13,7 @@ import { adoptInstalled, fitsOnDisk, planFirstDownload, type FirstDownloadPlan }
 import { getRecommendedImageModel } from "../images/imageRecommendations";
 import type { AppSettings, BrowserDriverSetup, ModelLocationState, OnboardingPath, SandboxTierId, SystemSpecs } from "../types";
 import { useProviders } from "../providers/useProviders";
-import { canContinue, nextStep, previousStep, stepsFor, type SetupPath, type StepId } from "./flow";
+import { canContinue, nextStep, previousStep, stepsFor, withoutOwnModel, type SetupPath, type StepId } from "./flow";
 import { localeToLanguage } from "./locale";
 import type { FirstDownload } from "./useFirstDownload";
 import DownloadBar from "./DownloadBar";
@@ -40,7 +40,7 @@ import { backendError } from "../backendErrors";
 /** The sidebar's four sections, each over the steps it holds. */
 const SECTIONS: { id: string; label: string; icon: IconName; steps: StepId[] }[] = [
   { id: "welcome", label: "onbNavWelcome", icon: "sparkle", steps: ["welcome", "appearance"] },
-  { id: "brain", label: "onbNavBrain", icon: "brain", steps: ["source", "local", "provider"] },
+  { id: "brain", label: "onbNavBrain", icon: "brain", steps: ["source", "account", "local", "provider"] },
   { id: "extras", label: "onbNavExtras", icon: "puzzle-piece", steps: ["preferences", "browser"] },
   { id: "install", label: "onbNavInstall", icon: "download-simple", steps: ["ready"] },
 ];
@@ -320,7 +320,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     if (!canContinue(step, flowState)) return;
     if (step === "local" && choice) download.chooseModel(choice.reference, choice.installed);
     // The engine still installs for the Library and voice; no model of Draggy's own is fetched.
-    if (step === "provider" && path === "provider") download.withoutModel();
+    if ((step === "account" || step === "provider") && withoutOwnModel(path)) download.withoutModel();
     if (step === "preferences" && surroundings && voice) {
       for (const extra of download.extras) {
         if (extra.kind === "voice" && (!extrasChosen.voice || extra.reference !== voice.reference)) download.dropExtra(extra.reference);
@@ -358,6 +358,11 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   }, [download, finish]);
 
   useEffect(() => {
+    // On the heading: Enter from the choice before must not land on Sign in, which downloads and opens the browser.
+    if (step === "account") {
+      stepRef.current?.querySelector("h1")?.focus();
+      return;
+    }
     // Focus on Download would let Enter start a 200 MB download, so it stays on Continue.
     if (step === "browser") return;
     const timer = setTimeout(() => {
@@ -385,14 +390,18 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
     }
   };
 
+  // Only a model of Draggy's own runs on the engine, so with another one chosen its failure holds nobody up.
+  const engineFailed = download.engine.phase === "error";
+  const engineLater = engineFailed && path !== "local";
+
   const parts: Part[] = [
     {
       id: "engine",
       label: t("onbPartEngine"),
       icon: "cpu" as const,
-      state: phaseState(download.engine.phase),
+      state: engineLater ? "later" : phaseState(download.engine.phase),
       percent: download.engine.percent,
-      error: download.engine.phase === "error" ? t("missingGgufEngine") : undefined,
+      error: engineFailed ? t(engineLater ? "onbEngineLater" : "missingGgufEngine") : undefined,
       onRetry: download.retry,
     },
     ...(download.modelless
@@ -455,7 +464,8 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   }
 
   const open = () => {
-    if (path === "provider") {
+    // With both, Draggy's own model could not answer without the engine, so the app opens on the provider's.
+    if (withoutOwnModel(path) || engineLater) {
       if (providerModel) void finish("provider", providerModel);
     } else if (skipped.has("model") || !download.model.filename) void finish("skipped", "");
     else void finish(path, download.model.filename);
@@ -529,6 +539,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
                 setOnline(null);
                 probeOnline();
               }}
+              accounts={providers.catalog.filter((entry) => entry.kind === "account")}
               servers={providers.servers}
               language={settings.language}
               t={t}
@@ -560,6 +571,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
               t={t}
             />
           )}
+          {step === "account" && <Provider accountsOnly providers={providers} model={providerModel} onModel={setProviderModel} t={t} />}
           {step === "provider" && <Provider providers={providers} model={providerModel} onModel={setProviderModel} t={t} />}
           {step === "preferences" && (
             <Preferences

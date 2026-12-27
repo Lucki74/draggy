@@ -4,7 +4,7 @@ description: "Which model fits your graphics card."
 section: start
 ---
 
-[Embedding models](doc:glossary#embedding-model) are listed as well. They turn text into vectors for the Library, and they cannot hold a conversation.
+[Embedding models](doc:glossary#embedding-model) are listed as well. They turn text into vectors for **Documents** in Settings, and they cannot hold a conversation.
 
 ## Browsing and downloading
 
@@ -72,4 +72,4 @@ The trash button deletes a model, even one a role is using. That role then falls
 
 ## The [talk](doc:glossary#talk) model
 
-[Voice mode](doc:voice) answers with the chat model. To give it another one, pick it in `Settings → Chat → Talk`.
+[Voice mode](doc:voice) answers with the chat model. To give it another one, pick it in `Settings → Talk`.

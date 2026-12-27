@@ -38,7 +38,7 @@ Draggy's builds are not signed with a developer certificate yet, so Windows and 
 
 ## Does it update itself?
 
-Yes. Draggy updates itself on Windows, macOS and Linux from a signed feed. It checks at launch and every six hours. An update found at launch installs in the startup window, unless you pick **Start without updating**. One found later waits in Settings, Updates, and **Update to latest version** appears in the title bar. Nothing downloads until you choose **Install and restart**. Turn off **Auto-update at startup** on that page if you want Draggy to install nothing at launch.
+Yes. Draggy updates itself on Windows, macOS and Linux from a signed feed. It checks at launch and every six hours. An update found at launch installs in the startup window, unless you pick **Start without updating**. One found later waits in Settings, General, under Updates, and **Update to latest version** appears in the title bar. Nothing downloads until you choose **Install and restart**. Turn off **Auto-update at startup** on that page if you want Draggy to install nothing at launch.
 
 ## Which languages does it speak?
 

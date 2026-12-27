@@ -53,13 +53,13 @@ vi.mock("../voice/talkModel", async (importOriginal) => ({
 vi.mock("../voice/reply", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/reply")>()),
   generateReply: (request: Request, events: { onSpeech: (text: string) => void; onSearch: (query: string) => void }) =>
-    new Promise<void>((resolve, reject) => {
+    new Promise((resolve, reject) => {
       request.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
       replies.push({
         request,
         say: events.onSpeech,
         search: () => events.onSearch("q"),
-        finish: resolve,
+        finish: () => resolve({ spoken: "", searched: null, end: { reason: "length", tokens: 200, reasoningChars: 900 } }),
         fail: reject,
       });
     }),
@@ -463,6 +463,28 @@ describe("a conversation on the local voice", () => {
     voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 0.5 });
     play(1);
     expect(filed.at(-1)).toMatchObject({ role: "assistant", text: "About two minutes" });
+  });
+
+  it("says and shows that a reply had no words, and answers the next question", async () => {
+    await open();
+    await hear("how long is the build");
+    replies[0].finish();
+    await settle();
+    const notice = translations.en.voiceNoAnswer;
+    expect(view().error).toBe(notice);
+    expect(api().speakPush.mock.calls.map(([call]) => call.text).join("").trim()).toBe(notice);
+    synthesise(0.5);
+    voice().ttsDone.emit({ turnId: turnId(), totalDurationS: 0.5 });
+    play(1);
+    expect(view().activity).toBe("listening");
+    expect(filed.map((turn) => turn.role)).toEqual(["user"]);
+
+    await hear("and the tests");
+    expect(view().error).toBe("");
+    replies[1].say("Two minutes.");
+    replies[1].finish();
+    await settle();
+    expect(view().error).toBe("");
   });
 
   it("shows why a reply could not be spoken, and keeps its text", async () => {

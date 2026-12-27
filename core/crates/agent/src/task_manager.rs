@@ -817,6 +817,20 @@ impl TaskManager {
     /// Stops a chat: refuses the calls waiting on the user, queues its unread notes, cancels a message waiting in the engine
     /// line and stops its turn and fold. What the turn wrote stays, marked stopped, so it can be carried on.
     pub fn stop(&mut self, chat_id: &str, now: f64, ids: &mut dyn FnMut() -> String) {
+        if self.halt(chat_id, ids) {
+            self.release_engine(now, ids);
+        }
+    }
+
+    /// Lets the chat that has waited longest run, unless a turn still holds the engine.
+    fn release_engine(&mut self, now: f64, ids: &mut dyn FnMut() -> String) {
+        if !self.engine_busy() {
+            self.dispatch_waiting(now, ids);
+        }
+    }
+
+    /// Stops a chat without handing on the engine it held. True when a turn was running.
+    fn halt(&mut self, chat_id: &str, ids: &mut dyn FnMut() -> String) -> bool {
         let refused = self.refuse_waiting(chat_id);
         self.effects.refused.extend(refused);
         self.queue_unread_steers(chat_id, ids);
@@ -827,15 +841,13 @@ impl TaskManager {
             .iter()
             .position(|run| run.chat_id == chat_id)
             .map(|position| self.runs.remove(position));
-        if run.is_some() || was_parked {
+        let was_running = run.is_some();
+        if was_running || was_parked {
             self.end_turn(chat_id, true, false, false);
         }
         if let Some(run) = run {
             run.signal.abort();
             self.live.set(chat_id, None);
-            if !self.engine_busy() {
-                self.dispatch_waiting(now, ids);
-            }
             if let Some(reply) = run.message_id.as_deref().and_then(|id| {
                 self.sessions
                     .get_mut(chat_id)?
@@ -857,6 +869,7 @@ impl TaskManager {
         if let Some(session) = self.sessions.get_mut(chat_id) {
             session.is_generating = false;
         }
+        was_running
     }
 
     /// Stops the chat and drops what it had queued, for a chat that is being deleted.

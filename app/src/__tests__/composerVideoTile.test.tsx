@@ -42,7 +42,8 @@ describe("the + menu", () => {
 
 describe("picking a video and an image together", () => {
   beforeEach(() => {
-    vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close() {} }));
+    vi.stubGlobal("Image", class { decode = async () => {}; });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:shot", revokeObjectURL: () => {} }));
   });
 
   it("imports the video by path, reads the image's bytes, and gives each its tile", async () => {

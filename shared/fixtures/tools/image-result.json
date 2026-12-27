@@ -1,0 +1,95 @@
+{
+  "area": "tools",
+  "description": "What generate_image tells the model once its job has ended. imageId is the ID the picture gets in the chat, reference the picture it started from, target the path asked for in a project.",
+  "cases": [
+    {
+      "name": "a saved picture is shown to the user without the model placing it",
+      "input": {
+        "imageId": "img_1",
+        "title": "Fox in snow",
+        "result": {
+          "success": true,
+          "path": "/p/fox.png",
+          "width": 512,
+          "height": 768,
+          "seed": 9
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): Saved /p/fox.png as img_1 (512x768, seed 9). The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {image}img_1|Fox in snow{image} on a line of its own."
+      }
+    },
+    {
+      "name": "a picture without a title or a size",
+      "input": {
+        "imageId": "img_2",
+        "result": {
+          "success": true,
+          "path": "/p/fox.png"
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): Saved /p/fox.png as img_2. The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {image}img_2|A short title{image} on a line of its own."
+      }
+    },
+    {
+      "name": "a reference that was not used",
+      "input": {
+        "imageId": "img_2",
+        "reference": "img_1",
+        "result": {
+          "success": true,
+          "path": "/p/fox.png",
+          "width": 512,
+          "height": 768,
+          "seed": 9,
+          "referenceDropped": true
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): Saved /p/fox.png as img_2 (512x768, seed 9). The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {image}img_2|A short title{image} on a line of its own. The reference img_1 was not used, because this image model cannot start from a picture or the file was gone, so it was drawn from the prompt alone. Tell the user."
+      }
+    },
+    {
+      "name": "a file that is already there",
+      "input": {
+        "imageId": "img_1",
+        "target": "art/fox.png",
+        "result": {
+          "success": false,
+          "code": "E_EXISTS",
+          "error": "fox.png already exists"
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): art/fox.png already exists. Choose another path, or set overwrite to true only if the user asked to replace it."
+      }
+    },
+    {
+      "name": "a picture the user stopped",
+      "input": {
+        "imageId": "img_1",
+        "result": {
+          "success": false,
+          "code": "E_CANCELLED"
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): The user stopped the image before it was finished."
+      }
+    },
+    {
+      "name": "a picture that failed",
+      "input": {
+        "imageId": "img_1",
+        "result": {
+          "success": false,
+          "code": "E_BUSY"
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): Failed - E_BUSY"
+      }
+    }
+  ]
+}

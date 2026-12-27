@@ -51,6 +51,7 @@ import type { GenerationMetrics } from "../llama";
 import { classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
@@ -76,7 +77,7 @@ export interface TaskHost {
   /** A permission to keep for this workspace, beyond the task that asked. */
   onGrant: (grant: Grant) => void;
   /** A turn that ended on its own, for a conversation nobody may be watching. */
-  onFinished?: (chatId: string) => void;
+  onFinished?: (chatId: string, failed: boolean) => void;
   /** Every turn is over, so nothing is still driving the Browser pane. */
   onIdle?: () => void;
   /** A turn starts with the environment as known now; this may look again in the background for the next one. */
@@ -214,8 +215,10 @@ export interface TaskManager {
   subscribe: (listener: (running: string[]) => void) => () => void;
   /** Holds a message until the running turn ends, then sends it; sends at once when idle. */
   enqueue: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) => void;
-  editQueued: (chatId: string, id: string, content: string) => void;
+  editQueued: (chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) => void;
   removeQueued: (chatId: string, id: string) => void;
+  /** Puts cleared messages back ahead of the queue, each once. They wait there: nothing is sent, and a chat that is gone stays gone. */
+  restoreQueued: (chatId: string, items: QueuedMessage[]) => void;
   moveQueued: (chatId: string, id: string, offset: number) => void;
   /** Stops the turn if one runs and sends this queued message now. */
   sendQueuedNow: (chatId: string, id: string) => void;
@@ -226,7 +229,7 @@ export interface TaskManager {
   /** Takes back a note the running turn has not read yet; false once it was read. */
   unsteer: (chatId: string, index: number) => boolean;
   /** Stops the running turn and sends this in its place. */
-  sendNow: (chatId: string, content: string, attachments?: Attachment[]) => void;
+  sendNow: (chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn) => void;
   /** A message written outside any turn, as Talk mode keeps a spoken one; only a manager whose chats Rust writes has
    * it. The first one starts the chat with `title`. */
   appendMessage?: (chatId: string, message: Message, title: string) => void;
@@ -338,6 +341,16 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   const queueMap = new Map<string, QueuedMessage[]>(Object.entries(loadQueues()));
   let queueSnapshot: Record<string, QueuedMessage[]> = Object.fromEntries(queueMap);
   const queueListeners = new Set<() => void>();
+  /** Done once the files queued in an earlier run are in the queues, or could not be read. */
+  const filesRead = readFiles(queueSnapshot).then((files) => {
+    if ([...queueMap.values()].flat().some((item) => item.filesUnread)) {
+      for (const [chatId, queue] of queueMap) queueMap.set(chatId, withFiles(queue, files));
+      publishQueues();
+    }
+    return files;
+  });
+  /** The devices paired now, once they are known. */
+  let pairedDevices: string[] | null = null;
   const lastTurn = new Map<string, string>();
   /** Chats whose next send may go over budget: the user chose to continue anyway. */
   const overBudgetOk = new Set<string>();
@@ -376,17 +389,18 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return !chatContexts.has(session.id) && workspaceIdOf(session) !== host.getWorkspaceId();
   }
 
-  /** Chats being read from disk before a turn starts in them. */
+  /** Chats being read from disk, or whose queued files are, before a turn starts in them. */
   const reading = new Set<string>();
 
   /** Reads a chat still on disk before its queue or a finished task starts a turn. False when its messages are here. */
   function readFirst(chatId: string): boolean {
-    if (!host.loadChat || !host.getSession(chatId)?.unloaded) return false;
+    const session = host.getSession(chatId);
+    const unloaded = Boolean(host.loadChat && session?.unloaded);
+    if (!unloaded && !queueOf(chatId)[0]?.filesUnread) return false;
     if (reading.has(chatId)) return true;
     reading.add(chatId);
-    void host
-      .loadChat(chatId)
-      .then((chat) => {
+    void Promise.all([unloaded ? host.loadChat!(chatId) : session, filesRead])
+      .then(([chat]) => {
         // Stopped meanwhile, or unreadable: what waits stays queued.
         if (!reading.delete(chatId) || !chat || runs.has(chatId)) return;
         startWaiting(chatId);
@@ -682,7 +696,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const context = chatContexts.get(chatId);
     if (!context || runs.has(chatId)) return;
     context.onEnded?.(chatId, { aborted: false, failed: true });
-    host.onFinished?.(chatId);
+    host.onFinished?.(chatId, true);
   }
 
   async function run(
@@ -1109,7 +1123,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         // moment folding is free.
         const othersWaiting = waitingTurn.length > 0;
         if (!controller.signal.aborted) {
-          if (!continuing) host.onFinished?.(chatId);
+          if (!continuing) host.onFinished?.(chatId, failed);
           // A reply the context cut resumes at the next window up, ahead of queued messages.
           if (continuing && cutSession && cut && model) {
             growWindow(chatId, model, cut);
@@ -1222,13 +1236,15 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     while (waitingTurn.length > 0 && !engineBusy()) dispatchNext(waitingTurn.shift()!);
   }
 
-  /** A new message from the user. While another chat's turn runs it waits in this chat's queue. */
-  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
+  /** A new message from the user. While another chat's turn runs it waits in this chat's queue, or `ahead` of it. */
+  function send(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string, ahead = false) {
     wakes.delete(chatId);
     stoppedByUser.delete(chatId);
     if (host.oneTurnAtATime && holdsEngine([turnModel(chatId, agent) ?? ""]) && engineBusy() && !runs.has(chatId)) {
-      if (parked.has(chatId) || queueOf(chatId).length > 0) {
-        setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
+      const queue = queueOf(chatId);
+      if (parked.has(chatId) || (queue.length > 0 && !ahead)) {
+        const item = { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) };
+        setQueue(chatId, ahead ? [item, ...queue] : [...queue, item]);
         waitForTurn(chatId);
       } else {
         park(chatId, content, attachments, typedText, agent, deviceId);
@@ -1391,6 +1407,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     if (queue.length === 0) queueMap.delete(chatId);
     else queueMap.set(chatId, queue);
     saveQueue(chatId, queue);
+    publishQueues();
+  }
+
+  function publishQueues() {
     queueSnapshot = Object.fromEntries(queueMap);
     for (const listener of [...queueListeners]) listener();
   }
@@ -1412,8 +1432,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, [...queueOf(chatId), { id: generateId(), content, attachments, typedText, agent, ...(deviceId ? { deviceId } : {}) }]);
   }
 
-  function editQueued(chatId: string, id: string, content: string) {
-    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content } : item)));
+  /** The new wording may be another command, or none, so the typed line and the agent change with it. */
+  function editQueued(chatId: string, id: string, content: string, typedText?: string, agent?: AgentTurn) {
+    setQueue(chatId, queueOf(chatId).map((item) => (item.id === id ? { ...item, content, typedText, agent } : item)));
   }
 
   function removeQueued(chatId: string, id: string) {
@@ -1422,6 +1443,20 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     if (kept.length === before.length) return;
     setQueue(chatId, kept);
     clearIdleWait(chatId);
+  }
+
+  function restoreQueued(chatId: string, items: QueuedMessage[]) {
+    if (!host.getSession(chatId)) return;
+    if (items.some((item) => item.filesUnread)) {
+      void filesRead.then((files) => restoreQueued(chatId, withFiles(items, files)));
+      return;
+    }
+    const queue = queueOf(chatId);
+    const held = new Set(queue.map((item) => item.id));
+    // A device unpaired since the messages were cleared does not get its own back.
+    const revoked = ({ deviceId }: QueuedMessage) => Boolean(deviceId && pairedDevices && !pairedDevices.includes(deviceId));
+    const back = items.filter((item) => !held.has(item.id) && !revoked(item));
+    if (back.length > 0) setQueue(chatId, [...back, ...queue]);
   }
 
   function moveQueued(chatId: string, id: string, offset: number) {
@@ -1434,20 +1469,28 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     setQueue(chatId, queue);
   }
 
+  /** Takes the running turn's place, and the engine with it: chats waiting in line go on waiting. */
   function sendNow(chatId: string, content: string, attachments?: Attachment[], typedText?: string, agent?: AgentTurn, deviceId?: string) {
-    if (runs.has(chatId)) stop(chatId);
-    send(chatId, content, attachments, typedText, agent, deviceId);
+    const stopped = runs.has(chatId) && halt(chatId);
+    send(chatId, content, attachments, typedText, agent, deviceId, true);
+    // The new turn may run in the cloud, or not start at all, and then the engine is free.
+    if (stopped) releaseEngine();
   }
 
   // Sent now as it would be after the turn: with what the user typed and the agent it was queued for.
   function sendQueuedNow(chatId: string, id: string) {
     const item = queueOf(chatId).find((queued) => queued.id === id);
     if (!item) return;
+    if (item.filesUnread) {
+      void filesRead.then(() => sendQueuedNow(chatId, id));
+      return;
+    }
     removeQueued(chatId, id);
     sendNow(chatId, item.content, item.attachments, item.typedText, item.agent, item.deviceId);
   }
 
   function keepDevices(paired: string[]) {
+    pairedDevices = paired;
     const revoked = (deviceId?: string) => deviceId !== undefined && !paired.includes(deviceId);
     for (const [chatId, queue] of [...queueMap]) {
       const kept = queue.filter((item) => !revoked(item.deviceId));
@@ -1647,6 +1690,17 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   }
 
   function stop(chatId: string) {
+    if (halt(chatId)) releaseEngine();
+  }
+
+  /** Lets the chat that has waited longest run, unless a turn still holds the engine. */
+  function releaseEngine() {
+    if (!engineBusy()) dispatchWaiting();
+    if (runs.size === 0) host.onIdle?.();
+  }
+
+  /** Stops a chat without handing on the engine it held. True when a turn was running. */
+  function halt(chatId: string): boolean {
     stoppedByUser.add(chatId);
     reading.delete(chatId);
     // A turn parked on a question cannot notice the abort until the question is
@@ -1665,8 +1719,6 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       runs.delete(chatId);
       setLiveTurn(chatId, null);
       notify();
-      if (!engineBusy()) dispatchWaiting();
-      if (runs.size === 0) host.onIdle?.();
 
       // What it wrote stays, marked as stopped, so it can be carried on.
       const messageId = turnMessage.get(chatId);
@@ -1683,6 +1735,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     heldForProject.delete(chatId);
 
     host.updateSession(chatId, (s) => ({ ...s, isGenerating: false }));
+    return Boolean(controller);
   }
 
   function forget(chatId: string) {
@@ -1737,6 +1790,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     enqueue,
     editQueued,
     removeQueued,
+    restoreQueued,
     moveQueued,
     sendQueuedNow,
     keepDevices,

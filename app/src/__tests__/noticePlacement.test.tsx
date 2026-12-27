@@ -5,9 +5,6 @@ import { CrashNotice } from "../CrashNotice";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Toast } from "../ui/Toast";
-import ProcessFold from "../chat/ProcessFold";
-import { translations } from "../translations";
-import type { SearchStep } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 
 /** Notices and the composer's own controls stay out of each other's way. */
@@ -130,21 +127,6 @@ describe("a choice with long names", () => {
     const classes = screen.getByRole("radiogroup", { name: "Level" }).className;
     expect(classes).toContain("flex-wrap");
     expect(classes).toContain("max-w-full");
-  });
-});
-
-describe("a turn stopped before it did anything", () => {
-  const row = (step: Partial<SearchStep>) => {
-    render(<ProcessFold steps={[{ id: "s1", content: "", isComplete: true, ...step } as SearchStep]} entries={[]} live={false} turnId="t1" view="normal" language="en" t={(key) => translations.en[key] ?? key} />);
-    return screen.getByTestId("process-fold").querySelector("button")!.textContent;
-  };
-
-  it("says the call was declined when it was stopped at an approval", () => {
-    expect(row({ type: "approval", answer: "no" })).toBe("Declined");
-  });
-
-  it("never shows a bare arrow", () => {
-    expect(row({ type: "thinking" })).toBe("Thought for a moment");
   });
 });
 

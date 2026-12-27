@@ -4,6 +4,7 @@
 
 pub(crate) mod account;
 pub(crate) mod adapters;
+mod scan;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::{Discovery, ports as scan_ports};
+use draggy_providers::discovery::{Discovery, targets};
 use draggy_providers::models::{ListError, ModelLister};
 use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
@@ -27,11 +28,6 @@ use super::storage::blocking;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 
-/// The port the local engine listens on by default. Scans skip it.
-const ENGINE_PORT: u16 = 11435;
-/// The api server's default port and the key its settings live under. Scans skip its port too.
-const API_DEFAULT_PORT: u16 = 11500;
-const API_CONFIG_KEY: &str = "apiServer";
 const FIRST_REFRESH: Duration = Duration::from_secs(30);
 const EVERY_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 const MODELS_CHANGED: &str = "providers:models-changed";
@@ -247,18 +243,19 @@ async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn scan(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     blocking(move || {
-        let own = [ENGINE_PORT, api_port(&app)];
         let catalog = active_catalog();
-        let scanned = scan_ports(&catalog, &own, cfg!(debug_assertions));
-        let servers = Discovery::new(AppHttp).scan(&catalog, &scanned, |progress| {
+        let listeners = scan::listeners();
+        let own = scan::own_ports(&app);
+        let asked = targets(&catalog, &listeners, &own, cfg!(debug_assertions));
+        let found = Discovery::new(scan::ScanHttp).scan(&catalog, &asked, |progress| {
             emit(&app, SCAN_PROGRESS, json!(progress));
         });
         diag(&app).info(
             "providers.ipc",
             "scan done",
-            Some(json!({ "servers": servers.len() })),
+            Some(json!({ "servers": found.servers.len(), "asked": asked.len(), "open": found.open, "silent": found.silent.len() })),
         );
-        json!({ "success": true, "servers": servers, "checked": scanned.len() })
+        json!({ "success": true, "servers": found.servers, "checked": found.open, "silent": found.silent })
     })
     .await
 }
@@ -660,24 +657,6 @@ fn kv(app: &AppHandle) -> AppKv {
     }
 }
 
-/// The port the api server is set to, or its default. Scans skip it, as they skip the engine's.
-fn api_port(app: &AppHandle) -> u16 {
-    let raw = app
-        .state::<AppState>()
-        .storage
-        .handle()
-        .and_then(|storage| storage.get_value(API_CONFIG_KEY).ok().flatten());
-    api_port_from(raw.as_deref())
-}
-
-fn api_port_from(raw: Option<&str>) -> u16 {
-    raw.and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.get("port").and_then(Value::as_u64))
-        .and_then(|port| u16::try_from(port).ok())
-        .filter(|port| (1024..=65535).contains(port))
-        .unwrap_or(API_DEFAULT_PORT)
-}
-
 fn keystore_open(app: &AppHandle) -> bool {
     AppKeys { app: app.clone() }.available()
 }
@@ -890,17 +869,5 @@ mod tests {
         assert_eq!(text(&[json!(3)], 0), "");
         assert_eq!(text(&[json!("id")], 0), "id");
         assert_eq!(arg(&[], 2), Value::Null);
-    }
-
-    #[test]
-    fn api_port_comes_from_settings_or_the_default() {
-        assert_eq!(api_port_from(None), 11500);
-        assert_eq!(
-            api_port_from(Some(r#"{"enabled":true,"port":12000}"#)),
-            12000
-        );
-        assert_eq!(api_port_from(Some(r#"{"port":80}"#)), 11500);
-        assert_eq!(api_port_from(Some(r#"{"port":70000}"#)), 11500);
-        assert_eq!(api_port_from(Some("junk")), 11500);
     }
 }

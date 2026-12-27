@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { ExternalLink } from "../ui/ExternalLink";
 import { logSwallow } from "../logger";
+import { shownMessage } from "../agent/turnHistory";
+import type { Message } from "../types";
 
 const SEEN_KEY = "draggy_star_notice";
 const COUNT_KEY = "draggy_star_replies";
@@ -27,28 +29,42 @@ function write(key: string, value: string) {
 
 interface Props {
   generating: boolean;
+  messages: Message[];
   t: (key: string) => string;
 }
 
 /** Shown once, after a few finished replies: a link to the GitHub repo. Nothing is sent unless the user clicks it. */
-export default function StarNotice({ generating, t }: Props) {
+export default function StarNotice({ generating, messages, t }: Props) {
+  const last = messages.findLast((message) => message.role === "assistant" && !message.notice);
+  const reply = last && shownMessage(last);
+  const failed = Boolean(reply?.failed);
+  const finished = Boolean(reply) && !failed && !reply?.stopped && !reply?.interrupted && !reply?.cut && !reply?.ending;
   const [dismissed, setDismissed] = useState(() => read(SEEN_KEY) === "1");
   const [count, setCount] = useState(() => Number(read(COUNT_KEY)) || 0);
+  // An answer that follows an error is relief, not a good moment to ask for something.
+  const [afterError, setAfterError] = useState(false);
   const wasGenerating = useRef(generating);
+  const lastFailed = useRef(false);
 
   useEffect(() => {
-    if (wasGenerating.current && !generating && !dismissed) {
+    const ended = wasGenerating.current && !generating;
+    wasGenerating.current = generating;
+    if (generating) return;
+    if (ended) setAfterError(lastFailed.current);
+    lastFailed.current = failed;
+    if (ended && finished && !dismissed) {
       const next = count + 1;
       write(COUNT_KEY, String(next));
       setCount(next);
     }
-    wasGenerating.current = generating;
-  }, [generating, dismissed, count]);
+  }, [generating, failed, finished, dismissed, count]);
 
   if (
     dismissed ||
     read(SEEN_KEY) === "1" ||
     generating ||
+    failed ||
+    afterError ||
     count < STAR_AFTER ||
     (typeof window !== "undefined" && Boolean((window as unknown as { __DRAGGY_NO_STAR__?: boolean }).__DRAGGY_NO_STAR__))
   ) return null;

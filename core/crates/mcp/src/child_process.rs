@@ -103,12 +103,25 @@ fn start(
     let (events, receiver) = mpsc::unbounded_channel();
     let (line_tx, line_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = oneshot::channel();
+    let (stdout_open, stdout_closed) = oneshot::channel();
     tokio::spawn(write_lines(input, line_rx));
     let readers = vec![
-        tokio::spawn(read_output(stdout, events.clone(), Event::Stdout)),
+        tokio::spawn({
+            let events = events.clone();
+            async move {
+                read_output(stdout, events, Event::Stdout).await;
+                drop(stdout_open);
+            }
+        }),
         tokio::spawn(read_output(stderr, events.clone(), Event::Stderr)),
     ];
-    tokio::spawn(wait_for_exit(child, kill_rx, readers, events));
+    tokio::spawn(wait_for_exit(
+        child,
+        kill_rx,
+        stdout_closed,
+        readers,
+        events,
+    ));
     Ok(ChildProcess {
         input: Mutex::new(Some(line_tx)),
         events: tokio::sync::Mutex::new(receiver),
@@ -222,20 +235,32 @@ fn take_text(pending: &mut Vec<u8>) -> String {
 async fn wait_for_exit(
     mut child: Child,
     kill: oneshot::Receiver<()>,
+    stdout_closed: oneshot::Receiver<()>,
     readers: Vec<JoinHandle<()>>,
     events: mpsc::UnboundedSender<Event>,
 ) {
-    let code = tokio::select! {
-        status = child.wait() => status.ok().and_then(|status| status.code()),
-        _ = kill => {
+    // A server that closed its output can answer nothing more, so one that lives on is ended for its callers' sake.
+    let muted = async {
+        let _ = stdout_closed.await;
+        tokio::time::sleep(DRAIN_LIMIT).await;
+    };
+    let ended = tokio::select! {
+        status = child.wait() => Some(status),
+        _ = kill => None,
+        () = muted => None,
+    };
+    let status = match ended {
+        Some(status) => status,
+        None => {
             // A launcher such as npx, uvx or docker leaves the real server running if only the launcher dies.
             if let Some(pid) = child.id() {
                 kill_tree(pid, false).await;
             }
             let _ = child.start_kill();
-            child.wait().await.ok().and_then(|status| status.code())
+            child.wait().await
         }
     };
+    let code = status.ok().and_then(|status| status.code());
     let _ = tokio::time::timeout(DRAIN_LIMIT, async {
         for reader in readers {
             let _ = reader.await;

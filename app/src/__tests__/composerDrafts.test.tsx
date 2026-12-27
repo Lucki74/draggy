@@ -104,6 +104,25 @@ describe("a draft belongs to its chat", () => {
     expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
   });
 
+  it("so words typed while a new chat's first message goes out stay in the box, and only there", () => {
+    const chat = chatWith([]);
+    const screen = open(chat);
+    act(() => screen.result.current.setInput("and one more thing"));
+    screen.rerender({ chat: { ...chat, messages: [{ id: "m", role: "user", content: "Hi" } as Message] } });
+    expect(screen.result.current.input).toBe("and one more thing");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("");
+  });
+
+  it("so a new chat's draft does not follow into another chat", () => {
+    const screen = open(chatWith([]));
+    act(() => screen.result.current.setInput("for later"));
+    screen.rerender({ chat: chatWith() });
+    expect(screen.result.current.input).toBe("");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("for later");
+  });
+
   it("and keeps text the storage has no room for", () => {
     const [first, second] = [chatWith(), chatWith()];
     const screen = open(first);

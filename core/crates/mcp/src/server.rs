@@ -29,7 +29,7 @@ use crate::ports::Ports;
 use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
 use crate::result::{render_tool_result, widget_uri};
-use crate::signin::vault_key;
+use crate::signin::forget_sign_in;
 use crate::stdio::{Conn, Health};
 
 /// How long a server may take to answer `initialize` and `tools/list`.
@@ -195,16 +195,39 @@ impl LinkError {
     }
 }
 
-/// The way a running server is talked to.
+type RemoteTransport<H> = Transport<H, RemoteCredentials<H>>;
+
+/// The way a running server is talked to. A request changes the HTTP session, so remote calls take turns. A stdio server
+/// answers by id, so its calls share the connection.
 enum Link<H: Http, P: Process> {
-    Http(Box<Transport<H, RemoteCredentials<H>>>),
+    Http(tokio::sync::Mutex<Box<RemoteTransport<H>>>),
     Stdio(Conn<P>),
     /// A link whose answers the test controls: a request waits until the gate is opened.
     #[cfg(test)]
     Gate(Arc<Notify>),
 }
 
-impl<H: Http + Clone + 'static, P: Process> Link<H, P> {
+impl<H: Http, P: Process> Link<H, P> {
+    /// Waits for a turn on a remote server. A stdio server is ready at once, whoever else is waiting on it.
+    async fn open(&self) -> OpenLink<'_, H, P> {
+        match self {
+            Self::Http(transport) => OpenLink::Http(transport.lock().await),
+            Self::Stdio(conn) => OpenLink::Stdio(conn),
+            #[cfg(test)]
+            Self::Gate(gate) => OpenLink::Gate(gate),
+        }
+    }
+}
+
+/// One caller's use of a link, held for as long as its requests belong together.
+enum OpenLink<'a, H: Http, P: Process> {
+    Http(tokio::sync::MutexGuard<'a, Box<RemoteTransport<H>>>),
+    Stdio(&'a Conn<P>),
+    #[cfg(test)]
+    Gate(&'a Notify),
+}
+
+impl<H: Http + Clone + 'static, P: Process> OpenLink<'_, H, P> {
     fn transport(&self) -> &'static str {
         match self {
             Self::Http(_) => "http",
@@ -278,7 +301,7 @@ struct Live<H: Http, P: Process> {
     id: String,
     launch: Arc<Launch>,
     tools: Arc<Mutex<Vec<Value>>>,
-    link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    link: Arc<Link<H, P>>,
     /// The process behind a stdio server. A remote server has none and counts as alive.
     health: Option<Health>,
     /// Told when the listed tools may be out of date.
@@ -304,7 +327,7 @@ fn lock_tools(tools: &Mutex<Vec<Value>>) -> MutexGuard<'_, Vec<Value>> {
 /// Keeps one server's listed tools as the server has them now, until it stops.
 struct ToolWatch<H: Http, P: Process> {
     id: String,
-    link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    link: Arc<Link<H, P>>,
     tools: Arc<Mutex<Vec<Value>>>,
     /// Told when the listed tools may be out of date.
     stale: Arc<Notify>,
@@ -333,9 +356,10 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
             return;
         };
         let mut pause = LISTEN_PAUSE;
+        let mut broken = false;
         loop {
-            let request = match &*self.link.lock().await {
-                Link::Http(transport) => transport.listen_request(self.limit).await,
+            let request = match &*self.link {
+                Link::Http(transport) => transport.lock().await.listen_request(self.limit).await,
                 _ => return,
             };
             let lines = Mutex::new(LineBuffer::default());
@@ -357,16 +381,22 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
                     }
                     // Whatever changed until the next stream is open goes unheard, so the list is read again.
                     self.stale.notify_one();
+                    broken = false;
                 }
                 // The session or the token can be a new one next time, and a busy server can recover.
                 Ok(answer) if !matches!(answer.status, 401 | 404 | 408 | 429 | 500..) => return,
-                Ok(_) | Err(_) => {}
+                Ok(_) => {}
+                Err(_) => broken = true,
             }
             if opened.elapsed() >= MAX_LISTEN_PAUSE {
                 pause = LISTEN_PAUSE;
             }
             tokio::time::sleep(pause).await;
             pause = (pause * 2).min(MAX_LISTEN_PAUSE);
+            // A server that broke off is often restarting, so the list is read again with each new try, not at once.
+            if broken {
+                self.stale.notify_one();
+            }
         }
     }
 
@@ -374,7 +404,7 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
         let mut pause = REFRESH_PAUSE;
         loop {
             self.stale.notified().await;
-            let listed = list_tools(&mut *self.link.lock().await, self.limit).await;
+            let listed = list_tools(&mut self.link.open().await, self.limit).await;
             pause = if self.adopt(listed) {
                 REFRESH_PAUSE
             } else {
@@ -421,7 +451,7 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
 /// The call path of a running server. It holds only the link, so `Servers` is free while a call is in flight.
 pub struct LinkHandle<H: Http, P: Process> {
     id: String,
-    link: Arc<tokio::sync::Mutex<Link<H, P>>>,
+    link: Arc<Link<H, P>>,
     stopped: tokio::sync::watch::Receiver<bool>,
     log: Arc<dyn Log>,
     limits: Limits,
@@ -443,7 +473,7 @@ impl<H: Http + Clone + 'static, P: Process> LinkHandle<H, P> {
     /// Calls a tool and turns its answer into text. A server stopped mid-call answers with an error.
     pub async fn call_tool(&self, tool: &str, args: Value, options: &CallOptions) -> CallOutcome {
         let scope = scope_for(&self.id);
-        let mut link = self.link.lock().await;
+        let mut link = self.link.open().await;
         let transport = link.transport();
         let started = Instant::now();
         self.log.line(
@@ -543,10 +573,10 @@ impl<H: Http + Clone + 'static, P: Process> LinkHandle<H, P> {
         }
     }
 
-    /// One request on the locked link. Gives up as soon as the server is stopped.
+    /// One request on the open link. Gives up as soon as the server is stopped.
     async fn send(
         &self,
-        link: &mut Link<H, P>,
+        link: &mut OpenLink<'_, H, P>,
         method: &str,
         params: Value,
     ) -> Result<Value, LinkError> {
@@ -562,7 +592,7 @@ impl<H: Http + Clone + 'static, P: Process> LinkHandle<H, P> {
 
     async fn read_widget(
         &self,
-        link: &mut Link<H, P>,
+        link: &mut OpenLink<'_, H, P>,
         transport: &str,
         uri: &str,
     ) -> Option<String> {
@@ -801,7 +831,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
         };
         if let Some(live) = late {
             live.stopped.send_replace(true);
-            live.link.lock().await.close().await;
+            live.link.open().await.close().await;
         }
         failed(id, was_stopped(id))
     }
@@ -848,14 +878,14 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
         // A start under way gives its turn back once its process or session is gone.
         let _turn = gate.turn.lock().await;
         if let Some(live) = live {
-            live.link.lock().await.close().await;
+            live.link.open().await.close().await;
         }
         true
     }
 
     /// Forgets a remote server's sign-in and stops it. The record goes first, so a stop never leaves a token behind.
     pub async fn sign_out(&self, id: &str) -> bool {
-        self.ports.vault.remove(&vault_key(id));
+        forget_sign_in(&self.ports, id);
         self.stop(id).await
     }
 
@@ -978,13 +1008,13 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
             tools: Arc::default(),
             health: None,
             tools_changed: transport.tools_changed(),
-            link: Arc::new(tokio::sync::Mutex::new(Link::Http(Box::new(transport)))),
+            link: Arc::new(Link::Http(tokio::sync::Mutex::new(Box::new(transport)))),
             stopped: tokio::sync::watch::channel(false).0,
         };
         let started = Instant::now();
 
         let outcome = {
-            let mut link = live.link.lock().await;
+            let mut link = live.link.open().await;
             let shaken = tokio::select! {
                 biased;
                 _ = stops.changed() => None,
@@ -1115,13 +1145,13 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
             tools: Arc::default(),
             health: Some(conn.health()),
             tools_changed: conn.tools_changed(),
-            link: Arc::new(tokio::sync::Mutex::new(Link::Stdio(conn))),
+            link: Arc::new(Link::Stdio(conn)),
             stopped: tokio::sync::watch::channel(false).0,
         };
         let started = Instant::now();
 
         let outcome = {
-            let mut link = live.link.lock().await;
+            let mut link = live.link.open().await;
             let shaken = tokio::select! {
                 biased;
                 _ = stops.changed() => None,
@@ -1239,9 +1269,8 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
     /// The stdio handshake failed: stderr is usually the only account of why, so its tail goes into the error.
     async fn fail_handshake(&self, live: &Live<H, L::Process>, error: LinkError) -> String {
         let mut detail = String::new();
-        let mut link = live.link.lock().await;
 
-        if let Link::Stdio(conn) = &*link {
+        if let Link::Stdio(conn) = &*live.link {
             detail = stderr_tail(&conn.stderr_text());
             conn.detach();
             if !conn.exit_logged() {
@@ -1257,9 +1286,6 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
                     }),
                 );
             }
-        }
-
-        if let Link::Stdio(conn) = &mut *link {
             conn.join().await;
         }
 
@@ -1293,7 +1319,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
     async fn handshake(
         &self,
         id: &str,
-        link: &mut Link<H, L::Process>,
+        link: &mut OpenLink<'_, H, L::Process>,
         client_version: &str,
     ) -> Result<(Value, Vec<Value>), LinkError> {
         let limit = self.limits.handshake;
@@ -1342,7 +1368,7 @@ struct Listed {
 /// Every page of `tools/list`, all within one `limit`. Trouble after the first page keeps what was listed, since a
 /// server that lists some of its tools is worth more than none.
 async fn list_tools<H: Http + Clone + 'static, P: Process>(
-    link: &mut Link<H, P>,
+    link: &mut OpenLink<'_, H, P>,
     limit: Duration,
 ) -> Result<Listed, LinkError> {
     let deadline = tokio::time::Instant::now() + limit;

@@ -61,7 +61,7 @@ pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
 pub(crate) mod sd;
-mod shell;
+pub(crate) mod shell;
 pub(crate) mod skills;
 mod splash;
 mod staging;

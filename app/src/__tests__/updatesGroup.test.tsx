@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
-import { UpdatesPage } from "../settings/UpdatesPage";
+import { UpdatesGroup } from "../settings/UpdatesGroup";
 import { updatesKind, whenText } from "../settings/updatesState";
 import { useRecheckOnline } from "../app/useRecheckOnline";
 import { translations } from "../translations";
@@ -16,7 +16,7 @@ vi.mock("../storage", async (original) => ({
   flushSessionSaves: saves.flush,
 }));
 
-/** The Updates tab: each state the main process can report and the versions of each part. */
+/** Updates in General: each state the main process can report and the versions of each part. */
 
 const t = (key: string) => translations.en[key] ?? key;
 
@@ -90,13 +90,13 @@ afterEach(() => {
 
 async function show(state: Partial<UpdaterState>) {
   api.state = base(state);
-  render(<UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />);
+  render(<UpdatesGroup settings={settings} onUpdate={onUpdate} t={t} />);
   await screen.findByText("trixie-20261130");
 }
 
 const push = (state: Partial<UpdaterState>) => act(async () => listeners.forEach((listener) => listener(base(state))));
 
-describe("the Updates tab", () => {
+describe("the Updates section", () => {
   it("says Draggy is up to date and when it last checked", async () => {
     const checked = at(0, 14, 32);
     await show({ status: "current", checkedAt: checked });
@@ -329,7 +329,7 @@ describe("the Updates tab", () => {
     api.image = null;
     api.engineBuild = null;
     api.state = base({});
-    render(<UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />);
+    render(<UpdatesGroup settings={settings} onUpdate={onUpdate} t={t} />);
     expect(await screen.findByText("Not installed")).toBeTruthy();
     expect(screen.queryByText("Sandbox image")).toBeNull();
     expect(screen.queryByText(/llama\.cpp/)).toBeNull();

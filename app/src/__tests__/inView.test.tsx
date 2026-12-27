@@ -75,6 +75,33 @@ describe("InView", () => {
     expect((container.firstChild as HTMLElement).style.minHeight).toBe("150px");
   });
 
+  it("lays a new row out in full, and lets the browser skip it once its height is known", () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const watcher = createViewWatcher({ keep: 1 });
+    const { container } = render(
+      <ViewWatcherContext.Provider value={watcher}>
+        <InView estimatedHeight={72}>content</InView>
+      </ViewWatcherContext.Provider>,
+    );
+    const row = container.firstChild as HTMLElement;
+    intersect(true);
+    expect(row.getAttribute("style") ?? "").toBe("");
+
+    rowHeight = 150;
+    intersect(false);
+    expect(screen.getByText("content")).toBeTruthy();
+    expect(row.style.getPropertyValue("contain-intrinsic-size") || row.getAttribute("style")).toContain("150px");
+  });
+
+  it("does not take the estimate of a row that opens out of view for its height", () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    rowHeight = 72;
+    const { container } = render(<InView estimatedHeight={72}>content</InView>);
+    intersect(false);
+    intersect(true);
+    expect((container.firstChild as HTMLElement).getAttribute("style") ?? "").toBe("");
+  });
+
   it("keeps the rows that left last mounted when a list shares its watcher", () => {
     vi.stubGlobal("IntersectionObserver", FakeObserver);
     const watcher = createViewWatcher({ keep: 1 });

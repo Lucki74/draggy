@@ -1,9 +1,9 @@
-//! Sizes up the letter tables (`ToUnicode`) of a PDF's fonts before lopdf reads them, because lopdf goes through every
-//! code of a table, however short the table is.
+//! Finds out which letters the codes of a PDF's fonts stand for. The letter tables (`ToUnicode`) are sized up before
+//! lopdf reads them, because lopdf goes through every code of a table, however short the table is.
 
 use std::collections::{HashMap, HashSet};
 
-use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream, dictionary};
 
 /// The most one table may cost to read, counted by [`add_cost`]. A table that names all 65,536 two-byte codes one by one
 /// costs about 1.3 million.
@@ -14,24 +14,86 @@ const MAX_DOCUMENT_COST: usize = 64 * 1024 * 1024;
 #[cfg(test)]
 const MAX_DOCUMENT_COST: usize = 1024 * 1024;
 
-/// The encodings of the fonts read so far, by the font's place in memory, which is the same for every page that uses it.
-#[derive(Default)]
-pub(crate) struct Encodings<'a>(HashMap<*const Dictionary, Option<Encoding<'a>>>);
+/// How the codes in a font's strings become text.
+pub(crate) enum Letters<'a> {
+    /// The font's own table from codes to text. For a code it leaves out, the letter the font's encoding names, if any.
+    Table(Encoding<'a>, Option<Encoding<'a>>),
+    Named(Encoding<'a>),
+    /// The codes only number the font's glyphs, so nothing says which letters they are.
+    Unknown,
+}
 
-impl<'a> Encodings<'a> {
-    /// Reads the encoding of `font`, unless an earlier page already did.
+impl<'a> Letters<'a> {
+    fn new(document: &'a Document, font: &'a Dictionary) -> Self {
+        let table = read_table(document, font);
+        if is_composite(font) {
+            // Its codes are longer than one byte, and these are the only names for them that lopdf knows.
+            let name = font.get_deref(b"Encoding", document);
+            return match (table, name.and_then(Object::as_name)) {
+                (Some(table), _) => Self::Table(table, None),
+                (None, Ok(name @ (b"UniGB-UCS2-H" | b"UniGB-UTF16-H"))) => {
+                    Self::Named(Encoding::SimpleEncoding(name))
+                }
+                _ => Self::Unknown,
+            };
+        }
+        // The glyph names of a Type 3 font are its own.
+        let own_names = matches!(font.get(b"Subtype").and_then(Object::as_name), Ok(b"Type3"));
+        if let Some(table) = table {
+            let names = (font.has(b"Encoding") && !own_names)
+                .then(|| read_encoding(document, font))
+                .flatten()
+                .filter(|names| !matches!(names, Encoding::UnicodeMapEncoding(_)));
+            return Self::Table(table, names);
+        }
+        match read_encoding(document, font) {
+            // The table is damaged, and what lopdf offers in place of the glyph names is a guess.
+            Some(Encoding::OneByteEncoding(_)) if own_names && font.has(b"ToUnicode") => {
+                Self::Unknown
+            }
+            Some(encoding) => Self::Named(encoding),
+            None => Self::Unknown,
+        }
+    }
+}
+
+fn is_composite(font: &Dictionary) -> bool {
+    matches!(font.get(b"Subtype").and_then(Object::as_name), Ok(b"Type0"))
+}
+
+/// The letter table of `font`. lopdf reads it only for a font without an encoding, and reads an encoding with a name it
+/// does not know as plain letters, which are the wrong ones. So it gets the table alone.
+fn read_table<'a>(document: &Document, font: &Dictionary) -> Option<Encoding<'a>> {
+    let table = font.get(b"ToUnicode").and_then(Object::as_reference).ok()?;
+    let table_only = dictionary! { "Type" => "Font", "ToUnicode" => table };
+    match read_encoding(document, &table_only)? {
+        Encoding::UnicodeMapEncoding(table) => Some(Encoding::UnicodeMapEncoding(table)),
+        _ => None,
+    }
+}
+
+fn read_encoding<'a>(document: &'a Document, font: &'a Dictionary) -> Option<Encoding<'a>> {
+    let mut encoding = font
+        .get_font_encoding_with_limit(document, MAX_TABLE_COST)
+        .ok()?;
+    drop_reverse_list(&mut encoding);
+    Some(encoding)
+}
+
+/// The letters of the fonts read so far, by the font's place in memory, which is the same for every page that uses it.
+#[derive(Default)]
+pub(crate) struct FontLetters<'a>(HashMap<*const Dictionary, Letters<'a>>);
+
+impl<'a> FontLetters<'a> {
+    /// Reads the letters of `font`, unless an earlier page already did.
     pub(crate) fn read(&mut self, document: &'a Document, font: &'a Dictionary) {
-        self.0.entry(std::ptr::from_ref(font)).or_insert_with(|| {
-            let mut encoding = font
-                .get_font_encoding_with_limit(document, MAX_TABLE_COST)
-                .ok()?;
-            drop_reverse_list(&mut encoding);
-            Some(encoding)
-        });
+        self.0
+            .entry(std::ptr::from_ref(font))
+            .or_insert_with(|| Letters::new(document, font));
     }
 
-    pub(crate) fn get(&self, font: &Dictionary) -> Option<&Encoding<'a>> {
-        self.0.get(&std::ptr::from_ref(font))?.as_ref()
+    pub(crate) fn get(&self, font: &Dictionary) -> Option<&Letters<'a>> {
+        self.0.get(&std::ptr::from_ref(font))
     }
 }
 
@@ -82,9 +144,11 @@ pub(crate) fn limit_tables(document: &mut Document, pages: &[ObjectId]) -> usize
                     fits.then_some(cost)
                 });
             }
+            // The encoding of a font that is not composite may lead lopdf to the table a second time.
+            let reads = if is_composite(font) { 1 } else { 2 };
             let left = match costs.get(&id) {
                 Some(None) => continue,
-                Some(Some(cost)) => budget.checked_sub(*cost),
+                Some(Some(cost)) => budget.checked_sub(*cost * reads),
                 None => None,
             };
             if let Some(left) = left {
@@ -202,8 +266,24 @@ mod tests {
     }
 
     #[test]
+    fn a_font_is_read_once_for_all_its_pages() {
+        let document = Document::with_version("1.5");
+        let font = dictionary! { "Type" => "Font" };
+        let mut letters = FontLetters::default();
+        letters.read(&document, &font);
+        assert!(matches!(letters.get(&font), Some(Letters::Named(_))));
+
+        // A second read would bring the encoding back.
+        letters
+            .0
+            .values_mut()
+            .for_each(|letters| *letters = Letters::Unknown);
+        letters.read(&document, &font);
+        assert!(matches!(letters.get(&font), Some(Letters::Unknown)));
+    }
+
+    #[test]
     fn a_font_keeps_its_letter_names_without_the_reverse_list() {
-        use lopdf::dictionary;
         let names = ["ffi", "Lslash"].map(|name| Object::Name(name.into()));
         let font = dictionary! {
             "Type" => "Font",

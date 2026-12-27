@@ -7,7 +7,7 @@ import type { ModelGroup } from "../ai/providers";
 import type { ProviderModel } from "../types";
 
 const model = (instance: string, id: string) => ({ id, ref: `@${instance}/${id}` }) as ProviderModel;
-const openai: ModelGroup = { instanceId: "openai", label: "OpenAI", kind: "cloud", type: "openai", models: [model("openai", "gpt-x")] };
+const openai: ModelGroup = { instanceId: "openai", label: "OpenAI", kind: "cloud", type: "openai", ready: true, models: [model("openai", "gpt-x")] };
 const engine = [
   { id: "a.gguf", label: "a.gguf" },
   { id: "b.gguf", label: "b.gguf" },
@@ -27,13 +27,25 @@ describe("the preferences' model options", () => {
     const onChange = vi.fn();
     const options = [{ id: "", label: "Same as Chat" }, ...withProviderModels(engine, [openai], "Draggy engine")];
     render(<Select label="Model" value="" options={options} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
     const list = screen.getByRole("listbox").textContent ?? "";
     expect(list.indexOf("Draggy engine")).toBeLessThan(list.indexOf("a.gguf"));
     expect(list.indexOf("OpenAI")).toBeLessThan(list.indexOf("gpt-x"));
     expect(list.match(/Draggy engine/g)).toHaveLength(1);
     fireEvent.click(screen.getByRole("option", { name: "gpt-x" }));
     expect(onChange).toHaveBeenCalledWith("@openai/gpt-x");
+  });
+
+  it("show each model's logo before its name, and keep a row without one in line", () => {
+    const options = [{ id: "", label: "Same as Chat" }, ...withProviderModels([{ id: "qwen4.gguf", label: "qwen4", model: "qwen4.gguf" }], [openai], "Draggy engine")];
+    render(<Select label="Model" value="@openai/gpt-x" options={options} onChange={() => {}} />);
+    const button = screen.getByRole("combobox", { name: "Model" });
+    expect(button.querySelector('[data-icon="openai"]')).not.toBeNull();
+    fireEvent.click(button);
+    const lead = (name: string) => screen.getByRole("option", { name }).firstElementChild!;
+    expect(lead("qwen4").getAttribute("data-icon")).toBe("qwen");
+    expect(lead("gpt-x").getAttribute("data-icon")).toBe("openai");
+    expect(lead("Same as Chat").textContent).toBe("");
   });
 
   it("come from the enabled providers' ticked models", async () => {
@@ -71,6 +83,6 @@ describe("the preferences' model options", () => {
 
   it("show the saved value while the options are still loading", () => {
     render(<Select label="Model" value="@relay/a" options={[]} onChange={() => {}} />);
-    expect(screen.getByRole("button", { name: "Model" }).textContent).toContain("@relay/a");
+    expect(screen.getByRole("combobox", { name: "Model" }).textContent).toContain("@relay/a");
   });
 });

@@ -181,6 +181,13 @@ export function parseSlashArgument(
   return { id, argument: match[2].trim() };
 }
 
+/** The built-in command a line consists of, like "/model". One that needs a value, or text after the name, makes it a message. */
+export function bareCommand(line: string, surface: "chat" | "code"): string | null {
+  const id = /^\/([a-z-]+)$/i.exec(line)?.[1].toLowerCase();
+  const command = SLASH_COMMANDS.find((one) => one.id === id && (!one.only || one.only === surface));
+  return command && !command.takesArgument ? command.id : null;
+}
+
 /** Keeps a highlighted row inside the list as the list shrinks under it. */
 export function clampSlashIndex(index: number, count: number): number {
   if (count <= 0) return 0;

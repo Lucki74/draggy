@@ -3,3 +3,8 @@
 export function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
 }
+
+/** "ChatGPT or Claude", in the reader's language. */
+export function either(names: string[], language: string): string {
+  return new Intl.ListFormat(language, { type: "disjunction" }).format(names);
+}

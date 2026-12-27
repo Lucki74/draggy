@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
+import { ModelIcon } from "../providers/ModelIcon";
 import { StatusDot } from "../ui/StatusDot";
 import { Badge } from "./Controls";
 import InView from "../chat/InView";
@@ -194,6 +195,7 @@ export default function ModelSearch({ vram, ram, unifiedMemory, phaseFor, onPick
                     className="w-full px-3 py-2.5 text-start outline-none transition-colors hover:bg-surface-raised focus-visible:bg-surface-raised"
                   >
                     <span className="flex items-center gap-2">
+                      <ModelIcon model={id} type="huggingface" name={model.name} />
                       <span className="truncate text-[0.875rem] leading-5 text-text-primary">{model.name}</span>
                       {model.capabilities
                         .filter((capability) => capability !== "completion")

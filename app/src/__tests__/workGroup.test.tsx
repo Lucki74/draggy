@@ -44,6 +44,10 @@ describe("which steps are work", () => {
   });
 });
 
+/** Each listed step's name and state, without the summary above them. */
+const states = (container: HTMLElement) =>
+  [...container.querySelectorAll(".rail-item")].slice(1).map((row) => `${/one\.ts|boom|npm test|two/.exec(row.textContent!)?.[0]} ${row.classList.contains("is-failed") ? "failed" : "done"}`);
+
 const unfold = () => fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
 
 describe("a finished reply with several steps", () => {
@@ -59,11 +63,10 @@ describe("a finished reply with several steps", () => {
     expect(screen.getByText("Final reply.")).toBeTruthy();
   });
 
-  it("puts a quiet node on a finished step and a cross on a failed one", () => {
+  it("tells a failed step from a finished one", () => {
     const { container } = turn("normal", [step("one.ts", "reading"), step("boom", "error")]);
     unfold();
-    expect(container.querySelectorAll(".rail-item.is-done")).toHaveLength(1);
-    expect(container.querySelectorAll(".rail-item.is-failed")).toHaveLength(1);
+    expect(states(container)).toEqual(["one.ts done", "boom failed"]);
     expect(container.querySelectorAll(".step-check")).toHaveLength(0);
   });
 
@@ -80,7 +83,6 @@ describe("a finished reply with several steps", () => {
 
   it("keeps a running search visible until its results arrive", () => {
     turn("normal", [step("Searching for x", "searching", { isComplete: false })]);
-    unfold();
     expect(screen.getByText("Searching for x")).toBeTruthy();
   });
 });
@@ -119,8 +121,7 @@ describe("a finished step", () => {
       step("two", "reading"),
     ]);
     unfold();
-    expect(container.querySelectorAll(".rail-item.is-done")).toHaveLength(1);
-    expect(container.querySelectorAll(".rail-item.is-failed")).toHaveLength(1);
+    expect(states(container)).toEqual(["npm test failed", "two done"]);
   });
 
   it("hides an allowed approval outside the verbose view", () => {
