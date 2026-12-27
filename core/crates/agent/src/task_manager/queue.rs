@@ -150,7 +150,8 @@ impl TaskManager {
         self.set_queue(chat_id, queue);
     }
 
-    /// Stops the chat's running turn, if any, and sends this message in its place.
+    /// Stops the chat's running turn, if any, and sends this message in its place. It takes over the engine too:
+    /// chats waiting in line go on waiting.
     pub fn send_now(
         &mut self,
         chat_id: &str,
@@ -158,10 +159,12 @@ impl TaskManager {
         now: f64,
         ids: &mut dyn FnMut() -> String,
     ) {
-        if self.is_running(chat_id) {
-            self.stop(chat_id, now, ids);
+        let stopped = self.is_running(chat_id) && self.halt(chat_id, ids);
+        self.send_in_order(chat_id, send, true, now, ids);
+        // The new turn may run in the cloud, or not start at all, and then the engine is free.
+        if stopped {
+            self.release_engine(now, ids);
         }
-        self.send(chat_id, send, now, ids);
     }
 
     /// Takes a queued message out of line and sends it now, stopping the running turn. It goes with the typed

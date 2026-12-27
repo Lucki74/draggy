@@ -351,7 +351,7 @@ function Gallery() {
             <QueueComposer initial={[]} />
           </div>
           <div className="rounded-lg bg-surface-canvas pt-4" data-shot="queue-one">
-            <QueueComposer initial={[{ id: "a", content: "Also add a test for the empty case" }]} />
+            <QueueComposer initial={[{ id: "a", content: "Also add a test for the empty case" }]} notes={["Use tabs, not spaces"]} />
           </div>
           <div className="rounded-lg bg-surface-canvas pt-4" data-shot="queue-fr">
             <QueueComposer language="fr" />

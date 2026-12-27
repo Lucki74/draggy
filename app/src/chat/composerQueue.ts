@@ -4,6 +4,8 @@ import type { Attachment, QueuedMessage } from "../types";
 /** Queue of the chat on screen, bound to its id by the app so the composer never acts on another chat. */
 export interface ComposerQueue {
   chatId: string;
+  /** A turn runs in this chat. False while its message only waits behind another chat's turn. */
+  running: boolean;
   queue: QueuedMessage[];
   /** Notes the running turn has not read yet; the transcript shows them as sent. */
   pendingSteers?: string[];

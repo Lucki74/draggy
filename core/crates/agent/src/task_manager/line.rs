@@ -312,20 +312,33 @@ impl TaskManager {
         now: f64,
         ids: &mut dyn FnMut() -> String,
     ) {
+        self.send_in_order(chat_id, send, false, now, ids);
+    }
+
+    /// `send`, where a message that must wait goes `ahead` of the chat's queue or behind it.
+    pub(super) fn send_in_order(
+        &mut self,
+        chat_id: &str,
+        send: Outgoing,
+        ahead: bool,
+        now: f64,
+        ids: &mut dyn FnMut() -> String,
+    ) {
         let local = self.holds_engine(&[self
             .turn_model(chat_id, send.agent.as_ref())
             .unwrap_or_default()]);
         if self.view.one_turn_at_a_time && local && self.engine_busy() && !self.is_running(chat_id)
         {
-            if self.line.is_parked(chat_id) || !self.queue(chat_id).is_empty() {
-                let mut queue = self.queue(chat_id).to_vec();
-                queue.push(QueuedMessage {
+            let mut queue = self.queue(chat_id).to_vec();
+            if self.line.is_parked(chat_id) || (!queue.is_empty() && !ahead) {
+                let item = QueuedMessage {
                     id: ids(),
                     content: send.content,
                     attachments: send.attachments,
                     typed_text: send.typed_text,
                     agent: send.agent,
-                });
+                };
+                queue.insert(if ahead { 0 } else { queue.len() }, item);
                 self.set_queue(chat_id, queue);
                 self.wait_for_turn(chat_id);
             } else {

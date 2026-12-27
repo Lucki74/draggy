@@ -809,6 +809,7 @@ export default function AppShell({
   const composerQueue: ComposerQueue | undefined = queueChatId
     ? {
         chatId: queueChatId,
+        running: runs.running.includes(queueChatId),
         queue: runs.queues[queueChatId] ?? [],
         pendingSteers: runs.pendingSteers[queueChatId] ?? [],
         enqueue: (content, attachments, typedText) =>
