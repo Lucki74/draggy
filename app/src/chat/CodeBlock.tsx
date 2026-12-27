@@ -33,6 +33,13 @@ const CODE_STYLE = {
 export const HEADER_BUTTON =
   "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised";
 
+const CODE_BLOCK = "my-4 rounded-md overflow-hidden border border-rule bg-surface-base";
+const CODE_HEADER = "h-9 ps-4 pe-2 border-b border-rule";
+/** A drawing stands in the chat like the text around it, and its buttons come when the pointer or the focus does. */
+const DRAWN_BLOCK = "group/drawn mt-2 mb-6";
+const DRAWN_HEADER =
+  "h-8 opacity-0 transition-opacity duration-120 group-hover/drawn:opacity-100 group-focus-within/drawn:opacity-100 [@media(hover:none)]:opacity-100";
+
 /** How many lines are coloured together while code is still arriving. */
 const LIVE_CHUNK_LINES = 40;
 
@@ -103,9 +110,9 @@ export const CodeBlock = memo(function CodeBlock({ language, value, live, action
   const grammar = MARKUP.has(language) ? "markup" : language;
 
   return (
-    <div dir="ltr" data-code={language} data-source={drawn ? value : undefined} className="my-4 rounded-md overflow-hidden border border-rule bg-surface-base max-w-full">
-      <div data-copy-skip className="flex items-center justify-between h-9 ps-4 pe-2 border-b border-rule">
-        <span className="font-mono text-[0.75rem] text-text-secondary">{language}</span>
+    <div dir="ltr" data-code={language} data-source={drawn ? value : undefined} className={`max-w-full ${drawn ? DRAWN_BLOCK : CODE_BLOCK}`}>
+      <div data-copy-skip className={`flex items-center justify-between ${drawn ? DRAWN_HEADER : CODE_HEADER}`}>
+        <span className="font-mono text-[0.75rem] text-text-secondary">{drawn ? null : language}</span>
         <div className="flex items-center gap-1">
         {runShell ? (
           <button

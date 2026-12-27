@@ -20,6 +20,7 @@ import { ReloadGuard } from "./reload/ReloadGuard";
 import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
+import { keepFocus } from "./platform/keepFocus";
 import { sendModifierClicksOut } from "./platform/externalLinks";
 import { stayInApp } from "./platform/stayInApp";
 import { undoByKey } from "./platform/undoKeys";
@@ -28,6 +29,7 @@ installGlobalHandlers();
 stayInApp();
 sendModifierClicksOut();
 undoByKey();
+keepFocus();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */

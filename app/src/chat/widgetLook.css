@@ -1,0 +1,69 @@
+/* The controls of the look in widgetLook.ts. Every rule sits in :where(), so any rule of the page itself wins. */
+:where(html) { font: var(--rem)/1.5 var(--font); color: var(--text); background: var(--canvas); -webkit-text-size-adjust: 100%; accent-color: var(--accent); }
+:where(body) { margin: 0; padding: 2px; font-size: 0.9375rem; overflow-wrap: break-word; }
+:where(*, ::before, ::after) { box-sizing: border-box; }
+:where(h1, h2, h3, h4) { margin: 0 0 0.5em; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; text-wrap: balance; }
+:where(h1) { font-size: 1.5rem; }
+:where(h2) { font-size: 1.25rem; }
+:where(h3) { font-size: 1.0625rem; }
+:where(h4) { font-size: 0.9375rem; }
+:where(p, ul, ol, dl, table, pre, blockquote, figure, fieldset, details, article) { margin: 0 0 1rem; }
+/* The last thing one sees: a page usually ends with its script. */
+:where(body > :nth-last-child(1 of :not(script, style)), article > :last-child, section > :last-child, fieldset > :last-child) { margin-bottom: 0; }
+:where(small, figcaption, caption) { font-size: 0.8125rem; color: var(--muted); }
+:where(a) { color: var(--accent-ink); text-underline-offset: 0.15em; }
+:where(hr) { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
+:where(code, kbd, samp, pre) { font-family: var(--mono); font-size: 0.875em; }
+:where(pre) { padding: 0.75rem 1rem; border-radius: var(--radius); background: var(--raised); overflow-x: auto; }
+:where(img, svg, canvas, video) { max-width: 100%; }
+:where(svg text) { fill: currentColor; font-family: inherit; }
+:where(output, td, th, time, meter, progress) { font-variant-numeric: tabular-nums; }
+
+:where(article) { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-large); background: var(--surface); }
+:where(fieldset) { padding: 0; border: 0; min-width: 0; }
+:where(legend) { padding: 0 0 0.375rem; font-size: 0.8125rem; font-weight: 500; color: var(--muted); }
+:where(label) { font-size: 0.875rem; }
+
+:where(button, input, select, textarea) { font: inherit; font-size: 0.875rem; color: inherit; margin: 0; }
+:where(button, input:is([type=button], [type=submit], [type=reset])) { min-height: 2rem; padding: 0 0.875rem; border: 1px solid var(--control); border-radius: 999px; background: var(--surface); font-weight: 500; cursor: pointer; transition: background-color 120ms, opacity 120ms; }
+:where(button:hover, input:is([type=button], [type=reset]):hover) { background: var(--raised); }
+:where(button[type=submit], input[type=submit], button.primary) { border-color: transparent; background: var(--accent); color: var(--accent-text); }
+:where(button[type=submit]:hover, input[type=submit]:hover, button.primary:hover) { background: var(--accent); opacity: 0.9; }
+:where(button[aria-pressed=true], button[aria-selected=true]) { background: var(--text); border-color: var(--text); color: var(--surface); }
+:where(button, input, select, textarea):where(:disabled) { opacity: 0.45; cursor: not-allowed; }
+
+:where(input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=image]), select, textarea) { min-height: 2rem; max-width: 100%; padding: 0.25rem 0.625rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); }
+/* Its own magnifier makes WebKitGTK load the system's icons first, which stops the window for most of a second. */
+:where(input[type=search]) { -webkit-appearance: none; appearance: none; }
+:where(input[type=search])::-webkit-search-decoration, :where(input[type=search])::-webkit-search-results-button, :where(input[type=search])::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+:where(textarea) { width: 100%; min-height: 5rem; padding-block: 0.5rem; resize: vertical; }
+:where(select) { -webkit-appearance: none; appearance: none; padding-inline-end: 1.75rem; background: linear-gradient(45deg, transparent 50%, var(--muted) 50%) calc(100% - 1rem) 55% / 0.3125rem 0.3125rem no-repeat, linear-gradient(-45deg, transparent 50%, var(--muted) 50%) calc(100% - 0.6875rem) 55% / 0.3125rem 0.3125rem no-repeat, var(--surface); }
+:where(select:dir(rtl)) { background-position: 0.6875rem 55%, 1rem 55%, 0 0; }
+:where(::placeholder) { color: var(--muted); opacity: 1; }
+:where(input:is([type=checkbox], [type=radio])) { width: 1rem; height: 1rem; margin: 0 0.375rem 0 0; vertical-align: -0.125rem; }
+:where(progress, meter) { width: 100%; height: 0.5rem; }
+
+:where(input[type=range]) { -webkit-appearance: none; appearance: none; width: 100%; height: 1.5rem; padding: 0; border: 0; background: none; cursor: pointer; }
+:where(input[type=range])::-webkit-slider-runnable-track { height: 0.25rem; border-radius: 999px; background: var(--line-strong); }
+:where(input[type=range])::-webkit-slider-thumb { -webkit-appearance: none; width: 1.125rem; height: 1.125rem; margin-top: -0.4375rem; border: 3px solid var(--surface); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--control); }
+
+:where(table) { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+:where(th, td) { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+:where(thead th) { font-weight: 500; color: var(--muted); border-color: var(--line-strong); white-space: nowrap; }
+:where(th > button) { min-height: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+:where(tbody tr:last-child > *) { border-bottom: 0; }
+
+:where([role=tablist]) { display: flex; gap: 1.25rem; margin-bottom: 1rem; border-bottom: 1px solid var(--line); overflow-x: auto; }
+:where([role=tab]) { min-height: 2.25rem; padding: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); white-space: nowrap; }
+:where([role=tab]:hover) { background: none; color: var(--text); }
+:where([role=tab][aria-selected=true]) { background: none; border-color: var(--accent); color: var(--text); }
+:where(summary) { cursor: pointer; font-weight: 500; }
+
+:where(:focus:not(:focus-visible)) { outline: none; }
+:where(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+:where(html)::-webkit-scrollbar-track { background: var(--canvas); }
+::-webkit-scrollbar-thumb { border-radius: 8px; background: var(--line-strong); }
+@media (max-width: 420px) { :where(th, td) { padding-inline: 0.375rem; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }

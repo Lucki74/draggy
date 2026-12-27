@@ -880,6 +880,7 @@ fn turn_request(
             sandbox_network: in_vm && options.network,
             sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
             browser_absence: None,
+            drawing_scripts: false,
         },
         tools: offered.iter().map(|spec| spec.definition.clone()).collect(),
         prompt_tools: Vec::new(),

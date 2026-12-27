@@ -8,7 +8,7 @@ export type ModelRef =
 import type { Message, ProviderInstance, ProviderModel } from "../types";
 import type { PromptProfile } from "../prompts";
 import { logSwallow, swallowed } from "../logger";
-import { invoke } from "@tauri-apps/api/core";
+import { callAsPage } from "../platform/page";
 
 /** What a provider hands back to be sent again later, tagged with the instance it belongs to. */
 export interface ProviderState {
@@ -197,7 +197,7 @@ export function installChatGateway(): void {
   if (gatewayInstalled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
   gatewayInstalled = true;
   const original = window.fetch.bind(window);
-  const info = invoke<GatewayInfo>("gateway_info");
+  const info = callAsPage<GatewayInfo>("gateway_info");
   info.catch(swallowed("gateway", "chat gateway address unavailable", null));
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const text = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

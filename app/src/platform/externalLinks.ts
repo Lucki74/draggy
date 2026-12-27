@@ -1,9 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
 import { logSwallow } from "../logger";
 
-/** Opens an address in the system browser through the opener plugin. */
+/** Opens an address in the system browser. */
 export function openExternal(url: string): void {
-  invoke("plugin:opener|open_url", { url }).catch((error: unknown) => logSwallow("links", error, "the link stays unopened"));
+  window.draggy?.openLink(url).catch((error: unknown) => logSwallow("links", error, "the link stays unopened"));
 }
 
 /** A Ctrl or Shift click on a web, mail or phone link in the main window goes to the system browser, as the

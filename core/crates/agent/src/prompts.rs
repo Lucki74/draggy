@@ -205,6 +205,10 @@ const BROWSER_CAPABILITY: &str =
 /// In place of `BROWSER_CAPABILITY` when the browser tools are not offered, so the prompt never promises them.
 const NO_BROWSER_CAPABILITY: &str = "It can search the web and read pages.";
 
+/// The part of `CHAT_CAPABILITIES` that says what a drawing in the chat may be made of, where its scripts do not run.
+const DRAWING_PARTS: &str = "inline CSS and SVG, no scripts, no outside files";
+const DRAWING_PARTS_WITH_SCRIPTS: &str = "inline CSS, SVG and scripts, no outside files";
+
 /// `BASE_PROMPT`: the chat prompt, with the chat's capabilities between the head and the tail.
 pub fn base_prompt() -> String {
     [PROMPT_HEAD, CHAT_CAPABILITIES, PROMPT_TAIL].concat()
@@ -296,6 +300,8 @@ pub struct PromptEnvironment {
     pub sandbox_tools: Vec<String>,
     /// Why the agent browser's tools are missing, when the model should hear it.
     pub browser_absence: Option<BrowserAbsence>,
+    /// Whether the scripts of a drawing in the chat run, so the model may write some.
+    pub drawing_scripts: bool,
 }
 
 /// `NotSetUp`: Chrome for Testing has a build for this computer and is not installed, so the prompt says where to set
@@ -477,14 +483,14 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     };
     let browser_absent =
         !matches!(settings.web_mode, WebMode::Off) && environment.browser_absence.is_some();
-    let mut parts: Vec<String> = vec![
-        if browser_absent {
-            base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY)
-        } else {
-            base
-        },
-        format!("Today's date: {}", input.date),
-    ];
+    let mut capable = base;
+    if browser_absent {
+        capable = capable.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY);
+    }
+    if environment.drawing_scripts {
+        capable = capable.replace(DRAWING_PARTS, DRAWING_PARTS_WITH_SCRIPTS);
+    }
+    let mut parts: Vec<String> = vec![capable, format!("Today's date: {}", input.date)];
     let identity = model_identity_note(input.model, input.cloud);
     if !identity.is_empty() {
         parts.push(identity);

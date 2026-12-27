@@ -119,6 +119,7 @@ import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
 import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
+import { runsDrawingScripts } from "../chat/drawing/scripts";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
 import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
@@ -430,6 +431,7 @@ export default function AppShell({
     browserAvailable,
     browserActions: browserAvailable && effectiveSettings.browserActions !== false,
     browserAbsence: browserAbsence(browserStatus),
+    drawingScripts: runsDrawingScripts(effectiveSettings),
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),

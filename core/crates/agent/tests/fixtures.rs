@@ -810,6 +810,7 @@ fn prompts(input: &Value) -> Value {
                         _ => panic!("unknown browserAbsence {value}"),
                     },
                 },
+                drawing_scripts: flag(&input["environment"]["drawingScripts"]),
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {

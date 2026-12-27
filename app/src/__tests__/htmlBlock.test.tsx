@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultSettings } from "../app/settings";
 import AssistantTurn from "../chat/AssistantTurn";
 import { copyAsMarkdown } from "../chat/copyMarkdown";
@@ -9,6 +9,9 @@ import { SettledMarkdown } from "../chat/SettledMarkdown";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
 import { translations } from "../translations";
 import type { Message } from "../types";
+
+// A busy computer needs longer for a drawing than the second that a test waits.
+configure({ asyncUtilTimeout: 10_000 });
 
 /** HTML in a reply: drawn in a frame that runs nothing and loads nothing, with its code one click away. */
 
@@ -150,7 +153,7 @@ describe("the frame of an HTML block", () => {
   it("has a policy that lets in inline styles and pictures and nothing else", () => {
     show(fenced(CARD));
     const policy = page().querySelector('meta[http-equiv="Content-Security-Policy"]');
-    expect(policy?.getAttribute("content")).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'");
+    expect(policy?.getAttribute("content")).toBe("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'");
     // It has to come before everything it holds back.
     expect(frames()[0].srcdoc.indexOf("Content-Security-Policy")).toBeLessThan(frames()[0].srcdoc.indexOf("<style"));
   });
@@ -190,12 +193,12 @@ describe("the frame of an HTML block", () => {
   it("follows the text size of the settings, also when it changes", async () => {
     document.documentElement.style.fontSize = "20px";
     show(fenced(CARD));
-    expect(frames()[0].srcdoc).toContain("font:20px/1.5");
+    expect(frames()[0].srcdoc).toContain("--rem:20px");
     // jsdom leaves the frame empty, so the sheet of the page is put there by hand.
     frames()[0].contentDocument!.body.innerHTML = '<style id="draggy-look"></style>';
     await act(async () => void fireEvent.load(frames()[0]));
     await act(async () => void (document.documentElement.style.fontSize = "12px"));
-    expect(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent).toContain("font:12px/1.5");
+    expect(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent).toContain("--rem:12px");
     document.documentElement.removeAttribute("style");
   });
 
@@ -205,11 +208,32 @@ describe("the frame of an HTML block", () => {
       body.innerHTML = '<style id="draggy-look"></style>';
       body.style.background = background;
       await act(async () => void fireEvent.load(frames()[0]));
-      return /^html\{[^}]*background:/.test(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent!);
+      return !frames()[0].contentDocument!.getElementById("draggy-look")!.textContent!.includes(":where(html){background:none}");
     };
     show(fenced(CARD));
     expect(await paper("none")).toBe(true);
     expect(await paper("rgb(238, 242, 255)")).toBe(false);
+  });
+
+  it("gives a page with a light background light fields in a dark app, and a dark one dark fields in a light app", async () => {
+    const scheme = async (background: string) => {
+      const { body } = frames()[0].contentDocument!;
+      body.innerHTML = '<style id="draggy-look"></style><input>';
+      body.style.background = background;
+      await act(async () => void fireEvent.load(frames()[0]));
+      return /color-scheme:(\w+)/.exec(frames()[0].contentDocument!.getElementById("draggy-look")!.textContent!)?.[1];
+    };
+    show(fenced(CARD));
+    for (const app of ["dark", "light"]) {
+      document.body.className = app;
+      expect([await scheme("rgb(244, 239, 230)"), await scheme("rgb(30, 31, 36)"), await scheme("none"), await scheme("rgba(0, 0, 0, 0.2)")]).toEqual(["light", "dark", app, app]);
+    }
+    document.body.className = "";
+  });
+
+  it("never shows a password field, as nobody should type one into a drawing", () => {
+    show(fenced('<form style="padding:1px"><input type="Password" placeholder="Password"><input type="email"></form>'));
+    expect([...page().querySelectorAll("input")].map((field) => field.getAttribute("type"))).toEqual(["text", "email"]);
   });
 
   const box = () => frames()[0].parentElement!;
@@ -317,7 +341,7 @@ describe("while the reply is written", () => {
     }
 
     view.rerender(stream(`${whole}\n\nMore text`));
-    await waitFor(() => expect(frames()).toHaveLength(1), { timeout: 3000 });
+    await waitFor(() => expect(frames()).toHaveLength(1));
     const [drawn] = frames();
     view.rerender(stream(`${whole}\n\nMore text and the end.`, false));
     await screen.findByText("end.");

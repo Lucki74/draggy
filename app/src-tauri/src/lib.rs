@@ -41,7 +41,7 @@ use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-use app_pages::{Destination, SETUP_QUERY, destination};
+use app_pages::{Destination, SETUP_QUERY, destination, is_main_page, load_target};
 
 pub struct AppState {
     pub agent: Arc<agent::Runs>,
@@ -199,7 +199,7 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .zoom_hotkeys_enabled(true)
             // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
             .disable_drag_drop_handler()
-            .on_navigation(move |url| match destination(url) {
+            .on_navigation(move |url| match load_target(url) {
                 Destination::Window => true,
                 Destination::Nowhere => false,
                 Destination::BrowserPane => {
@@ -217,6 +217,9 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .on_page_load(|window, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     ipc::voice::page_started(window.app_handle());
+                    if is_main_page(payload.url()) {
+                        window.state::<ipc::page_key::PageKey>().page_loads();
+                    }
                 }
             });
     // On Windows and Linux the window is undecorated and the renderer's TitleBar draws the caption
@@ -234,6 +237,11 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     #[cfg(not(target_os = "macos"))]
     {
         window = window.decorations(false);
+    }
+    // WebView2 runs start scripts in frames too, and a frame needs nothing of the app's.
+    #[cfg(windows)]
+    {
+        window = window.initialization_script(FRAMES_HAVE_NO_CHANNEL);
     }
     if let Some(script) = &import {
         window = window.initialization_script(script);
@@ -255,6 +263,13 @@ pub fn show_setup_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     focus_main_window(app);
     Ok(())
 }
+
+#[cfg(windows)]
+const FRAMES_HAVE_NO_CHANNEL: &str = r#"if (window.top !== window && window.chrome) {
+    try { delete window.chrome.webview; } catch {}
+    try { Object.defineProperty(window.chrome, "webview", { value: undefined }); } catch {}
+    try { window.chrome.webview.postMessage = undefined; } catch {}
+}"#;
 
 /// The origin of the app's own pages. WebView2 serves the asset scheme as http://tauri.localhost and
 /// WKWebView and WebKitGTK serve it as tauri://localhost.
@@ -390,6 +405,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(ipc::page_key::PageKey::default())
         .register_uri_scheme_protocol("widget", |_ctx, request| {
             ipc::widgets::serve(&request.uri().to_string())
         })
@@ -411,6 +427,7 @@ pub fn run() {
             )
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::ipc_open,
             ipc::ipc_invoke,
             ipc::ipc_send,
             ipc::ipc_stage,

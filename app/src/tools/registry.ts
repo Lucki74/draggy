@@ -43,6 +43,8 @@ export interface ToolEnvironment {
   /** Why the browser tools are missing, when the model should hear it: Chrome for Testing has a build here and is not
    * installed, so the prompt says where to set it up, or its sandbox cannot start on this system. */
   browserAbsence?: "notSetUp" | "unavailable";
+  /** The scripts of a drawing in the chat run, so the model may write some. */
+  drawingScripts?: boolean;
   /** Whether the agent may use the pane beyond reading and plain clicks: coordinates, hover, drag, scroll and the rest. */
   browserActions?: boolean;
   codeExecution: boolean;

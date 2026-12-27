@@ -1,6 +1,7 @@
 import { attributesOf, bodyOf, dropAttribute, nodesOf, rootOf, tagOf } from "./domMembers";
 import { sanitizeHtml } from "./htmlPreview";
 import { hasOwnLook } from "./rawHtml";
+import { widgetLooks, type WidgetLook } from "./widgetLook";
 
 /** Turns HTML from a reply into a page for a frame that runs no scripts and loads nothing. */
 
@@ -8,15 +9,17 @@ import { hasOwnLook } from "./rawHtml";
 const MAX_CHARS = 200_000;
 const LOOK_ID = "draggy-look";
 
-/** The frame's own wall behind the cleaned markup: styles written in the page, pictures written in the page, nothing else. */
-const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+/** The frame's own wall behind the cleaned markup: styles, pictures and the font written in the page, nothing else. */
+const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
 
 export interface HtmlDrawing {
   /** The whole document of the frame, but for its first colours. */
   page: string;
   /** The code has scripts, and the drawing goes without them. */
   hasScripts: boolean;
-  /** Something is there to see, with a look of its own. If not, the code says more than the drawing. */
+  /** The code says how it looks. If not, it is an example of code. */
+  hasOwnLook: boolean;
+  /** Something is there to see without scripts, with a look of its own. If not, the code says more than the drawing. */
   isFinished: boolean;
 }
 
@@ -58,6 +61,8 @@ export function drawHtml(source: string): HtmlDrawing | null {
   // With its body opened first, or a style at the start would end up in the head.
   const body = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html"));
   dropLinksAndNames(body);
+  // Nobody should type a password into a drawing, so none looks as if it were safe there.
+  for (const field of body.querySelectorAll("input[type=password]")) field.setAttribute("type", "text");
   const hasText = [...body.querySelectorAll("*"), body].some(
     (element) => tagOf(element) !== "style" && nodesOf(element).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
   );
@@ -66,48 +71,38 @@ export function drawHtml(source: string): HtmlDrawing | null {
   return {
     page: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><style id="${LOOK_ID}"></style></head><body${bodyAttributes(written)}>${body.innerHTML}</body></html>`,
     hasScripts: runsScripts(written),
+    hasOwnLook: hasOwnLook(source),
     isFinished: isVisible && hasOwnLook(source),
   };
-}
-
-interface Look {
-  dark: boolean;
-  background: string;
-  text: string;
-  /** What 1rem is, as in the app, so the page follows the text size of the settings. */
-  rem: string;
-}
-
-type Colours = Omit<Look, "rem">;
-const PAPER: Colours = { dark: false, background: "#ffffff", text: "#1a1e24" };
-const NIGHT: Colours = { dark: true, background: "#15171a", text: "#e7eaed" };
-
-/** With a background of its own on <html>, a page's <body> would colour only as far as its text goes. */
-const lookCss = ({ dark, background, text, rem }: Look, hasOwnPaper = false) => `html{color-scheme:${dark ? "dark" : "light"};${hasOwnPaper ? "" : `background:${background};`}color:${text};font:${rem}/1.5 system-ui,sans-serif}
-body{margin:0;font-size:0.875rem;padding:16px;box-sizing:border-box;overflow-wrap:break-word}
-img,svg{max-width:100%}
-a{text-decoration:underline}
-::-webkit-scrollbar{width:8px;height:8px}
-::-webkit-scrollbar-track{background:${background}}
-::-webkit-scrollbar-thumb{background:color-mix(in srgb,${text} 30%,${background});border-radius:8px}`;
-
-/** The look of the app, and the opposite ones for a page that cannot be read in them. */
-function looks(): Look[] {
-  const dark = document.body.classList.contains("dark");
-  const style = getComputedStyle(document.body);
-  const background = style.getPropertyValue("--surface-base").trim();
-  const text = style.getPropertyValue("--text-primary").trim();
-  const [app, other] = dark ? [NIGHT, PAPER] : [PAPER, NIGHT];
-  const rem = getComputedStyle(document.documentElement).fontSize || "1rem";
-  return [{ ...(background && text ? { dark, background, text } : app), rem }, { ...other, rem }];
 }
 
 const EMPTY_LOOK = `<style id="${LOOK_ID}"></style>`;
 
 /** The page with the app's colours in it from the start. */
-export const withFirstLook = (page: string): string => page.replace(EMPTY_LOOK, () => EMPTY_LOOK.replace("><", () => `>${lookCss(looks()[0])}<`));
+export const withFirstLook = (page: string): string => page.replace(EMPTY_LOOK, () => EMPTY_LOOK.replace("><", () => `>${widgetLooks()[0].css}<`) + (fonts ? `<style id="${FONTS_ID}">${fonts}</style>` : ""));
 
-const channels = (color: string) => (/^rgba?\(/.test(color) ? (color.match(/[\d.]+/g) ?? []).map(Number) : null);
+const FONTS_ID = "draggy-fonts";
+let fonts: string | undefined;
+
+/** Puts the fonts of the look into a page that has none yet. False when it has them already. */
+export async function setFonts(page: Document): Promise<boolean> {
+  fonts ??= (await import("./widgetFonts")).WIDGET_FONTS;
+  const look = page.getElementById(LOOK_ID);
+  if (!look || page.getElementById(FONTS_ID)) return false;
+  const sheet = page.createElement("style");
+  sheet.id = FONTS_ID;
+  sheet.textContent = fonts;
+  look.before(sheet);
+  return true;
+}
+
+/** Red, green and blue up to 255, and how solid it is. A mixed colour is given in shares of 1. */
+function channels(color: string): number[] | null {
+  const [, name] = /^(rgba?\(|color\(srgb )/.exec(color) ?? [];
+  if (!name) return null;
+  const parts = (color.slice(name.length).match(/[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+  return name.startsWith("rgb") ? parts : parts.map((part, index) => (index < 3 ? part * 255 : part));
+}
 
 function luminance([red, green, blue]: number[]): number {
   const part = (value: number) => (value / 255 <= 0.04 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
@@ -135,13 +130,27 @@ const SHAPES = "svg text, svg path, svg line, svg polyline, svg polygon, svg rec
 const LOOKED_AT = 400;
 /** Below this, text is as good as invisible. */
 const MIN_CONTRAST = 1.7;
+/** From here on it is easy to read. */
+const EASY_CONTRAST = 2.2;
+/** A colour on its way to another one would be read as the old one. */
+const AT_ONCE = "*{transition:none!important}";
+/** The page gives the look's colours other values. */
+const OWN_COLOURS = /--(?:canvas|surface|raised|text|muted|line|accent|series-\d)\s*:/;
+/** The colours in the style sheet of a look. */
+const VARIABLES = /^:where\(:root\)\{([^}]*)\}/;
+const firm = ({ css }: WidgetLook) => css.replace(VARIABLES, (_, all: string) => `html,body{${all.replace(/;|$/g, "!important;")}}`);
+/** White and black text are read equally well on a colour of this brightness. */
+const MIDDLE = 0.18;
 
 /** Whether some text, or a drawing on a dark page, has nearly the colour of what is behind it. */
-function isUnreadable(page: Document, view: Window, dark: boolean): boolean {
+function isUnreadable(page: Document, view: Window, dark: boolean, least = MIN_CONTRAST): boolean {
   const hides = (element: Element, color: string) => {
     const paint = channels(color);
-    const back = paint && (paint[3] ?? 1) > 0.5 ? behind(element, view) : null;
-    return paint !== null && back !== null && contrast(paint, back) < MIN_CONTRAST;
+    const strength = paint?.[3] ?? 1;
+    // A page may want faint text. The look's own colours must not make any.
+    if (!paint || (strength <= 0.5 && least < EASY_CONTRAST)) return false;
+    const back = behind(element, view);
+    return back !== null && contrast(back.map((part, index) => part + (paint[index] - part) * strength), back) < least;
   };
   const texts = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
   for (let seen = 0; seen < LOOKED_AT && texts.nextNode(); seen++) {
@@ -157,19 +166,30 @@ function isUnreadable(page: Document, view: Window, dark: boolean): boolean {
   });
 }
 
-/** Gives the page its first colours. Most pages are written for black text on white, so one that cannot be read in the
- * app's colours gets the other ones. */
+/** Gives the page its first colours. One with a light or dark background of its own gets fields and buttons that go with
+ * it. Most pages are written for black text on white, so one that cannot be read in its colours gets the other ones. */
 export function paintDrawing(page: Document): void {
   const sheet = page.getElementById(LOOK_ID);
   const view = page.defaultView;
   if (!sheet || !view) return;
-  const { backgroundColor, backgroundImage } = view.getComputedStyle(page.querySelector("body")!);
-  const hasOwnPaper = backgroundImage !== "none" || (channels(backgroundColor)?.[3] ?? 1) > 0.5;
-  const [app, other] = looks();
-  for (const look of [app, other, app]) {
-    sheet.textContent = lookCss(look, hasOwnPaper);
-    if (!isUnreadable(page, view, look.dark)) return;
-  }
+  const looks = widgetLooks();
+  sheet.textContent = looks[0].css + AT_ONCE;
+  const { backgroundColor, backgroundImage } = view.getComputedStyle(bodyOf(page)!);
+  const paper = channels(backgroundColor) ?? [0, 0, 0, 0];
+  const isCard = backgroundImage !== "none" || (paper[3] ?? 1) > 0;
+  if (backgroundImage === "none" && (paper[3] ?? 1) > 0.5 && luminance(paper) < MIDDLE !== looks[0].dark) looks.reverse();
+  let shown = "";
+  const isReadableIn = (look: WidgetLook, css = look.css, least = MIN_CONTRAST) => {
+    shown = isCard ? css + look.card : css;
+    sheet.textContent = shown + AT_ONCE;
+    return !isUnreadable(page, view, look.dark, least);
+  };
+  const chosen = [...looks, looks[0]].find((look) => isReadableIn(look)) ?? looks[0];
+  // A page may mix up text and background when it sets the look's colours itself. It gets ours after all, but only if that
+  // makes all of it easy to read.
+  const isMixedUp = [...page.querySelectorAll("style")].some((style) => style !== sheet && OWN_COLOURS.test(style.textContent!));
+  if (isMixedUp && isUnreadable(page, view, chosen.dark, EASY_CONTRAST) && !looks.some((look) => isReadableIn(look, firm(look), EASY_CONTRAST))) isReadableIn(chosen);
+  sheet.textContent = shown;
 }
 
 /** What a page that fills whatever height it is given gets. */

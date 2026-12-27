@@ -2241,6 +2241,8 @@ export interface AppSettings {
   webMode: "on" | "off";
   /** Lets the agent hover, drag, scroll, pick options, wait and click by position in the browser pane. */
   browserActions?: boolean;
+  /** Runs the scripts of a drawing in the chat, where the system allows it. */
+  drawingScripts?: boolean;
   voiceName: string;
   /** Model that answers in Talk. Empty means automatic, which sizes a small conversational model to
    * the graphics card and downloads it on first use. */
@@ -3314,11 +3316,13 @@ declare global {
       };
 
       widgets: {
-        /** Puts a widget's markup where a frame can load it, once. */
-        stage: (html: string) => Promise<{
+        /** Puts a page where a frame can load it, once. `nonce` is what its scripts carry. */
+        stage: (html: string, nonce: string) => Promise<{
           success: boolean;
           token?: string;
           url?: string;
+          /** Why not. "too large" is the one a person can do something about. */
+          reason?: string;
         }>;
         release: (token: string) => Promise<{ success: boolean }>;
       };
@@ -3409,6 +3413,8 @@ declare global {
       };
 
       appInfo: () => Promise<AppInfo>;
+      /** Opens a web, mail or phone link outside the app, in the system browser or mail program. */
+      openLink: (url: string) => Promise<void>;
       openLogs: () => Promise<string>;
       readLogs: (target: "debug" | "app" | "events", bytes?: number) => Promise<string>;
       getLogLevel: () => Promise<LogLevelState>;

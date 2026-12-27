@@ -569,7 +569,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     },
 
     widgets: {
-      stage: (html) => ipc.invoke("widget:stage", html),
+      stage: (html, nonce) => ipc.invoke("widget:stage", html, nonce),
       release: (token) => ipc.invoke("widget:release", token),
     },
 
@@ -681,6 +681,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     },
 
     appInfo: () => ipc.invoke("app:version"),
+    openLink: (url) => ipc.invoke("app:open-link", url),
     openLogs: () => ipc.invoke("logs:open"),
     readLogs: (target, bytes) => ipc.invoke("logs:tail", target, bytes),
     getLogLevel: () => ipc.invoke("logs:get-level"),

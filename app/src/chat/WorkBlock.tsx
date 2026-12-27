@@ -24,6 +24,7 @@ import { RailContext, leadingSpaces } from "./railContext";
 import { FilePreview } from "./FilePreview";
 import { HtmlBlock } from "./HtmlBlock";
 import { drawHtml } from "./htmlDrawing";
+import { useStartsDrawn } from "./drawing/scripts";
 import ImageCard from "./ImageCard";
 import SubagentCard from "./SubagentCard";
 import { VideoStepFrames } from "./VideoAttachment";
@@ -355,7 +356,7 @@ function FileCard({
   );
   const hasScripts = page?.hasScripts ?? false;
   // Outside a project, a page is there to be looked at, so it is drawn like one in the reply. The file stays.
-  const isDrawing = Boolean(page?.isFinished) && !hasScripts;
+  const isDrawing = useStartsDrawn()(page);
   const viewMode = picked ?? (hasScripts ? "source" : "preview");
   // A finished document opens as its rendered preview; everything else is the raw text in the tail box.
   const showingPreview = canToggle && !writing && viewMode === "preview";
@@ -390,7 +391,7 @@ function FileCard({
         </span>
       </div>
       {isDrawing ? (
-        <HtmlBlock language="html" value={content} />
+        <HtmlBlock key={content} language="html" value={content} />
       ) : (
         <dl className="ms-5 mt-0.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 font-mono text-[0.78125rem] leading-[1.6]">
           <dt className="text-text-tertiary">file</dt>

@@ -8,6 +8,7 @@ import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 const isolatedTests = [
   "src/__tests__/denoise.test.ts",
   "src/__tests__/extensions.test.tsx",
+  "src/__tests__/framePageStart.test.ts",
   "src/__tests__/importTab.test.tsx",
   "src/__tests__/liveContext.test.ts",
   "src/__tests__/mermaidBars.test.ts",
