@@ -31,6 +31,7 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "A server's environment has to be a set of names and values.": "backendMcpEnvironment",
   "Draggy could not save the MCP settings.": "backendMcpNotSaved",
   "Draggy could not save the secret.": "backendSecretNotSaved",
+  "Draggy could not read the saved keys. Try again.": "backendKeysUnread",
   "That server is not a remote one.": "backendMcpNotRemote",
   "Sign-in was refused.": "backendSignInRefused",
   "Sign-in was not finished in time.": "backendSignInTimeout",

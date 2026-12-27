@@ -217,6 +217,11 @@ fn getrandom_bytes(count: usize) -> Result<Vec<u8>, String> {
     Ok(buffer)
 }
 
+/// The keystore's fields for one owner. `None` when they could not be read.
+pub fn saved_fields(app: &AppHandle, owner: &str) -> Option<Map<String, Value>> {
+    with_store(app, |store| store.saved_fields(owner).ok()).flatten()
+}
+
 /// The keystore's fields for one owner. Empty when the keystore is not open.
 pub fn owner_fields(app: &AppHandle, owner: &str) -> Map<String, Value> {
     with_store(app, |store| store.fields(owner)).unwrap_or_default()

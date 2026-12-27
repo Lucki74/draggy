@@ -427,6 +427,8 @@ pub fn run() {
     });
     builder
         .setup(move |app| {
+            // The window stands still while this thread waits.
+            draggy_storage::held::never_wait_on_this_thread();
             let (data_dir, adopted) = match prepare_data_dir(std::env::var_os("APPDATA")) {
                 Ok(prepared) => prepared,
                 // An error returned from here would be a panic, and with no window yet nobody would see it.

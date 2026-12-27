@@ -10,6 +10,8 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::held::{Disk, wait_out};
+
 use super::keyring::{Ask, Keyring, KeyringError, NoKeyring, system_keyring};
 use super::{
     KeyError, ReadOnlyError, WindowsVault, lock_store, read_saved_keys, write_private_atomic,
@@ -232,7 +234,7 @@ pub fn derive(secret: &[u8], machine: &str) -> Zeroizing<[u8; 32]> {
 }
 
 fn read_file(path: &Path) -> Result<KeyFile, String> {
-    match fs::read(path) {
+    match wait_out(&Disk, || fs::read(path)) {
         Ok(bytes) if bytes.len() == SECRET_LEN => Ok(KeyFile::Secret(Zeroizing::new(bytes))),
         // Never replace a damaged secret: what secrets.bin holds would be lost with it.
         Ok(bytes) => entry_in(&bytes)

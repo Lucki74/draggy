@@ -26,6 +26,7 @@ use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::engines::{EngineSetup, embed_server, host_platform};
 use crate::ipc::providers::adapters::AppKeys;
+use crate::ipc::web::keys;
 
 const CONFIG_KEY: &str = "apiServer";
 const KEY_OWNER: &str = "__draggy_api_server";
@@ -290,8 +291,14 @@ fn apply(app: &AppHandle) {
         return;
     }
     if current_key().is_empty() {
-        let key = load_or_make_key(app);
-        *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key;
+        match key_or_new(keys::saved(app, KEY_OWNER), |key| store_key(app, key)) {
+            Ok(key) => *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key,
+            Err(message) => {
+                *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
+                log(app, "warn", "api server has no key", None);
+                return;
+            }
+        }
     }
     let listener = match std::net::TcpListener::bind((HOST, config.port)) {
         Ok(listener) => listener,
@@ -739,17 +746,20 @@ pub(crate) fn new_id() -> String {
     random.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The key lives in the shared keystore under its own owner. Without one, it lasts the launch.
-fn load_or_make_key(app: &AppHandle) -> String {
-    let keys = AppKeys { app: app.clone() };
-    if let Some(saved) = keys.get(KEY_OWNER) {
-        return saved;
+/// The saved key, or a new one handed to `store`. After a failed read there is neither, as programs use the saved one.
+fn key_or_new(
+    saved: Result<Option<String>, String>,
+    store: impl FnOnce(&str),
+) -> Result<String, String> {
+    if let Some(key) = saved? {
+        return Ok(key);
     }
     let key = new_key();
-    store_key(app, &key);
-    key
+    store(&key);
+    Ok(key)
 }
 
+/// The key lives in the shared keystore under its own owner. Without one, it lasts the launch.
 fn store_key(app: &AppHandle, key: &str) {
     let mut keys = AppKeys { app: app.clone() };
     if !keys.set(KEY_OWNER, Some(key)) {
@@ -816,6 +826,26 @@ fn log(app: &AppHandle, level: &str, message: &str, data: Option<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_key_that_could_not_be_read_is_never_replaced() {
+        let answer = key_or_new(Err("held".to_owned()), |_| panic!("a new key was stored"));
+
+        assert_eq!(answer, Err("held".to_owned()));
+    }
+
+    #[test]
+    fn a_key_is_made_and_stored_only_when_none_is_saved() {
+        let saved = key_or_new(Ok(Some("old".to_owned())), |_| {
+            panic!("a new key was stored")
+        });
+        assert_eq!(saved, Ok("old".to_owned()));
+
+        let mut stored = String::new();
+        let made = key_or_new(Ok(None), |key| stored = key.to_owned()).expect("a key");
+        assert_eq!(made, stored);
+        assert!(!made.is_empty());
+    }
 
     #[test]
     fn keeps_only_user_range_ports() {

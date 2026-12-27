@@ -51,8 +51,9 @@ pub struct AppKeys {
 }
 
 impl Keystore for AppKeys {
+    /// Also false while the saved keys cannot be read, so a new key never takes the place of one that was not seen.
     fn available(&self) -> bool {
-        with_store(&self.app, |_| ()).is_some()
+        with_store(&self.app, |store| store.read().is_ok()).unwrap_or(false)
     }
 
     fn get(&self, owner: &str) -> Option<String> {
