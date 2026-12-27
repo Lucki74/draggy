@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import InView from "../chat/InView";
 import { uiLocale } from "../i18n";
 import type { GitFileChange } from "../types";
-import { changedLines, LONG_FILE_LINES, patchOf } from "./changes";
+import { changedLines, LINES, LONG_FILE_LINES, patchOf } from "./changes";
 import type { ParsedFileDiff } from "./diffParser";
 
 interface FileChangesProps {
@@ -19,7 +19,6 @@ interface Loaded {
   diff: string | null;
 }
 
-const LINE_HEIGHT = 20;
 const LINK = "text-text-secondary underline underline-offset-2 hover:text-text-primary";
 const inWords = (count: number) => count.toLocaleString(uiLocale());
 
@@ -65,5 +64,5 @@ export function FileChanges({ change, load, children, t }: FileChangesProps) {
   };
 
   const lines = waits ? 2 : changedLines(change);
-  return <InView estimatedHeight={lines * LINE_HEIGHT}>{body()}</InView>;
+  return <InView estimatedHeight={lines * LINES.rowHeight}>{body()}</InView>;
 }

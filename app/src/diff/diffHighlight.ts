@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { DiffLine, ParsedFileDiff } from "./diffParser";
+import type { DiffLine } from "./diffParser";
 import { SYNTAX_THEME } from "../chat/syntaxTheme";
 import { prismLanguageOf } from "../canvas/drafts";
 

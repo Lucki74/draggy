@@ -1,5 +1,6 @@
 import { memo } from "react";
 import type { DiffLine, ParsedFileDiff } from "./diffParser";
+import { LINES } from "./changes";
 import { InBlocks } from "./InBlocks";
 import { LINE_MARKS, LINE_TINTS, segmentStyle, useDiffHighlight, type Segment } from "./diffHighlight";
 
@@ -21,9 +22,6 @@ export function LineCode({ line, runs, className = "" }: { line: DiffLine; runs?
     </span>
   );
 }
-
-/** How many lines are highlighted and built together, and how tall one is. */
-export const LINES = { size: 100, rowHeight: 20 };
 
 function Lines({ path, lines }: { path: string; lines: DiffLine[] }) {
   const runs = useDiffHighlight(path, lines);

@@ -1,8 +1,9 @@
 import { memo, useMemo } from "react";
 import { hunkToSplitRows, type DiffLine, type ParsedFileDiff, type SplitRow } from "./diffParser";
+import { LINES } from "./changes";
 import { InBlocks } from "./InBlocks";
 import { LINE_MARKS, LINE_TINTS, useDiffHighlight, type Segment } from "./diffHighlight";
-import { LineCode, LINES } from "./UnifiedDiffView";
+import { LineCode } from "./UnifiedDiffView";
 
 interface SplitDiffViewProps {
   fileDiff: ParsedFileDiff;

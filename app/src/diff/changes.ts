@@ -4,6 +4,9 @@ import { parseDiff, type ParsedFileDiff } from "./diffParser";
 /** Changed lines past which a file waits to be asked for, the same number the backend stops at. */
 export const LONG_FILE_LINES = 2000;
 
+/** How many lines are highlighted and built together, and how tall one is in pixels. */
+export const LINES = { size: 100, rowHeight: 20 };
+
 export const changedLines = (change: GitFileChange) => (change.added ?? 0) + (change.removed ?? 0);
 
 /** A change's own patch as the views draw it. A file that turned into a link comes as two patches. */

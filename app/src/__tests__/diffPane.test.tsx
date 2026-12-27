@@ -219,7 +219,10 @@ describe("DiffPane", () => {
 
   it("builds only the lines and files near the view of a very large change", async () => {
     vi.stubGlobal("IntersectionObserver", class {
-      constructor(private readonly tell: (entries: unknown[]) => void) {}
+      private readonly tell: (entries: unknown[]) => void;
+      constructor(tell: (entries: unknown[]) => void) {
+        this.tell = tell;
+      }
       // Only the first block of any run counts as in view.
       observe(target: Element) {
         if (target.previousElementSibling === null) this.tell([{ target, isIntersecting: true, rootBounds: null, boundingClientRect: { height: 0 } }]);
