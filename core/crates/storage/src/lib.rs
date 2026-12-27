@@ -8,6 +8,7 @@ mod chats;
 mod checkpoints;
 mod columns;
 mod export;
+mod import;
 mod js;
 mod kv;
 pub use kv::{read_value, try_read_value};
@@ -36,6 +37,7 @@ pub use chat_writes::{ChatMetaPatch, MessagesSave, PlacedMessage, TurnStateSave}
 pub use chats::{Attachment, Chat, ChatSummary, ListedChat, Message, SearchHit, Stats};
 pub use checkpoints::{Checkpoint, CheckpointInput};
 pub use export::{SESSION_FORMAT, SESSION_VERSION, SessionExport, sha256_hex};
+pub use import::SessionImportError;
 pub use metrics::{Metric, MetricGroup, MetricInput, MetricSummary, MetricUnit};
 pub use queues::StoredQueueItem;
 pub use research::{
@@ -57,6 +59,8 @@ pub enum StorageError {
     Zip(#[from] zip::result::ZipError),
     #[error("stored JSON could not be read: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    SessionImport(#[from] SessionImportError),
     #[error("A workspace needs an id.")]
     WorkspaceIdMissing,
     #[error("The default workspace cannot be removed.")]

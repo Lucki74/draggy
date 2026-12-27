@@ -70,7 +70,7 @@ Enregistrer la modification d'un message que vous avez envoyé revient aussi à 
 
 **Exporter…** dans le menu de session de la barre latérale ouvre **Exporter la discussion**. Choisissez un **Format**, Markdown (`.md`), HTML (`.html`) ou PDF (`.pdf`), et si vous voulez **Inclure les appels d'outils** et **Inclure la réflexion**. Le fichier contient aussi les diffs de code et les mesures de génération.
 
-**Fichier de session**, sous **Plus**, enregistre une archive avec tout ce qu'affiche la conversation : chaque message et ses versions précédentes, les résultats des outils, les pièces jointes et le contenu des fichiers que l'agent a lus ou modifiés. Elle laisse de côté les clés d'API, les réglages, les autorisations accordées et les copies gardées pour **Annuler**. Vérifiez l'archive avant de la partager, car elle contient ce que contenaient ces fichiers.
+**Fichier de session**, sous **Plus**, enregistre une archive avec tout ce qu'affiche la conversation : chaque message et ses versions précédentes, les résultats des outils, les pièces jointes et le contenu des fichiers que l'agent a lus ou modifiés. Elle laisse de côté les clés d'API, les réglages, les autorisations accordées et les copies gardées pour **Annuler**. Vérifiez l'archive avant de la partager, car elle contient ce que contenaient ces fichiers. **Importer une session (.draggy-session)**, un bouton en haut de la barre latérale, en ouvre une.
 
 ## Quand une conversation s'allonge {#long-conversations}
 
