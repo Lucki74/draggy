@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useRef, useState } from "react";
 import Logo from "../Logo";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import { ModelIcon } from "../providers/ModelIcon";
 import { Button as UiButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { FLOAT_CLASSES, useDismiss } from "../ui/float";
@@ -218,6 +219,8 @@ export interface SelectOption {
   hint?: string;
   /** Drawn before the label, in the menu and on the button. */
   leading?: React.ReactNode;
+  /** The option is this model: its logo leads the label, or the one of `groupType`. */
+  model?: string;
   /** A heading shown above the first option of each run with the same group. */
   group?: string;
   /** The provider type whose logo leads the group heading; "draggy" is the local engine. */
@@ -225,6 +228,10 @@ export interface SelectOption {
   /** Shown but not choosable, with its hint saying why. */
   disabled?: boolean;
 }
+
+/** A provider can list hundreds of models, so an option scrolled out of view is not laid out.
+ * The height is an option's own, less its padding. */
+const SKIP_UNSEEN = "[content-visibility:auto] [contain-intrinsic-block-size:auto_1.21875rem]";
 
 /** A choice of many, in a menu. A value missing from the options is still shown, or a removed
  * model would be swapped silently the moment this renders. */
@@ -253,6 +260,9 @@ export function Select({
       ? [{ id: value, label: value }, ...options]
       : options;
   const selected = listed.find((option) => option.id === value);
+  const listsModels = listed.some((option) => option.model);
+  const leadingOf = (option: SelectOption) =>
+    option.model ? <ModelIcon model={option.model} type={option.groupType} name={option.group ?? option.label} /> : option.leading;
 
   return (
     <div className={`relative ${className}`} ref={boxRef}>
@@ -264,7 +274,7 @@ export function Select({
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
-        {selected?.leading}
+        {selected && leadingOf(selected)}
         <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon
           name="caret-down"
@@ -300,9 +310,9 @@ export function Select({
                   onChange(option.id);
                   setOpen(false);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent"
+                className={`${listsModels ? SKIP_UNSEEN : ""} flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent`}
               >
-                {option.leading}
+                {leadingOf(option) ?? (listsModels && <span className="w-4 flex-shrink-0" />)}
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
                 {option.hint && <span className="flex-shrink-0 text-[0.75rem] text-text-tertiary">{option.hint}</span>}
                 <span className="w-4 flex-shrink-0">{option.id === value && <Icon name="check" size={16} />}</span>

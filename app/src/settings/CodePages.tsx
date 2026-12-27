@@ -52,6 +52,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
                 selectableModels(manager.installed).map((entry) => ({
                   id: entry.name,
                   label: entry.name,
+                  model: entry.name,
                   hint: entry.parameterSize,
                 })),
                 providerGroups,

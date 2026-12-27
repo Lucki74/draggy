@@ -1,5 +1,5 @@
 import { ProviderIcon } from "../providers/ProviderIcon";
-import { familyOf } from "./modelFamily";
+import { modelLogo } from "../providers/modelLogo";
 import { useOrgAvatar } from "./useOrgAvatar";
 import { Pairs } from "./Readout";
 import { duration, figurePairs, seriesColor, speedText, type Look } from "./format";
@@ -29,7 +29,7 @@ export function ModelBadge({ name, size = 18 }: { name: string; size?: number })
 
 /** A model's icon: its family's logo, else a cloud provider's, else its Hugging Face organization's avatar. */
 export function ModelMark({ line, size = 18 }: { line: ModelLine; size?: number }) {
-  const family = familyOf(line.name);
+  const family = modelLogo(line.name);
   const provider = !line.local && line.providerType ? line.providerType : null;
   const avatar = useOrgAvatar(family || provider ? null : line.org);
   const box = { width: size, height: size };

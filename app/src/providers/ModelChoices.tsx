@@ -8,6 +8,8 @@ import type { ModelGroup } from "../ai/providers";
 import { selectableModels } from "../modelKinds";
 import { onProvidersChange } from "./useProviders";
 import { ProviderIcon } from "./ProviderIcon";
+import { ModelIcon } from "./ModelIcon";
+import { logoFile, modelLogo } from "./modelLogo";
 import { swallowed } from "../logger";
 import { CapabilityIcons } from "./CapabilityIcons";
 import { sanitizeFavoriteModels } from "./favoriteModels";
@@ -39,6 +41,10 @@ interface Section {
 }
 
 const FAVORITES = "favorites";
+
+/** A row scrolled out of view is not laid out, so a list of hundreds opens at once. The height is a row's own;
+ * the focused row is exempt, or its focus ring would be cut off. */
+const SKIP_UNSEEN = "[content-visibility:auto] [contain-intrinsic-block-size:auto_1.71875rem] focus-within:[content-visibility:visible]";
 
 /** The composer's model list: starred models, the engine's models, then each provider's ticked ones under its name.
  * With no provider on and nothing starred, it stays the flat list it always was. */
@@ -186,11 +192,14 @@ export default function ModelChoices({
   const row = (choice: Choice, section: Section) => {
     const favorite = isFavorite(choice.name);
     const favoriteLabel = favorite ? t("removeFavoriteModel") : t("addFavoriteModel");
+    // Favorites have no provider heading, so the row says where the model runs once its own logo leads.
+    const logo = modelLogo(choice.name);
+    const showSource = section.favorites && logo && logo !== logoFile(choice.providerType ?? "");
     return (
       <div
         key={`${section.key}:${choice.name}`}
         data-model-row
-        className={`group flex items-center gap-1 rounded-xs transition-colors hover:bg-surface-raised focus-within:bg-surface-raised ${
+        className={`${SKIP_UNSEEN} group flex items-center gap-1 rounded-xs transition-colors hover:bg-surface-raised focus-within:bg-surface-raised ${
           picked(choice.name) ? "bg-surface-tint" : ""
         }`}
       >
@@ -203,17 +212,18 @@ export default function ModelChoices({
             onToggleFavorite ? "ps-2 pe-1 py-1" : "px-2 py-1"
           }`}
         >
-          {section.favorites &&
-            (choice.providerType ? (
-              <ProviderIcon type={choice.providerType} name={choice.providerLabel} size="w-3 h-3" />
-            ) : (
-              <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
-            ))}
+          <ModelIcon model={choice.name} type={choice.providerType} name={choice.providerLabel} />
           <span className="flex-1 min-w-0 flex items-baseline gap-1.5">
             <span className="truncate text-[0.8125rem] font-medium text-text-primary">{choice.label}</span>
             {section.favorites && <span className="sr-only">, {choice.providerLabel}</span>}
             {choice.detail && <span className="flex-shrink-0 font-mono text-[0.6875rem] text-text-secondary">{choice.detail}</span>}
           </span>
+          {showSource &&
+            (choice.providerType ? (
+              <ProviderIcon type={choice.providerType} name={choice.providerLabel} size="w-3 h-3" />
+            ) : (
+              <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
+            ))}
           {choice.capabilities && <CapabilityIcons capabilities={choice.capabilities} t={t} size={13} />}
           {picked(choice.name) && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}
         </button>
