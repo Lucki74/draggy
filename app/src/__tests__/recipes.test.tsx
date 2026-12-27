@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { RecipeImportDialog } from "../settings/RecipeImportDialog";
 import { recipeFromChat, recipeFromRoutine, recipeMode, serverConfig, startingValues } from "../routines/recipes";
+import { editAt, switchAt } from "../agent/turnHistory";
 import { sanitizeRoutines, type Routine } from "../routines/store";
 import { translations } from "../translations";
-import type { ChatSession, Recipe } from "../types";
+import type { ChatSession, Message, Recipe } from "../types";
 
 /** Recipes: what a routine or chat exports as, and what an import adds. A server is added only when ticked. */
 
@@ -55,6 +56,13 @@ describe("recipe helpers", () => {
     } as unknown as ChatSession;
     expect(recipeFromChat(session, "plan")).toEqual({ draggyRecipe: 1, name: "Fix", prompt: "fix the tests", permissionMode: "plan" });
     expect(recipeFromChat({ title: "x", messages: [] } as unknown as ChatSession, "ask")).toBeNull();
+  });
+
+  it("takes the wording on screen when the first request was edited", () => {
+    const edited = editAt([{ id: "u1", role: "user", content: "Plan a week in Portugal" }], 0, "Plan three days in Lisbon")!;
+    const promptOf = (messages: Message[]) => recipeFromChat({ title: "Trip", messages } as unknown as ChatSession, "ask")?.prompt;
+    expect(promptOf(edited)).toBe("Plan three days in Lisbon");
+    expect(promptOf(switchAt(edited, 0, 0))).toBe("Plan a week in Portugal");
   });
 
   it("saves a server switched off with empty variables", () => {

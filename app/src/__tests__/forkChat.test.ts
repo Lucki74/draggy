@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatSession, Message } from "../types";
 import { forkAt } from "../chat/fork";
+import { editAt, switchAt } from "../agent/turnHistory";
 
 const user = (id: string, content: string): Message => ({ id, role: "user", content });
 const reply = (id: string, content: string, extra: Partial<Message> = {}): Message => ({
@@ -52,6 +53,15 @@ describe("forkAt", () => {
     const fork = forkAt(s, 1, "chat-2", "Copy", newId);
     expect(fork?.session.messages.map((m) => m.content)).toEqual(["first wording", "answer"]);
     expect(fork?.session.messages[0]).not.toHaveProperty("versions");
+  });
+
+  it("keeps a command's typed line only with the wording it belongs to", () => {
+    const asked: Message = { ...user("u1", "Review the code in src"), typedText: "/review src" };
+    const edited = editAt([asked, reply("a1", "Fine.")], 0, "Review only the tests")!;
+    const copied = (messages: Message[]) => forkAt(session([...messages, user("u2", "more")]), messages.length, "chat-2", "Copy", newId)!.session.messages[0];
+    expect(copied(edited)).toMatchObject({ content: "Review only the tests" });
+    expect(copied(edited)).not.toHaveProperty("typedText");
+    expect(copied(switchAt(edited, 0, 0))).toMatchObject({ content: "Review the code in src", typedText: "/review src" });
   });
 
   it("returns null for a notice, a first user message or a bad index", () => {

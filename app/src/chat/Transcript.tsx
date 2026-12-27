@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
+import { shownQuestion } from "./shownQuestion";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
 import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
@@ -85,7 +86,7 @@ export function Transcript({
   }, [chat.isGenerating, chat.messages, t]);
 
   const prompts = useMemo(
-    () => chat.messages.filter((msg) => msg.role === "user" && !msg.notice).map((msg) => ({ id: msg.id, text: msg.typedText ?? msg.content })),
+    () => chat.messages.filter((msg) => msg.role === "user" && !msg.notice).map(shownQuestion).map((msg) => ({ id: msg.id, text: msg.typedText ?? msg.content })),
     [chat.messages],
   );
   const showJumpList = prompts.length >= JUMP_LIST_MIN_PROMPTS;
