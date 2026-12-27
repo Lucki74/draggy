@@ -158,6 +158,9 @@ impl Storage {
         if let Err(error) = workspaces::ensure_default(&conn) {
             tracing::error!(target: "storage.open", error = %error, "could not prepare the default workspace");
         }
+        if let Err(error) = search_index::ensure_content_index(&conn) {
+            tracing::error!(target: "storage.open", error = %error, "could not index the search rows by message");
+        }
         if let Err(error) = search_index::finish_all(&mut conn) {
             tracing::error!(target: "storage.open", error = %error, "could not index the messages a crash left out");
         }

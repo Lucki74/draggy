@@ -249,10 +249,7 @@ impl Storage {
                 "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
                 params![chat_id, message_id],
             )?;
-            tx.execute(
-                "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
-                params![chat_id, message_id],
-            )?;
+            search_index::drop_rows(&tx, Some(chat_id), &[message_id.to_owned()])?;
             tx.commit()?;
             Ok(removed > 0)
         })
@@ -272,10 +269,7 @@ impl Storage {
                 params![chat_id, message_id],
             )?;
             if removed > 0 {
-                tx.execute(
-                    "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
-                    params![chat_id, message_id],
-                )?;
+                search_index::drop_rows(&tx, Some(chat_id), &[message_id.to_owned()])?;
             }
             tx.commit()?;
             Ok(removed > 0)
