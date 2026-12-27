@@ -370,7 +370,7 @@ function VoicePackRow({ pack, language, t }: { pack: VoicePack; language: string
 
 export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<"idle" | "loading" | "playing">("idle");
   const [previewError, setPreviewError] = useState<string | null>(null);
   const stopPreview = useRef<(() => void) | null>(null);
 
@@ -383,31 +383,25 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const pack = useVoicePack(native);
 
   const togglePreview = () => {
-    if (previewing) {
+    if (preview !== "idle") {
       stopPreview.current?.();
       return;
     }
-    setPreviewing(true);
+    setPreview("loading");
     setPreviewError(null);
-    const onDone = () => {
-      stopPreview.current = null;
-      setPreviewing(false);
+    const shared = {
+      rate: settings.voiceRate || 1,
+      text: t("voiceSample"),
+      onPlaying: () => setPreview("playing"),
+      onDone: () => {
+        stopPreview.current = null;
+        setPreview("idle");
+      },
+      onError: setPreviewError,
     };
     stopPreview.current = native
-      ? previewLocalVoice({
-          voice: resolveLocalPhononVoice(settings.neuralVoice),
-          rate: settings.voiceRate || 1,
-          text: t("voiceSample"),
-          onDone,
-          onError: setPreviewError,
-        })
-      : previewVoice({
-          voice: resolveNeuralVoice(settings.neuralVoice),
-          language: settings.language,
-          rate: settings.voiceRate || 1,
-          text: t("voiceSample"),
-          onDone,
-        });
+      ? previewLocalVoice({ ...shared, voice: resolveLocalPhononVoice(settings.neuralVoice) })
+      : previewVoice({ ...shared, voice: resolveNeuralVoice(settings.neuralVoice), language: settings.language });
   };
 
   useEffect(() => {
@@ -489,8 +483,17 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
         </Row>
         )}
         {neural && (
-          <Row label={t("voicePreview")} description={previewError === null ? undefined : previewError || t("voicePreviewFailed")}>
-            <Button onClick={togglePreview} disabled={native && !pack.status?.installed}>{previewing ? t("voicePreviewStop") : t("voicePreviewPlay")}</Button>
+          <Row
+            label={t("voicePreview")}
+            description={
+              <span role="status">
+                {preview === "loading" && t("voicePreviewLoading")}
+                {preview === "playing" && t("voicePreviewPlaying")}
+                {preview === "idle" && previewError !== null && (previewError || t("voicePreviewFailed"))}
+              </span>
+            }
+          >
+            <Button onClick={togglePreview} disabled={native && !pack.status?.installed}>{preview === "idle" ? t("voicePreviewPlay") : t("voicePreviewStop")}</Button>
           </Row>
         )}
         {native ? (
