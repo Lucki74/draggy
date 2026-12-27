@@ -1053,9 +1053,12 @@ async fn fs_blocked_in_command(_app: AppHandle, args: Vec<Value>) -> Result<Valu
 /// Which "Never allow" paths the web loop's call reaches by another name, as the Rust loop asks itself.
 async fn fs_blocked_aliases(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let (paths, blocked) = (texts(args.first()), texts(args.get(1)));
-    let found = tauri::async_runtime::spawn_blocking(move || blocked_aliases(&paths, &blocked))
-        .await
-        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    let root = args.get(2).and_then(Value::as_str).map(str::to_owned);
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        blocked_aliases(&paths, &blocked, root.as_deref())
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(json!(found))
 }
 
