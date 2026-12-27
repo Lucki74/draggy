@@ -21,6 +21,7 @@ import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
 import { chipSegments, parseSlashArgument } from "./slashCommands";
+import { useTypeAnywhere } from "./typeAnywhere";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
@@ -247,6 +248,7 @@ export function Composer({
     workContext,
 }: ComposerProps) {
     const inputRef = useRef<HTMLTextAreaElement>(null);
+    useTypeAnywhere(inputRef);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
     const [forceRequest, setForceRequest] = useState<ForceRequest | null>(null);
@@ -321,7 +323,7 @@ export function Composer({
 
     useLayoutEffect(() => {
         if (inputRef.current) fitHeight(inputRef.current);
-    }, [input]);
+    }, [input, variant]);
 
     // The wrap changes with the width too, as when the field first lays out or the window is resized.
     useEffect(() => {
@@ -404,6 +406,7 @@ export function Composer({
         else queued.sendNow(content, attachedFiles);
         setInput("");
         clearAttachments();
+        inputRef.current?.focus();
     };
 
     const saveEdit = () => {
@@ -450,6 +453,7 @@ export function Composer({
         setInput("");
         // Sent with this message; left in place they would ride along on the next one.
         clearAttachments();
+        inputRef.current?.focus();
     };
 
     const webMode = toolsUnavailable ? "off" : settings.webMode;

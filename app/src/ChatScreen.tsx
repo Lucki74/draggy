@@ -336,36 +336,40 @@ export default function ChatScreen({
         )}
       </AnimatePresence>
 
-      {isHome ? (
-        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2">
+      {/* One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent. */}
+      <div
+        className={
+          isHome
+            ? "flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2"
+            : "contents"
+        }
+      >
+        {isHome ? (
           <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
             <TypedGreeting key={greeting} text={greeting} />
           </h1>
-          {composer}
-        </div>
-      ) : (
-        <>
-            <Transcript
-              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
-              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
-              chat={shownChat}
-              copiedIndex={copiedIndex}
-              settings={settings}
-              onRegenerate={onRegenerate}
-              onResume={onContinueGeneration}
-              onSwitchVersion={onSwitchVersion}
-              onEditMessage={onEditMessage}
-              onFork={onFork}
-              onRewind={onRewind}
-              onApproval={onApproval}
-              onRevert={onRevert}
-              copyToClipboard={copyToClipboard}
-              t={t}
-            />
-          {notice && <div className="px-4">{notice}</div>}
-          {composer}
-        </>
-      )}
+        ) : (
+          <Transcript
+            // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+            key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+            chat={shownChat}
+            copiedIndex={copiedIndex}
+            settings={settings}
+            onRegenerate={onRegenerate}
+            onResume={onContinueGeneration}
+            onSwitchVersion={onSwitchVersion}
+            onEditMessage={onEditMessage}
+            onFork={onFork}
+            onRewind={onRewind}
+            onApproval={onApproval}
+            onRevert={onRevert}
+            copyToClipboard={copyToClipboard}
+            t={t}
+          />
+        )}
+        {!isHome && notice && <div className="px-4">{notice}</div>}
+        {composer}
+      </div>
     </div>
   );
 }
