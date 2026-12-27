@@ -164,13 +164,14 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
         </>
-      ) : approval.change && target ? (
+      ) : change && target ? (
         <>
-          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary wrap-anywhere">
-            {change ? t(change.title).replace("{name}", () => fileName(target)) : "\u00a0"}
+          {/* An edit is one either way. Whether a write creates or replaces waits a moment, so the words do not flicker. */}
+          <p className={`mt-2 text-[0.9375rem] font-medium text-text-primary wrap-anywhere ${change.waiting && change.title !== "askChangeFile" ? "invisible" : ""}`}>
+            {t(change.title).replace("{name}", () => fileName(target))}
           </p>
           {fileName(target) !== target && <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all">{target}</p>}
-          {change && <DiffBlock before={change.before} after={change.after} asked={change} t={t} />}
+          {!change.waiting && <DiffBlock before={change.before} after={change.after} asked={change} t={t} />}
         </>
       ) : (
         <>

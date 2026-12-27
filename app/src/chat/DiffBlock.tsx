@@ -3,6 +3,8 @@ import { describeDiff, diffLines } from "./diff";
 import type { DiffLine } from "./diff";
 import { leadingSpaces } from "./railContext";
 import { OpenDiffContext } from "./openDiffContext";
+import InView from "./InView";
+import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
 
 interface DiffBlockProps {
   before: string;
@@ -19,6 +21,9 @@ interface DiffBlockProps {
 /** How many lines are shown before the block asks to be opened up. */
 const PREVIEW_LINES = 14;
 const ASKED_LINES = 8;
+/** Lines of an asked change that come on the page together, and how tall one is before it was measured, in pixels. */
+const CHUNK_LINES = 50;
+const LINE_HEIGHT = 20;
 
 const TINTS: Record<DiffLine["kind"], string> = {
   added: "bg-[color-mix(in_srgb,var(--ok)_10%,transparent)] text-text-primary [&>span:nth-child(3)]:text-ok",
@@ -31,6 +36,43 @@ const MARKS: Record<DiffLine["kind"], string> = {
   removed: "-",
   context: " ",
 };
+
+type Row = DiffLine | { gap: number };
+
+function DiffRow({ row, numbered }: { row: Row; numbered: boolean }) {
+  if ("gap" in row) {
+    return <div className="px-3 py-0.5 font-mono text-[0.75rem] text-text-tertiary border-y border-rule">{row.gap > 0 ? `… ${row.gap}` : "…"}</div>;
+  }
+  const numberAt = (line: number | null) => (line === null || !numbered ? "" : line + 1);
+  const numberClass = numbered ? "w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary" : null;
+  return (
+    <div className={`flex font-mono text-[0.75rem] leading-5 ${TINTS[row.kind]}`}>
+      <span className={numberClass ?? "hidden"}>{numberAt(row.before)}</span>
+      <span className={numberClass ?? "w-3 flex-shrink-0"}>{numberAt(row.after)}</span>
+      <span className="flex-shrink-0 select-none pe-2">{MARKS[row.kind]}</span>
+      <span className="code-line min-w-0 flex-1 pe-3" style={{ "--ind": leadingSpaces(row.text) } as React.CSSProperties}>
+        {row.text || " "}
+      </span>
+    </div>
+  );
+}
+
+/** Every line of a change, however long, with only those near the view on the page: 20,000 at once stopped the window. */
+function EveryRow({ rows, numbered }: { rows: Row[]; numbered: boolean }) {
+  const [watcher] = useState(() => createViewWatcher({ root: "[data-asked-lines]", margin: 600 }));
+  const chunks = Array.from({ length: Math.ceil(rows.length / CHUNK_LINES) }, (_, chunk) => rows.slice(chunk * CHUNK_LINES, (chunk + 1) * CHUNK_LINES));
+  return (
+    <ViewWatcherContext.Provider value={watcher}>
+      {chunks.map((chunk, index) => (
+        <InView key={index} startsInView={index === 0} estimatedHeight={chunk.length * LINE_HEIGHT}>
+          {chunk.map((row, at) => (
+            <DiffRow key={at} row={row} numbered={numbered} />
+          ))}
+        </InView>
+      ))}
+    </ViewWatcherContext.Provider>
+  );
+}
 
 /** What an edit did, in the usual diff shape. Never the whole file: the change should be checkable
  * at a glance, and larger ones can be opened. */
@@ -80,7 +122,7 @@ export default function DiffBlock({ before, after, filePath, bare = false, asked
     );
   }
 
-  const rows = diff.hunks.flatMap((hunk, index) =>
+  const rows: Row[] = diff.hunks.flatMap<Row>((hunk, index) =>
     hunk.skipped > 0 || index > 0
       ? [{ gap: hunk.skipped }, ...hunk.lines]
       : hunk.lines,
@@ -90,7 +132,6 @@ export default function DiffBlock({ before, after, filePath, bare = false, asked
   const shown = open ? rows : rows.slice(0, preview);
   const more = rows.length > preview;
   const numbered = asked?.numbered ?? true;
-  const numberAt = (line: number | null) => (line === null || !numbered ? "" : line + 1);
 
   return (
     <div dir="ltr" className={bare ? "" : "mt-1 overflow-hidden rounded-sm border border-rule bg-surface-base"}>
@@ -109,35 +150,8 @@ export default function DiffBlock({ before, after, filePath, bare = false, asked
         )}
       </div>}
 
-      <div tabIndex={asked && open ? 0 : undefined} className={`overflow-y-auto overflow-x-hidden py-1 ${asked ? "max-h-60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" : "max-h-[420px]"}`}>
-        {shown.map((row, index) =>
-          "gap" in row ? (
-            <div
-              key={`gap-${index}`}
-              className="px-3 py-0.5 font-mono text-[0.75rem] text-text-tertiary border-y border-rule"
-            >
-              {row.gap > 0 ? `… ${row.gap}` : "…"}
-            </div>
-          ) : (
-            <div
-              key={`${index}-${row.before}-${row.after}`}
-              className={`flex font-mono text-[0.75rem] leading-5 ${TINTS[row.kind]}`}
-            >
-              <span className={numbered ? "w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary" : "hidden"}>
-                {numberAt(row.before)}
-              </span>
-              <span className={numbered ? "w-10 flex-shrink-0 select-none pe-2 text-end text-text-tertiary" : "w-3 flex-shrink-0"}>
-                {numberAt(row.after)}
-              </span>
-              <span className="flex-shrink-0 select-none pe-2">
-                {MARKS[row.kind]}
-              </span>
-              <span className="code-line min-w-0 flex-1 pe-3" style={{ "--ind": leadingSpaces(row.text) } as React.CSSProperties}>
-                {row.text || " "}
-              </span>
-            </div>
-          ),
-        )}
+      <div data-asked-lines={asked && ""} tabIndex={asked && open ? 0 : undefined} className={`overflow-y-auto overflow-x-hidden py-1 ${asked ? "max-h-60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus" : "max-h-[420px]"}`}>
+        {asked && open ? <EveryRow rows={rows} numbered={numbered} /> : shown.map((row, index) => <DiffRow key={index} row={row} numbered={numbered} />)}
       </div>
 
       {(more || (bare && onOpenDiff)) && (

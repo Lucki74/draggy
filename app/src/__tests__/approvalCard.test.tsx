@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import ApprovalCard from "../chat/ApprovalCard";
 import { registerOverlay, wholeWindow } from "../ui/overlays";
 import { translations } from "../translations";
+import filesOpsJson from "../../../shared/fixtures/tools/files-ops.json";
 import type { ApprovalAnswer, AskedChange, SandboxStatus, SearchStep } from "../types";
 
 /** The card a turn parks on. Everything about it is a promise to the user: the buttons say how far
@@ -388,6 +389,10 @@ describe("a command that tries to hide what it does", () => {
   });
 });
 
+const filesOps = filesOpsJson as unknown as {
+  cases: { input: { ops?: { call: string; path?: string }[] }; expected: { results: { success: boolean; error?: string }[] } }[];
+};
+
 describe("a call that would change a file", () => {
   const PAGE = ["<h1>Tides</h1>", "<p>High</p>", "<p>Low</p>", "<p>Slack</p>", "<footer>Harbour</footer>", ""].join("\r\n");
   type Read = { success: boolean; text?: string; dataUrl?: string; error?: string };
@@ -440,6 +445,59 @@ describe("a call that would change a file", () => {
     fireEvent.click(screen.getByRole("button", { name: t("showMoreLines") }));
     expect(screen.getByText("old 699")).toBeTruthy();
     expect(screen.getByText("new 699")).toBeTruthy();
+  });
+
+  it("names the file while it is still being read, and says what is known when that takes long", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("draggy", { files: { read: () => new Promise(() => {}) } });
+    const card = (change: Partial<AskedChange>) => (
+      <ApprovalCard step={{ ...waiting, approval: { ...waiting.approval!, tool: "edit_file", target: "index.html", change: { workspaceId: "w1", text: "", ...change } } }} t={t} onAnswer={vi.fn()} />
+    );
+    render(card({ find: "<p>Low</p>", text: "<p>Lowest</p>" }));
+    expect(screen.getByText("Change index.html").className).not.toContain("invisible");
+    act(() => void vi.advanceTimersByTime(200));
+    expect(screen.getByText("<p>Lowest</p>")).toBeTruthy();
+    cleanup();
+    render(card({ text: "hello" }));
+    act(() => void vi.advanceTimersByTime(200));
+    expect(screen.getByText("Write index.html").className).not.toContain("invisible");
+    expect(screen.getByText("hello")).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("calls a file new on the very words the app refuses a missing one with", async () => {
+    // Cargo runs the same case against the real refusal, so a new wording there fails here.
+    const missing = filesOps.cases.flatMap(({ input, expected }) =>
+      (input.ops ?? []).flatMap((op, index) => (op.call === "read" && op.path === "src/missing.ts" ? [expected.results[index]] : [])),
+    );
+    expect(missing).toHaveLength(1);
+    vi.stubGlobal("draggy", { files: { read: async () => missing[0] } });
+    const approval = { ...waiting.approval!, tool: "write_file", target: "src/missing.ts", change: { workspaceId: "w1", text: "hello" } };
+    await act(async () => render(<ApprovalCard step={{ ...waiting, approval }} t={t} onAnswer={vi.fn()} />));
+    expect(screen.getByText("Create missing.ts")).toBeTruthy();
+  });
+
+  it("puts only the lines near the view of a very large change on the page", async () => {
+    const seen = new Map<Element, (entries: unknown[]) => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe: (node: Element) => void;
+        constructor(receive: (entries: unknown[]) => void) {
+          this.observe = (node) => void seen.set(node, receive);
+        }
+        unobserve = () => {};
+        disconnect = () => {};
+      },
+    );
+    const lines = (word: string) => Array.from({ length: 20_000 }, (_, line) => `${word} ${line}`).join("\n");
+    await ask({ text: lines("new") }, { success: true, text: lines("old") });
+    fireEvent.click(screen.getByRole("button", { name: t("showMoreLines") }));
+    expect(screen.getByText("old 49")).toBeTruthy();
+    expect(screen.queryByText("old 50")).toBeNull();
+    const [last, receive] = [...seen].at(-1)!;
+    act(() => receive([{ target: last, isIntersecting: true, boundingClientRect: { top: 0, bottom: 9 }, rootBounds: null }]));
+    expect(screen.getByText("new 19999")).toBeTruthy();
   });
 
   it("writes out a character that nobody would see", async () => {
