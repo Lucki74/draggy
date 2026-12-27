@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logBreadcrumb } from "../logger";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { Page } from "./Controls";
 import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab } from "./pages";
 import { SoughtSetting, useReveal } from "./reveal";
@@ -187,6 +188,7 @@ export default function SettingsPage(props: SettingsPageProps) {
         </div>
 
         <main key={tab} ref={mainRef} className="relative flex-1 min-w-0 overflow-y-auto">
+          <ErrorBoundary scope="area">
           <div className={tab === "providers" ? "flex h-full w-full flex-col px-8 pt-8 pb-6" : "px-8 py-8"}>
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "appearance" && <AppearancePage settings={settings} onUpdate={onUpdate} t={t} />}
@@ -332,6 +334,7 @@ export default function SettingsPage(props: SettingsPageProps) {
               </p>
             )}
           </div>
+          </ErrorBoundary>
         </main>
       </div>
     </div>
