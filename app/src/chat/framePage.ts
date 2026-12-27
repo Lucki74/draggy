@@ -38,8 +38,9 @@ export interface FrameSetup {
 }
 
 /** Tags that load something or open another page by being there. A tag's name follows its "<" at once, so no other
- * spelling makes one, however often the text is read and written again. */
-const ARMED = String.raw`<(\/?)((?:[\w.-]+:)?(?:link|iframe|frame|frameset|object|embed|portal|fencedframe|base)(?=[\s/>]))`;
+ * spelling makes one, however often the text is read and written again. In XML a name may have any prefix, so the mark
+ * goes on the name behind it. */
+export const ARMED = String.raw`<(\/?)((?:[^\s/<>]*:)?)((?:link|iframe|frame|frameset|object|embed|portal|fencedframe|base)(?=[\s/>]))`;
 
 const SCRIPT_TYPES = new Set(["", "module", "text/javascript", "application/javascript"]);
 /** Code that a library from outside would have to translate first. */
@@ -76,6 +77,9 @@ export function frameLooks(): FrameLook[] {
 function newNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** A value as code for one of our scripts, with nothing in it that could end that script. */
+const inScript = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 const HAS_LOOP = /\b(?:for|while|do)\b/;
 /** Text that would end the script it is put in. */
@@ -150,12 +154,12 @@ export function buildFramePage(source: string, { looks = frameLooks(), fonts, pa
   };
   const look = style(looks[0].css);
   look.id = "draggy-look";
-  const setup = JSON.stringify({ looks, armed: ARMED, passwordNote, handler: HANDLER }).replace(/</g, "\\u003c");
+  const setup = inScript({ looks, armed: ARMED, passwordNote, handler: HANDLER });
   const first: Element[] = [charset, look, script(`(() => {${START}\nstartFramePage(${setup});})()`)];
   if (fonts) first.splice(1, 0, style(fonts));
   if (arrival) markPlaces(bodyOf(page));
-  if (scenes) first.push(style(sceneCss()), script(`(() => {${scenes.script}\ndraggyPage.startPage(${JSON.stringify({ isStill: scenes.isStill, arrives: Boolean(arrival) })});})()`));
-  else if (arrival) first.push(script(`(() => {${PAGE}\ndraggyPage.startPage(${JSON.stringify(arrival)});})()`));
+  if (scenes) first.push(style(sceneCss()), script(`(() => {${scenes.script}\ndraggyPage.startPage(${inScript({ isStill: scenes.isStill, arrives: Boolean(arrival) })});})()`));
+  else if (arrival) first.push(script(`(() => {${PAGE}\ndraggyPage.startPage(${inScript(arrival)});})()`));
   const hasHandlers = [...page.querySelectorAll("*")].some((element) => element.getAttributeNames().some((name) => name.startsWith("on")));
   const isMissingScripts = isUnread || (left > 0 && running === 0 && !hasHandlers);
   const handlers = loopingHandlers(page);
@@ -163,7 +167,7 @@ export function buildFramePage(source: string, { looks = frameLooks(), fonts, pa
   page.head.prepend(...first);
 
   const html = page.documentElement.outerHTML
-    .replace(new RegExp(ARMED, "gi"), "<$1x-$2")
+    .replace(new RegExp(ARMED, "gi"), "<$1$2x-$3")
     .replace(new RegExp(`/\\*${nonce}:(\\d+)\\*/`, "g"), (_, index: string) => code[Number(index)]);
   return { html: `<!doctype html>\n${html}`, nonce, isMissingScripts };
 }

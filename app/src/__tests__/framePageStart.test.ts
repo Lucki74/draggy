@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { guardScript, HANDLER } from "../chat/drawing/loopGuard";
+import { ARMED } from "../chat/framePage";
 import START from "../chat/framePageStart.js?raw";
 
 /** What the first script of a framed page does for the page's own ones, run in a page. The walls around it are the web
@@ -28,10 +29,10 @@ interface Told {
 }
 
 /** A page with the start script, and what it told the app. */
-function open(body: string, setup: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+function open(body: string, setup: Record<string, unknown> = {}, extra: Record<string, unknown> = {}, prepare?: (page: typeof globalThis) => void) {
   const told: Told[] = [];
   const heard: [string, Listen][] = [];
-  const settings = JSON.stringify({ looks: [{ dark: false, css: "" }], armed: "<(\\/?)((?:link|iframe))", handler: HANDLER, ...setup });
+  const settings = JSON.stringify({ looks: [{ dark: false, css: "" }], armed: ARMED, handler: HANDLER, ...setup });
   const page = new JSDOM(`<!doctype html><head><style id="draggy-look"></style><script nonce="n1">(() => {${START}\nstartFramePage(${settings});})()</script></head><body>${body}</body>`, {
     runScripts: "dangerously",
     pretendToBeVisual: true,
@@ -44,6 +45,7 @@ function open(body: string, setup: Record<string, unknown> = {}, extra: Record<s
         }
       }
       Object.assign(window, { SecurityPolicyViolationEvent, ReportingObserver: class {}, MessageChannel, ResizeObserver: class { observe() {} } }, extra);
+      prepare?.(window as unknown as typeof globalThis);
       // jsdom plays nothing, so an element only notes what it was told.
       Object.assign((window as unknown as typeof globalThis).HTMLMediaElement.prototype, {
         async play(this: HTMLElement) { this.dataset.sound = "on"; },
@@ -552,6 +554,28 @@ describe("what a page may not have", () => {
     const { window, troubles } = open(`<script>Object.defineProperty(Document.prototype, "documentElement", { get: () => null });</script><script>var LINK = '${LINK}'; var made = ${code}</script>`);
     expect(troubles()).toEqual([]);
     expect((window.made as Element | null)?.localName ?? "none").toMatch(/^(div|x-link|none)$/);
+  });
+
+  const IN_XML = `Object.assign(document.implementation.createDocument("http://www.w3.org/1999/xhtml", "div", null).documentElement, { innerHTML: TEXT }).firstChild`;
+  it.each([
+    ["a plain prefix", `<a:link xmlns:a="http://www.w3.org/1999/xhtml"/>`],
+    ["a prefix with other letters", `<é:link xmlns:é="http://www.w3.org/1999/xhtml"/>`],
+    ["a prefix that waits for the mark", `<a:link xmlns:a="http://www.w3.org/1999/xhtml" xmlns:x-a="http://www.w3.org/1999/xhtml"/>`],
+    ["such a prefix with other letters", `<é:iframe xmlns:é="http://www.w3.org/1999/xhtml" xmlns:x-é="http://www.w3.org/1999/xhtml"/>`],
+  ])("makes no link and no frame in XML with %s", (_, text) => {
+    const { window, troubles } = open(`<script>var TEXT = ${JSON.stringify(text)}; var made = ${IN_XML}</script>`);
+    expect(troubles()).toEqual([]);
+    expect((window.made as Element).localName).toMatch(/^x-(link|iframe)$/);
+  });
+
+  it("has only the ways to HTML that are looked through", () => {
+    const ways = `[Element.prototype.setHTML, ShadowRoot.prototype.setHTML, Document.parseHTML, Element.prototype.setHTMLUnsafe, Element.prototype.appendHTML, Element.prototype.insertAdjacentHTML]`;
+    const { window } = open(`<script>var ways = ${ways}.map((way) => typeof way)</script>`, {}, {}, (page) => {
+      const way = () => undefined;
+      for (const owner of [page.Element.prototype, page.ShadowRoot.prototype]) Object.assign(owner, { setHTML: way, setHTMLUnsafe: way, appendHTML: way });
+      Object.assign(page.Document, { parseHTML: way });
+    });
+    expect(window.ways).toEqual([...Array(5).fill("undefined"), "function"]);
   });
 
   it("never says what its scripts carry", async () => {
