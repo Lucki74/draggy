@@ -8,6 +8,7 @@ import { askToReload, isReloadKey, page, providePageInPane } from "../reload/rel
 import { ReloadGuard } from "../reload/ReloadGuard";
 import { holdReload, whileUnfinished } from "../reload/unfinished";
 import { SETTINGS_KEY, flushSessionSaves } from "../storage";
+import { openSession, resetSessions } from "../terminal/terminalSessions";
 import { translations } from "../translations";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import type { ChatSession } from "../types";
@@ -144,6 +145,44 @@ describe("a reload that would cut something off", () => {
     await settle();
     expect(end).toHaveBeenCalledOnce();
     expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("asks about a terminal only while a program runs in it, and closes an idle one", async () => {
+    let busy: string[] | Error = ["pty-1"];
+    const close = vi.fn(async () => ({ success: true }));
+    let opened = 0;
+    Object.assign(window.draggy!, {
+      shell: {
+        open: async () => ({ success: true, id: `pty-${++opened}`, shell: "bash" }),
+        busy: async () => {
+          if (busy instanceof Error) throw busy;
+          return busy;
+        },
+        close,
+        onData: () => () => {},
+        onExit: () => () => {},
+      },
+    });
+    render(<ReloadGuard />);
+    await openSession("default", undefined, undefined);
+    await openSession("default", undefined, undefined);
+    stops.push(resetSessions);
+
+    await press();
+    expect(screen.getByText(en.reloadHeld)).toBeTruthy();
+    expect(screen.getByText(en.terminal)).toBeTruthy();
+
+    // Nobody can say what runs in them, so both count.
+    busy = new Error("no answer");
+    await press();
+    expect(screen.getByText(`${en.terminal} (2)`)).toBeTruthy();
+    expect(load).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+
+    busy = [];
+    await press();
+    expect(load).toHaveBeenCalledOnce();
+    expect(close.mock.calls).toEqual([["pty-1"], ["pty-2"]]);
   });
 
   it("asks the same from the command palette", async () => {

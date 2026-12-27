@@ -323,6 +323,27 @@ impl Host {
         }
     }
 
+    /// The sessions whose shell runs a program, in front or in the background. Where the system does not say,
+    /// every session counts, so nobody ends one believing it idle.
+    pub fn busy(&self) -> Vec<String> {
+        let shells: Vec<(String, Option<u32>)> = lock(&self.sessions)
+            .iter()
+            .map(|(id, session)| (id.clone(), session.pid))
+            .collect();
+        if shells.is_empty() {
+            return Vec::new();
+        }
+        let parents = super::parents::parents();
+        shells
+            .into_iter()
+            .filter(|(_, pid)| match (&parents, pid) {
+                (Some(parents), Some(pid)) => parents.contains(pid),
+                _ => true,
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     pub fn count(&self) -> usize {
         lock(&self.sessions).len()
     }
@@ -461,6 +482,47 @@ mod tests {
         assert_eq!(exit_rx.recv_timeout(Duration::from_secs(20)), Ok(0));
         let output: String = data_rx.try_iter().collect();
         assert!(output.contains("[|1]"), "{output:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_is_busy_only_while_a_program_runs_in_it() {
+        let host = Host::default();
+        assert!(host.busy().is_empty());
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
+        let cwd = std::env::temp_dir();
+        let launch = Launch {
+            file: Path::new("/bin/sh"),
+            args: &[],
+            cwd: &cwd,
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: false,
+        };
+        let opened = host.open(&launch, |_, _| {}, |_, _| {}).expect("open");
+        let becomes = |busy: bool| {
+            let wanted = if busy {
+                vec![opened.id.clone()]
+            } else {
+                vec![]
+            };
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                host.busy() == wanted
+            })
+        };
+        assert!(becomes(false), "at its prompt");
+        host.write(&opened.id, "sleep 60\n");
+        assert!(becomes(true), "a program in front");
+        host.write(&opened.id, "\u{3}");
+        assert!(becomes(false), "stopped with Ctrl+C");
+        host.write(&opened.id, "sleep 60 &\n");
+        assert!(becomes(true), "a program in the background");
+        host.write(&opened.id, "kill $!\n");
+        assert!(becomes(false), "ended");
+        host.close(&opened.id);
+        assert!(host.busy().is_empty());
     }
 
     #[test]

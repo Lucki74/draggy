@@ -17,9 +17,11 @@ export type Unfinished =
 interface Hold {
   /** What is unfinished right now, one entry each. */
   list: () => Unfinished[];
+  /** Finds out what is unfinished where only Rust knows, before the list is read. */
+  look?: () => unknown;
   /** Saves what can still be saved, before the list is read. */
   save?: () => unknown;
-  /** Ends it cleanly, once the user has chosen to reload anyway. */
+  /** Ends it cleanly, once the reload is certain. */
   end?: () => unknown;
 }
 
@@ -57,6 +59,10 @@ export function whileUnfinished<Result>(kind: Unfinished, work: Promise<Result>)
 }
 
 export const unfinished = (): Unfinished[] => [...holds].flatMap((hold) => hold.list());
+
+export async function lookForUnfinished(): Promise<void> {
+  await Promise.allSettled([...holds].map(async (hold) => hold.look?.()));
+}
 
 export async function saveUnfinished(): Promise<void> {
   await Promise.allSettled([...holds].map(async (hold) => hold.save?.()));

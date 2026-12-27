@@ -6,7 +6,7 @@ import { registerOverlay } from "../ui/overlays";
 import { onMac } from "../ui/shortcuts";
 import { keepPlace } from "./place";
 import { RELOAD_EVENT, isReloadKey, reloadInFront, reloadWindow } from "./reload";
-import { unfinished, type Unfinished } from "./unfinished";
+import { lookForUnfinished, unfinished, type Unfinished } from "./unfinished";
 
 const LABELS: Record<Unfinished, string> = {
   reply: "unfinishedReply",
@@ -78,8 +78,16 @@ export function ReloadGuard() {
   // What the notice names can end while it is open.
   useEffect(() => {
     if (!open) return;
-    const timer = setInterval(() => setHeld((before) => (before.includes("files") ? before : unfinished())), RECHECK_MS);
-    return () => clearInterval(timer);
+    let closed = false;
+    const recheck = async () => {
+      await lookForUnfinished();
+      if (!closed) setHeld((before) => (before.includes("files") ? before : unfinished()));
+    };
+    const timer = setInterval(() => void recheck(), RECHECK_MS);
+    return () => {
+      closed = true;
+      clearInterval(timer);
+    };
   }, [open]);
 
   // The pane's native page is drawn above all HTML, so it steps aside where the notice is.

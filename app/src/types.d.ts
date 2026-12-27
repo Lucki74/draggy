@@ -3122,6 +3122,8 @@ declare global {
         write: (id: string, data: string) => void;
         resize: (id: string, cols: number, rows: number) => Promise<{ success: boolean }>;
         close: (id: string) => Promise<{ success: boolean }>;
+        /** The terminals with a program running in them. */
+        busy?: () => Promise<string[]>;
         onData: (callback: (event: { id: string; data: string }) => void) => () => void;
         onExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
       };

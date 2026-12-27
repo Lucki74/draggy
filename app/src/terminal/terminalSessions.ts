@@ -33,10 +33,21 @@ const active = new Map<string, string>();
 const listeners = new Set<() => void>();
 let disposers: Array<() => void> = [];
 
+/** Shells at their prompt when Rust last looked. One it has not answered for counts as at work. */
+let idle = new Set<string>();
+
 // A reloaded window cannot show a shell opened before it, and nothing else would ever close that shell.
 holdReload({
-  list: () => sessions.map(() => "terminal" as const),
-  end: () => [...sessions].forEach((session) => closeSession(session.id)),
+  look: async () => {
+    if (!sessions.length) return;
+    const open = sessions.map((session) => session.id);
+    idle = new Set();
+    const busy = await api()?.busy?.();
+    if (busy) idle = new Set(open.filter((id) => !busy.includes(id)));
+  },
+  list: () => sessions.filter((session) => !session.exited && !idle.has(session.id)).map(() => "terminal" as const),
+  // Their tabs stay until the page goes, or the app would see a terminal missing and start a new shell.
+  end: () => Promise.all(sessions.map((session) => api()?.close(session.id))),
 });
 
 const notify = () => {

@@ -2,7 +2,7 @@ import { keepDraftFiles, saveDraftTexts } from "../chat/composerDrafts";
 import { logRendererEvent, logSwallow } from "../logger";
 import { onMac } from "../ui/shortcuts";
 import { keepPlace } from "./place";
-import { endUnfinished, saveUnfinished, unfinished, type Unfinished } from "./unfinished";
+import { endUnfinished, lookForUnfinished, saveUnfinished, unfinished, type Unfinished } from "./unfinished";
 
 /** The page a browser bar steers, which the reload key goes to while that pane has the keys. */
 interface PageInPane {
@@ -48,11 +48,12 @@ export async function reloadWindow({ anyway = false } = {}): Promise<Unfinished[
   if (leaving) return [];
   leaving = true;
   try {
-    await atMost(saveUnfinished());
+    await atMost(Promise.all([saveUnfinished(), lookForUnfinished()]));
     const held = unfinished();
     if (held.length > 0 && !anyway) return held;
     if (!(await keepDraftFiles()) && !anyway) return ["files"];
-    if (held.length > 0) await atMost(endUnfinished());
+    // Also when nothing is held: an idle shell needs no question, but Rust would keep it open for no one.
+    await atMost(endUnfinished());
     saveDraftTexts();
     keepPlace();
     await atMost(Promise.resolve(window.draggy?.saveAll?.()));

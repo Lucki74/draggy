@@ -467,6 +467,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       write: (id, data) => ipc.send("shell:write", id, data),
       resize: (id, cols, rows) => ipc.invoke("shell:resize", id, cols, rows),
       close: (id) => ipc.invoke("shell:close", id),
+      busy: () => ipc.invoke("shell:busy"),
       onData: (callback) => subscribe("shell:data", callback),
       onExit: (callback) => subscribe("shell:exit", callback),
     },

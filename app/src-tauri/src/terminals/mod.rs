@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod elevate;
 pub mod launch;
+mod parents;
 pub mod pipe;
 pub mod pty;
 pub mod sanitize;
