@@ -173,6 +173,14 @@ describe("the frame of an HTML block", () => {
     expect(frames()[0].srcdoc).not.toMatch(/(?:url\(|@import|src=)[^>;]*outside\.example/);
   });
 
+  it("holds no name the app would trip over when it measures and colours the page", () => {
+    const names = ["getElementById", "defaultView", "createTreeWalker", "body", "attributes", "parentElement", "closest", "getClientRects"];
+    const parts = names.map((name) => `<img name="${name}"><form style="color:red"><input name="${name}"><input id="${name}"></form>`);
+    show(fenced(`${parts.join("")}<input type="radio" name="tab" id="first"><label for="first">One</label>`));
+    const named = [...page().querySelectorAll("[name], [id]")].filter((element) => element.id !== "draggy-look");
+    expect(named.map((element) => [element.getAttribute("name"), element.id])).toEqual([["tab", "first"]]);
+  });
+
   it("follows the text size of the settings, also when it changes", async () => {
     document.documentElement.style.fontSize = "20px";
     show(fenced(CARD));
@@ -236,6 +244,7 @@ describe("HTML in a reply without a fence", () => {
   it("reads long runs of comments and open tags without a pause", () => {
     const started = performance.now();
     for (const piece of ["<!-- a -->", "<!--", "<div ", "<div '", "<"]) show(`<!-- b -->${piece.repeat(4000)}`);
+    show(`<!-- b --><${"a".repeat(80_000)}`);
     expect(performance.now() - started).toBeLessThan(5000);
   });
 

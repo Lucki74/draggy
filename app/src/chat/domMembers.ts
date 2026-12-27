@@ -12,6 +12,7 @@ function getter<Owner extends Node, Key extends keyof Owner>(owner: { prototype:
 const members = () => ({
   body: getter(Document, "body"),
   head: getter(Document, "head"),
+  root: getter(Document, "documentElement"),
   tagName: getter(Element, "tagName"),
   attributes: getter(Element, "attributes"),
   children: getter(Element, "children"),
@@ -25,10 +26,12 @@ const own = () => (read ??= members());
 
 export const bodyOf = (page: Document) => own().body(page);
 export const headOf = (page: Document) => own().head(page);
+export const rootOf = (page: Document) => own().root(page);
 export const tagOf = (element: Element) => own().tagName(element).toLowerCase();
 /** Lists of their own, so what is taken out meanwhile leaves none unread. */
 export const attributesOf = (element: Element): Attr[] => Array.from(own().attributes(element));
 export const childrenOf = (element: Element): Element[] => Array.from(own().children(element));
+export const nodesOf = (element: Element): Node[] => Array.from(own().childNodes(element));
 export const lastChildOf = (element: Element) => own().lastElementChild(element);
 
 export function dropAttribute(element: Element, name: string): void {
@@ -41,5 +44,5 @@ export function drop(element: Element): void {
 
 /** Leaves what is in the element in its place. */
 export function unwrap(element: Element): void {
-  Element.prototype.replaceWith.apply(element, Array.from(own().childNodes(element)));
+  Element.prototype.replaceWith.apply(element, nodesOf(element) as ChildNode[]);
 }

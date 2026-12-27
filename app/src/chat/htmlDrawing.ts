@@ -1,3 +1,4 @@
+import { attributesOf, bodyOf, dropAttribute, nodesOf, rootOf, tagOf } from "./domMembers";
 import { sanitizeHtml } from "./htmlPreview";
 import { hasOwnLook } from "./rawHtml";
 
@@ -20,15 +21,29 @@ export interface HtmlDrawing {
 }
 
 const runsScripts = (page: Document) =>
-  [...page.querySelectorAll("*")].some(
-    ({ localName, attributes }) => localName === "script" || [...attributes].some(({ name, value }) => /^on/i.test(name) || /^\s*javascript:/i.test(value)),
+  [...rootOf(page).querySelectorAll("*")].some(
+    (element) => tagOf(element) === "script" || attributesOf(element).some(({ name, value }) => /^on/i.test(name) || /^\s*javascript:/i.test(value)),
   );
+
+/** A page and a form answer with their own part of such a name, where the app reads the DOM's member to measure and
+ * colour the frame. */
+const hidesMember = (name: string) => name in Document.prototype || name in HTMLFormElement.prototype;
+
+/** Takes out links, which would load their address into the frame, and names the app would trip over. Any other name
+ * stays, as styles and groups of radio buttons go by them. */
+function dropLinksAndNames(body: Element) {
+  for (const element of body.querySelectorAll("[href], [name], [id]")) {
+    for (const { name, value } of attributesOf(element)) {
+      if (name === "href" || ((name === "name" || name === "id") && hidesMember(value))) dropAttribute(element, name);
+    }
+  }
+}
 
 /** The class and style a page gives its <body>, cleaned like any other. */
 function bodyAttributes(page: Document): string {
-  const stand = page.createElement("div");
+  const stand = document.createElement("div");
   for (const name of ["class", "style", "dir", "lang"]) {
-    const value = page.body.getAttribute(name) ?? page.documentElement.getAttribute(name);
+    const value = bodyOf(page).getAttribute(name) ?? rootOf(page).getAttribute(name);
     if (value) stand.setAttribute(name, value);
   }
   // Cut off by length: some engines leave a > in a value as it is, so it does not mark the end of the tag.
@@ -41,11 +56,10 @@ export function drawHtml(source: string): HtmlDrawing | null {
   if (source.length > MAX_CHARS) return null;
   const written = new DOMParser().parseFromString(source, "text/html");
   // With its body opened first, or a style at the start would end up in the head.
-  const { body } = new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html");
-  // A link would load its address into the frame, in place of the drawing.
-  for (const link of body.querySelectorAll("[href]")) link.removeAttribute("href");
+  const body = bodyOf(new DOMParser().parseFromString(`<!doctype html><body>${sanitizeHtml(source, false, true)}`, "text/html"));
+  dropLinksAndNames(body);
   const hasText = [...body.querySelectorAll("*"), body].some(
-    (element) => element.localName !== "style" && [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
+    (element) => tagOf(element) !== "style" && nodesOf(element).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
   );
   const isVisible = hasText || body.querySelector("svg, img, hr, input, button, textarea, select, [style]") !== null;
 
