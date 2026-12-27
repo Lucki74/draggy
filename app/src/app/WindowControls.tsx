@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Window } from "@tauri-apps/api/window";
 import { useTranslator } from "../i18n";
 import { swallowed } from "../logger";
-import { NATIVE_CONTROLS, currentWindow } from "./windowChrome";
+import { NATIVE_CONTROLS, TITLE_BAR_HEIGHT, currentWindow } from "./windowChrome";
 
 function run(action: (win: Window) => Promise<void>) {
   const win = currentWindow();
@@ -108,12 +108,12 @@ export function WindowControls({ t }: WindowControlsProps) {
   );
 }
 
-/** A 40px drag strip with the caption buttons, for screens that have no TitleBar. */
+/** A drag strip as high as the title bar with the caption buttons, for screens that have no TitleBar. */
 export function WindowBar({ t }: WindowControlsProps) {
   return (
     <div
       data-tauri-drag-region
-      className={`flex h-10 w-full shrink-0 items-stretch border-b border-rule bg-surface-canvas ${NATIVE_CONTROLS ? "justify-start" : "justify-end"}`}
+      className={`flex ${TITLE_BAR_HEIGHT} w-full shrink-0 items-stretch bg-surface-canvas ${NATIVE_CONTROLS ? "justify-start" : "justify-end"}`}
     >
       <WindowControls t={t} />
     </div>

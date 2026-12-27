@@ -207,6 +207,7 @@ describe("the sidebar's edge", () => {
     expect(widthAfter("ArrowRight")).toBe(360);
     expect(widthAfter("Home")).toBe(220);
     expect(localStorage.getItem("draggy_sidebar_width")).toBe("220");
+    expect(document.documentElement.style.getPropertyValue("--sidebar-width")).toBe("220px");
     localStorage.removeItem("draggy_sidebar_width");
   });
 });

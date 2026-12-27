@@ -2,7 +2,7 @@ import Logo from "../Logo";
 import { IconButton } from "../ui/IconButton";
 import { Icon } from "../ui/icons/Icon";
 import { WindowControls } from "./WindowControls";
-import { TITLE_BAR_END, useTitleBarStart } from "./windowChrome";
+import { NATIVE_CONTROLS, SIDEBAR_SURFACE, TITLE_BAR_END, TITLE_BAR_HEIGHT, useTitleBarStart } from "./windowChrome";
 import { keyLabel } from "../ui/shortcuts";
 
 export interface TitleBarProps {
@@ -14,6 +14,10 @@ export interface TitleBarProps {
   dockOpen?: boolean;
   /** Given where a dock can show; opens and closes it. */
   onToggleDock?: () => void;
+  /** Settings covers the sidebar, so the row above it is plain. */
+  sidebarCovered?: boolean;
+  /** The open chat's title, which macOS shows in this row. */
+  title?: string;
   /** Changed-file counts from git status, not line counts. */
   diffStats?: { added: number; modified?: number; removed: number } | null;
   onOpenDiff?: () => void;
@@ -31,6 +35,8 @@ export function TitleBar({
   onToggleSidebar,
   dockOpen = false,
   onToggleDock,
+  sidebarCovered = false,
+  title,
   diffStats,
   onOpenDiff,
   onOpenPlan,
@@ -39,14 +45,38 @@ export function TitleBar({
 }: TitleBarProps) {
   const titleBarStart = useTitleBarStart();
 
+  const sidebarAbove = NATIVE_CONTROLS && sidebarOpen && !sidebarCovered;
+  const update = onOpenUpdate && (
+    <button
+      type="button"
+      onClick={onOpenUpdate}
+      className="no-drag inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-pill text-[0.6875rem] font-medium text-accent-ink bg-surface-tint border border-rule hover:bg-surface-raised cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    >
+      <Icon name="download-simple" size={12} />
+      {t("updateToLatest")}
+    </button>
+  );
+
   return (
     <header
       data-tauri-drag-region
-      className={`drag-region relative h-10 w-full flex-shrink-0 flex items-center justify-between border-b border-rule bg-surface-canvas text-text-primary select-none ${titleBarStart} ${TITLE_BAR_END} ${className}`}
+      className={`drag-region relative ${TITLE_BAR_HEIGHT} w-full flex-shrink-0 flex items-center justify-between bg-surface-canvas text-text-primary select-none ${NATIVE_CONTROLS ? "" : titleBarStart} ${TITLE_BAR_END} ${className}`}
     >
+      {NATIVE_CONTROLS && (
+        <div
+          data-tauri-drag-region
+          data-region="sidebar-top"
+          style={{ width: sidebarAbove ? "var(--sidebar-width)" : "0px" }}
+          className={`absolute inset-y-0 start-0 transition-[width] duration-240 ease-out motion-reduce:transition-none ${SIDEBAR_SURFACE}`}
+        />
+      )}
       {/* Left side: dragon mark, sidebar toggle and the update indicator */}
-      <div data-tauri-drag-region className="flex items-center min-w-0 gap-2">
-        <div data-tauri-drag-region className="w-4 h-4 shrink-0 flex items-center justify-center no-drag">
+      <div
+        data-tauri-drag-region
+        style={NATIVE_CONTROLS ? { minWidth: sidebarAbove ? "var(--sidebar-width)" : "0px" } : undefined}
+        className={`flex items-center gap-2 ${NATIVE_CONTROLS ? `relative shrink-0 transition-[min-width] duration-240 ease-out motion-reduce:transition-none ${titleBarStart}` : "min-w-0"}`}
+      >
+        <div data-tauri-drag-region className={`${NATIVE_CONTROLS ? "order-1 " : ""}w-4 h-4 shrink-0 flex items-center justify-center no-drag`}>
           <Logo className="w-4 h-4 text-text-primary shrink-0" />
         </div>
 
@@ -59,23 +89,29 @@ export function TitleBar({
           className="no-drag"
         />
 
-        {onOpenUpdate && (
-          <button
-            type="button"
-            onClick={onOpenUpdate}
-            className="no-drag inline-flex shrink-0 items-center gap-1 px-2 py-0.5 rounded-pill text-[0.6875rem] font-medium text-accent-ink bg-surface-tint border border-rule hover:bg-surface-raised cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            <Icon name="download-simple" size={12} />
-            {t("updateToLatest")}
-          </button>
+        {NATIVE_CONTROLS ? (
+          <span data-tauri-drag-region className="order-2 text-[0.8125rem] font-semibold">Draggy</span>
+        ) : (
+          update
         )}
       </div>
+
+      {NATIVE_CONTROLS && title && (
+        <span
+          data-tauri-drag-region
+          title={title}
+          className="min-w-0 truncate ps-5 text-[0.8125rem] font-medium"
+        >
+          {title}
+        </span>
+      )}
 
       {/* Spacer handles window dragging */}
       <div data-tauri-drag-region className="flex-1 h-full min-w-4" />
 
       {/* Right side: plan progress, diff indicator and dock toggle */}
-      <div className="flex items-center gap-2 no-drag">
+      <div className={NATIVE_CONTROLS ? "flex shrink-0 items-center gap-2 no-drag" : "flex items-center gap-2 no-drag"}>
+        {NATIVE_CONTROLS && update}
         {planProgress && (
           <button
             type="button"

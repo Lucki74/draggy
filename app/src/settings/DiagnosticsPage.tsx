@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BELOW_TITLE_BAR } from "../app/windowChrome";
 import { everyVisible } from "../clock";
 import { uiLocale } from "../i18n";
 import { Badge, Block, Button, FIELD, Group, Page, Row, Segmented, Toggle } from "./Controls";
@@ -243,7 +244,7 @@ function LogViewer({ t }: { t: Translate }) {
   if (full) {
     // Portaled so an ancestor with a transform or containment cannot shrink the overlay.
     return createPortal(
-      <div ref={fullRef} className="fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col bg-surface-canvas" role="dialog" aria-modal="true" aria-label={t("diagViewer")}>
+      <div ref={fullRef} className={`fixed inset-x-0 bottom-0 ${BELOW_TITLE_BAR} z-50 flex flex-col bg-surface-canvas`} role="dialog" aria-modal="true" aria-label={t("diagViewer")}>
         {viewer}
       </div>,
       document.body,
