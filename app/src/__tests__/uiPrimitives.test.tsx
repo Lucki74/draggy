@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
     Button,
     Chip,
@@ -98,6 +98,34 @@ describe("SegmentedControl primitive", () => {
 
         fireEvent.keyDown(chatRadio, { key: "ArrowRight" });
         expect(handleChange).toHaveBeenCalledWith("code");
+    });
+
+    it("reaches every option with the arrow keys, takes the focus along and wraps at both ends", () => {
+        function Modes() {
+            const [mode, setMode] = React.useState("off");
+            const options = [
+                { value: "off", label: "Off" },
+                { value: "auto", label: "Automatic" },
+                { value: "never", label: "Never", disabled: true },
+                { value: "ask", label: "Always ask" },
+            ];
+            return <SegmentedControl options={options} value={mode} onChange={setMode} ariaLabel="Permission" />;
+        }
+        render(<Modes />);
+        const group = within(screen.getByRole("radiogroup", { name: "Permission" }));
+        group.getByRole("radio", { name: "Off" }).focus();
+
+        const press = (key: string) => {
+            fireEvent.keyDown(document.activeElement!, { key });
+            const chosen = group.getByRole("radio", { checked: true });
+            expect(document.activeElement).toBe(chosen);
+            expect(chosen.tabIndex).toBe(0);
+            return chosen.textContent;
+        };
+
+        expect(["ArrowRight", "ArrowRight", "ArrowRight"].map(press)).toEqual(["Automatic", "Always ask", "Off"]);
+        expect(["ArrowLeft", "ArrowLeft", "ArrowLeft"].map(press)).toEqual(["Always ask", "Automatic", "Off"]);
+        expect(["ArrowDown", "ArrowDown", "ArrowUp"].map(press)).toEqual(["Automatic", "Always ask", "Automatic"]);
     });
 });
 
