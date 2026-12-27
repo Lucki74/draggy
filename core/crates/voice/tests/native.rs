@@ -73,7 +73,7 @@ fn b_what_is_spoken_is_heard_and_can_be_interrupted() {
     let sentence = "The quick brown fox jumps over the lazy dog.";
     for voice in &voices {
         let begun = Instant::now();
-        let spoken = session.preview(voice, sentence).expect("preview");
+        let spoken = session.preview(voice, sentence, || true).expect("preview");
         let length_s = spoken.len() as f64 / 24_000.0;
         println!("{voice}: {length_s:.2} s of sound in {:?}", begun.elapsed());
         let mut heard = vec![0.0; 8_000];
