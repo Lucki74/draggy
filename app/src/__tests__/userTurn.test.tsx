@@ -5,6 +5,7 @@ import { UserTurn } from "../chat/UserTurn";
 import MessageItem from "../chat/MessageItem";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
+import type { Attachment } from "../types";
 
 afterEach(cleanup);
 
@@ -63,6 +64,74 @@ describe("UserTurn", () => {
     fireEvent.click(screen.getByRole("button", { name: "cancel" }));
     expect(onEditMessage).not.toHaveBeenCalled();
     expect(screen.getByText("hi")).toBeTruthy();
+  });
+
+  describe("editing with the keyboard", () => {
+    const edit = (onEditMessage: () => void, attachments?: Attachment[]) => {
+      render(<UserTurn msg={{ id: "u1", role: "user", content: "hi", attachments }} idx={3} text="hi" onEditMessage={onEditMessage} onSwitchVersion={vi.fn()} copiedIndex={null} copyToClipboard={vi.fn()} totalVersions={1} currentVersionIndex={0} t={(key) => translations.en[key]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      const box = screen.getByRole("textbox");
+      fireEvent.change(box, { target: { value: "changed" } });
+      return box;
+    };
+
+    it("says Send on the button and sends with it", () => {
+      const onEditMessage = vi.fn();
+      edit(onEditMessage);
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(onEditMessage).toHaveBeenCalledExactlyOnceWith(3, "changed");
+    });
+
+    it("sends once with Enter, also while the key is held down", () => {
+      const onEditMessage = vi.fn();
+      const box = edit(onEditMessage);
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+      expect(fireEvent.keyDown(box, { key: "Enter", repeat: true })).toBe(false);
+      expect(onEditMessage).toHaveBeenCalledExactlyOnceWith(3, "changed");
+    });
+
+    it("leaves Shift+Enter and an IME's Enter to the text", () => {
+      const onEditMessage = vi.fn();
+      const box = edit(onEditMessage);
+      expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+      expect(fireEvent.keyDown(box, { key: "Enter", isComposing: true })).toBe(true);
+      expect(onEditMessage).not.toHaveBeenCalled();
+    });
+
+    it("starts a new line with Enter on a touch screen", () => {
+      const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(hover: none)" }) as MediaQueryList);
+      const onEditMessage = vi.fn();
+      expect(fireEvent.keyDown(edit(onEditMessage), { key: "Enter" })).toBe(true);
+      expect(onEditMessage).not.toHaveBeenCalled();
+      touch.mockRestore();
+    });
+
+    it("cancels with Escape, keeps the key from stopping a reply, and goes back to the Edit button", () => {
+      const onEditMessage = vi.fn();
+      const behind = vi.fn();
+      document.addEventListener("keydown", behind);
+      fireEvent.keyDown(edit(onEditMessage), { key: "Escape" });
+      document.removeEventListener("keydown", behind);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit" }));
+      expect(behind).not.toHaveBeenCalled();
+      expect(onEditMessage).not.toHaveBeenCalled();
+    });
+
+    it("sends no empty message, but does send files without text", () => {
+      const onEditMessage = vi.fn();
+      const box = edit(onEditMessage);
+      fireEvent.change(box, { target: { value: "  " } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(onEditMessage).not.toHaveBeenCalled();
+      cleanup();
+      const withFile = edit(onEditMessage, [{ name: "a.txt", type: "text/plain", content: "a" }]);
+      fireEvent.change(withFile, { target: { value: "" } });
+      fireEvent.keyDown(withFile, { key: "Enter" });
+      expect(onEditMessage).toHaveBeenCalledOnce();
+    });
   });
 
   it("copies the text as typed and offers no copy for attachments alone", () => {
