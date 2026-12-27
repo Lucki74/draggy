@@ -3,6 +3,7 @@ import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { TranscriptViewContext } from "./transcriptView";
 import InView from "./InView";
 import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
+import { createReadingPlace, type ReadingPlace } from "./readingPlace";
 import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -70,6 +71,7 @@ export function Transcript({
   const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   const scrollKeyAt = useRef(-Infinity);
+  const readingPlace = useRef<ReadingPlace | null>(null);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
   const prevGenerating = useRef(chat.isGenerating);
@@ -118,7 +120,10 @@ export function Transcript({
     setAtBottom(false);
     const node = anchors().find((one) => one.dataset.anchor === id);
     // Instant: turns mount as they come into view, so an animated scroll would land short.
-    if (node) scrollNodeTo(node, "start", "auto");
+    if (node) {
+      scrollNodeTo(node, "start", "auto");
+      readingPlace.current?.take(node);
+    }
     setCurrentPrompt(id);
   };
 
@@ -137,6 +142,8 @@ export function Transcript({
   };
 
   const setAtBottom = (value: boolean) => {
+    if (value) readingPlace.current?.drop();
+    else if (isAtBottom.current) readingPlace.current?.take();
     isAtBottom.current = value;
     setScrolledAway(!value);
   };
@@ -152,20 +159,31 @@ export function Transcript({
     const content = contentRef.current;
     if (!box || !content) return;
     box.scrollTop = box.scrollHeight;
+    const place = createReadingPlace(box, content, {
+      onScroll: (by) => {
+        lastScrollTop.current += by;
+      },
+      isDragged: () => draggingScroll.current,
+    });
+    readingPlace.current = place;
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       lastScrollHeight.current = box.scrollHeight;
       lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
       if (isAtBottom.current) box.scrollTop = box.scrollHeight;
+      else place.hold();
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
-      else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
+      if (!isAtBottom.current && box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
         isAtBottom.current = true;
         setScrolledAway(false);
       }
     });
     observer.observe(content);
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      place.drop();
+    };
   }, [chat.id]);
 
   // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
@@ -187,6 +205,8 @@ export function Transcript({
 
   const handleScroll = () => {
     if (!scrollContainerRef.current) return;
+    // Something above may have changed since the last frame, which is not part of the user's own scrolling.
+    if (!isAtBottom.current) readingPlace.current?.scrolled();
     const { scrollTop, scrollHeight, clientHeight } =
       scrollContainerRef.current;
     const distance = scrollHeight - scrollTop - clientHeight;
@@ -196,7 +216,7 @@ export function Transcript({
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
     if (scrollTop < lastScrollTop.current && distance > 1) {
       if (!resized || byUser) setAtBottom(false);
-    } else if (distance < 100) setAtBottom(true);
+    } else if (distance < 100 && scrollTop > lastScrollTop.current) setAtBottom(true);
     lastScrollTop.current = scrollTop;
     lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
