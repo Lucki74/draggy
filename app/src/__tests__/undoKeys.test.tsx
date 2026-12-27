@@ -13,7 +13,23 @@ const OTHERS = {
   "Chrome on Linux": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
 };
 
-const commands = vi.fn<(command: string) => boolean>(() => true);
+type Command = "undo" | "redo";
+
+/** WebKitGTK's history as measured with real keys: one for the whole window, which keeps the steps of a field
+ * that has left the page and moves a refused step to the other side. */
+const history: Record<Command, Element[]> = { undo: [], redo: [] };
+let edits: string[] = [];
+
+function execCommand(command: string): boolean {
+  const from = command as Command;
+  const field = history[from].pop();
+  if (!field) return false;
+  history[from === "undo" ? "redo" : "undo"].push(field);
+  const step = new InputEvent("beforeinput", { inputType: `history${from}`, bubbles: true, cancelable: true });
+  if (field.dispatchEvent(step) && field.isConnected) edits.push(`${from} ${field.getAttribute("aria-label")}`);
+  return true;
+}
+
 let stop = () => {};
 
 function start(agent: string) {
@@ -22,21 +38,23 @@ function start(agent: string) {
 }
 
 beforeEach(() => {
-  document.execCommand = commands;
+  document.execCommand = execCommand;
 });
 afterEach(() => {
   stop();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  commands.mockClear();
+  history.undo = [];
+  history.redo = [];
+  edits = [];
   delete (document as Partial<Document>).execCommand;
 });
 
 /** False when the press was taken, so the web view does nothing of its own with it. */
 const press = (field: Element, key: string, extra: object = {}) =>
   fireEvent.keyDown(field, { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, ...extra });
-const ran = () => commands.mock.calls.map(([command]) => command);
+const field = (name: string) => screen.getByLabelText(name);
 
 describe("the undo keys in the Linux app", () => {
   beforeEach(() => start(LINUX_APP));
@@ -50,25 +68,31 @@ describe("the undo keys in the Linux app", () => {
     ["Ctrl+Z on a German keyboard, where Y is on a US one", "z", { code: "KeyY" }, "undo"],
   ])("%s works in one-line and in long fields", (_name, key, extra, command) => {
     render(<><input aria-label="name" /><textarea aria-label="message" /></>);
-    for (const name of ["name", "message"]) expect(press(screen.getByLabelText(name), key, extra)).toBe(false);
-    expect(ran()).toEqual([command, command]);
+    for (const name of ["name", "message"]) {
+      history[command as Command] = [field(name)];
+      expect(press(field(name), key, extra)).toBe(false);
+    }
+    expect(edits).toEqual([`${command} name`, `${command} message`]);
   });
 
   it("stay out of other keys, and of a word an IME is composing", () => {
     render(<input aria-label="name" />);
-    const field = screen.getByLabelText("name");
-    press(field, "z", { ctrlKey: false });
-    press(field, "z", { altKey: true });
-    press(field, "y", { shiftKey: true });
-    press(field, "a");
-    press(field, "z", { isComposing: true });
-    expect(ran()).toEqual([]);
+    const name = field("name");
+    history.undo = [name];
+    history.redo = [name];
+    press(name, "z", { ctrlKey: false });
+    press(name, "z", { altKey: true });
+    press(name, "y", { shiftKey: true });
+    press(name, "a");
+    press(name, "z", { isComposing: true });
+    expect(edits).toEqual([]);
   });
 
   it("leave a key alone that the field has already used", () => {
     render(<input aria-label="name" onKeyDown={(event) => event.preventDefault()} />);
-    press(screen.getByLabelText("name"), "z");
-    expect(ran()).toEqual([]);
+    history.undo = [field("name")];
+    press(field("name"), "z");
+    expect(edits).toEqual([]);
   });
 
   it("go to the terminal and the page of the browser pane as before", () => {
@@ -78,22 +102,51 @@ describe("the undo keys in the Linux app", () => {
         <div role="application" aria-label="page" tabIndex={0} />
       </>,
     );
-    for (const name of ["shell", "page"]) expect(press(screen.getByLabelText(name), "z")).toBe(true);
-    expect(ran()).toEqual([]);
+    history.undo = [field("shell")];
+    for (const name of ["shell", "page"]) expect(press(field(name), "z")).toBe(true);
+    expect(edits).toEqual([]);
   });
 
-  it("leave the code editor as it is", async () => {
+  it("work in the code editor", async () => {
     const read = async () => ({ success: true, path: "/project/run.ts", text: "let a = 1;" });
     vi.stubGlobal("draggy", { files: { read, onChanged: () => () => {} } });
     render(<Canvas workspaceId="w1" path="/project/run.ts" t={(key) => key} onClose={() => {}} />);
-    expect(press(await screen.findByLabelText("run.ts"), "z")).toBe(true);
-    expect(ran()).toEqual([]);
+    const editor = await screen.findByLabelText("run.ts");
+    history.undo = [editor];
+    press(editor, "z");
+    expect(edits).toEqual(["undo run.ts"]);
+  });
+
+  it("never change another field, which may be out of sight, and leave its edit to be undone there", () => {
+    render(<><input aria-label="search" /><div hidden><textarea aria-label="file" /></div></>);
+    history.undo = [field("search"), field("file")];
+    press(field("search"), "z");
+    press(field("search"), "z");
+    expect(edits).toEqual([]);
+    press(field("file"), "z");
+    press(field("search"), "z");
+    press(field("search"), "z", { shiftKey: true });
+    press(field("search"), "z", { shiftKey: true });
+    press(field("file"), "z", { shiftKey: true });
+    expect(edits).toEqual(["undo file", "undo search", "redo search", "redo file"]);
+  });
+
+  it("pass over the edits of a field that is gone", () => {
+    const { rerender } = render(<><input aria-label="message" /><input aria-label="new name" /></>);
+    history.undo = [field("message"), field("new name"), field("new name"), field("new name")];
+    rerender(<input aria-label="message" />);
+    press(field("message"), "z");
+    expect(edits).toEqual(["undo message"]);
+    press(field("message"), "z");
+    press(field("message"), "z", { shiftKey: true });
+    expect(edits).toEqual(["undo message", "redo message"]);
   });
 });
 
 it.each(Object.entries(OTHERS))("%s keeps its own undo keys", (_name, agent) => {
   start(agent);
   render(<input aria-label="name" />);
-  expect(press(screen.getByLabelText("name"), "z")).toBe(true);
-  expect(ran()).toEqual([]);
+  history.undo = [field("name")];
+  expect(press(field("name"), "z")).toBe(true);
+  expect(edits).toEqual([]);
 });
