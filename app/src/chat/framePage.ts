@@ -38,9 +38,9 @@ export interface FrameSetup {
 }
 
 /** Tags that load something or open another page by being there. A tag's name follows its "<" at once, so no other
- * spelling makes one, however often the text is read and written again. In XML a name may have any prefix, so the mark
- * goes on the name behind it. */
-export const ARMED = String.raw`<(\/?)((?:[^\s/<>]*:)?)((?:link|iframe|frame|frameset|object|embed|portal|fencedframe|base)(?=[\s/>]))`;
+ * spelling makes one, however often the text is read and written again. In XML a name may have any prefix, also one
+ * with letters that \s takes for blanks, so the mark goes on the name behind it. */
+export const ARMED = String.raw`<(\/?)((?:[^\t\n\f\r /<>]*:)?)((?:link|iframe|frame|frameset|object|embed|portal|fencedframe|base)(?=[\s/>]))`;
 
 const SCRIPT_TYPES = new Set(["", "module", "text/javascript", "application/javascript"]);
 /** Code that a library from outside would have to translate first. */
