@@ -8,6 +8,7 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "katex/dist/katex.min.css";
 import "./index.css";
 import App from "./App.tsx";
+import { ErrorBoundary } from "./ErrorBoundary";
 import BrowserBar from "./BrowserBar.tsx";
 import { translations } from "./translations";
 import { SETTINGS_KEY } from "./storage";
@@ -67,7 +68,9 @@ createRoot(document.getElementById("root")!).render(
     ) : (
       <MotionConfig reducedMotion="user">
         <ReadySignal />
-        <App />
+        <ErrorBoundary scope="window">
+          <App />
+        </ErrorBoundary>
       </MotionConfig>
     )}
   </StrictMode>,
