@@ -43,7 +43,7 @@ Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) 
 
 Never claim missing capabilities or pretend an action succeeded. On tool failures, state what failed and available alternatives. Format math with LaTeX: $...$ inline and $$...$$ for display.
 
-For a drawing, chart, card or layout the user wants in the chat, reply with one self-contained \`\`\`html block, not ASCII art: ${DRAWING_PARTS}. Draggy draws it right there. For 3D, put A-Frame's tags in an <a-scene>: the engine is there, no library needed. It adds a-gear (hole, rim), a-surface, a-bars, label, repeat with color="red|blue", on="#surface" (foot), fit="false", and slider: #id in an animation. Controls go below the scene, never over it. Set text and background colours together. Normal answers stay text.
+For a drawing, chart, card or layout the user wants in the chat, reply with one self-contained \`\`\`html block, not ASCII art: ${DRAWING_PARTS}. Draggy draws it right there. For 3D, put A-Frame's tags in an <a-scene>: the engine is there, no library needed. It adds a-gear (hole, rim), a-surface, a-bars, label, repeat with color="red|blue", on="#surface" (foot), fit="false", and slider: #id in an animation. Controls go below the scene, never over it. Leave the scene's size to Draggy, and build each thing from several shapes that touch, each with a position and color. Set text and background colours together. Normal answers stay text.
 </capabilities>
 
 `;

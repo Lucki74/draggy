@@ -308,6 +308,25 @@ export function Sidebar({
     setRenameDraft(session.title || "");
   };
 
+  // Alt (Option on macOS) with Up or Down opens the chat above or below. A field with text in it, a terminal and a
+  // dialog keep the keys.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const target = e.target as Element;
+      const text = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : target.closest("[contenteditable]")?.textContent;
+      if (text || target.closest('.xterm, [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      const index = visibleIds.indexOf(currentChatId ?? "");
+      const next = visibleIds[index < 0 ? 0 : index + (e.key === "ArrowUp" ? -1 : 1)];
+      if (!next) return;
+      e.preventDefault();
+      onSelectChat(next);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  });
+
   const rowKeys = (session: ChatSession) => (e: React.KeyboardEvent) => {
     const moves: Record<string, number | "first" | "last"> = {
       ArrowDown: 1,
@@ -315,6 +334,7 @@ export function Sidebar({
       Home: "first",
       End: "last",
     };
+    if (e.altKey) return;
     if (e.key in moves) moveFocus(session.id, moves[e.key]);
     else if (e.key === "F2" && onRenameChat) startRename(session);
     else if (e.key === "Delete") setConfirmDeleteId(session.id);
