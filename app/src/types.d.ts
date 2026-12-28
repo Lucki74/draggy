@@ -2347,7 +2347,7 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
-  /** Take updates from the dev channel, built from main every hour, instead of releases. Off unless turned on. */
+  /** Take updates from the dev channel, built from main after app changes, instead of releases. Off unless turned on. */
   mainUpdates?: boolean;
   /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;

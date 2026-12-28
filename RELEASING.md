@@ -19,7 +19,7 @@ gh workflow run release.yml --ref main -f notes="$(cat notes.md)"
 
 A stable build runs only from `main` and only by hand (see The dev channel for the automatic one). The publish job waits for the
 Windows, macOS and Linux builds and for CI on the same commit, and for Core when it ran, so a failure in any of them
-means nothing is published. The builds do not repeat those tests.
+means nothing is published. A failed CI or Core run first gets its failed jobs run once more. The builds do not repeat those tests.
 
 The release is created as a draft, the files are uploaded, and only then is it published and marked
 Latest. A failed upload therefore never leaves a half-empty release that installed apps would pick up.
@@ -143,8 +143,10 @@ Installs that predate Tauri read other files. Electron builds use electron-updat
 
 ## The dev channel
 
-Every hour the Release workflow builds the dev channel if `app/`, `core/`, `shared/` or the workflow itself changed on
-`main` since the commit `build-latest-dev` points at. Markdown files, tests, the gallery and the screenshot and debugging
+A push to `main` makes the Release workflow build the dev channel if `app/`, `core/`, `shared/` or the workflow itself
+changed since the commit `build-latest-dev` points at. An hourly run does the same check, so a failed build is tried
+again. GitHub often starts that run hours late, so nothing relies on its timing. Pushes that arrive while a build runs
+share one waiting run, which builds the newest of them. Markdown files, tests, the gallery and the screenshot and debugging
 scripts do not count. A running build is never cancelled. The dev build is version `3.0.N-dev.R`, where N is the next
 build number and R the workflow run, so it sorts after build N-1 and before build N. `draggy --version` prints
 `draggy build N-dev.R`.
