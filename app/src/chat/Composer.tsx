@@ -980,7 +980,7 @@ export function Composer({
                                     }
                                 }}
                                 placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
-                                className="block w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-y-auto focus:outline-none"
+                                className="block w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-x-hidden overflow-y-auto focus:outline-none"
                                 rows={1}
                                 style={{ minHeight: "42px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
                             />

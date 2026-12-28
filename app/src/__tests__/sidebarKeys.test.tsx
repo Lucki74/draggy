@@ -66,6 +66,21 @@ describe("the session list", () => {
     expect(row("Third").tabIndex).toBe(0);
   });
 
+  it("opens the chat above or below with Alt and an arrow, unless a field with text has the keys", () => {
+    const onSelectChat = vi.fn();
+    show({ currentChatId: "s2", onSelectChat });
+
+    fireEvent.keyDown(row("Second"), { key: "ArrowUp", altKey: true });
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat.mock.calls).toEqual([["s1"], ["s3"]]);
+
+    const field = document.body.appendChild(document.createElement("textarea"));
+    field.value = "a draft";
+    fireEvent.keyDown(field, { key: "ArrowUp", altKey: true });
+    expect(onSelectChat).toHaveBeenCalledTimes(2);
+    field.remove();
+  });
+
   it("names the status marks", () => {
     show();
     expect(screen.getByRole("img", { name: "Unread" })).toBeTruthy();
