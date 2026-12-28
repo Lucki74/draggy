@@ -1650,6 +1650,8 @@ export interface ChatSession {
   /** Set while the messages are only on disk: `messages` is empty and `messageCount` says how many there are. */
   unloaded?: true;
   messageCount?: number;
+  /** On an unloaded chat, that its last reply failed. A loaded chat's messages say so themselves. */
+  failed?: boolean;
   updatedAt: number;
   /** Which workspace it belongs to. Missing means the default one. */
   workspaceId?: string;

@@ -2489,6 +2489,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteUseHere: "Use it here",
     remotePair: "Pair a device",
     remoteChatNotRead: "This conversation could not be read, so nothing was done in it.",
+    remoteChatStopped: "This conversation was stopped before your message could be sent.",
 },
   fr: {
     extensionServers: "Serveurs",
@@ -4971,6 +4972,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteUseHere: "Utiliser ici",
     remotePair: "Associer un appareil",
     remoteChatNotRead: "Cette conversation n'a pas pu être lue, donc rien n'y a été fait.",
+    remoteChatStopped: "Cette conversation a été arrêtée avant l'envoi de votre message.",
 },
   es: {
     extensionServers: "Servidores",
@@ -7453,6 +7455,7 @@ export const translations: Record<string, Record<string, string>> = {
     remoteUseHere: "Usar aquí",
     remotePair: "Vincular un dispositivo",
     remoteChatNotRead: "No se pudo leer esta conversación, así que no se hizo nada en ella.",
+    remoteChatStopped: "Esta conversación se detuvo antes de que se pudiera enviar tu mensaje.",
 },
   ru: {
     extensionServers: "Серверы",
@@ -9934,5 +9937,6 @@ export const translations: Record<string, Record<string, string>> = {
     remoteUseHere: "Открыть здесь",
     remotePair: "Привязать устройство",
     remoteChatNotRead: "Не удалось прочитать эту беседу, поэтому в ней ничего не сделано.",
+    remoteChatStopped: "Беседу остановили до того, как ваше сообщение было отправлено.",
 }
 };

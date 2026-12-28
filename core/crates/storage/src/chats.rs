@@ -156,6 +156,20 @@ pub struct ListedChat {
     #[serde(flatten)]
     pub chat: Chat,
     pub message_count: i64,
+    /// That the last reply failed, which the list says without reading the messages.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+fn last_failed(conn: &Connection, chat_id: &str) -> rusqlite::Result<bool> {
+    let failed = conn
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(payload) THEN json_type(payload, '$.failed') IS 'true' ELSE 0 END
+             FROM messages WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1",
+        )?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?;
+    Ok(failed.unwrap_or(false))
 }
 
 /// A chat row as stored, before its messages are read.
@@ -205,13 +219,14 @@ impl Storage {
         chat_rows(&conn, None)?
             .into_iter()
             .map(|row| {
-                let message_count = match row.id.as_deref() {
-                    Some(id) => message_count(&conn, id)?,
-                    None => 0,
+                let (message_count, failed) = match row.id.as_deref() {
+                    Some(id) => (message_count(&conn, id)?, last_failed(&conn, id)?),
+                    None => (0, false),
                 };
                 Ok(ListedChat {
                     chat: chat_of(row, None),
                     message_count,
+                    failed,
                 })
             })
             .collect()

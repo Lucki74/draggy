@@ -217,7 +217,8 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
         : manager.send(chatId, content, attachments, typedText, agent, deviceId);
     return {
       running,
-      send: onceLoaded(manager.send, undefined, sendInOrder, 5),
+      // False says the chat was stopped or unread before the turn could start.
+      send: onceLoaded(manager.send as (...args: Parameters<TaskManager["send"]>) => void | false, false, sendInOrder, 5),
       regenerate: onceLoaded(manager.regenerate, undefined, undefined, 2),
       editMessage: onceLoaded(manager.editMessage, false, undefined, 3),
       switchVersion: onceLoaded(manager.switchVersion, undefined),
