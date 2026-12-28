@@ -190,40 +190,56 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     let import = state.storage.handle().and_then(|db| {
         legacy_local_storage::import_script(state.storage.data_dir(), &db, &state.diag)
     });
-    let mut window =
-        tauri::webview::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(page.into()))
-            .title("Draggy")
-            .inner_size(1200.0, 800.0)
-            .min_inner_size(min_width, min_height)
-            .data_directory(profile)
-            .shadow(true)
-            .visible(false)
-            .zoom_hotkeys_enabled(true)
-            // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
-            .disable_drag_drop_handler()
-            .on_navigation(move |url| match load_target(url) {
-                Destination::Window => true,
-                Destination::Nowhere => false,
-                Destination::BrowserPane => {
-                    ipc::browser::open_from_main_window(&navigating, url.clone());
-                    false
+    let url = tauri::WebviewUrl::App(page.into());
+    #[cfg(not(target_os = "macos"))]
+    let builder = tauri::webview::WebviewWindowBuilder::new(app, "main", url);
+    // The traffic lights' place has to come with a window config. Set on the builder it goes to the webview, which
+    // drops it where the webview is a child of the window, as with Tauri's `unstable` feature.
+    #[cfg(target_os = "macos")]
+    let config = tauri::utils::config::WindowConfig {
+        label: "main".into(),
+        url,
+        traffic_light_position: Some(tauri::utils::config::LogicalPosition {
+            x: TRAFFIC_LIGHTS.x,
+            y: TRAFFIC_LIGHTS.y,
+        }),
+        ..Default::default()
+    };
+    #[cfg(target_os = "macos")]
+    let builder = tauri::webview::WebviewWindowBuilder::from_config(app, &config)?;
+    let mut window = builder
+        .title("Draggy")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(min_width, min_height)
+        .data_directory(profile)
+        .shadow(true)
+        .visible(false)
+        .zoom_hotkeys_enabled(true)
+        // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| match load_target(url) {
+            Destination::Window => true,
+            Destination::Nowhere => false,
+            Destination::BrowserPane => {
+                ipc::browser::open_from_main_window(&navigating, url.clone());
+                false
+            }
+        })
+        .on_new_window(move |url, _features| {
+            if destination(&url) == Destination::BrowserPane {
+                ipc::browser::open_from_main_window(&opening, url);
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                ipc::voice::page_started(window.app_handle());
+                if is_main_page(payload.url()) {
+                    window.state::<ipc::page_key::PageKey>().page_loads();
                 }
-            })
-            .on_new_window(move |url, _features| {
-                if destination(&url) == Destination::BrowserPane {
-                    ipc::browser::open_from_main_window(&opening, url);
-                }
-                tauri::webview::NewWindowResponse::Deny
-            })
-            // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
-            .on_page_load(|window, payload| {
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                    ipc::voice::page_started(window.app_handle());
-                    if is_main_page(payload.url()) {
-                        window.state::<ipc::page_key::PageKey>().page_loads();
-                    }
-                }
-            });
+            }
+        });
     // On Windows and Linux the window is undecorated and the renderer's TitleBar draws the caption
     // buttons. On macOS the system's traffic lights sit over that title bar, which keeps full screen working.
     #[cfg(target_os = "macos")]
@@ -232,7 +248,6 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
             .decorations(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(TRAFFIC_LIGHTS)
             // A page nobody sees is put to sleep otherwise, and with it a routine while the screen is locked.
             .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     }
