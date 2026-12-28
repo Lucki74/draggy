@@ -215,7 +215,8 @@ const waitsForPerson = (step: SearchStep) =>
 export function chatStatus(session: ChatSession, running: boolean): ChatStatus {
   const last = session.messages.at(-1);
   if (running) return allSteps(last?.steps).some(waitsForPerson) ? "waiting" : "running";
-  return last?.failed ? "failed" : "done";
+  // A chat on disk has no messages here, only what was listed with it.
+  return (session.unloaded ? session.failed : last?.failed) ? "failed" : "done";
 }
 
 /** Answers a paired device's requests against the running app, so both screens drive the same chats. */
@@ -225,6 +226,8 @@ export function createRemoteHost(deps: () => HostDeps) {
   /** Fallback ownership for runtimes without `keepDevices` (such as async Rust IPC or minimal mocks). */
   const owners = new Map<string, { runningBy: string | null; queued: { id?: string; content: string; deviceId: string }[] }>();
   const placed = new Set<string>();
+  /** How many messages in each chat still wait for it to be read before their turn can start. */
+  const reading = new Map<string, number>();
   /** The changes last sent for each project. A diff needs them, and asking git again for each file is slow. */
   const changesOf = new Map<string, GitChange[]>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -401,6 +404,29 @@ export function createRemoteHost(deps: () => HostDeps) {
     if (owner?.runningBy || liveQueues(chatId).length) return;
     owners.delete(chatId);
     if (placed.delete(chatId)) deps().runs.setChatContext(chatId, null);
+  }
+
+  /** Waits for a send into a chat on disk, and takes back what was set up for one that never started. */
+  async function startedAfterRead(chatId: string, started: unknown, waiting: { content: string; deviceId: string } | null) {
+    reading.set(chatId, (reading.get(chatId) ?? 0) + 1);
+    let refusal: string | null = null;
+    try {
+      if (!(await deps().store.loadChat?.(chatId))) refusal = "not_read";
+      else if ((await started) === false) refusal = "stopped";
+    } finally {
+      const left = reading.get(chatId)! - 1;
+      if (left) reading.set(chatId, left);
+      else reading.delete(chatId);
+    }
+    if (!refusal) return;
+    const owner = owners.get(chatId);
+    if (owner && waiting) owner.queued = owner.queued.filter((item) => item !== waiting);
+    // A message sent after this one may still start, and it needs the context.
+    if (!reading.has(chatId) && !deps().runs.isRunning?.(chatId)) {
+      if (owner) owner.runningBy = null;
+      settleChat(chatId);
+    }
+    throw new RemoteRefusal(refusal);
   }
 
   /** Where a chat a device drives runs: its own project, live permission and model, whatever this screen shows. */
@@ -624,7 +650,9 @@ export function createRemoteHost(deps: () => HostDeps) {
       needModel(workspace);
       const { runs } = deps();
       const busy = runs.running.includes(chatId);
-      const placedOk = placeChat(chatId, workspace, busy ? null : deviceId);
+      // Without `keepDevices` the owners are tracked here, so a message behind one still being read counts as queued.
+      const behind = !busy && !runs.keepDevices && reading.has(chatId);
+      const placedOk = placeChat(chatId, workspace, busy || behind ? null : deviceId);
       const ownerId = placedOk ? deviceId : undefined;
       if (busy) {
         if (runs.keepDevices) {
@@ -638,14 +666,11 @@ export function createRemoteHost(deps: () => HostDeps) {
           }
         }
       } else {
-        runs.send(chatId, content, attachments, undefined, undefined, ownerId);
-        // The run reads a chat still on disk first, and the device is told if that cannot be done.
-        if (session.unloaded && !(await deps().store.loadChat?.(chatId))) {
-          const owner = owners.get(chatId);
-          if (owner) owner.runningBy = null;
-          settleChat(chatId);
-          throw new RemoteRefusal("not_read");
-        }
+        const waiting = behind && placedOk ? { content, deviceId } : null;
+        if (waiting) ownerOf(chatId).queued.push(waiting);
+        const started: unknown = runs.send(chatId, content, attachments, undefined, undefined, ownerId);
+        // The run reads a chat still on disk first, and the device is told if nothing came of it.
+        if (session.unloaded) await startedAfterRead(chatId, started, waiting);
       }
       return null;
     },

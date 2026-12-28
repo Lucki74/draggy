@@ -138,8 +138,9 @@ const NO_MESSAGES: Message[] = [];
 
 /** A chat with its messages left on disk. An empty chat has none to leave, so it counts as loaded. */
 export function withoutMessages(session: ListedChat, count: number): ChatSession {
-  const { messageCount: _stored, ...fields } = session;
-  const listed = { ...fields, messages: NO_MESSAGES, isGenerating: false };
+  const { messageCount: _stored, failed: listedFailed, ...fields } = session;
+  const failed = session.messages?.length ? session.messages.at(-1)!.failed : listedFailed;
+  const listed = { ...fields, ...(failed ? { failed: true } : {}), messages: NO_MESSAGES, isGenerating: false };
   return count > 0 ? { ...listed, unloaded: true, messageCount: count } : listed;
 }
 

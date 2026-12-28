@@ -110,6 +110,29 @@ fn one_chat_loads_by_its_id_alone() {
 }
 
 #[test]
+fn a_listed_chat_says_its_last_reply_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    for (id, failed) in [("broke", [false, true]), ("recovered", [true, false])] {
+        let messages: Vec<Value> = failed
+            .iter()
+            .enumerate()
+            .map(|(index, failed)| {
+                json!({"role": "assistant", "id": format!("{id}{index}"), "content": "", "failed": failed})
+            })
+            .collect();
+        let chat: Chat = serde_json::from_value(
+            json!({"id": id, "title": id, "updatedAt": 1, "messages": messages}),
+        )
+        .unwrap();
+        storage.save_chat(&chat).unwrap();
+    }
+    for listed in storage.list_chats().unwrap() {
+        assert_eq!(listed.failed, listed.chat.id.as_deref() == Some("broke"));
+    }
+}
+
+#[test]
 fn listed_chats_are_the_loaded_ones_without_their_messages() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path()).unwrap();
@@ -139,6 +162,7 @@ fn listed_chats_are_the_loaded_ones_without_their_messages() {
                 messages: None,
                 ..chat
             },
+            failed: false,
         })
         .collect();
     let listed = storage.list_chats().unwrap();
