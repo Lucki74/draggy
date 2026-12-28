@@ -1,6 +1,6 @@
 name: Release
 
-# Run by hand on main for a stable build-N release. Every hour a changed main replaces the build-latest-dev prerelease.
+# Run by hand on main for a stable build-N release. A push to main that changes the app replaces the build-latest-dev prerelease.
 # RELEASING.md describes both channels.
 on:
   workflow_dispatch:
@@ -18,6 +18,9 @@ on:
         description: Build everything but do not publish
         type: boolean
         default: false
+  push:
+    branches: [main]
+  # Retries a dev build that failed. GitHub starts scheduled runs hours late or drops them, so it is only a backstop.
   schedule:
     - cron: "0 * * * *"
 
@@ -25,7 +28,7 @@ permissions: {}
 
 # A running build always finishes, since cancelling one throws away up to 40 minutes of work on three systems.
 concurrency:
-  group: release-${{ (github.event_name == 'schedule' || inputs.channel == 'dev') && 'dev' || 'stable' }}
+  group: release-${{ (github.event_name == 'workflow_dispatch' && inputs.channel != 'dev') && 'stable' || 'dev' }}
   cancel-in-progress: false
 
 jobs:
@@ -50,13 +53,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          CHANNEL: ${{ github.event_name == 'schedule' && 'dev' || inputs.channel }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'dev' }}
           NOTES: ${{ inputs.notes }}
           RUN: ${{ github.run_number }}
         run: |
           skip=false
           # gh prints the error body to stdout, so only its exit code tells a missing tag from a real one.
-          if [ "$EVENT" = schedule ] && prev=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/build-latest-dev" --jq '.object.sha' 2> /dev/null); then
+          if [ "$EVENT" != workflow_dispatch ] && prev=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/build-latest-dev" --jq '.object.sha' 2> /dev/null); then
             if [ "$prev" = "$GITHUB_SHA" ]; then
               skip=true
             elif files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA" --jq '.files[].filename'); then
@@ -942,29 +945,53 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: write
       contents: write
     steps:
-      # A dev build can overlap CI on its commit, so this waits for it. A run that failed or was cancelled stops
-      # the release, and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran.
+      # A dev build can overlap CI on its commit, so this waits for it. A failed run gets its failed jobs run once
+      # more, since GitHub sometimes finds no runner for a job. A second failure or a cancelled run stops the release,
+      # and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran. Its weekly
+      # run skips the tests, so scheduled runs do not count.
       - name: Require passing CI for this commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
         run: |
+          # Re-running an old run must not put its commit back over a newer dev build.
+          if [ "$CHANNEL" = dev ] && position=$(gh api "repos/$GITHUB_REPOSITORY/compare/build-latest-dev...$GITHUB_SHA" --jq .status 2> /dev/null) \
+            && [ "$position" = behind ]; then
+            echo "::error::build-latest-dev is already newer than $GITHUB_SHA, so nothing is published"; exit 1
+          fi
           latest() {
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" \
-              --jq '[.workflow_runs[] | select(.event != "pull_request")][0] // empty | "\(.status) \(.conclusion)"'
+              --jq '[.workflow_runs[] | select(.event != "pull_request" and .event != "schedule")][0] // empty | "\(.status) \(.conclusion) \(.run_attempt) \(.id)"'
           }
+          rerun=" "
           for attempt in $(seq 1 180); do
             if ci=$(latest ci.yml) && core=$(latest core.yml); then
-              for run in "CI: $ci" "Core: $core"; do
-                case "$run" in
-                  *": completed success") ;;
-                  *": completed "*) echo "::error::$run for $GITHUB_SHA, so nothing is published"; exit 1 ;;
-                esac
+              passed=true
+              for run in "CI $ci" "Core $core"; do
+                read -r name status conclusion tries id <<< "$run"
+                if [ -z "$status" ]; then
+                  if [ "$name" = CI ]; then passed=false; fi
+                  continue
+                fi
+                if [ "$status $conclusion" = "completed success" ]; then continue; fi
+                passed=false
+                if [ "$status" != completed ]; then continue; fi
+                if [ "$conclusion" = failure ] && [ "$tries" = 1 ]; then
+                  # The run can still read as failed for a moment after this, so it is asked for only once.
+                  if [[ "$rerun" != *" $id "* ]]; then
+                    echo "::warning::$name failed for $GITHUB_SHA, so its failed jobs run once more"
+                    gh run rerun "$id" --failed --repo "$GITHUB_REPOSITORY"
+                    rerun+="$id "
+                  fi
+                  continue
+                fi
+                echo "::error::$name: $status $conclusion for $GITHUB_SHA, so nothing is published"; exit 1
               done
-              if [ "$ci" = "completed success" ] && { [ -z "$core" ] || [ "$core" = "completed success" ]; }; then exit 0; fi
+              if [ "$passed" = true ]; then exit 0; fi
               if [ -z "$ci" ] && [ "$attempt" -ge 20 ]; then
                 echo "::error::CI has no run for $GITHUB_SHA. Run it on main from the Actions tab, then re-run this job."; exit 1
               fi
