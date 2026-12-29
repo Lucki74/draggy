@@ -58,7 +58,7 @@
     "onnxruntime-web": "$onnxruntime-web",
     "minimatch": "^11.0.5",
     "glob": "^14.0.6",
-    "tar": "^8.0.4"
+    "tar": "^8.2.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
