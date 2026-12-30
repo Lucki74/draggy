@@ -42,7 +42,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           }
         ],
@@ -362,14 +362,6 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
               },
               {
@@ -472,7 +464,7 @@
                 "content": "Write a long story.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -485,7 +477,7 @@
                 "content": "Write a long story.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -565,7 +557,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -578,7 +570,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -716,14 +708,6 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
               },
               {
@@ -852,7 +836,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -1398,14 +1382,6 @@
             "messages": [
               {
                 "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
               },
               {
@@ -1834,7 +1810,7 @@
                 "content": "Read the three logs.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -2194,7 +2170,7 @@
                 "content": "Read a.txt.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -2209,7 +2185,7 @@
                 "content": "Read a.txt.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           },
           {
@@ -2243,7 +2219,7 @@
                 "toolName": "read_file"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -2394,7 +2370,7 @@
                 "content": "Read the log.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {

@@ -209,6 +209,22 @@ const NO_BROWSER_CAPABILITY: &str = "It can search the web and read pages.";
 const DRAWING_PARTS: &str = "inline CSS and SVG, no scripts, no outside files";
 const DRAWING_PARTS_WITH_SCRIPTS: &str = "inline CSS, SVG and scripts, no outside files";
 
+/// The last words of the drawing paragraph. The example goes after them, so a project chat, which has no drawings, gets none.
+const DRAWING_END: &str = "Normal answers stay text.";
+/// The drawing paragraph takes A-Frame as known and small models barely know it, so the compact prompt shows one whole scene.
+const SCENE_EXAMPLE: &str = r##"How to build in 3D, here a rocket:
+```html
+<a-scene>
+<a-cylinder position="0 1.1 0" radius="0.4" height="1.4" color="#e8e8ee"></a-cylinder>
+<a-cone position="0 2.15 0" radius-bottom="0.4" height="0.7" color="#d9483b"></a-cone>
+<a-sphere position="0 1.3 0.36" radius="0.16" color="#4aa8e0"></a-sphere>
+<a-box position="-0.45 0.6 0" width="0.3" height="0.5" depth="0.1" color="#d9483b"></a-box>
+<a-box position="0.45 0.6 0" width="0.3" height="0.5" depth="0.1" color="#d9483b"></a-box>
+<a-cone position="0 0.25 0" radius-bottom="0.3" radius-top="0.15" height="0.3" color="#f5a623"></a-cone>
+</a-scene>
+```
+y is up and position is the middle of a shape, so work out each part's place from its size and let neighbours touch. Shapes: a-box (width height depth), a-sphere (radius), a-cylinder (radius height), a-cone (radius-bottom radius-top height), a-torus (radius radius-tubular). rotation="x y z" is in degrees. To move parts, wrap them in <a-entity animation="property: rotation; to: 0 360 0; dur: 8000; loop: true; easing: linear">. No scripts, assets, camera or lights. Keep thinking short and use at most 30 shapes."##;
+
 /// `BASE_PROMPT`: the chat prompt, with the chat's capabilities between the head and the tail.
 pub fn base_prompt() -> String {
     [PROMPT_HEAD, CHAT_CAPABILITIES, PROMPT_TAIL].concat()
@@ -253,7 +269,7 @@ pub enum WebMode {
     Off,
 }
 
-/// `compact` is what the built-in engine has always been sent; `full` only ever adds to it.
+/// `compact` is what the built-in engine is sent. `full` adds tool guidance to it and leaves out what only a small model needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptProfile {
     Compact,
@@ -489,6 +505,9 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     }
     if environment.drawing_scripts {
         capable = capable.replace(DRAWING_PARTS, DRAWING_PARTS_WITH_SCRIPTS);
+    }
+    if mode.profile != Some(PromptProfile::Full) {
+        capable = capable.replacen(DRAWING_END, &format!("{DRAWING_END}\n\n{SCENE_EXAMPLE}"), 1);
     }
     let mut parts: Vec<String> = vec![capable, format!("Today's date: {}", input.date)];
     let identity = model_identity_note(input.model, input.cloud);

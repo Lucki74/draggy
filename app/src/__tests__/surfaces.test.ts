@@ -67,7 +67,8 @@ describe("what each side is told it can do", () => {
   it("tells Chat about files and browsing, with how to write documents", () => {
     const prompt = buildSystemPrompt(SETTINGS, MODE, CHAT);
 
-    expect(prompt).toContain(BASE_PROMPT);
+    // The compact prompt puts a 3D example inside the capabilities.
+    expect(prompt.replace(/\n\nHow to build in 3D[^]*?at most 30 shapes\./, "")).toContain(BASE_PROMPT);
     expect(prompt).toContain(FILE_FORMAT_PROMPT);
     expect(prompt).not.toContain("working in a project folder");
   });

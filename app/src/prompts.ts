@@ -37,6 +37,22 @@ const NO_BROWSER_CAPABILITY = "It can search the web and read pages.";
 const DRAWING_PARTS = "inline CSS and SVG, no scripts, no outside files";
 const DRAWING_PARTS_WITH_SCRIPTS = "inline CSS, SVG and scripts, no outside files";
 
+/** The last words of the drawing paragraph. The example goes after them, so a project chat, which has no drawings, gets none. */
+const DRAWING_END = "Normal answers stay text.";
+/** The drawing paragraph takes A-Frame as known and small models barely know it, so the compact prompt shows one whole scene. */
+const SCENE_EXAMPLE = `How to build in 3D, here a rocket:
+\`\`\`html
+<a-scene>
+<a-cylinder position="0 1.1 0" radius="0.4" height="1.4" color="#e8e8ee"></a-cylinder>
+<a-cone position="0 2.15 0" radius-bottom="0.4" height="0.7" color="#d9483b"></a-cone>
+<a-sphere position="0 1.3 0.36" radius="0.16" color="#4aa8e0"></a-sphere>
+<a-box position="-0.45 0.6 0" width="0.3" height="0.5" depth="0.1" color="#d9483b"></a-box>
+<a-box position="0.45 0.6 0" width="0.3" height="0.5" depth="0.1" color="#d9483b"></a-box>
+<a-cone position="0 0.25 0" radius-bottom="0.3" radius-top="0.15" height="0.3" color="#f5a623"></a-cone>
+</a-scene>
+\`\`\`
+y is up and position is the middle of a shape, so work out each part's place from its size and let neighbours touch. Shapes: a-box (width height depth), a-sphere (radius), a-cylinder (radius height), a-cone (radius-bottom radius-top height), a-torus (radius radius-tubular). rotation="x y z" is in degrees. To move parts, wrap them in <a-entity animation="property: rotation; to: 0 360 0; dur: 8000; loop: true; easing: linear">. No scripts, assets, camera or lights. Keep thinking short and use at most 30 shapes.`;
+
 // What each side can do. Chat makes files and browses; Code works inside the user's project.
 const CHAT_CAPABILITIES = `<capabilities>
 Draggy can create files for the user (Word, PowerPoint, Excel, PDF, code, text) and inspect attachments in those formats. ${BROWSER_CAPABILITY} Images are read only when vision is supported. Scanned PDFs have no text and Draggy has no OCR; state this clearly instead of guessing.
@@ -258,7 +274,7 @@ export function buildVoicePrompt(searchEnabled: boolean, cues: readonly string[]
   return parts.join("\n\n");
 }
 
-/** `compact` is what the built-in engine has always been sent; `full` only ever adds to it. */
+/** `compact` is what the built-in engine is sent. `full` adds tool guidance to it and leaves out what only a small model needs. */
 export type PromptProfile = "compact" | "full";
 
 export interface PromptMode {
@@ -369,11 +385,12 @@ export function buildSystemPrompt(
   const fullBase = inProject ? CODE_BASE_PROMPT : BASE_PROMPT;
   const base = mode.noLimits ? withoutLimits(fullBase) : fullBase;
   const browserAbsent = settings.webMode !== "off" && environment.browserAbsence !== undefined;
+  const capable = (browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base).replace(
+    DRAWING_PARTS,
+    environment.drawingScripts ? DRAWING_PARTS_WITH_SCRIPTS : DRAWING_PARTS,
+  );
   const parts = [
-    (browserAbsent ? base.replace(BROWSER_CAPABILITY, NO_BROWSER_CAPABILITY) : base).replace(
-      DRAWING_PARTS,
-      environment.drawingScripts ? DRAWING_PARTS_WITH_SCRIPTS : DRAWING_PARTS,
-    ),
+    mode.profile === "full" ? capable : capable.replace(DRAWING_END, () => `${DRAWING_END}\n\n${SCENE_EXAMPLE}`),
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
   const identity = modelIdentityNote(model, cloud);
