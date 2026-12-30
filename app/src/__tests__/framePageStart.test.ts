@@ -261,7 +261,7 @@ describe("code made from text", () => {
     ["behind a division", "4 / 2; for (;;) {} 4 / 2"],
     ["behind a string", "'it\\'s'; do {} while (true)"],
   ])("finds the loop %s", (_, code) => {
-    const { window, troubles } = open(`<script>var failed; try { Function(${JSON.stringify(code)}) } catch (error) { failed = error.name }</script>`);
+    const { window, troubles } = open(`<script>var failed; try { Function(${inScript(code)}) } catch (error) { failed = error.name }</script>`);
     expect(window.failed).toBe("EvalError");
     expect(troubles()).toHaveLength(1);
   });
