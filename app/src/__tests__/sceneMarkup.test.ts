@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultSettings } from "../app/settings";
 import { selectorIn, vectorIn } from "../chat/drawing/scene/attributes";
 import { backgroundIn, createPalette } from "../chat/drawing/scene/colors";
 import { describeShape, kindOf } from "../chat/drawing/scene/description";
 import { LIMITS } from "../chat/drawing/scene/limits";
 import { buildMesh } from "../chat/drawing/scene/meshes";
 import type { ShapeDescription, ShapeKind } from "../chat/drawing/scene/shape";
-import { fakeBrowser, parseScene } from "./helpers/fakeScene";
+import { buildSystemPrompt, type PromptProfile } from "../prompts";
+import { fakeBrowser, parseScene, testScene } from "./helpers/fakeScene";
 
 const describeFirst = (markup: string, copy = 0): ShapeDescription => {
   const element = parseScene(markup).firstElementChild as Element;
@@ -223,5 +225,16 @@ describe("colours", () => {
     for (let picture = 0; picture < 3; picture += 1) colors.forEach(palette.toneOf);
     expect(shown).toHaveBeenCalledTimes(colors.length);
     shown.mockRestore();
+  });
+});
+
+describe("the scene a small model is shown", () => {
+  const promptFor = (profile: PromptProfile) =>
+    buildSystemPrompt(defaultSettings, { nativeTools: true, nativeThinking: true, profile }, { webMode: "off", codeExecution: false, libraryReady: false });
+
+  it("draws all its shapes, and stands in the compact prompt only", () => {
+    const [, inside] = /```html\n<a-scene>([^]*?)<\/a-scene>\n```/.exec(promptFor("compact"))!;
+    expect(testScene(inside).shapes).toHaveLength(6);
+    expect(promptFor("full")).not.toContain("```html\n<a-scene>");
   });
 });

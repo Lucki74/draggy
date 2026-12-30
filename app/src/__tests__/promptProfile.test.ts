@@ -69,7 +69,7 @@ describe("the compact prompt profile", () => {
     expect(buildSystemPrompt(SETTINGS, { ...mode, profile: "compact" }, CODE)).toBe(buildSystemPrompt(SETTINGS, mode, CODE));
   });
 
-  it("is where the full profile starts, since full only adds", () => {
+  it("is where the full profile starts in a project, since full only adds there", () => {
     const mode = { nativeTools: true, nativeThinking: true };
     const compact = buildSystemPrompt(SETTINGS, { ...mode, profile: "compact" }, CODE);
     expect(buildSystemPrompt(SETTINGS, { ...mode, profile: "full" }, CODE).startsWith(compact)).toBe(true);
