@@ -21,6 +21,8 @@ Five groups: **App**, **AI models**, **Chat and Code**, **Knowledge and tools** 
 
 When an answer that took more than a few seconds is ready, or Draggy needs your permission or a reply, and its window is in the background, you get a system notification with the chat's title. Click it to open that chat. **Notify me when an answer is ready** in General turns it off.
 
+**Keep the computer awake** in General stops it from sleeping on its own while a reply or a routine is running. It is off unless you turn it on, and closing the lid still puts the computer to sleep.
+
 ## AI models
 
 | Page | Holds |

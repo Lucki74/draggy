@@ -12,6 +12,7 @@ pub mod draggy_scheme;
 pub mod engines;
 pub mod images;
 pub mod ipc;
+pub mod keep_awake;
 pub mod legacy_local_storage;
 pub mod mcp;
 pub mod models;

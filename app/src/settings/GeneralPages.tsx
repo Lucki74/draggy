@@ -58,6 +58,9 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
             onChange={(answerNotices) => onUpdate({ answerNotices })}
           />
         </Row>
+        <Row label={t("keepAwake")} description={t("keepAwakeHint")}>
+          <Toggle label={t("keepAwake")} checked={settings.keepAwake} onChange={(keepAwake) => onUpdate({ keepAwake })} />
+        </Row>
       </Group>
 
       {shells.length > 0 && (

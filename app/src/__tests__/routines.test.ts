@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { MAX_RUNS, addRun, runResult } from "../routines/history";
 import { cronMatches, nextRun, parseSchedule } from "../routines/schedule";
-import { dueRoutines, msToNextMinute, runTitle } from "../routines/scheduler";
+import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
 import { sanitizeRoutines, type Routine } from "../routines/store";
+import type { Message } from "../types";
 
 const cronOf = (text: string) => {
   const parsed = parseSchedule(text);
@@ -136,5 +138,58 @@ describe("sanitizeRoutines", () => {
   it("drops junk and duplicates", () => {
     expect(sanitizeRoutines(null)).toEqual([]);
     expect(sanitizeRoutines([null, 3, { name: "no id" }, { id: "a" }, { id: "a" }])).toHaveLength(1);
+  });
+});
+
+describe("missed runs", () => {
+  // A daily 9:00 routine last run on the 1st, looked at three days later at noon.
+  const at = (day: number, hour = 9, minute = 0) => new Date(2026, 5, day, hour, minute).getTime();
+  const daily = (patch: Partial<Routine> = {}) =>
+    sanitizeRoutines([{ id: "r", prompt: "p", workspaceId: "w", schedule: "0 9 * * *", lastRunAt: at(1), ...patch }])[0];
+
+  it("runs once for all of them by default", () => {
+    expect(daily().catchUp).toBeUndefined();
+    expect(dueSlot(daily(), at(4, 12))).toBe(at(2));
+    expect(dueSlot(daily({ lastRunAt: at(4, 12) }), at(4, 12, 1))).toBeNull();
+  });
+
+  it("skips them and still runs on time", () => {
+    const routine = daily({ catchUp: "skip" });
+    expect(dueSlot(routine, at(4, 12))).toBeNull();
+    expect(dueSlot(routine, at(5, 9, 1))).toBe(at(5));
+  });
+
+  it("runs each in turn", () => {
+    expect(dueSlot(daily({ catchUp: "all" }), at(4, 12))).toBe(at(2));
+    expect(dueSlot(daily({ catchUp: "all", caughtUpTo: at(2), lastRunAt: at(4, 12) }), at(4, 12, 1))).toBe(at(3));
+    expect(dueSlot(daily({ catchUp: "all", caughtUpTo: at(4) }), at(4, 12))).toBeNull();
+  });
+
+  it("goes back ten runs at most", () => {
+    expect(dueSlot(daily({ catchUp: "all" }), at(30, 12))).toBe(at(21));
+  });
+});
+
+describe("run history", () => {
+  const reply = (content: string, costMicros?: number) =>
+    ({ id: content, role: "assistant", content, metrics: costMicros === undefined ? null : { cost: { costMicros, kind: "billed" } } }) as unknown as Message;
+
+  it("keeps the newest runs", () => {
+    let history = addRun(undefined, { chatId: "0", startedAt: 0, status: "done" });
+    for (let i = 1; i <= MAX_RUNS; i++) history = addRun(history, { chatId: String(i), startedAt: i, status: "done" });
+    expect(history).toHaveLength(MAX_RUNS);
+    expect(history[0].chatId).toBe(String(MAX_RUNS));
+  });
+
+  it("takes the last reply and adds up the cost", () => {
+    const result = runResult([reply("first", 100), reply("last", 50)]);
+    expect(result.excerpt).toBe("last");
+    expect(result.cost?.costMicros).toBe(150);
+    expect(runResult([reply("local")]).cost).toBeUndefined();
+  });
+
+  it("reads a run the app closed on as failed", () => {
+    const [routine] = sanitizeRoutines([{ id: "r", history: [{ chatId: "c", startedAt: 1, status: "running" }, { status: "done" }] }]);
+    expect(routine.history).toEqual([{ chatId: "c", startedAt: 1, status: "failed" }]);
   });
 });

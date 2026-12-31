@@ -131,6 +131,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     notifyDone: (title, body, chatId) => ipc.invoke("notify:done", title, body, chatId),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
     onNotifyOpen: (callback) => subscribe("notify-open", callback),
+    keepAwake: (on) => ipc.invoke("power:keep-awake", on),
     agent: {
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),

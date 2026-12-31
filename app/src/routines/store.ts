@@ -1,7 +1,20 @@
-import type { PermissionMode, Recipe } from "../types";
+import type { PermissionMode, Recipe, TurnCost } from "../types";
 import { parseSchedule } from "./schedule";
 
 export type RoutineStatus = "running" | "done" | "failed";
+
+/** What to do about runs that fell while the app was closed or the computer slept. */
+export type CatchUp = "skip" | "once" | "all";
+
+/** One past run. Its output is its chat; the excerpt stays readable once the chat is deleted. */
+export interface RoutineRun {
+  /** Null for a run that failed before it had a chat. */
+  chatId: string | null;
+  startedAt: number;
+  status: RoutineStatus;
+  excerpt?: string;
+  cost?: TurnCost;
+}
 
 export interface Routine {
   id: string;
@@ -20,6 +33,12 @@ export interface Routine {
   lastRunAt: number | null;
   lastStatus: RoutineStatus | null;
   lastChatId: string | null;
+  /** Absent means "once". */
+  catchUp?: CatchUp;
+  /** With "all", the last slot that had its run. Kept apart from `lastRunAt`, which is when a run started. */
+  caughtUpTo?: number;
+  /** Newest first. */
+  history?: RoutineRun[];
   /** The recipe the routine was made from, kept so it exports with its parameters, skills and servers. */
   recipe?: Recipe;
 }
@@ -40,6 +59,27 @@ function isRecipe(value: unknown): value is Recipe {
   return recipe.draggyRecipe === 1 && typeof recipe.name === "string" && typeof recipe.prompt === "string";
 }
 
+/** Saved runs as they should be after loading; one still going when the app closed reads as failed. */
+function sanitizeRuns(value: unknown): RoutineRun[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw): RoutineRun[] => {
+    if (!raw || typeof raw !== "object") return [];
+    const run = raw as Record<string, unknown>;
+    const startedAt = time(run.startedAt);
+    if (startedAt === null) return [];
+    const cost = run.cost as TurnCost | undefined;
+    return [
+      {
+        chatId: typeof run.chatId === "string" ? run.chatId : null,
+        startedAt,
+        status: run.status === "done" ? "done" : "failed",
+        ...(typeof run.excerpt === "string" ? { excerpt: run.excerpt } : {}),
+        ...(typeof cost?.costMicros === "number" ? { cost } : {}),
+      },
+    ];
+  });
+}
+
 /** Saved routines as they should be after loading: missing fields filled, a mode that is not one of the
  * five reset to the default, and a schedule that no longer parses switched off instead of lost. A run
  * that was still going when the app closed reads as failed. */
@@ -57,6 +97,8 @@ export function sanitizeRoutines(value: unknown): Routine[] {
     const parsed = parseSchedule(schedule);
     const mode = MODES.find((candidate) => candidate === entry.permissionMode) ?? DEFAULT_ROUTINE_MODE;
     const status = STATUSES.find((candidate) => candidate === entry.lastStatus) ?? null;
+    const caughtUpTo = time(entry.caughtUpTo);
+    const history = sanitizeRuns(entry.history);
     out.push({
       id,
       name: text(entry.name, "Routine").trim() || "Routine",
@@ -70,6 +112,9 @@ export function sanitizeRoutines(value: unknown): Routine[] {
       lastRunAt: time(entry.lastRunAt),
       lastStatus: status === "running" ? "failed" : status,
       lastChatId: typeof entry.lastChatId === "string" ? entry.lastChatId : null,
+      ...(entry.catchUp === "skip" || entry.catchUp === "all" ? { catchUp: entry.catchUp } : {}),
+      ...(caughtUpTo === null ? {} : { caughtUpTo }),
+      ...(history.length ? { history } : {}),
       ...(isRecipe(entry.recipe) ? { recipe: entry.recipe } : {}),
     });
   }

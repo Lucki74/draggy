@@ -49,3 +49,7 @@ Un téléphone ou un ordinateur associé peut utiliser le Draggy de cet ordinate
 ## Recettes
 
 Une recette regroupe une invite avec ses compétences, ses serveurs MCP et ses réglages, dans un fichier `.draggy-recipe`. **Importer une recette** et **Exporter la recette** sont sur la page Routines. Un import liste tout ce que la recette ajoute avant d'ajouter quoi que ce soit, puis la recette peut tourner comme une routine. `draggy acp --recipe` démarre une session d'éditeur à partir d'une recette.
+
+## Routines
+
+Une routine est une invite lancée à heures fixes tant que Draggy est ouvert. Pour les exécutions manquées pendant que l'application était fermée ou l'ordinateur en veille, chaque routine peut s'exécuter une fois (par défaut), les ignorer ou les rattraper toutes, dans la limite des 10 dernières. **Historique**, sur une routine, liste ses 20 dernières exécutions avec leur résultat, le début de la réponse et le coût quand un modèle payant a répondu, et **Réessayer** la relance.
