@@ -6,12 +6,30 @@ import { formatSize, groupFiles, kindOf, matchesQuery } from "./fileList";
 import type { FileKind } from "./fileList";
 import type { AppSettings, CreatedFile } from "./types";
 import { FilePreview } from "./chat/FilePreview";
+import { SpeechActions } from "./chat/SpeechActions";
 import { WordPreview } from "./chat/WordPreview";
 import { logRendererError, swallowed } from "./logger";
 import { OpenOutsideContext } from "./chat/openFileContext";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
+
+/** Documents worth hearing; code and tables are not. */
+const SPOKEN_EXTENSIONS = new Set(["md", "markdown", "txt", "docx", "pdf"]);
+
+type Outcome = Awaited<ReturnType<NonNullable<Window["draggy"]>["readCreatedFile"]>>;
+
+/** What a file says. A Word file arrives whole and is read as the composer reads an attachment; a real
+ * PDF comes only as its raw bytes, which are not worth hearing. */
+async function spokenText(name: string, outcome: Outcome): Promise<string> {
+  if (outcome.data) {
+    const bytes = Uint8Array.from(atob(outcome.data), (char) => char.charCodeAt(0));
+    const read = await window.draggy?.readDocument(name, bytes);
+    return read?.success ? (read.text ?? "") : "";
+  }
+  const text = outcome.text ?? "";
+  return outcome.binary || text.startsWith("%PDF") ? "" : text;
+}
 
 interface CreatedFilesProps {
   settings: AppSettings;
@@ -51,6 +69,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
   const [error, setError] = useState("");
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [spoken, setSpoken] = useState<{ path: string; text: string } | null>(null);
   const [brokenPicture, setBrokenPicture] = useState<string | null>(null);
   const [zoomedPicture, setZoomedPicture] = useState<string | null>(null);
   const [wordFailed, setWordFailed] = useState(false);
@@ -125,6 +144,13 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
       truncated: Boolean(outcome.truncated),
       binary: Boolean(outcome.binary),
     });
+
+    if (!SPOKEN_EXTENSIONS.has(file.extension)) return;
+    try {
+      setSpoken({ path: file.path, text: await spokenText(file.name, outcome) });
+    } catch (error) {
+      logRendererError("renderer.files", "the file could not be read for speech", error);
+    }
   };
 
   const remove = async (file: CreatedFile) => {
@@ -257,6 +283,11 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                     />
                     {isOpen && (
                       <div className="mb-3 rounded-sm border border-rule bg-surface-base max-h-80 overflow-auto">
+                        {spoken?.path === file.path && spoken.text && (
+                          <div className="flex items-center justify-end gap-x-1 px-2 pt-1">
+                            <SpeechActions text={spoken.text} settings={settings} t={t} />
+                          </div>
+                        )}
                         {PICTURE_EXTENSIONS.has(file.extension) ? (
                           brokenPicture === file.path ? (
                             <p className="p-4 text-[0.8125rem] text-text-secondary">{t("previewUnavailable")}</p>

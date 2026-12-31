@@ -108,9 +108,13 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     };
 
     let target = with_extension(picked, ext);
-    // PNG arrives as base64 so the bytes survive the JSON bridge.
+    // PNG and WAV arrive as base64 so the bytes survive the JSON bridge.
     let content = if ext == "png" {
         decode_png(&content).map_err(IpcError::Failed)?
+    } else if ext == "wav" {
+        STANDARD
+            .decode(&content)
+            .map_err(|error| IpcError::Failed(error.to_string()))?
     } else {
         content.into_bytes()
     };
@@ -342,6 +346,7 @@ fn export_format(ext: Option<&str>) -> &'static str {
         Some("pdf") => "pdf",
         Some("svg") => "svg",
         Some("png") => "png",
+        Some("wav") => "wav",
         _ => "md",
     }
 }
@@ -352,6 +357,7 @@ fn filter_label(ext: &str) -> &'static str {
         "pdf" => "PDF",
         "svg" => "SVG",
         "png" => "PNG",
+        "wav" => "WAV",
         _ => "Markdown",
     }
 }
