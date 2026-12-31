@@ -11,8 +11,12 @@ import { ResizeHandle } from "../ui/ResizeHandle";
 import { ConfirmDialog } from "../settings/Controls";
 import { SessionViewMenu } from "./SessionViewMenu";
 import { IconButton } from "../ui/IconButton";
+import { Chip } from "../ui/Chip";
 import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
-import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
+import { arrangeSessions, filterSessions, isFiltering, sortSessions, useSessionView } from "./sessionView";
+import { SessionFilterMenu } from "./SessionFilterMenu";
+import { TagsDialog } from "./TagsDialog";
+import { displayModelName } from "../llama";
 import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
@@ -164,6 +168,9 @@ export function Sidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exportFor, setExportFor] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [tagsFor, setTagsFor] = useState<string | null>(null);
+  const [namingFolder, setNamingFolder] = useState(false);
+  const [folderName, setFolderName] = useState("");
   const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -221,7 +228,18 @@ export function Sidebar({
     }));
   };
 
-  const filteredSessions = sessions;
+  const filteredSessions = useMemo(
+    () => filterSessions(sessions, view.filter, view.tags, projects[0]?.id),
+    [sessions, view.filter, view.tags, projects],
+  );
+  const filtering = isFiltering(view.filter);
+
+  // Only what a session here carries, so the menu offers no filter that empties the list on its own.
+  const knownTags = [...new Set(sessions.flatMap((session) => view.tags[session.id] ?? []))].sort((a, b) => a.localeCompare(b));
+  const knownModels = [...new Set(sessions.flatMap((session) => session.generation?.model || []))].sort();
+  const tagOptions = knownTags.map((tag) => ({ value: tag, label: tag }));
+  const modelOptions = knownModels.map((model) => ({ value: model, label: displayModelName(model) }));
+  const projectOptions = mode === "code" ? projects.map((project) => ({ value: project.id, label: workspaceLabel(project, t) })) : [];
 
   const codeSessionsByProject = useMemo(() => {
     const map = new Map<string, ChatSession[]>();
@@ -257,6 +275,20 @@ export function Sidebar({
   const viewMenu = (
     <span className="inline-flex items-center">
       {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
+      <SessionFilterMenu
+        filter={view.filter}
+        folders={view.folders}
+        tags={tagOptions}
+        models={modelOptions}
+        projects={projectOptions}
+        onFilter={view.setFilter}
+        onSaveFolder={() => {
+          setFolderName("");
+          setNamingFolder(true);
+        }}
+        onRemoveFolder={view.removeFolder}
+        t={t}
+      />
       <SessionViewMenu
         groupBy={view.groupBy}
         sortBy={view.sortBy}
@@ -284,10 +316,13 @@ export function Sidebar({
     session.messages?.some((m) => awaitsApproval(m.steps));
 
   // Rows in the order they show, for arrow keys and the one row Tab lands on.
+  // A filter hides the projects it leaves empty.
+  const shownProjects = filtering ? projects.filter((project) => codeSessionsByProject.get(project.id)?.length) : projects;
+
   const visibleIds =
     sections
       ? sections.flatMap((section) => section.sessions.map((s) => s.id))
-      : projects.flatMap((project) =>
+      : shownProjects.flatMap((project) =>
           collapsedProjects[project.id] ? [] : (codeSessionsByProject.get(project.id) ?? []).map((s) => s.id),
         );
   const tabStop = [focusedId, currentChatId].find((id) => id && visibleIds.includes(id)) ?? visibleIds[0];
@@ -396,6 +431,12 @@ export function Sidebar({
       ...(onExportChat
         ? [{ id: "export", label: t("exportEllipsis"), icon: <Icon name="download-simple" size={16} />, onSelect: () => setExportFor(session.id) }]
         : []),
+      {
+        id: "tags",
+        label: t("sessionTagsEllipsis"),
+        icon: <Icon name="pencil-simple" size={16} />,
+        onSelect: () => setTagsFor(session.id),
+      },
       {
         id: "move-to-group",
         label: t("moveToGroupEllipsis"),
@@ -524,6 +565,12 @@ export function Sidebar({
     closeNewGroup();
   };
 
+  const saveFolder = () => {
+    const name = folderName.trim();
+    if (name) view.addFolder(name, view.filter);
+    setNamingFolder(false);
+  };
+
   const confirmDelete = sessions.find((s) => s.id === confirmDeleteId);
 
   return (
@@ -572,6 +619,20 @@ export function Sidebar({
 
           {/* Sessions list area */}
           <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2 space-y-3 min-h-0">
+            {filtering && (
+              <div className="space-y-1 px-2">
+                <Chip
+                  selected
+                  icon={<Icon name="funnel" size={16} />}
+                  label={[view.filter.tag, view.filter.model && displayModelName(view.filter.model), projectOptions.find((option) => option.value === view.filter.project)?.label]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  title={t("filterClear")}
+                  onClick={() => view.setFilter({})}
+                />
+                {filteredSessions.length === 0 && <p className="text-xs text-text-secondary">{t("noMatchingSessions")}</p>}
+              </div>
+            )}
             {sections ? (
               <>
                 {sections.length === 0 && <div className="flex justify-end">{viewMenu}</div>}
@@ -586,7 +647,7 @@ export function Sidebar({
                             type="button"
                             onClick={() =>
                               // An empty group is quickly made again, so only one that holds chats asks first.
-                              section.sessions.length ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
+                              sessions.some((session) => view.assignments[session.id] === section.customId) ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
                             }
                             title={t("deleteGroup")}
                             aria-label={`${t("deleteGroup")} ${section.label}`}
@@ -626,7 +687,7 @@ export function Sidebar({
                   <span className="flex-1 min-w-0 truncate">{t("projects")}</span>
                   {viewMenu}
                 </div>
-                {projects.map((project) => {
+                {shownProjects.map((project) => {
                   const projectSessions = codeSessionsByProject.get(project.id) || [];
                   const isCollapsed = collapsedProjects[project.id];
 
@@ -817,6 +878,46 @@ export function Sidebar({
           onCopy={onCopyChat ? (format, choices) => exportFor && onCopyChat(exportFor, format, choices) : undefined}
         />
       )}
+      {tagsFor !== null && (
+        <TagsDialog
+          initial={view.tags[tagsFor] ?? []}
+          known={knownTags}
+          onSave={(tags) => view.setTags(tagsFor, tags)}
+          onClose={() => setTagsFor(null)}
+          t={t}
+        />
+      )}
+      <Dialog
+        open={namingFolder}
+        onClose={() => setNamingFolder(false)}
+        title={t("smartFolderSave")}
+        closeLabel={t("closeDialog")}
+        width={380}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setNamingFolder(false)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={saveFolder} disabled={!folderName.trim()}>
+              {t("save")}
+            </Button>
+          </>
+        }
+      >
+        <input
+          data-autofocus
+          value={folderName}
+          aria-label={t("smartFolderName")}
+          placeholder={t("smartFolderName")}
+          onChange={(event) => setFolderName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || composing(event)) return;
+            event.preventDefault();
+            saveFolder();
+          }}
+          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+        />
+      </Dialog>
       <Dialog
         open={moveFor !== null}
         onClose={() => setMoveFor(null)}

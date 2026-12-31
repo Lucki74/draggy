@@ -136,6 +136,9 @@ export interface ComposerProps {
     /** This chat runs without the prompt's safety limits. */
     noLimits?: boolean;
     onNoLimits?: (on: boolean) => void;
+    /** The id of the sampling preset this chat uses. */
+    preset?: string;
+    onPreset?: (id: string | undefined) => void;
     onPermissionMode?: (mode: PermissionMode) => void;
     onCompact?: () => Promise<CompactOutcome>;
     onOpenUsage?: () => void;
@@ -240,6 +243,8 @@ export function Composer({
     onPatchSettings,
     noLimits = false,
     onNoLimits,
+    preset,
+    onPreset,
     onPermissionMode,
     onCompact,
     onOpenUsage,
@@ -535,6 +540,10 @@ export function Composer({
                 : micState === "transcribing"
                   ? t("transcribing")
                   : t("voiceInput");
+    const presets = settings.samplingPresets ?? [];
+    const activePreset = presets.find((entry) => entry.id === preset);
+    // Whether the plus menu goes on after the presets, so their closing line has something to divide.
+    const moreAfterPresets = Boolean(modelInfo?.forced?.length) || (tightToolbar && (showContext || speechSupported));
     const plusItems: MenuEntry[] = [
         {
             id: "attach",
@@ -574,6 +583,22 @@ export function Composer({
                       toggle: true,
                       onSelect: () => onNoLimits(!noLimits),
                   } satisfies MenuEntry,
+              ]
+            : []),
+        ...(onPreset && presets.length
+            ? [
+                  { type: "heading", id: "preset-heading", label: t("samplingPresets") } satisfies MenuEntry,
+                  ...[{ id: undefined, name: t("samplingPresetDefault") }, ...presets].map(
+                      (entry) =>
+                          ({
+                              id: `preset-${entry.id ?? "default"}`,
+                              label: entry.name,
+                              checked: entry.id === activePreset?.id,
+                              onSelect: () => onPreset(entry.id),
+                          }) satisfies MenuEntry,
+                  ),
+                  { id: "preset-manage", label: t("samplingPresetManage"), onSelect: () => onOpenSettings("models") } satisfies MenuEntry,
+                  ...(moreAfterPresets ? [{ type: "separator", id: "preset-end" } satisfies MenuEntry] : []),
               ]
             : []),
         ...(modelInfo?.forced ?? []).map(
@@ -1125,6 +1150,16 @@ export function Composer({
                                     label={t("noLimits")}
                                     title={isUnrestricted(model) ? t("noLimitsActive") : `${t("noLimitsPromptOnly")} ${t("noLimitsActive")}`}
                                     onClick={() => onNoLimits(false)}
+                                />
+                            ) : null}
+
+                            {activePreset && onPreset && !tightToolbar ? (
+                                <Chip
+                                    selected
+                                    icon={<Icon name="sliders-horizontal" size={16} />}
+                                    label={activePreset.name}
+                                    title={t("samplingPresets")}
+                                    onClick={() => onPreset(undefined)}
                                 />
                             ) : null}
 

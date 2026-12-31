@@ -10,6 +10,7 @@ import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
 import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
+import { sanitizePresets } from "../ai/sampling";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
 import { sanitizePersonas } from "../chat/personas";
 import { sanitizeSavedPrompts } from "../chat/savedPrompts";
@@ -92,6 +93,7 @@ export const defaultSettings: AppSettings = {
   hooks: [],
   savedPrompts: [],
   routines: [],
+  samplingPresets: [],
   hookTrust: {},
   priceRefresh: true,
   autoUpdate: true,
@@ -167,6 +169,7 @@ export function loadSettings(): AppSettings {
     delete parsed.braveApiKey;
     migrated = true;
   }
+  if ("samplingPresets" in parsed) parsed.samplingPresets = sanitizePresets(parsed.samplingPresets);
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
   }

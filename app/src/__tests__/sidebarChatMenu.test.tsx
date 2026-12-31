@@ -82,9 +82,9 @@ const en = translations.en;
 describe("Sidebar chat menu", () => {
   it("keeps the row menu short: one Export item and one Move item", () => {
     const items = within(openMenu({ onImportSession: () => {} })).getAllByRole("menuitem").map((item) => item.textContent);
-    expect(items).toHaveLength(3);
-    expect(items.slice(0, 2)).toEqual([en.exportEllipsis, en.moveToGroupEllipsis]);
-    expect(items[2]).toContain(en.delete);
+    expect(items).toHaveLength(4);
+    expect(items.slice(0, 3)).toEqual([en.exportEllipsis, en.sessionTagsEllipsis, en.moveToGroupEllipsis]);
+    expect(items[3]).toContain(en.delete);
     expect(items).not.toContain(en.importSession);
     expect(items).not.toContain(en.newGroup);
   });

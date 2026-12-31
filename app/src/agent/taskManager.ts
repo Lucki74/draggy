@@ -58,6 +58,7 @@ import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from 
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
 import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
 import { noLimitsOf } from "../noLimits/chatFlag";
+import { presetIdOf, samplingFor } from "../ai/sampling";
 import { rateCommand } from "./riskModel";
 
 /** Running turns, keyed by conversation, so a turn belongs to its chat rather than the screen: it
@@ -836,6 +837,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         seed,
         compaction: host.getSession(chatId)?.compaction,
         noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
+        sampling: samplingFor(settingsOf(chatId).samplingPresets, presetIdOf(chatId, host.getSession(chatId))),
         permission,
         agent: options.agent ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),

@@ -4895,3 +4895,14 @@ describe("a call written as text while it streams", () => {
     expect(JSON.stringify(requests[1])).not.toContain("invented result");
   });
 });
+
+describe("sampling preset", () => {
+  it("sends the chat's values at the top of the request, where llama-server reads them", async () => {
+    const { requests } = installFetch([{ content: ["Hi"] }], []);
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("hi")], sampling: { temperature: 0.2, top_k: 5 }, signal: new AbortController().signal },
+      makeHost().host,
+    );
+    expect(requests[0]).toMatchObject({ temperature: 0.2, top_k: 5 });
+  });
+});

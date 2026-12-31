@@ -115,6 +115,7 @@ import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../c
 import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
 import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
 import { takePendingNoLimits } from "../noLimits/chatFlag";
+import { presetIdOf, setPendingPreset, takePendingPreset, usePendingPreset } from "../ai/sampling";
 import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
@@ -1016,10 +1017,17 @@ export default function AppShell({
     applyModel: (name) => (mode === "chat" ? onSelectModel(name) : updateSettings({ codeModel: name })),
     save: (id, saved) => {
       // No limits turned on before the chat's first message is kept with the chat once it exists.
-      const generation = { ...saved, ...takePendingNoLimits(id), ...takePendingPersona(id) };
+      const generation = { ...saved, ...takePendingNoLimits(id), ...takePendingPersona(id), ...takePendingPreset(id) };
       store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation }));
     },
   });
+
+  usePendingPreset();
+  const preset = currentChatId ? presetIdOf(currentChatId, currentSession) : undefined;
+  const selectPreset = (id: string | undefined) => {
+    if (currentSession) rememberGeneration({ preset: id });
+    else if (currentChatId) setPendingPreset(currentChatId, id);
+  };
 
   const noLimits = useNoLimits({
     chatId: currentChatId ?? null,
@@ -2022,6 +2030,8 @@ export default function AppShell({
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
           noLimits={noLimits.noLimits}
+          preset={preset}
+          onPreset={selectPreset}
           // Until the engine has answered, nothing is known to be missing.
           imageReady={imageEngine.ready || !imageEngine.success}
           onNoLimits={viewMode === "chat" ? noLimits.toggle : undefined}

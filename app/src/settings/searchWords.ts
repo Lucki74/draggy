@@ -58,6 +58,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   imageResolution: ["image size, picture size, aspect ratio, landscape, portrait, 16:9", "taille des images, format, paysage, portrait, 16:9", "tamaño de imagen, proporción, horizontal, vertical, 16:9", "размер картинки, соотношение сторон, альбомная, портретная, 16:9"],
   fixedContextSize: ["context length, context size, num_ctx, long chats, how much it remembers, KV cache", "longueur du contexte, taille du contexte, longues discussions", "longitud del contexto, tamaño del contexto, chats largos", "длина контекста, размер контекста, длинные чаты"],
   compactLimitSetting: ["compact, shorten history, auto compact, summarize long chats, when to compact, old messages", "compacter, raccourcir l'historique, résumé automatique, quand compacter, anciens messages", "compactar, acortar el historial, resumen automático, cuándo compactar, mensajes antiguos", "сжатие истории, сократить историю, автосжатие, когда сжимать, старые сообщения"],
+  samplingPresets: ["temperature, top p, top k, creativity", "température, top p, top k, créativité", "temperatura, top p, top k, creatividad", "температура, top p, top k, креативность"],
   constrainedToolCalls: ["function calling, grammar, JSON, tool format, broken tool calls, constrained tool calls", "appel de fonctions, grammaire, JSON, format des outils, appels d'outils contraints", "llamada a funciones, gramática, JSON, formato de herramientas, llamadas restringidas", "вызов функций, грамматика, JSON, формат инструментов"],
 
   // Providers
@@ -193,6 +194,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   // Routines, hooks, projects, permissions
   routinesGroup: ["my scheduled tasks, run now, edit routine, export recipe", "mes tâches planifiées, lancer maintenant", "mis tareas programadas, ejecutar ahora", "мои задачи по расписанию, запустить сейчас"],
   routineAdd: ["new routine, schedule a prompt, create a task", "nouvelle routine, planifier, créer une tâche", "nueva rutina, programar, crear una tarea", "новая рутина, запланировать, создать задачу"],
+  routineDescribe: ["routine from a sentence, plain words", "routine en une phrase, mots simples", "rutina desde una frase, palabras sencillas", "рутина из предложения, простыми словами"],
   routineSchedule: ["frequency, how often, cron, time, when to run, every day, run daily", "fréquence, à quelle heure, cron, quand lancer, tous les jours", "frecuencia, cada cuánto, a qué hora, cron, cuándo ejecutar, cada día", "частота, как часто, во сколько, cron, когда запускать, каждый день"],
   hooksUserGroup: ["my hooks, turn off hook", "mes hooks, désactiver un crochet", "mis hooks, desactivar un gancho", "мои хуки, отключить хук"],
   hooksAddGroup: ["new hook, run a script automatically", "nouveau hook, lancer un script automatiquement", "nuevo hook, ejecutar un script automáticamente", "новый хук, запускать скрипт автоматически"],

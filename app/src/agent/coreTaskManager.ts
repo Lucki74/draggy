@@ -23,6 +23,7 @@ import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../type
 import type { CommandSandbox } from "../tools/registry";
 import { noLimitsOf } from "../noLimits/chatFlag";
 import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
+import { presetIdOf, samplingFor } from "../ai/sampling";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
 const PLACE_WAIT_MS = 5000;
@@ -165,6 +166,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         !request.isContinuation && lastMeasurement?.chatId === chatId && lastMeasurement.key === request.measuredKey ? lastMeasurement.measurement : null,
       unattended: Boolean(context?.unattended),
       noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
+      sampling: samplingFor((context?.settings ?? host.getSettings()).samplingPresets, presetIdOf(chatId, host.getSession(chatId))),
       t: host.t,
     });
   }

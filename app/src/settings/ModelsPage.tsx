@@ -10,6 +10,7 @@ import { Badge, Block, ConfirmDialog, Group, Page, Row, Select, Toggle } from ".
 import ModelSearch from "./ModelSearch";
 import CompactLimitField from "./CompactLimitField";
 import AuxModelRow from "./AuxModelRow";
+import SamplingPresets from "./SamplingPresets";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
 import { useImageEngine } from "../images/useImageEngine";
@@ -259,6 +260,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
           </div>
         </Block>
       </Group>
+
+      <SamplingPresets presets={settings.samplingPresets ?? []} onUpdate={onUpdate} t={t} />
 
       <Group title={t("constrainedToolCalls")}>
         <Row label={t("constrainedToolCalls")} description={t("constrainedToolCallsHint")}>

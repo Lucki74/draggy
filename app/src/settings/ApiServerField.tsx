@@ -27,7 +27,7 @@ type Apply = (work: () => Promise<ApiServerStatus>) => Promise<void>;
 
 /** A number typed in and saved on blur or Enter. `strict` ignores a value out of range instead of
  * clamping it, and `optional` lets an empty box clear the value. */
-function NumberInput({
+export function NumberInput({
   label,
   value,
   min,

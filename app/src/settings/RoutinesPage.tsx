@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Block, Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
 import { FrequencyDialog } from "./FrequencyDialog";
 import { RecipeImportDialog } from "./RecipeImportDialog";
+import DescribeRoutine from "./DescribeRoutine";
 import PermissionChoice from "./PermissionChoice";
 import { describeFrequency, readFrequency } from "../routines/frequency";
 import { parseSchedule } from "../routines/schedule";
@@ -21,6 +22,8 @@ interface RoutinesPageProps {
   onUpdate: (patch: Partial<AppSettings>) => void;
   /** Every workspace a routine can run in: the default chat one and the projects. */
   workspaces: Workspace[];
+  /** The chat model, which drafts a routine from a description. */
+  model: string;
   onRunNow: (id: string) => void;
   onOpenChat: (chatId: string) => void;
   t: Translate;
@@ -75,7 +78,7 @@ function withoutRecipe(routine: Routine): Routine {
 }
 
 /** Code > Routines: prompts that run on a schedule, each in its own project and permission mode. */
-export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow, onOpenChat, t }: RoutinesPageProps) {
+export default function RoutinesPage({ settings, onUpdate, workspaces, model, onRunNow, onOpenChat, t }: RoutinesPageProps) {
   const routines = settings.routines;
   const [draft, setDraft] = useState<Draft | null>(null);
   useUnfinished("text", Boolean(draft && (draft.name.trim() || draft.prompt.trim())));
@@ -391,6 +394,15 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, onRunNow,
             {importButton}
           </div>
         )
+      )}
+
+      {!draft && (
+        <DescribeRoutine
+          model={model}
+          // A form opened while the model was writing is left alone.
+          onDraft={(written) => setDraft((open) => open ?? { ...blank(defaultWorkspace), ...written })}
+          t={t}
+        />
       )}
     </Page>
   );

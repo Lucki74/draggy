@@ -13,6 +13,7 @@ import { turnProjectHooks } from "./projectHooks";
 import { loadProjectMemories, loadUserMemories, type Memory } from "../project/autoMemory";
 import type { ToolEnvironment } from "../tools/registry";
 import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule } from "../types";
+import type { SamplingValues } from "../ai/sampling";
 
 /** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
 export interface CoreModelProfile {
@@ -63,7 +64,7 @@ export interface CoreTurnSetup {
     | "subagentModelMedium"
     | "subagentModelStrong"
     | "smartApprovals"
-  > & { noLimits: boolean };
+  > & { noLimits: boolean; sampling?: SamplingValues };
   environment: ToolEnvironment;
   permission: { mode: PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
   contextBase: { tokens: number; chars: number } | null;
@@ -94,6 +95,7 @@ export interface SetupInput {
   unattended: boolean;
   /** The chat has No limits on. */
   noLimits: boolean;
+  sampling?: SamplingValues;
   t: (key: string) => string;
 }
 
@@ -130,6 +132,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagentModelStrong: settings.subagentModelStrong,
       smartApprovals: settings.smartApprovals,
       noLimits: input.noLimits,
+      sampling: input.sampling,
     },
     environment,
     permission: input.permission,
