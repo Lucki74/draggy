@@ -47,7 +47,7 @@ export default function DescribeRoutine({ model, onDraft, t }: DescribeRoutinePr
             aria-label={t("routineDescribe")}
             value={sentence}
             rows={2}
-            onChange={(e) => setSentence(e.target.value)}
+            onChange={(event) => setSentence(event.target.value)}
             className="w-full resize-none rounded-sm bg-surface-base px-3 py-2 text-[0.8125rem] leading-5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-visible:ring-2 focus-visible:ring-focus"
           />
         </div>

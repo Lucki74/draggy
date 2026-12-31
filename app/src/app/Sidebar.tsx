@@ -624,7 +624,7 @@ export function Sidebar({
                 <Chip
                   selected
                   icon={<Icon name="funnel" size={16} />}
-                  label={[view.filter.tag, view.filter.model && displayModelName(view.filter.model), projectOptions.find((o) => o.value === view.filter.project)?.label]
+                  label={[view.filter.tag, view.filter.model && displayModelName(view.filter.model), projectOptions.find((option) => option.value === view.filter.project)?.label]
                     .filter(Boolean)
                     .join(" · ")}
                   title={t("filterClear")}
@@ -647,7 +647,7 @@ export function Sidebar({
                             type="button"
                             onClick={() =>
                               // An empty group is quickly made again, so only one that holds chats asks first.
-                              sessions.some((s) => view.assignments[s.id] === section.customId) ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
+                              sessions.some((session) => view.assignments[session.id] === section.customId) ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
                             }
                             title={t("deleteGroup")}
                             aria-label={`${t("deleteGroup")} ${section.label}`}
@@ -909,10 +909,10 @@ export function Sidebar({
           value={folderName}
           aria-label={t("smartFolderName")}
           placeholder={t("smartFolderName")}
-          onChange={(e) => setFolderName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || composing(e)) return;
-            e.preventDefault();
+          onChange={(event) => setFolderName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || composing(event)) return;
+            event.preventDefault();
             saveFolder();
           }}
           className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
