@@ -56,6 +56,16 @@ describe("ImageBatchDialog", () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
+  it("sends no seed to a cloud model", async () => {
+    const generate = engine(() => ({ success: true, filename: "cloud.png" }));
+    (window as unknown as { draggy: { sd: { status: () => Promise<unknown> } } }).draggy.sd.status = async () => ({ cloud: true });
+    show();
+    await waitFor(() => expect(screen.queryByLabelText("imageBatchSeeds")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /imageBatchRun/ }));
+    await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(1));
+    expect(generate.mock.calls[0][0].seed).toBeUndefined();
+  });
+
   it("will not run more than the limit", () => {
     show();
     fireEvent.change(screen.getByLabelText("imageBatchSeeds"), { target: { value: Array.from({ length: 17 }, (_, i) => i).join(" ") } });

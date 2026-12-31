@@ -6,6 +6,7 @@ import { draggyUrl } from "../appUrl";
 import { generateId } from "../utils";
 import { runImageJob } from "../images/imageJob";
 import { imageFailure } from "../ai/engineErrors";
+import { swallowed } from "../logger";
 import { BATCH_LIMIT, cellPrompt, planBatch, type BatchPlan } from "../images/imageBatch";
 
 /** What a picture was drawn from, so it can be drawn again with changes. */
@@ -32,11 +33,21 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
 
   useEffect(() => () => stop.current?.abort(), []);
 
-  const next = planBatch(prompts, styles, seeds, () => 0);
+  /** A cloud model takes no seed, so seed columns would only repeat a billed draw under different numbers. */
+  const [cloud, setCloud] = useState(false);
+  useEffect(() => {
+    window.draggy?.sd
+      ?.status?.()
+      .then((status) => setCloud(Boolean(status.cloud)))
+      .catch(swallowed("images", "the main process already logged this call"));
+  }, []);
+  const seedText = cloud ? "" : seeds;
+
+  const next = planBatch(prompts, styles, seedText, () => 0);
   const count = next ? next.rows.length * next.seeds.length : 0;
 
   const run = async () => {
-    const batch = planBatch(prompts, styles, seeds);
+    const batch = planBatch(prompts, styles, seedText);
     if (!batch) return;
     const controller = new AbortController();
     stop.current = controller;
@@ -51,7 +62,7 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
           {
             requestId: generateId(),
             prompt: cellPrompt(row),
-            seed,
+            seed: cloud ? undefined : seed,
             width: recipe.width,
             height: recipe.height,
             fitModel: true,
@@ -79,7 +90,7 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
       open
       onClose={onClose}
       title={t("imageBatchTitle")}
-      description={t("imageBatchHint")}
+      description={t(cloud ? "imageBatchCloudHint" : "imageBatchHint")}
       closeLabel={t("closeDialog")}
       width={880}
       scrimCloses={!running}
@@ -104,10 +115,12 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
           {t("imageBatchStyles")}
           <textarea className={FIELD} rows={2} value={styles} disabled={running} onChange={(event) => setStyles(event.target.value)} />
         </label>
-        <label>
-          {t("imageBatchSeeds")}
-          <input className={FIELD} value={seeds} disabled={running} onChange={(event) => setSeeds(event.target.value)} />
-        </label>
+        {!cloud && (
+          <label>
+            {t("imageBatchSeeds")}
+            <input className={FIELD} value={seeds} disabled={running} onChange={(event) => setSeeds(event.target.value)} />
+          </label>
+        )}
         {count > BATCH_LIMIT && <p role="alert">{t("imageBatchTooMany").replace("{max}", String(BATCH_LIMIT))}</p>}
         {error && (
           <p role="alert" className="text-danger">
@@ -122,16 +135,18 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
         {plan && (
           <div className="overflow-x-auto">
             <table className="border-separate border-spacing-1.5">
-              <thead>
-                <tr>
-                  <td />
-                  {plan.seeds.map((seed) => (
-                    <th key={seed} scope="col" className="font-normal">
-                      {t("imageBatchSeed")} {seed}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
+              {!cloud && (
+                <thead>
+                  <tr>
+                    <td />
+                    {plan.seeds.map((seed) => (
+                      <th key={seed} scope="col" className="font-normal">
+                        {t("imageBatchSeed")} {seed}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+              )}
               <tbody>
                 {plan.rows.map((row, r) => (
                   <tr key={r}>
@@ -145,7 +160,7 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
                       return (
                         <td key={seed}>
                           {src ? (
-                            <button type="button" className="block" aria-label={`${t("imageEnlarge")}: ${cellPrompt(row)}, ${seed}`} onClick={() => setZoomed(src)}>
+                            <button type="button" className="block" aria-label={`${t("imageEnlarge")}: ${cellPrompt(row)}${cloud ? "" : `, ${seed}`}`} onClick={() => setZoomed(src)}>
                               <img src={src} alt={cellPrompt(row)} className="size-36 rounded-sm object-cover" />
                             </button>
                           ) : (
