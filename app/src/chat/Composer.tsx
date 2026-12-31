@@ -542,6 +542,8 @@ export function Composer({
                   : t("voiceInput");
     const presets = settings.samplingPresets ?? [];
     const activePreset = presets.find((entry) => entry.id === preset);
+    // Whether the plus menu goes on after the presets, so their closing line has something to divide.
+    const moreAfterPresets = Boolean(modelInfo?.forced?.length) || (tightToolbar && (showContext || speechSupported));
     const plusItems: MenuEntry[] = [
         {
             id: "attach",
@@ -596,7 +598,7 @@ export function Composer({
                           }) satisfies MenuEntry,
                   ),
                   { id: "preset-manage", label: t("samplingPresetManage"), onSelect: () => onOpenSettings("models") } satisfies MenuEntry,
-                  { type: "separator", id: "preset-end" } satisfies MenuEntry,
+                  ...(moreAfterPresets ? [{ type: "separator", id: "preset-end" } satisfies MenuEntry] : []),
               ]
             : []),
         ...(modelInfo?.forced ?? []).map(
