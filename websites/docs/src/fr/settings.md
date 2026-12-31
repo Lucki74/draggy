@@ -21,6 +21,8 @@ Cinq groupes : **Application**, **Modèles d'IA**, **Chat et Code**, **Connaissa
 
 Quand une réponse qui a pris plus de quelques secondes est prête, ou que Draggy a besoin de votre autorisation ou d'une réponse, et que sa fenêtre est en arrière-plan, une notification système affiche le titre du chat. Cliquez dessus pour ouvrir ce chat. **Me prévenir quand une réponse est prête**, dans Général, la désactive.
 
+**Empêcher la mise en veille**, dans Général, empêche l'ordinateur de se mettre en veille tout seul pendant qu'une réponse ou une routine est en cours. Ce réglage est désactivé par défaut, et fermer le capot met toujours l'ordinateur en veille.
+
 ## Modèles d'IA
 
 | Page | Contient |
