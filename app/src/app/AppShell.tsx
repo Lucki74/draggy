@@ -361,7 +361,7 @@ export default function AppShell({
     if (!wanted) return;
     void (async () => {
       if (isRemote(wanted) || (await listInstalledModels()).some((entry) => entry.name === wanted)) selectModelHere(wanted);
-    })();
+    })().catch(swallowed("app", "the chat keeps the model in use"));
   };
 
   useEffect(() => {

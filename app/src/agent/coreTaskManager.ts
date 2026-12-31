@@ -22,6 +22,7 @@ import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
 import type { CommandSandbox } from "../tools/registry";
 import { noLimitsOf } from "../noLimits/chatFlag";
+import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
 const PLACE_WAIT_MS = 5000;
@@ -127,6 +128,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     send({ type: "configure", view });
   }
 
+  const chatPersona = (chatId: string) => personaOf(contexts.get(chatId)?.settings ?? host.getSettings(), chatId, host.getSession(chatId));
   /** The setup a turn asks for: what `createTaskManager` reads from the host as a turn starts. */
   async function setup(request: CoreSetupRequest, signal: AbortSignal) {
     const { chatId, model } = request;
@@ -136,7 +138,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const permission = context?.permission ?? context?.getPermission?.() ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
-    const base = context?.environment ?? host.getEnvironment();
+    const persona = chatPersona(chatId);
+    const base = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), persona);
     // A file-defined agent never runs here yet, so the turn keeps the chat's own mode.
     const yolo = permission.mode === "auto";
     const place = host.commandPlace
@@ -153,7 +156,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: context?.settings ?? host.getSettings(),
+      settings: applyPersona(context?.settings ?? host.getSettings(), persona),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
@@ -179,7 +182,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       session,
       active,
       model: host.getRoleModel?.("summary") || active,
-      settings: host.getSettings(),
+      settings: applyPersona(host.getSettings(), chatPersona(chatId)),
       manual,
       signal,
       onStarted: (tokens) => send({ type: "foldStarted", chatId, tokens }),
@@ -410,8 +413,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       const measurement = await measureTurn(
         {
           model,
-          settings: host.getSettings(),
-          environment: host.getEnvironment(),
+          settings: applyPersona(host.getSettings(), chatPersona(chatId)),
+          environment: applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
           messages,
           compaction: session?.compaction,
           workspaceId: session?.workspaceId ?? host.getWorkspaceId(),
