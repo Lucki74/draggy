@@ -1,3 +1,4 @@
+import { setPendingPersona, takePendingPersona } from "../chat/personas";
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -350,6 +351,18 @@ export default function AppShell({
     },
     [mode, onSelectModel, updateSettings, rememberGeneration],
   );
+
+  // Set on the chat, or kept waiting until its first message makes it. Its model is picked once, here.
+  const pickPersona = (personaId: string) => {
+    if (!openChatId) return;
+    if (store.sessions.some((one) => one.id === openChatId)) rememberGeneration({ personaId });
+    else setPendingPersona(openChatId, personaId);
+    const wanted = settings.personas?.find((one) => one.id === personaId)?.model;
+    if (!wanted) return;
+    void (async () => {
+      if (isRemote(wanted) || (await listInstalledModels()).some((entry) => entry.name === wanted)) selectModelHere(wanted);
+    })().catch(swallowed("app", "the chat keeps the model in use"));
+  };
 
   useEffect(() => {
     if (!window.draggy?.mcp) return;
@@ -986,7 +999,7 @@ export default function AppShell({
     applyModel: (name) => (mode === "chat" ? onSelectModel(name) : updateSettings({ codeModel: name })),
     save: (id, saved) => {
       // No limits turned on before the chat's first message is kept with the chat once it exists.
-      const generation = { ...saved, ...takePendingNoLimits(id) };
+      const generation = { ...saved, ...takePendingNoLimits(id), ...takePendingPersona(id) };
       store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation }));
     },
   });
@@ -1980,6 +1993,7 @@ export default function AppShell({
           onOpenUsage={handleOpenUsage}
           onMeasureContext={measureContext}
           onSelectModel={selectModelHere}
+          onPickPersona={pickPersona}
           onCompare={() => setCompare(null)}
           onOpenSettings={openSettings}
           onNewChat={handleNewChat}

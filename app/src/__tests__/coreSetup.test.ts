@@ -29,6 +29,7 @@ async function setupFor(
   settings: Partial<AppSettings>,
   workspaceId = "default",
   context?: { workspaceId: string; unattended: boolean },
+  generation?: { personaId: string },
 ): Promise<Record<string, unknown>> {
   const host: TaskHost = {
     getModel: () => "qwen3:8b",
@@ -37,7 +38,7 @@ async function setupFor(
     getWorkspaceId: () => workspaceId,
     getPermission: () => ({ mode: "ask" as const, grants: [] }),
     onGrant: vi.fn(),
-    getSession: () => undefined,
+    getSession: () => (generation ? ({ id: "chat-1", messages: [], generation } as never) : undefined),
     addSession: vi.fn(),
     updateSession: vi.fn(),
     patchActiveMessage: vi.fn(),
@@ -62,6 +63,13 @@ it("sends a Rust turn the person's strings and the error page in their language"
   const setup = (await setupFor({ language: "fr" })) as { strings: Record<string, string>; errorPage: string };
   expect(setup.strings.engineErrorLink).toBe("fr:engineErrorLink");
   expect(setup.errorPage).toBe("https://docs.draggy.org/fr/error");
+});
+
+it("lays the chat's persona over a Rust turn's settings and tools", async () => {
+  const persona = { id: "p1", name: "Tutor", instructions: "Teach.", model: "", voice: "", toolsOff: ["memory" as const] };
+  const setup = await setupFor({ personas: [persona] }, "default", undefined, { personaId: "p1" });
+  expect((setup.settings as AppSettings).customInstructions).toEqual(["Teach."]);
+  expect(setup.autoMemory).toBeNull();
 });
 
 it("sends a Rust turn the user's hooks, and an untrusted project's as skipped", async () => {

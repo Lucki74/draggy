@@ -144,6 +144,7 @@ export const SEARCH_WORDS: Record<string, Words> = {
   browserActions: ["click, scroll, control the browser, fill forms", "cliquer, défiler, contrôler le navigateur, remplir des formulaires", "hacer clic, desplazar, controlar el navegador, rellenar formularios", "клики, прокрутка, управлять браузером, заполнять формы"],
   browserTrustedSites: ["always allowed websites, site permissions, sites that don't ask", "sites toujours autorisés, autorisations des sites, sites sans demander", "sitios siempre permitidos, permisos de sitios, sitios sin preguntar", "всегда разрешённые сайты, разрешения сайтов, сайты без вопросов"],
   customInstructions: ["system prompt, personality, tone, how it should answer, persona, rules", "prompt système, personnalité, ton, comment répondre, règles", "prompt del sistema, personalidad, tono, cómo responder, reglas", "системный промпт, личность, тон, как отвечать, правила"],
+  personas: ["characters, profiles, roles", "personnages, profils, rôles", "personajes, perfiles, roles", "персонажи, профили, роли"],
   subagentsTitle: ["helpers, parallel agents, multi-agent, delegate", "agents parallèles, multi-agent, déléguer", "agentes en paralelo, multiagente, delegar", "параллельные агенты, несколько агентов, делегировать"],
   subagentsToggle: ["turn off subagents", "désactiver les sous-agents", "desactivar subagentes", "отключить подагентов"],
   subagentConcurrency: ["how many agents at once, concurrency", "combien d'agents à la fois", "cuántos agentes a la vez", "сколько агентов сразу"],

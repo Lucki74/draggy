@@ -55,6 +55,7 @@ import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues, saveQueue } from "./turnQueue";
 import { SKILL_DRAFT_DONE_EVENT, buildDraftSource, shouldOfferSkillDraft } from "./skillDraft";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
+import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
 import { noLimitsOf } from "../noLimits/chatFlag";
 import { rateCommand } from "./riskModel";
 
@@ -450,7 +451,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return agent?.model ?? planned;
   }
 
-  const settingsOf = (chatId: string) => chatContexts.get(chatId)?.settings ?? host.getSettings();
+  const baseSettingsOf = (chatId: string) => chatContexts.get(chatId)?.settings ?? host.getSettings();
+  const chatPersona = (chatId: string) => personaOf(baseSettingsOf(chatId), chatId, host.getSession(chatId));
+  const settingsOf = (chatId: string) => applyPersona(baseSettingsOf(chatId), chatPersona(chatId));
 
   function setChatContext(chatId: string, context: ChatContext | null) {
     if (context) chatContexts.set(chatId, context);
@@ -804,7 +807,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
       // Where commands run follows this turn's own mode, narrowed by its agent, and is known before the turn starts.
       // On a Mac a status that never comes leaves the turn without command tools, and the next turn asks again.
-      const base = context?.environment ?? host.getEnvironment();
+      const base = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), chatPersona(chatId));
       const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
       const readPlace = host.commandPlace;
       const environment = readPlace
@@ -1675,8 +1678,8 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const measurement = await measureTurn(
       {
         model,
-        settings: host.getSettings(),
-        environment: host.getEnvironment(),
+        settings: settingsOf(chatId),
+        environment: applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
         messages,
         compaction: session?.compaction,
         workspaceId: session?.workspaceId ?? host.getWorkspaceId(),

@@ -1,3 +1,4 @@
+import { talkSettings } from "../chat/personas";
 import React from "react";
 import ChatScreen from "../ChatScreen";
 import TalkScreen from "../TalkScreen";
@@ -79,6 +80,7 @@ export interface MainColumnProps {
         options: { signal: AbortSignal; allowLoad: boolean },
     ) => Promise<ContextMeasurement | null>;
     onSelectModel: (name: string) => void;
+    onPickPersona: (personaId: string) => void;
     /** Opens the compare view, which sends one prompt to several models. */
     onCompare?: () => void;
     onOpenSettings: (tab: SettingsTab, setting?: string) => void;
@@ -143,6 +145,7 @@ export function MainColumn({
     onOpenUsage,
     onMeasureContext,
     onSelectModel,
+    onPickPersona,
     onCompare,
     onOpenSettings,
     onNewChat,
@@ -195,7 +198,7 @@ export function MainColumn({
             ) : viewMode === "talk" && mode === "chat" ? (
                 <TalkScreen
                     key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
-                    settings={settings}
+                    settings={talkSettings(settings, currentChatId ?? "", currentSession)}
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
                     onLeave={onLeaveTalk}
@@ -238,6 +241,7 @@ export function MainColumn({
                             onOpenUsage={onOpenUsage}
                             onMeasureContext={onMeasureContext}
                             onSelectModel={onSelectModel}
+                            onPickPersona={onPickPersona}
                             onCompare={onCompare}
                             onOpenSettings={onOpenSettings}
                             onNewChat={onNewChat}

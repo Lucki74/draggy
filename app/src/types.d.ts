@@ -1659,7 +1659,7 @@ export interface ChatSession {
   plan?: PlanItem[] | null;
   /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
    * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
-  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string } | null;
+  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string; personaId?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -2218,6 +2218,19 @@ export interface LocalVoiceApi {
   onEngineFailed: (callback: (failure: LocalVoiceEngineFailure) => void) => () => void;
 }
 
+export type PersonaTool = "web" | "browser" | "library" | "memory";
+
+/** A saved bundle a chat can be set to. An empty model or voice keeps the one in use. */
+export interface Persona {
+  id: string;
+  name: string;
+  instructions: string;
+  model: string;
+  /** A natural voice id, used in Talk. */
+  voice: string;
+  toolsOff: PersonaTool[];
+}
+
 export interface AppSettings {
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
@@ -2234,6 +2247,7 @@ export interface AppSettings {
   language: Language;
   modelName: string;
   customInstructions: string[];
+  personas?: Persona[];
   /** The level the composer is on now. A new chat starts from `defaultEffort`. */
   effort: EffortLevel;
   /** The level new chats start at. */
