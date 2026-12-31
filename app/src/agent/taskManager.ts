@@ -1,6 +1,7 @@
 import { foldWindow, getModelInfo, growContext, nextContextSize, peekContextSize } from "../llama";
 
 import { isRemote } from "../ai/providers";
+import { temporaryEnvironment, temporarySettings } from "../chat/temporaryChat";
 import { generateId, titleFromContent } from "../utils";
 import {
   compactionSurvives,
@@ -810,9 +811,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const base = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), chatPersona(chatId));
       const yolo = narrowPermission(permission.mode, options.agent?.permissions) === "auto";
       const readPlace = host.commandPlace;
-      const environment = readPlace
+      const placed = readPlace
         ? { ...base, commandSandbox: await Promise.race([readPlace(yolo), abortableDelay(PLACE_WAIT_MS, controller.signal).then(() => undefined)]) }
         : base;
+      const temporary = Boolean(host.getSession(chatId)?.temporary);
+      const environment = temporary ? temporaryEnvironment(placed) : placed;
       if (controller.signal.aborted) return;
 
       // Timed from here, so a fold the turn waited on is not counted as the turn.
@@ -826,7 +829,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       const request = {
         correlationId,
         model,
-        settings: settingsOf(chatId),
+        settings: temporary ? temporarySettings(settingsOf(chatId)) : settingsOf(chatId),
         environment,
         messages: history,
         isContinuation: Boolean(options.isContinuation),
@@ -937,7 +940,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           void priced.then((cost) => host.recordMetrics?.({
             recordedAt: Date.now(),
             workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
-            chatId,
+            chatId: temporary ? null : chatId,
             model: child.model,
             promptTokens: child.promptTokens,
             responseTokens: child.responseTokens,
@@ -1015,10 +1018,11 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         const priced = result.metrics.model || model;
         // A failed lookup costs the turn its price, never its row.
         const cost = host.priceTurn ? await host.priceTurn(priced, result.metrics).catch(swallowed("chat", "the turn is kept without a price")) : undefined;
-        host.recordMetrics?.({
+        // A temporary chat leaves a row only for paid use, which the spending limit has to count, and no chat id.
+        if (!temporary || isRemote(priced)) host.recordMetrics?.({
           recordedAt: Date.now(),
           workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
-          chatId,
+          chatId: temporary ? null : chatId,
           model: priced,
           promptTokens: result.metrics.promptTokens,
           responseTokens: result.metrics.responseTokens,
@@ -1027,7 +1031,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           loadMs: result.metrics.loadMs,
           taskMs: Date.now() - startedAt,
           loops: result.loops,
-          tools: result.toolCalls ?? {},
+          tools: temporary ? {} : result.toolCalls ?? {},
           aborted: Boolean(result.aborted),
           ...cost,
         });
@@ -1062,6 +1066,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       // A long task that worked may be worth keeping as a skill. The offer is a card; nothing is written until the user says so.
       if (
         live() &&
+        !temporary &&
         shouldOfferSkillDraft({
           settings: request.settings,
           codeMode: Boolean(request.environment.hasFolder),
@@ -1409,7 +1414,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
   function setQueue(chatId: string, queue: QueuedMessage[]) {
     if (queue.length === 0) queueMap.delete(chatId);
     else queueMap.set(chatId, queue);
-    saveQueue(chatId, queue);
+    saveQueue(chatId, host.getSession(chatId)?.temporary ? [] : queue);
     publishQueues();
   }
 
@@ -1678,8 +1683,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     const measurement = await measureTurn(
       {
         model,
-        settings: settingsOf(chatId),
-        environment: applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
+        settings: session?.temporary ? temporarySettings(settingsOf(chatId)) : settingsOf(chatId),
+        environment: session?.temporary
+          ? temporaryEnvironment(applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)))
+          : applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
         messages,
         compaction: session?.compaction,
         workspaceId: session?.workspaceId ?? host.getWorkspaceId(),

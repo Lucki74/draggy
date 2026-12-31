@@ -12,6 +12,7 @@ import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
 import { sanitizePersonas } from "../chat/personas";
+import { sanitizeSavedPrompts } from "../chat/savedPrompts";
 import { SEARCH_PROVIDER_IDS } from "../settings/pages";
 import { TRANSCRIPT_VIEWS } from "../chat/transcriptView";
 import { sanitizeOpenPanes } from "./rememberedPanes";
@@ -89,6 +90,7 @@ export const defaultSettings: AppSettings = {
   imageResolution: "1024x1024",
   budgets: DEFAULT_BUDGETS,
   hooks: [],
+  savedPrompts: [],
   routines: [],
   hookTrust: {},
   priceRefresh: true,
@@ -280,6 +282,7 @@ export function loadSettings(): AppSettings {
     delete parsed.hookTrust;
     migrated = true;
   }
+  if ("savedPrompts" in parsed) parsed.savedPrompts = sanitizeSavedPrompts(parsed.savedPrompts);
   if ("favoriteModels" in parsed) {
     const favorites = sanitizeFavoriteModels(parsed.favoriteModels);
     if (JSON.stringify(favorites) !== JSON.stringify(parsed.favoriteModels)) migrated = true;

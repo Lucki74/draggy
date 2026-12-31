@@ -67,6 +67,7 @@ vi.mock("../llama", async (importOriginal) => {
 const SETTINGS = {
   permissionRules: [],
   hooks: [],
+  savedPrompts: [],
   hookTrust: {},
   routines: [],
   remoteWorkspaceId: "",

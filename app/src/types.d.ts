@@ -1647,6 +1647,8 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  /** Never written anywhere and dropped once left. No memory is read or kept for it. */
+  temporary?: boolean;
   /** Set while the messages are only on disk: `messages` is empty and `messageCount` says how many there are. */
   unloaded?: true;
   messageCount?: number;
@@ -2231,7 +2233,14 @@ export interface Persona {
   toolsOff: PersonaTool[];
 }
 
+/** A prompt the user saved, typed as /name. `{blank}` marks what to fill in. */
+export interface SavedPrompt {
+  name: string;
+  body: string;
+}
+
 export interface AppSettings {
+  savedPrompts: SavedPrompt[];
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
