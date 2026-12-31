@@ -63,13 +63,13 @@ export function SavedPromptsGroup({
       ))}
       <Block>
         <div className="space-y-2">
-          <input aria-label={t("promptNameLabel")} placeholder={t("promptNameLabel")} value={name} onChange={(e) => setName(e.target.value)} className={FIELD} />
+          <input aria-label={t("promptNameLabel")} placeholder={t("promptNameLabel")} value={name} onChange={(event) => setName(event.target.value)} className={FIELD} />
           <textarea
             aria-label={t("promptBodyLabel")}
             placeholder={t("promptBodyLabel")}
             value={body}
             rows={4}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={(event) => setBody(event.target.value)}
             className={`${FIELD} !h-auto !w-full resize-y py-2`}
           />
           {taken && <p className="text-[0.75rem] text-danger">{t("promptNameTaken")}</p>}
