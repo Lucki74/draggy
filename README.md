@@ -113,6 +113,10 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <br/>
 
 - Rewind to an earlier message, fork a chat, or export and import a whole session as a `.draggy-session` file
+- Export a chat as Markdown, HTML or PDF
+- While a reply is running, Enter sends a note into it and Ctrl+Enter (⌘+Enter on macOS) queues your message for the next turn
+- A browser pane beside the chat, with tabs and an ad blocker. The agent can browse too, and you can pause it, stop it or take over. On macOS and Linux it does that in Chrome for Testing, which Draggy offers to download
+- Charts, page layouts and 3D scenes drawn in the chat. Buttons and moving parts in them only work on Linux for now
 - Web search with no API key: Automatic, Bing, Brave Search, DuckDuckGo, Ecosia, Mojeek, Yahoo or Startpage
 - A Memory page where you read and edit what the assistant remembers about you and your projects
 - A folder for every chat, where the model saves files and runs code
@@ -127,7 +131,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <summary><b>Voice, images and video</b></summary>
 <br/>
 
-- Voice chat, with a local or cloud voice
+- Voice chat, with a local or cloud voice, hands-free or push to talk
 - Image generation, local or through a cloud provider
 - Pictures in answers, opened in a viewer
 - Videos in chat, read frame by frame by a vision model
@@ -153,7 +157,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 <summary><b>Installers and ACP</b></summary>
 <br/>
 
-You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
+You can get installers for Windows (`.exe`), macOS (`.zip`, Apple silicon only) and Linux (`.deb`, `.rpm`, AppImage) from [draggy.org](https://draggy.org) or the [Releases page](https://github.com/Lucki74/draggy/releases/latest). The first time you open it, Draggy suggests a model that fits your hardware and downloads it for you. The app's screens are in English, French, Spanish and Russian. System requirements and setup per platform are in [Installation](https://docs.draggy.org/installation).
 
 To use Draggy's agent in Zed or another ACP editor, you need the `draggy` program, which runs `draggy acp`. Each release has it on its own as `draggy-acp-windows-x86_64.zip`, `draggy-acp-darwin-aarch64.tar.gz` and `draggy-acp-linux-x86_64.tar.gz`, with their hashes in `SHA256SUMS.txt`. The Linux `.deb` and `.rpm` also install `/usr/bin/draggy`, and on macOS and with the AppImage, Settings, General has a Command line tool row that links it. The Windows installer no longer ships `draggy.exe` or changes your `Path`. Setup and the Zed settings are in [Editor integration (ACP)](https://docs.draggy.org/acp).
 
@@ -179,7 +183,7 @@ Draggy downloads the sandbox's disk once and checks it against a hash built into
 <summary><b>Image generation and colibri</b></summary>
 <br/>
 
-Image generation is optional. You install it from Settings, under Models. The engine is its own download, 17 to 900 MB depending on the build. Stable Diffusion 1.5 needs about 2.5 GB of video memory and Z-Image Turbo about 6.5 GB. With less, the weights stay in system memory. You can also pick a cloud image model from a provider you connected, and that one needs no engine at all.
+Image generation is optional. You install it from Settings, under Models. The engine is its own download, 17 to 900 MB depending on the build. Stable Diffusion 1.5 needs about 2.5 GB of video memory and Z-Image Turbo about 6 GB. With less, the weights stay in system memory. You can also pick a cloud image model from a provider you connected, and that one needs no engine at all.
 
 colibri is a local server for large models. Start it, then press Scan in Settings, under Providers, and Draggy lists its models. It reads parts of the model from the drive as it goes, so it is slow.
 
