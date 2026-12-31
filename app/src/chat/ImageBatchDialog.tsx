@@ -148,13 +148,13 @@ export function ImageBatchDialog({ recipe, onClose, t }: { recipe: ImageRecipe; 
                 </thead>
               )}
               <tbody>
-                {plan.rows.map((row, r) => (
-                  <tr key={r}>
+                {plan.rows.map((row, rowIndex) => (
+                  <tr key={rowIndex}>
                     <th scope="row" className="max-w-40 text-start font-normal" title={cellPrompt(row)}>
                       <span className="line-clamp-4">{label(row)}</span>
                     </th>
-                    {plan.seeds.map((seed, c) => {
-                      const index = r * plan.seeds.length + c;
+                    {plan.seeds.map((seed, column) => {
+                      const index = rowIndex * plan.seeds.length + column;
                       const file = files[index];
                       const src = file ? draggyUrl(`images/${encodeURIComponent(file)}`) : "";
                       return (
