@@ -1,9 +1,8 @@
 import { PERSONA_TOOLS } from "../chat/personas";
 import type { Persona, PersonaTool } from "../types";
-import { Button } from "../ui/Button";
 import { generateId } from "../utils";
 import { NEURAL_VOICES } from "../voice/neuralVoice";
-import { Block, Group, Select, Toggle } from "./Controls";
+import { Block, Button, Group, Select, Toggle } from "./Controls";
 
 interface PersonasGroupProps {
   personas: Persona[];
