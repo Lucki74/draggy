@@ -814,6 +814,8 @@ export interface ImageEngineStatus {
   model: string;
   models: ImageModelEntry[];
   ready: boolean;
+  /** Whether a cloud model draws the pictures. */
+  cloud?: boolean;
   server?: { running: boolean; model: string | null; busy: boolean; queued: number };
   error?: string;
 }

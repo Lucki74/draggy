@@ -141,7 +141,7 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
       )}
 
       {origin && src && (
-        <ImageViewer image={{ src, title, path: info.path }} origin={origin} onClose={() => setOrigin(null)} t={t} />
+        <ImageViewer image={{ src, title, path: info.path, recipe: { prompt: info.prompt, seed: info.seed, width: info.width, height: info.height } }} origin={origin} onClose={() => setOrigin(null)} t={t} />
       )}
     </div>
   );

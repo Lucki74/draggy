@@ -426,6 +426,7 @@ async fn sd_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError>
         "model": model,
         "models": models,
         "ready": ready,
+        "cloud": config.cloud.is_some(),
         "server": engines.sd.status(),
     }))
 }
