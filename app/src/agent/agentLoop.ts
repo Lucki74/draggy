@@ -46,6 +46,7 @@ import {
   renderSkill,
   skillInvocations,
 } from "../skills/skills";
+import { recordSkillUsage } from "../skills/skillDoctor";
 import type { LoadedSkill } from "../types";
 import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
@@ -1681,6 +1682,7 @@ async function runTurn(
 
   // A slash command's skill shows where it loaded, as one the model asked for does.
   for (const invokedSkill of invokedSkills) {
+    recordSkillUsage(invokedSkill.id);
     pushStep({
       id: generateId(),
       type: "skill",
