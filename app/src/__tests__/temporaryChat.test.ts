@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newTemporaryChat, temporaryEnvironment, temporarySettings } from "../chat/temporaryChat";
-import { draftKeyFor } from "../chat/useChatSession";
+import { draftKeyFor, forgetDraft, readDraft, updateDraft } from "../chat/composerDrafts";
 import { flushSessionSaves, queueSessionSave } from "../storage";
 import { defaultSettings } from "../app/settings";
 import type { ToolEnvironment } from "../tools/registry";
@@ -24,9 +24,17 @@ describe("temporary chat", () => {
     expect(JSON.stringify({ ...localStorage })).not.toContain("a private question");
   });
 
-  it("has no draft key", () => {
-    expect(draftKeyFor(chat(), "chat")).toBe("");
-    expect(draftKeyFor(newTemporaryChat("temp-2", "x"), "chat")).toBe("");
+  it("keeps its draft in memory and never writes it, and drops it with the chat", async () => {
+    vi.useFakeTimers();
+    const key = draftKeyFor(newTemporaryChat("temp-2", "x"), "chat");
+    const pasted = { type: "text/plain", name: "pasted-1.txt", content: "a private paste" };
+    updateDraft(key, () => ({ text: "a private draft", files: [pasted] }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(JSON.stringify({ ...localStorage })).not.toContain("private");
+    expect(readDraft(key).text).toBe("a private draft");
+
+    forgetDraft("temp-2");
+    expect(readDraft(key)).toEqual({ text: "", files: [] });
   });
 
   it("turns memory off and keeps only the web and question tools", () => {

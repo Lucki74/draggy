@@ -940,7 +940,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           void priced.then((cost) => host.recordMetrics?.({
             recordedAt: Date.now(),
             workspaceId: host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId(),
-            chatId,
+            chatId: temporary ? null : chatId,
             model: child.model,
             promptTokens: child.promptTokens,
             responseTokens: child.responseTokens,

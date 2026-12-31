@@ -261,7 +261,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   function chatNamed(args: Arguments): { chatId: string; session: ChatSession; workspace: Workspace } {
     const session = deps().store.getSession(text(args, "chatId"));
     const workspace = session && workspaceOf(session);
-    if (!session || !workspace) throw new RemoteRefusal("not_found");
+    if (!session || session.temporary || !workspace) throw new RemoteRefusal("not_found");
     return { chatId: session.id, session, workspace };
   }
 
@@ -292,7 +292,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   /** The pending step a device answers, looked for only in the chats it can see. */
   function pendingStep(matches: (step: SearchStep) => boolean) {
     return deps().store.sessions.some(
-      (session) => workspaceOf(session) && allSteps(session.messages.at(-1)?.steps).some((step) => waitsForPerson(step) && matches(step)),
+      (session) => !session.temporary && workspaceOf(session) && allSteps(session.messages.at(-1)?.steps).some((step) => waitsForPerson(step) && matches(step)),
     );
   }
 
