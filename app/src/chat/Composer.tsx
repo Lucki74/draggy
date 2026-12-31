@@ -741,7 +741,7 @@ export function Composer({
                             >
                                 <span className="font-mono text-[0.75rem] text-text-primary flex-shrink-0">/{command.id}</span>
                                 {command.badge && (
-                                    <span className="flex-shrink-0 rounded px-1 text-[0.6875rem] text-text-tertiary border border-rule">{command.badge}</span>
+                                    <span className="flex-shrink-0 rounded px-1 text-[0.6875rem] text-text-tertiary border border-rule">{command.badge === "prompt" ? t("slashPromptBadge") : command.badge}</span>
                                 )}
                                 <span className="min-w-0 truncate">{command.description ?? t(command.label)}</span>
                             </button>

@@ -6,7 +6,7 @@ export type RoutineStatus = "running" | "done" | "failed";
 /** What to do about runs that fell while the app was closed or the computer slept. */
 export type CatchUp = "skip" | "once" | "all";
 
-/** One past run. Its output is its chat; the excerpt stays readable once the chat is deleted. */
+/** One past run. Its output is its chat; the excerpt is removed when that chat is deleted. */
 export interface RoutineRun {
   /** Null for a run that failed before it had a chat. */
   chatId: string | null;

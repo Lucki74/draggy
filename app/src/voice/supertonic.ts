@@ -22,6 +22,9 @@ export const SUPERTONIC_FILES = {
   voice: (id: string) => `voice_styles/${id}.json`,
 } as const;
 
+/** The model files together, as listed on Hugging Face. Voice styles add next to nothing. */
+export const SUPERTONIC_BYTES = 398_361_202;
+
 export interface SupertonicConfig {
   ae: { sample_rate: number; base_chunk_size: number };
   ttl: { chunk_compress_factor: number; latent_dim: number };

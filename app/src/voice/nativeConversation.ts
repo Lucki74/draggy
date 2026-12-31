@@ -106,7 +106,7 @@ export async function openNativeConversation(
 ): Promise<Conversation> {
   const openedAt = performance.now();
   const api = window.draggy?.voice as LocalVoiceApi;
-  const system = `${buildVoicePrompt(config.searchEnabled)}\n\n${CUTPOINT_PROMPT}`;
+  const system = `${buildVoicePrompt(config.searchEnabled, [], config.instructions)}\n\n${CUTPOINT_PROMPT}`;
   const model = initial.model;
   const chunker = createSentenceChunker(config.language, NATIVE_CHUNKS);
 

@@ -121,6 +121,8 @@ export interface ConversationConfig {
   cloud?: { provider: string; voice: string; model?: string };
   rate: number;
   searchEnabled: boolean;
+  /** The chat persona's instructions. */
+  instructions?: string;
   /** Breaths, sighs, hums and laughs around the words. */
   sounds: boolean;
   /** Cancels the preparation. Leaving voice mode mid-download must stop the download and release
@@ -267,6 +269,7 @@ export async function openConversation(
     config.searchEnabled,
     // Only Supertonic voices a cue itself; every other engine would have to fake it.
     config.sounds && config.engine === "neural" ? ["laugh"] : [],
+    config.instructions,
   );
   const language = () => config.language || "en";
 

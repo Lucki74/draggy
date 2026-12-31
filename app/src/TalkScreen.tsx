@@ -39,6 +39,8 @@ function micBlockedKey(): string {
 
 interface TalkScreenProps {
   settings: AppSettings;
+  /** The chat persona's instructions. */
+  instructions?: string;
   /** The chat so far, read once when the conversation opens. */
   seed: { role: "user" | "assistant"; text: string }[];
   onTurn: (turn: Utterance) => void;
@@ -51,7 +53,7 @@ interface TalkScreenProps {
 type Failure = { kind: "mic" } | { kind: "error"; message: string } | null;
 
 
-export default function TalkScreen({ settings: saved, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
+export default function TalkScreen({ settings: saved, instructions, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
   // A voice that has ended is not asked again: the conversation starts with the app's own and says why. One that is
   // already running when the day comes keeps its settings.
   const [voiceEnded] = useState(() => cloudVoiceEnded(saved));
@@ -139,9 +141,10 @@ export default function TalkScreen({ settings: saved, seed, onTurn, onLeave, onU
       inputMode: settings.voiceInputMode,
       rate,
       searchEnabled: settings.webMode !== "off",
+      instructions,
       sounds: settings.voiceSounds !== false,
     }),
-    [names, rate, settings, engine, native],
+    [names, rate, settings, engine, native, instructions],
   );
 
   const plan = useMemo(() => planFor(config), [config]);

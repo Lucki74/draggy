@@ -57,6 +57,9 @@ async fn serve(app: &AppHandle, uri: &str) -> Response<Vec<u8>> {
     match route(uri) {
         Route::Images(name) => serve_created(&created_dir(&data), &name),
         Route::Favicon(host) => favicon(app, &data.join("favicon-cache"), &host).await,
+        Route::Models(relative) if uri.ends_with("?stored") => {
+            stored(&data.join("model-cache"), &relative)
+        }
         Route::Models(relative) => model(app, &data.join("model-cache"), &relative).await,
         Route::Video(_) | Route::Unknown => text(404, "Not found"),
     }
@@ -147,6 +150,14 @@ fn cached_path(root: &Path, relative: &str) -> Option<PathBuf> {
         kept.iter()
             .fold(root.to_path_buf(), |path, part| path.join(part)),
     )
+}
+
+/// Whether a model file is cached, so the renderer can ask before a download starts.
+fn stored(root: &Path, relative: &str) -> Response<Vec<u8>> {
+    match cached_path(root, relative) {
+        Some(target) if target.is_file() => text(200, ""),
+        _ => text(404, "Not found"),
+    }
 }
 
 async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>> {
@@ -654,6 +665,16 @@ mod tests {
         assert_eq!(cached_path(root, "a/../../secret.json"), None);
         assert_eq!(cached_path(root, ""), None);
         assert_eq!(cached_path(root, "a/../b.json"), Some(root.join("b.json")));
+    }
+
+    #[test]
+    fn a_model_file_counts_as_stored_only_once_cached() {
+        let dir = tempfile::tempdir().expect("a temp folder");
+        assert_eq!(stored(dir.path(), "onnx/model.onnx").status(), 404);
+        fs::create_dir_all(dir.path().join("onnx")).expect("a folder");
+        fs::write(dir.path().join("onnx/model.onnx"), b"weights").expect("a file");
+        assert_eq!(stored(dir.path(), "onnx/model.onnx").status(), 200);
+        assert_eq!(stored(dir.path(), "onnx").status(), 404);
     }
 
     #[test]
