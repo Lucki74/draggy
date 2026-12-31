@@ -92,22 +92,20 @@ function colorToHex(value: string): string | null {
   }
   const hsl = HSL_COLOR_RE.exec(trimmed);
   if (hsl) {
-    const h = Number(hsl[1]) / 360;
-    const s = Number(hsl[2]) / 100;
-    const l = Number(hsl[3]) / 100;
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    const channel = (t: number) => {
-      let x = t;
-      if (x < 0) x += 1;
-      if (x > 1) x -= 1;
-      if (x < 1 / 6) return p + (q - p) * 6 * x;
-      if (x < 1 / 2) return q;
-      if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
-      return p;
+    const hue = Number(hsl[1]) / 360;
+    const saturation = Number(hsl[2]) / 100;
+    const lightness = Number(hsl[3]) / 100;
+    const high = lightness < 0.5 ? lightness * (1 + saturation) : lightness + saturation - lightness * saturation;
+    const low = 2 * lightness - high;
+    const channel = (turn: number) => {
+      const wrapped = (turn + 1) % 1;
+      if (wrapped < 1 / 6) return low + (high - low) * 6 * wrapped;
+      if (wrapped < 1 / 2) return high;
+      if (wrapped < 2 / 3) return low + (high - low) * (2 / 3 - wrapped) * 6;
+      return low;
     };
-    const [r, g, b] = s === 0 ? [l, l, l] : [channel(h + 1 / 3), channel(h), channel(h - 1 / 3)];
-    return `#${[r, g, b].map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
+    const shares = saturation === 0 ? [lightness, lightness, lightness] : [channel(hue + 1 / 3), channel(hue), channel(hue - 1 / 3)];
+    return `#${shares.map((share) => Math.round(share * 255).toString(16).padStart(2, "0")).join("")}`;
   }
   return null;
 }
