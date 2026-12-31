@@ -7,7 +7,9 @@ static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
 
 /// Takes or drops the hold. Returns whether the system is now held awake.
 pub fn set(on: bool) -> bool {
-    let mut hold = HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut hold = HOLD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !on {
         *hold = None;
     } else if hold.is_none() {
@@ -42,60 +44,75 @@ impl Hold {
     }
 }
 
-/// macOS and Linux keep the hold in a helper of the system's own.
+/// macOS and Linux keep the hold in helpers of the system's own. Dropping them ends the hold, and each
+/// also ends with the app.
 #[cfg(not(windows))]
-struct Hold(std::process::Child);
+struct Hold(#[allow(dead_code)] Vec<tokio::process::Child>);
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 impl Hold {
     fn take() -> std::io::Result<Self> {
-        use std::process::{Command, Stdio};
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            // `-w` ends it with the app.
-            let mut command = Command::new("/usr/bin/caffeinate");
-            command.args(["-i", "-w", &std::process::id().to_string()]);
-            command
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = {
-            // `cat` reads a pipe only the app holds, so it ends with the app and the inhibitor with it.
-            let mut command = Command::new("systemd-inhibit");
-            command.args([
-                "--what=idle:sleep",
-                "--who=Draggy",
-                "--why=A task is running",
-                "--mode=block",
-                "cat",
-            ]);
-            // An AppImage's libraries would break the system's tool.
-            command.env_remove("LD_LIBRARY_PATH");
-            command
-        };
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(Self)
+        // `-w` ends it with the app.
+        let pid = std::process::id().to_string();
+        let child =
+            draggy_tools::spawn::spawn_hidden("/usr/bin/caffeinate", &["-i", "-w", &pid], |_| {})?;
+        Ok(Self(vec![child]))
     }
 }
 
-#[cfg(not(windows))]
-impl Drop for Hold {
-    fn drop(&mut self) {
-        // Closing the pipe ends `cat`, so systemd-inhibit leaves no child behind.
-        drop(self.0.stdin.take());
-        #[cfg(target_os = "macos")]
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+#[cfg(all(unix, not(target_os = "macos")))]
+impl Hold {
+    /// logind's idle lock covers most desktops. GNOME suspends an idle session on its own and only honours
+    /// its session manager, so it is asked as well. Neither holds back a Sleep the user chose.
+    fn take() -> std::io::Result<Self> {
+        // `cat` reads a pipe only the app holds, so it ends with the app and the inhibitor with it.
+        let helpers: [(&str, &[&str]); 2] = [
+            (
+                "systemd-inhibit",
+                &[
+                    "--what=idle",
+                    "--who=Draggy",
+                    "--why=A task is running",
+                    "--mode=block",
+                    "cat",
+                ],
+            ),
+            (
+                "gnome-session-inhibit",
+                &[
+                    "--app-id",
+                    "Draggy",
+                    "--reason",
+                    "A task is running",
+                    "--inhibit",
+                    "suspend",
+                    "cat",
+                ],
+            ),
+        ];
+        let mut held = Vec::new();
+        let mut failed = None;
+        for (program, args) in helpers {
+            // An AppImage's libraries would break the system's tool.
+            let spawned = draggy_tools::spawn::spawn_hidden_with_input(program, args, |command| {
+                command.env_remove("LD_LIBRARY_PATH");
+            });
+            match spawned {
+                Ok(child) => held.push(child),
+                Err(error) => failed = Some(error),
+            }
+        }
+        match failed {
+            Some(error) if held.is_empty() => Err(error),
+            _ => Ok(Self(held)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_hold_is_taken_once_and_dropped() {
+    #[tokio::test]
+    async fn a_hold_is_taken_once_and_dropped() {
         let held = super::set(true);
         assert_eq!(super::set(true), held);
         assert!(!super::set(false));
