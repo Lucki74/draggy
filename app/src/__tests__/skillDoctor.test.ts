@@ -86,6 +86,17 @@ describe("skillDoctor", () => {
     expect(shortA.issues).toEqual([]);
   });
 
+  it("leaves skills that no turn lists together out of the overlap checks", () => {
+    const description = "Review TypeScript pull requests checking security bugs";
+    const summary = diagnoseSkills([
+      makeSkill({ id: "chat", name: "Review", description, surface: "chat" }),
+      makeSkill({ id: "code", name: "Review", description, surface: "code" }),
+      makeSkill({ id: "off", name: "Review", description, enabled: false }),
+    ]);
+    expect(summary.issues).toEqual([]);
+    expect(summary.listedCount).toBe(1);
+  });
+
   it("flags empty descriptions, empty bodies and oversized bodies", () => {
     const skills = [
       makeSkill({ id: "no-desc", description: "   " }),
@@ -138,7 +149,7 @@ describe("skillDoctor", () => {
         ? { success: true, skill, file: { name: opts.file, content: "ref" } }
         : { success: true, skill };
     });
-    vi.stubGlobal("window", { draggy: { skills: { read } } });
+    vi.stubGlobal("draggy", { skills: { read } });
 
     await runTool("use_skill", { id: "pdf" }, ctx, env);
     expect(readSkillUsage().pdf?.count).toBe(1);

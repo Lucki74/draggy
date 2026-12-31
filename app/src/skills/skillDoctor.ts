@@ -1,5 +1,5 @@
 import type { InstalledSkill } from "../types";
-import { MAX_LISTED_SKILLS } from "./skills";
+import { MAX_LISTED_SKILLS, skillsFor } from "./skills";
 
 /** Above this many characters a loaded skill body takes ~2k+ tokens of context. */
 export const SKILL_BODY_WARN_CHARS = 8_000;
@@ -85,6 +85,13 @@ function keywords(text: string): Set<string> {
   return new Set(words);
 }
 
+/** False for a Chat-only and a Code-only skill: no turn lists both. */
+function offeredTogether(left: InstalledSkill, right: InstalledSkill): boolean {
+  const a = left.surface ?? "both";
+  const b = right.surface ?? "both";
+  return a === "both" || b === "both" || a === b;
+}
+
 function descriptionOverlap(left: Set<string>, right: Set<string>): { shared: number; score: number } {
   if (left.size === 0 || right.size === 0) return { shared: 0, score: 0 };
   let shared = 0;
@@ -111,6 +118,7 @@ export function readSkillUsage(): SkillUsageMap {
     }
     return out;
   } catch {
+    // silent-ok: an unreadable count shows as no usage recorded.
     return {};
   }
 }
@@ -122,7 +130,7 @@ export function recordSkillUsage(skillId: string, now = Date.now()): void {
     current[skillId] = { count: (prev?.count ?? 0) + 1, lastUsedAt: now };
     localStorage.setItem(USAGE_KEY, JSON.stringify(current));
   } catch {
-    // Storage may be unavailable; never break a skill invocation.
+    // silent-ok: storage may be unavailable, and a lost count must not break the skill call.
   }
 }
 
@@ -133,7 +141,11 @@ export function diagnoseSkills(
   usage: SkillUsageMap = {},
 ): SkillDoctorSummary {
   const enabledCount = skills.filter((skill) => skill.enabled !== false).length;
-  const invocable = skills.filter((skill) => skill.enabled !== false && skill.modelInvocable !== false);
+  // Chat and Code each get their own list, so the figures are those of the longer one.
+  const [chat, code] = (["chat", "code"] as const).map((surface) =>
+    skillsFor(skills, surface).filter((skill) => skill.modelInvocable !== false),
+  );
+  const invocable = code.length > chat.length ? code : chat;
   const listed = invocable.slice(0, MAX_LISTED_SKILLS);
   const overCapCount = Math.max(0, invocable.length - MAX_LISTED_SKILLS);
   const alwaysLoadedChars = listed.reduce((sum, skill) => sum + promptLine(skill).length + 1, 0);
@@ -151,14 +163,15 @@ export function diagnoseSkills(
 
   for (const skill of skills) {
     const normName = skill.name.trim().toLowerCase();
-    if (normName) {
+    // A switched-off skill cannot be confused with another.
+    if (normName && skill.enabled !== false) {
       const group = nameGroups.get(normName) ?? [];
       group.push(skill);
       nameGroups.set(normName, group);
     }
     if (!skill.description.trim()) {
       addIssue({ kind: "empty-description", skillId: skill.id });
-    } else {
+    } else if (skill.enabled !== false) {
       tokenSets.set(skill.id, keywords(skill.description));
     }
 
@@ -175,7 +188,7 @@ export function diagnoseSkills(
   for (const group of nameGroups.values()) {
     if (group.length < 2) continue;
     for (const skill of group) {
-      const other = group.find((candidate) => candidate.id !== skill.id);
+      const other = group.find((candidate) => candidate.id !== skill.id && offeredTogether(skill, candidate));
       if (other) addIssue({ kind: "duplicate-name", skillId: skill.id, relatedId: other.id });
     }
   }
@@ -187,7 +200,7 @@ export function diagnoseSkills(
     for (let j = i + 1; j < skills.length; j += 1) {
       const right = skills[j];
       const rightWords = tokenSets.get(right.id);
-      if (!rightWords) continue;
+      if (!rightWords || !offeredTogether(left, right)) continue;
       const { shared, score } = descriptionOverlap(leftWords, rightWords);
       if (shared >= DESCRIPTION_OVERLAP_MIN_SHARED && score >= DESCRIPTION_OVERLAP_THRESHOLD) {
         const similarity = Math.round(score * 100);

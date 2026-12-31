@@ -670,7 +670,6 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
       if (!alreadyLoaded.has(skill.id)) {
         const loadedResult = await loadSingleSkill(request.workspaceId || "default", skill.id);
         if (loadedResult?.success && loadedResult.skill) {
-          recordSkillUsage(loadedResult.skill.id);
           invokedSkillBodies.push(loadedResult.skill);
         }
       }
@@ -1683,6 +1682,7 @@ async function runTurn(
 
   // A slash command's skill shows where it loaded, as one the model asked for does.
   for (const invokedSkill of invokedSkills) {
+    recordSkillUsage(invokedSkill.id);
     pushStep({
       id: generateId(),
       type: "skill",
