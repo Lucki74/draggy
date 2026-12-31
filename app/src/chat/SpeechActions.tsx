@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { IconButton } from "../ui";
+import { createPortal } from "react-dom";
+import { Button, Dialog, IconButton } from "../ui";
+import { formatBytes } from "../formatBytes";
 import { logSwallow } from "../logger";
-import { createNeuralVoice, isNeuralVoiceAvailable } from "../voice/neuralVoice";
+import { createNeuralVoice, isNaturalVoiceStored, isNeuralVoiceAvailable } from "../voice/neuralVoice";
+import { SUPERTONIC_BYTES } from "../voice/supertonic";
 import { createSystemVoice, isSystemVoiceSupported } from "../voice/systemVoice";
 import { AudioTooLong, speechFragments, synthesizeWav, toBase64 } from "../voice/readAloud";
 import type { VoiceEngine } from "../voice/voiceEngine";
@@ -81,8 +84,17 @@ export function SpeechActions({ text, settings, t }: { text: string; settings: S
   const stopReading = useRef<(() => void) | null>(null);
   const saving = useRef<AbortController | null>(null);
 
+  /** What runs once the user agrees to the voice download. */
+  const [agreed, setAgreed] = useState<(() => void) | null>(null);
+  const gone = useRef(false);
+
+  useEffect(() => {
+    gone.current = false;
+  }, []);
+
   useEffect(
     () => () => {
+      gone.current = true;
       stopReading.current?.();
       saving.current?.abort();
     },
@@ -94,6 +106,11 @@ export function SpeechActions({ text, settings, t }: { text: string; settings: S
 
   const read = () => {
     if (reading) return stopReading.current?.();
+    if (settings.voiceEngine === "neural" && canSave) void withNaturalVoice(startNow);
+    else startNow();
+  };
+
+  const startNow = () => {
     stopOthers?.();
     setReading(true);
     setFailure(null);
@@ -109,8 +126,21 @@ export function SpeechActions({ text, settings, t }: { text: string; settings: S
     stopOthers = stop;
   };
 
+  /** The natural voice is never downloaded without a yes. */
+  const withNaturalVoice = async (action: () => void) => {
+    const stored = await isNaturalVoiceStored();
+    if (gone.current) return;
+    if (stored) action();
+    else setAgreed(() => action);
+  };
+
+  const toggleSave = () => {
+    if (saving.current) saving.current.abort();
+    else void withNaturalVoice(() => void save());
+  };
+
   const save = async () => {
-    if (saving.current) return saving.current.abort();
+    if (saving.current) return;
     const controller = new AbortController();
     saving.current = controller;
     setFailure(null);
@@ -153,7 +183,7 @@ export function SpeechActions({ text, settings, t }: { text: string; settings: S
           name={progress === null ? "download-simple" : "stop"}
           size="sm"
           label={progress === null ? t("saveAudio") : t("cancelAudio")}
-          onClick={() => void save()}
+          onClick={toggleSave}
         />
       )}
       {(loading !== null || progress !== null || failure) && (
@@ -165,6 +195,32 @@ export function SpeechActions({ text, settings, t }: { text: string; settings: S
               : failure && t(failure)}
         </span>
       )}
+      {agreed &&
+        createPortal(
+          <Dialog
+            open
+            onClose={() => setAgreed(null)}
+            title={t("naturalVoiceAskTitle")}
+            description={t("naturalVoiceAskBody").replace("{size}", formatBytes(SUPERTONIC_BYTES, settings.language))}
+            closeLabel={t("closeDialog")}
+            actions={
+              <>
+                <Button variant="secondary" onClick={() => setAgreed(null)}>
+                  {t("cancel")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setAgreed(null);
+                    agreed();
+                  }}
+                >
+                  {t("download")}
+                </Button>
+              </>
+            }
+          />,
+          document.body,
+        )}
     </>
   );
 }

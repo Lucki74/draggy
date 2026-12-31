@@ -19,6 +19,7 @@ import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { ChatStateEvent } from "../types";
 import { useChatLoading, type ChatLoading } from "./chatLoading";
 import { onlyGrew, setLiveSession, settleLiveSessions } from "./liveSessions";
+import { chatsDeleted } from "../routines/history";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
@@ -385,13 +386,16 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     setSessions(sessionsRef.current);
     // Under "core" the delete follows the chat's commands to Rust, so a create or a turn sent before cannot land after.
     (core ? inChatOrder(chatId, () => deleteStoredSession(chatId)) : deleteStoredSession(chatId))
-      .catch((error: unknown) => {
-        // The chat is still on disk and would come back on the next launch, so it comes back now instead.
-        noteNotDeleted("chatNotDeleted", error);
-        if (!removed || sessionsRef.current.some((s) => s.id === chatId)) return;
-        sessionsRef.current = [removed, ...sessionsRef.current];
-        setSessions(sessionsRef.current);
-      });
+      .then(
+        () => chatsDeleted([chatId]),
+        (error: unknown) => {
+          // The chat is still on disk and would come back on the next launch, so it comes back now instead.
+          noteNotDeleted("chatNotDeleted", error);
+          if (!removed || sessionsRef.current.some((session) => session.id === chatId)) return;
+          sessionsRef.current = [removed, ...sessionsRef.current];
+          setSessions(sessionsRef.current);
+        },
+      );
   }, [core, noteNotDeleted]);
 
   const clearSessions = useCallback(() => {
@@ -399,12 +403,15 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     for (const session of sessionsRef.current) forgetChatTasks(session.id);
     sessionsRef.current = [];
     setSessions(sessionsRef.current);
-    clearStoredSessions().catch((error: unknown) => {
-      noteNotDeleted("chatsNotDeleted", error);
-      const listed = new Set(sessionsRef.current.map((session) => session.id));
-      sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
-      setSessions(sessionsRef.current);
-    });
+    clearStoredSessions().then(
+      () => chatsDeleted(removed.map((session) => session.id)),
+      (error: unknown) => {
+        noteNotDeleted("chatsNotDeleted", error);
+        const listed = new Set(sessionsRef.current.map((session) => session.id));
+        sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
+        setSessions(sessionsRef.current);
+      },
+    );
   }, [noteNotDeleted]);
 
   const deleteSessionsWhere = useCallback(

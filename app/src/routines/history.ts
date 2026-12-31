@@ -1,5 +1,5 @@
 import type { Message, TurnCost } from "../types";
-import type { RoutineRun } from "./store";
+import type { Routine, RoutineRun } from "./store";
 
 /** Past runs kept per routine, newest first. The chat of an older run stays; only its line goes. */
 export const MAX_RUNS = 20;
@@ -30,4 +30,28 @@ export function runResult(messages: Message[]): { excerpt?: string; cost?: TurnC
       }
     : undefined;
   return { ...(said ? { excerpt: said } : {}), ...(cost ? { cost } : {}) };
+}
+
+const listeners = new Set<(chatIds: string[]) => void>();
+
+export function onChatsDeleted(listener: (chatIds: string[]) => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export function chatsDeleted(chatIds: string[]): void {
+  for (const listener of listeners) listener(chatIds);
+}
+
+/** A deleted chat's words must not live on in a history; the run stays. Null when nothing changed. */
+export function dropExcerpts(routines: Routine[], chatIds: readonly string[]): Routine[] | null {
+  const deleted = new Set(chatIds);
+  let changed = false;
+  const next = routines.map((routine) => {
+    if (!routine.history?.some((run) => run.excerpt && run.chatId && deleted.has(run.chatId))) return routine;
+    changed = true;
+    const history = routine.history.map((run) => (run.chatId && deleted.has(run.chatId) ? { ...run, excerpt: undefined } : run));
+    return { ...routine, history };
+  });
+  return changed ? next : null;
 }

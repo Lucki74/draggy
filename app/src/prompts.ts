@@ -267,9 +267,10 @@ function voiceSoundsPrompt(cues: readonly string[]): string {
 Use one only when a real person would: ${hints}. Most replies need none, and never use more than one per reply. Never describe a sound in words and never write any other cue.`;
 }
 
-export function buildVoicePrompt(searchEnabled: boolean, cues: readonly string[] = []): string {
+export function buildVoicePrompt(searchEnabled: boolean, cues: readonly string[] = [], instructions = ""): string {
   const parts = [VOICE_BASE_PROMPT];
   if (cues.length > 0) parts.push(voiceSoundsPrompt(cues));
+  if (instructions.trim()) parts.push("User's custom instructions:\n- " + instructions.trim());
   if (searchEnabled) parts.unshift(VOICE_SEARCH_PROMPT);
   return parts.join("\n\n");
 }

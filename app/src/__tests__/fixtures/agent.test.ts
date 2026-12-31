@@ -308,7 +308,7 @@ function runPrompts(input: Fixture): unknown {
     case "project":
       return buildProjectPrompt(text(input, "root"));
     case "voice":
-      return buildVoicePrompt(input.searchEnabled as boolean, input.cues as string[]);
+      return buildVoicePrompt(input.searchEnabled as boolean, input.cues as string[], input.instructions as string | undefined);
     case "voiceSearch":
       return text(input, "text").split("\n")[0].match(VOICE_SEARCH_MARKER)?.[1] ?? null;
     default:

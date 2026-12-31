@@ -1,4 +1,4 @@
-import { talkSettings } from "../chat/personas";
+import { personaOf, talkSettings } from "../chat/personas";
 import React from "react";
 import ChatScreen from "../ChatScreen";
 import TalkScreen from "../TalkScreen";
@@ -205,6 +205,7 @@ export function MainColumn({
                 <TalkScreen
                     key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
                     settings={talkSettings(settings, currentChatId ?? "", currentSession)}
+                    instructions={personaOf(settings, currentChatId ?? "", currentSession)?.instructions}
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
                     onLeave={onLeaveTalk}

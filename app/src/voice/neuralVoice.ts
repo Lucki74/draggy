@@ -1,5 +1,5 @@
 import { draggyUrl } from "../appUrl";
-import { SUPERTONIC_LANGUAGES, SUPERTONIC_VOICES } from "./supertonic";
+import { SUPERTONIC_FILES, SUPERTONIC_LANGUAGES, SUPERTONIC_REPO, SUPERTONIC_VOICES } from "./supertonic";
 import { prepareFragment } from "./joins";
 import { levelGain } from "./loudness";
 import { createOutputChain } from "./outputChain";
@@ -8,7 +8,7 @@ import type { Boundary } from "./chunker";
 import type { LevelState } from "./loudness";
 import type { VocalSound } from "./vocalSounds";
 import type { EngineOptions, VoiceEngine } from "./voiceEngine";
-import { logRendererEvent, logSwallow } from "../logger";
+import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 import { uiText, workerFailure } from "../i18n";
 
 /** Playback for the neural voice. Fragments are trimmed, faded and levelled, then scheduled on the
@@ -83,6 +83,18 @@ export interface NeuralProgress {
 
 export interface NeuralVoiceOptions extends EngineOptions {
   onProgress?: (progress: NeuralProgress) => void;
+}
+
+/** Whether the model is on this computer already. `?stored` asks the cache without downloading. */
+export async function isNaturalVoiceStored(): Promise<boolean> {
+  const files = Object.values(SUPERTONIC_FILES).filter((file) => typeof file === "string");
+  try {
+    const replies = await Promise.all(files.map((file) => loggedFetch(`${CACHE_HOST}${SUPERTONIC_REPO}/resolve/main/${file}?stored`)));
+    return replies.every((reply) => reply.ok);
+  } catch (error) {
+    logSwallow("renderer.voice", error, "the voice cache did not answer: asks before downloading");
+    return false;
+  }
 }
 
 /** What the synthesis worker needs before it can speak. */

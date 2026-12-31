@@ -843,7 +843,12 @@ fn prompts(input: &Value) -> Value {
         "voice" => {
             let cues = string_list(&input["cues"]);
             let cues: Vec<&str> = cues.iter().map(String::as_str).collect();
-            json!(build_voice_prompt(flag(&input["searchEnabled"]), &cues))
+            let instructions = input["instructions"].as_str().unwrap_or_default();
+            json!(build_voice_prompt(
+                flag(&input["searchEnabled"]),
+                &cues,
+                instructions
+            ))
         }
         "voiceSearch" => {
             let first_line = text(input).split('\n').next().unwrap_or_default();

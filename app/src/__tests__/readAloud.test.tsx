@@ -123,6 +123,19 @@ describe("SpeechActions", () => {
     expect(screen.getByRole("button", { name: "readAloud" })).toBeTruthy();
   });
 
+  it.each(["readAloud", "saveAudio"])("asks before %s downloads the natural voice", async (button) => {
+    const fetched = vi.fn(async (_url: string) => ({ ok: false }));
+    vi.stubGlobal("fetch", fetched);
+    vi.stubGlobal("Worker", vi.fn());
+    render(<SpeechActions text="Hello there." settings={{ ...settings, voiceEngine: "neural" }} t={(key) => key} />);
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+    expect(fetched.mock.calls.every(([url]) => url.endsWith("?stored"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(Worker).not.toHaveBeenCalled();
+  });
+
   it("offers no audio file for a language the natural voice lacks", () => {
     render(<SpeechActions text="Hallo." settings={{ ...settings, language: "de" as SpeechSettings["language"] }} t={(key) => key} />);
     expect(screen.queryByRole("button", { name: "saveAudio" })).toBeNull();

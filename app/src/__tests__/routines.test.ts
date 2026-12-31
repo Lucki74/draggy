@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_RUNS, addRun, runResult } from "../routines/history";
+import { MAX_RUNS, addRun, dropExcerpts, runResult } from "../routines/history";
 import { cronMatches, nextRun, parseSchedule } from "../routines/schedule";
 import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
 import { sanitizeRoutines, type Routine } from "../routines/store";
@@ -186,6 +186,16 @@ describe("run history", () => {
     expect(result.excerpt).toBe("last");
     expect(result.cost?.costMicros).toBe(150);
     expect(runResult([reply("local")]).cost).toBeUndefined();
+  });
+
+  it("drops the excerpt of a deleted chat and keeps the run", () => {
+    const history = [
+      { chatId: "gone", startedAt: 2, status: "done" as const, excerpt: "secret" },
+      { chatId: "kept", startedAt: 1, status: "done" as const, excerpt: "fine" },
+    ];
+    const [routine] = dropExcerpts([{ id: "r", history } as Routine], ["gone"])!;
+    expect(routine.history).toEqual([{ chatId: "gone", startedAt: 2, status: "done" }, history[1]]);
+    expect(dropExcerpts([routine], ["gone"])).toBeNull();
   });
 
   it("reads a run the app closed on as failed", () => {

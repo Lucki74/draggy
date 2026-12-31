@@ -10,7 +10,7 @@ import { rulesFor } from "../agent/permissionRules";
 import { generateId } from "../utils";
 import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
 import type { Routine, RoutineRun } from "../routines/store";
-import { addRun, runResult } from "../routines/history";
+import { addRun, dropExcerpts, onChatsDeleted, runResult } from "../routines/history";
 
 interface Input {
   store: SessionStore;
@@ -58,6 +58,17 @@ export function useBackgroundChats(input: Input) {
     routinesRef.current = next;
     latest.current.updateSettings({ routines: next });
   }, []);
+
+  useEffect(
+    () =>
+      onChatsDeleted((chatIds) => {
+        const next = dropExcerpts(routinesRef.current, chatIds);
+        if (!next) return;
+        routinesRef.current = next;
+        latest.current.updateSettings({ routines: next });
+      }),
+    [],
+  );
 
   const finishRun = useCallback(
     (id: string, chatId: string, status: "done" | "failed") => {

@@ -1,4 +1,5 @@
 import { setPendingPersona, takePendingPersona } from "../chat/personas";
+import { chatsDeleted } from "../routines/history";
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -798,6 +799,7 @@ export default function AppShell({
         if (removed) forgetDraft(session.id);
         else store.addSession(session);
       }
+      if (removed) chatsDeleted(forgotten.map((session) => session.id));
       if (!removed) {
         store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
       }

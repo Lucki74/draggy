@@ -778,10 +778,16 @@ pub fn voice_search_query(line: &str) -> Option<String> {
 }
 
 /// `buildVoicePrompt`: what the speaking model is told. Search and sound cues are added only when on.
-pub fn build_voice_prompt(search_enabled: bool, cues: &[&str]) -> String {
+pub fn build_voice_prompt(search_enabled: bool, cues: &[&str], instructions: &str) -> String {
     let mut parts = vec![VOICE_BASE_PROMPT.to_string()];
     if !cues.is_empty() {
         parts.push(voice_sounds_prompt(cues));
+    }
+    if !instructions.trim().is_empty() {
+        parts.push(format!(
+            "User's custom instructions:\n- {}",
+            instructions.trim()
+        ));
     }
     if search_enabled {
         parts.insert(0, VOICE_SEARCH_PROMPT.to_string());
