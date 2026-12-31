@@ -74,9 +74,15 @@ export interface SynthesisOptions {
   language: string;
   rate: number;
   signal: AbortSignal;
-  /** Share of the work done, 0 to 100: first the model download, then the fragments. */
+  /** Share of the voice model loaded, 0 to 100. The first use downloads it. */
+  onLoading?: (percent: number) => void;
+  /** Share of the fragments spoken, 0 to 100. */
   onProgress?: (percent: number) => void;
+  /** The largest file worth finishing; going over ends the work with `AudioTooLong`. */
+  maxBytes?: number;
 }
+
+export class AudioTooLong extends Error {}
 
 interface WorkerReply {
   type: string;
@@ -99,6 +105,7 @@ export function synthesizeWav(
   const level: LevelState = { previousDb: null };
   let fileRate = FILE_RATE;
   let index = 0;
+  let bytes = 44;
 
   return new Promise<Uint8Array>((resolve, reject) => {
     const abort = () => reject(new DOMException("aborted", "AbortError"));
@@ -122,8 +129,11 @@ export function synthesizeWav(
     worker.onerror = (event) => reject(new Error(event.message));
     worker.onmessage = (event) => {
       const reply = event.data as WorkerReply;
-      if (reply.type === "progress") options.onProgress?.(reply.percent ?? 0);
-      else if (reply.type === "ready") next();
+      if (reply.type === "progress") options.onLoading?.(Math.round(reply.percent ?? 0));
+      else if (reply.type === "ready") {
+        options.onProgress?.(0);
+        next();
+      }
       else if (reply.type === "error") reject(workerFailure(reply));
       else if (reply.type === "audio" && reply.samples && reply.sampleRate) {
         const { text, boundary } = fragments[index];
@@ -134,7 +144,11 @@ export function synthesizeWav(
           for (let i = 0; i < samples.length; i++) samples[i] *= gain;
           const half = sampleRate >= FILE_RATE * 2;
           fileRate = half ? sampleRate / 2 : sampleRate;
-          parts.push(half ? halve(samples) : samples, new Float32Array(Math.round(pause * fileRate)));
+          const said = half ? halve(samples) : samples;
+          const silence = new Float32Array(Math.round(pause * fileRate));
+          parts.push(said, silence);
+          bytes += (said.length + silence.length) * 2;
+          if (bytes > (options.maxBytes ?? Infinity)) return reject(new AudioTooLong());
         }
         index++;
         options.onProgress?.(Math.round((index / fragments.length) * 100));

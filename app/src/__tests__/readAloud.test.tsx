@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { encodeWav, speechFragments, synthesizeWav, toBase64 } from "../voice/readAloud";
+import { AudioTooLong, encodeWav, speechFragments, synthesizeWav, toBase64 } from "../voice/readAloud";
 import { SpeechActions, type SpeechSettings } from "../chat/SpeechActions";
+import CreatedFiles from "../CreatedFiles";
+import { defaultSettings } from "../app/settings";
 
 const settings: SpeechSettings = { language: "en", voiceEngine: "system", voiceName: "", neuralVoice: "F1", voiceRate: 1 };
 
@@ -49,6 +51,17 @@ describe("speechFragments", () => {
 });
 
 describe("audio file", () => {
+  it("stops once the file is too large to hand over", async () => {
+    const worker = fakeWorker();
+    const made = synthesizeWav(
+      speechFragments("One sentence here.", "en"),
+      { ...options, maxBytes: 100, signal: new AbortController().signal },
+      () => worker as unknown as Worker,
+    );
+    await expect(made).rejects.toBeInstanceOf(AudioTooLong);
+    expect(worker.terminate).toHaveBeenCalled();
+  });
+
   it("writes a mono 16-bit WAV", () => {
     const wav = encodeWav([new Float32Array([0, 1, -2])], 22050);
     const view = new DataView(wav.buffer);
@@ -113,5 +126,38 @@ describe("SpeechActions", () => {
   it("offers no audio file for a language the natural voice lacks", () => {
     render(<SpeechActions text="Hallo." settings={{ ...settings, language: "de" as SpeechSettings["language"] }} t={(key) => key} />);
     expect(screen.queryByRole("button", { name: "saveAudio" })).toBeNull();
+  });
+});
+
+describe("created files", () => {
+  const open = async (extension: string, outcome: object, readDocument = vi.fn()) => {
+    const name = `notes.${extension}`;
+    vi.stubGlobal("draggy", {
+      listCreatedFiles: async () => ({
+        success: true,
+        files: [{ name, path: `/created/${name}`, size: 20, modified: Date.now(), extension }],
+      }),
+      readCreatedFile: async () => ({ success: true, truncated: false, ...outcome }),
+      readDocument,
+    });
+    render(<CreatedFiles settings={defaultSettings} />);
+    fireEvent.click(await screen.findByText(name));
+    return readDocument;
+  };
+
+  it("reads a Word file as its extracted text", async () => {
+    const readDocument = await open(
+      "docx",
+      { text: "PK", binary: true, data: btoa("PK") },
+      vi.fn(async () => ({ success: true, text: "Hello from Word." })),
+    );
+    expect(await screen.findByRole("button", { name: "Save as audio" })).toBeTruthy();
+    expect(readDocument).toHaveBeenCalledWith("notes.docx", expect.any(Uint8Array));
+  });
+
+  it("offers nothing for the raw bytes of a PDF", async () => {
+    await open("pdf", { text: "%PDF-1.7 obj", binary: false });
+    expect(await screen.findByText(/%PDF/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save as audio" })).toBeNull();
   });
 });

@@ -29,6 +29,14 @@ En inglés, **Natural** usa un paquete de voz de unos 630 MB. Hablar te pregunta
 
 La escucha se ejecuta en tu equipo. En inglés, el paquete de voz escucha con Cohere Transcribe Nano, y las demás voces usan Moonshine base. Los otros idiomas usan Whisper base. Tu audio no se sube.
 
+## Leer en voz alta
+
+Cada respuesta tiene un botón **Leer en voz alta** y otro **Guardar como audio**. En la página Archivos creados, la vista previa de un archivo Markdown, de texto o Word también los tiene. Los bloques de código no se leen.
+
+**Leer en voz alta** usa la voz **Natural** si la has elegido y, si no, la voz de tu sistema, también cuando Hablar está en **Nube**.
+
+**Guardar como audio** escribe un archivo WAV con la voz Natural, así que aparece cuando la aplicación está en inglés, francés, español o ruso. Una grabación puede durar unos 19 minutos. El primer uso de la voz Natural aquí la descarga de Hugging Face. En inglés es una descarga distinta del paquete de voz que usa Hablar.
+
 ## Cuando algo sale mal
 
 - **Se interrumpe solo.** Su propia voz llega al micrófono. Usa auriculares. En inglés, Draggy se da cuenta y termina su respuesta. Si vuelve a pasar, ya no puedes hablar por encima hasta que abras Hablar de nuevo.
