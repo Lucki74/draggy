@@ -240,6 +240,19 @@ body.dark,
     }
 }
 
+/* A theme pack's picture, under a wash of the canvas colour so the text keeps its contrast. */
+body.has-wallpaper .app-shell {
+    background-image:
+        linear-gradient(color-mix(in srgb, var(--surface-canvas) 82%, transparent) 0 100%), var(--theme-wallpaper);
+    background-size: cover;
+    background-position: center;
+}
+
+/* The chat paints its own canvas, which would hide that picture. */
+body.has-wallpaper .app-page {
+    background-color: transparent;
+}
+
 /* The toolbar view grows over the page to fit an open menu, so anything it does not draw
  * must be transparent to let the page show through. */
 body.browser-bar {

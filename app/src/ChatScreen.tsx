@@ -341,7 +341,7 @@ export default function ChatScreen({
     <div
       ref={toolbarRef}
       data-chat-screen
-      className="w-full h-full flex flex-col bg-surface-canvas relative"
+      className="app-page w-full h-full flex flex-col bg-surface-canvas relative"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

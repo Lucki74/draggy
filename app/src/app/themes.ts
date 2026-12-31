@@ -98,11 +98,16 @@ export function applyTheme(setting: AppSettings["theme"], prefersDark: boolean):
   const dark = isDarkSetting(setting, prefersDark);
   const theme = colorTheme(setting);
   const vars = theme ? themeVars(theme) : {};
-  const { classList, style } = document.body;
-  classList.toggle("dark", dark);
+  document.body.classList.toggle("dark", dark);
+  paintVars(vars);
+  return dark;
+}
+
+/** Sets a theme's variables and drops the ones an earlier theme left behind. */
+export function paintVars(vars: Record<string, string>): void {
+  const { style } = document.body;
   for (const name of OVERLAID) {
     if (vars[name]) style.setProperty(name, vars[name]);
     else style.removeProperty(name);
   }
-  return dark;
 }

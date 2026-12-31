@@ -1716,7 +1716,7 @@ export default function AppShell({
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
-    <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
+    <div className="app-shell w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
         t={t}
         onOpenUpdate={updateOffer ? openUpdates : undefined}

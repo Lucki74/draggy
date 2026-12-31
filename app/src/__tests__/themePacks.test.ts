@@ -9,6 +9,7 @@ import {
   exportCurrentThemePack,
   isSafeColor,
   isSafeWallpaper,
+  paintAppearance,
   parseThemePack,
   readActiveThemePackId,
   readThemePacks,
@@ -17,16 +18,17 @@ import {
   sanitizeFontFamily,
   saveThemePack,
   setActiveThemePackId,
+  type ThemePack,
 } from "../app/themePacks";
 import type { AppSettings } from "../types";
 
-const VALID_PACK = {
+const VALID_PACK: ThemePack = {
   format: THEME_PACK_FORMAT,
   version: THEME_PACK_VERSION,
   id: "ocean-breeze",
   name: "Ocean Breeze",
   author: "Demo",
-  mode: "dark" as const,
+  mode: "dark",
   colors: {
     canvas: "#0a192f",
     base: "#112240",
@@ -35,7 +37,7 @@ const VALID_PACK = {
     accent: "rgb(100, 255, 218)",
   },
   fontFamily: "Inter, system-ui, sans-serif",
-  wallpaper: "preset:subtle-grid",
+  wallpaper: "data:image/png;base64,iVBORw0KGgo=",
 };
 
 afterEach(() => {
@@ -74,8 +76,8 @@ describe("themePacks", () => {
     expect(sanitizeFontFamily("url(https://evil.test/f.woff2)")).toBeNull();
   });
 
-  it("rejects external, javascript and SVG wallpapers while allowing presets and safe data images", () => {
-    expect(isSafeWallpaper("preset:subtle-grid")).toBe(true);
+  it("rejects external, javascript and SVG wallpapers while allowing safe data images", () => {
+    expect(isSafeWallpaper("preset:subtle-grid")).toBe(false);
     expect(isSafeWallpaper("data:image/png;base64,iVBORw0KGgo=")).toBe(true);
     expect(isSafeWallpaper("data:image/webp;base64,UklGRg==")).toBe(true);
 
@@ -127,13 +129,17 @@ describe("themePacks", () => {
     const applied = reapplyActiveThemePack();
     expect(applied?.id).toBe(VALID_PACK.id);
     expect(document.body.classList.contains("dark")).toBe(true);
-    expect(document.body.style.getPropertyValue("--accent")).toBe(VALID_PACK.colors.accent);
-    expect(document.body.style.getPropertyValue("--font-sans")).toBe(VALID_PACK.fontFamily);
+    expect(document.body.style.getPropertyValue("--accent")).toBe("#64ffda");
+    expect(document.body.style.getPropertyValue("--font-sans")).toBe(`${VALID_PACK.fontFamily}, system-ui, sans-serif`);
+    expect(document.body.classList.contains("has-wallpaper")).toBe(true);
 
     // Removing the active pack clears persisted id and override CSS variables.
     removeThemePack(VALID_PACK.id);
     expect(readActiveThemePackId()).toBeNull();
-    expect(document.body.style.getPropertyValue("--accent")).toBe("");
+    expect(document.body.classList.contains("has-wallpaper")).toBe(false);
+    paintAppearance("dark", "blue", true);
+    expect(document.body.style.getPropertyValue("--accent")).toBe("#0072b2");
+    expect(document.body.style.getPropertyValue("--surface-canvas")).toBe("");
     expect(document.body.style.getPropertyValue("--font-sans")).toBe("");
 
     // Missing active pack id clears itself safely.
@@ -149,8 +155,37 @@ describe("themePacks", () => {
       fontFamily: "Inter; } body { display: none",
       wallpaper: "https://evil.test/bg.png",
     });
-    expect(document.body.style.getPropertyValue("--accent")).toBe("");
+    // The pack's accent is refused, so the default one stays.
+    expect(document.body.style.getPropertyValue("--accent")).toBe("#d55e00");
     expect(document.body.style.getPropertyValue("--font-sans")).toBe("");
     expect(document.body.style.getPropertyValue("--theme-wallpaper")).toBe("");
+  });
+
+  it("keeps the chosen accent under a pack that brings none", () => {
+    const { accent: _accent, ...colors } = VALID_PACK.colors;
+    saveThemePack({ ...VALID_PACK, colors });
+    setActiveThemePackId(VALID_PACK.id);
+    paintAppearance("light", "blue", false);
+    expect(document.body.classList.contains("dark")).toBe(true);
+    expect(document.body.style.getPropertyValue("--surface-canvas")).toBe("#0a192f");
+    expect(document.body.style.getPropertyValue("--accent")).toBe("#0072b2");
+  });
+
+  it("exports the pack in use, or the chosen theme and accent", () => {
+    const plain = parseThemePack(exportCurrentThemePack({ theme: "system", accent: "blue" } as AppSettings, "Mine", false));
+    expect(plain.ok && plain.pack.mode).toBe("light");
+    expect(plain.ok && plain.pack.colors.accent).toBe("#0072B2");
+
+    saveThemePack(VALID_PACK);
+    setActiveThemePackId(VALID_PACK.id);
+    expect(JSON.parse(exportCurrentThemePack({ theme: "light" } as AppSettings))).toEqual(VALID_PACK);
+  });
+
+  it("names the value that made a pack unreadable", () => {
+    expect(parseThemePack("{")).toEqual({ ok: false, error: { key: "themePackNotPack" } });
+    expect(parseThemePack(JSON.stringify({ ...VALID_PACK, wallpaper: "preset:grid" }))).toEqual({
+      ok: false,
+      error: { key: "themePackBadField", field: "wallpaper" },
+    });
   });
 });

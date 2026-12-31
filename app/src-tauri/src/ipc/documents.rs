@@ -347,6 +347,7 @@ fn export_format(ext: Option<&str>) -> &'static str {
         Some("svg") => "svg",
         Some("png") => "png",
         Some("wav") => "wav",
+        Some("json") => "json",
         _ => "md",
     }
 }
@@ -358,6 +359,7 @@ fn filter_label(ext: &str) -> &'static str {
         "svg" => "SVG",
         "png" => "PNG",
         "wav" => "WAV",
+        "json" => "JSON",
         _ => "Markdown",
     }
 }
@@ -462,6 +464,7 @@ mod tests {
         assert_eq!(export_format(Some("svg")), "svg");
         assert_eq!(export_format(Some("png")), "png");
         assert_eq!(export_format(Some("pdf")), "pdf");
+        assert_eq!(export_format(Some("json")), "json");
         assert_eq!(export_format(Some("exe")), "md");
         assert_eq!(export_format(None), "md");
         assert_eq!(filter_label("png"), "PNG");

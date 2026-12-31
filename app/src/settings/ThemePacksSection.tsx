@@ -3,11 +3,11 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { IconButton } from "../ui/IconButton";
 import { Block, Group } from "./Controls";
-import { applyAccent } from "../app/accent";
-import { applyTheme, colorTheme } from "../app/themes";
 import {
-  applyThemePack,
+  MAX_THEME_PACK_BYTES,
+  clearActiveThemePack,
   exportCurrentThemePack,
+  paintAppearance,
   parseThemePack,
   readActiveThemePackId,
   readThemePacks,
@@ -17,6 +17,7 @@ import {
   themePackWarnings,
   type ThemePack,
 } from "../app/themePacks";
+import { logSwallow } from "../logger";
 import type { AppSettings } from "../types";
 
 interface ThemePacksSectionProps {
@@ -27,61 +28,63 @@ interface ThemePacksSectionProps {
 /** Import, preview, apply, export and delete shareable Draggy theme packs. */
 export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
   const [packs, setPacks] = useState<ThemePack[]>(() => readThemePacks());
-  const [activeId, setActiveId] = useState<string | null>(() => readActiveThemePackId());
+  // Read on each render: picking a theme or an accent above turns the pack off.
+  const activeId = readActiveThemePackId();
+  const [, setRevision] = useState(0);
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const fail = (key: string, field = "") => {
+    setError(t(key).replace("{field}", field));
+    setWarnings([]);
+  };
+
   const importRaw = (raw: string) => {
     const result = parseThemePack(raw);
-    if (!result.ok) {
-      setError(result.error);
-      setWarnings([]);
-      return;
-    }
+    if (!result.ok) return fail(result.error.key, result.error.field);
+    const saved = saveThemePack(result.pack);
+    if (!saved) return fail("themePackStoreFull");
     setError(null);
-    setWarnings(
-      result.warnings.map((w) =>
-        t("themePackLowContrast").replace("{ratio}", String(w.ratio)),
-      ),
-    );
-    setPacks(saveThemePack(result.pack));
+    setWarnings(result.warnings.map((one) => t("themePackLowContrast").replace("{ratio}", String(one.ratio))));
+    setPacks(saved);
     setPasted("");
+    // Importing over the pack in use shows the new version at once.
+    if (result.pack.id === activeId) paintAppearance(settings.theme, settings.accent);
   };
 
   const onFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    if (file.size > MAX_THEME_PACK_BYTES) return fail("themePackTooLarge");
     importRaw(await file.text());
   };
 
-  const exportPack = () => {
-    const json = exportCurrentThemePack(settings);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "draggy-theme-pack.json";
-    anchor.click();
-    URL.revokeObjectURL(url);
+  const exportPack = async () => {
+    setError(null);
+    try {
+      const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
+      const content = exportCurrentThemePack(settings, t("themePackDefaultName"), prefersDark);
+      await window.draggy?.exportChat({ defaultName: "draggy-theme-pack.json", content, ext: "json" });
+    } catch (error) {
+      logSwallow("app", error, "the theme pack was not saved");
+      fail("themePackExportFailed");
+    }
   };
 
-  const applyPack = (pack: ThemePack) => {
-    applyThemePack(pack);
-    setActiveThemePackId(pack.id);
-    setActiveId(pack.id);
+  // The button on the pack in use turns it off again.
+  const togglePack = (pack: ThemePack) => {
+    if (pack.id === activeId) clearActiveThemePack();
+    else setActiveThemePackId(pack.id);
+    paintAppearance(settings.theme, settings.accent);
+    setRevision((count) => count + 1);
   };
 
   const deletePack = (id: string) => {
     setPacks(removeThemePack(id));
-    if (activeId === id) {
-      setActiveId(null);
-      const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-      const dark = applyTheme(settings.theme, prefersDark);
-      applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
-    }
+    paintAppearance(settings.theme, settings.accent);
   };
 
   return (
@@ -108,7 +111,7 @@ export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
               variant="secondary"
               size="dense"
               icon={<Icon name="download-simple" size={14} />}
-              onClick={exportPack}
+              onClick={() => void exportPack()}
             >
               {t("themePackExport")}
             </Button>
@@ -184,7 +187,8 @@ export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
                         variant={applied ? "primary" : "secondary"}
                         size="dense"
                         icon={applied ? <Icon name="check" size={13} /> : undefined}
-                        onClick={() => applyPack(pack)}
+                        aria-pressed={applied}
+                        onClick={() => togglePack(pack)}
                       >
                         {applied ? t("themePackApplied") : t("themePackApply")}
                       </Button>

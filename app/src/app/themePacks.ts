@@ -1,5 +1,6 @@
+import { accentColor, applyAccent } from "./accent";
 import { contrast, toRgb } from "./color";
-import { colorTheme, themeVars } from "./themes";
+import { applyTheme, colorTheme, isDarkSetting, paintVars, themeVars } from "./themes";
 import { THEME_PALETTES } from "../onboarding/palettes";
 import type { AppSettings } from "../types";
 
@@ -15,7 +16,6 @@ const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const RGB_COLOR_RE = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i;
 const HSL_COLOR_RE = /^hsl\(\s*(\d{1,3})\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%\s*\)$/i;
 const FONT_FAMILY_RE = /^[A-Za-z0-9 _,'"-]{1,120}$/;
-const WALLPAPER_PRESET_RE = /^preset:[a-z0-9][a-z0-9-]{0,47}$/;
 const WALLPAPER_DATA_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export interface ThemePackColors {
@@ -43,9 +43,15 @@ export interface ThemePackWarning {
   ratio: number;
 }
 
+/** Why a pack was refused, as a translation key. `field` names the value that failed. */
+export interface ThemePackError {
+  key: "themePackTooLarge" | "themePackNotPack" | "themePackWrongVersion" | "themePackBadField";
+  field?: string;
+}
+
 export type ThemePackParseResult =
   | { ok: true; pack: ThemePack; warnings: ThemePackWarning[] }
-  | { ok: false; error: string };
+  | { ok: false; error: ThemePackError };
 
 const utf8Bytes = (text: string): number =>
   typeof TextEncoder !== "undefined" ? new TextEncoder().encode(text).length : text.length;
@@ -116,7 +122,6 @@ export function sanitizeFontFamily(value: unknown): string | null {
 export function isSafeWallpaper(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
-  if (WALLPAPER_PRESET_RE.test(trimmed)) return true;
   if (!WALLPAPER_DATA_RE.test(trimmed)) return false;
   return utf8Bytes(trimmed) <= MAX_WALLPAPER_DATA_URL_BYTES;
 }
@@ -140,57 +145,48 @@ export function themePackWarnings(pack: Pick<ThemePack, "colors">): ThemePackWar
   return warnings;
 }
 
+const refused = (key: ThemePackError["key"], field?: string): ThemePackParseResult => ({
+  ok: false,
+  error: field ? { key, field } : { key },
+});
+
 export function parseThemePack(raw: string): ThemePackParseResult {
-  if (utf8Bytes(raw) > MAX_THEME_PACK_BYTES) {
-    return { ok: false, error: "Theme pack exceeds the maximum size." };
-  }
+  if (utf8Bytes(raw) > MAX_THEME_PACK_BYTES) return refused("themePackTooLarge");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, error: "Theme pack is not valid JSON." };
+    return refused("themePackNotPack");
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, error: "Theme pack must be a JSON object." };
-  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return refused("themePackNotPack");
   const record = parsed as Record<string, unknown>;
-  if (record.format !== THEME_PACK_FORMAT) {
-    return { ok: false, error: "Unsupported theme pack format." };
-  }
-  if (record.version !== THEME_PACK_VERSION) {
-    return { ok: false, error: "Unsupported theme pack version." };
-  }
+  if (record.format !== THEME_PACK_FORMAT) return refused("themePackNotPack");
+  if (record.version !== THEME_PACK_VERSION) return refused("themePackWrongVersion");
   if (typeof record.name !== "string" || !record.name.trim() || record.name.trim().length > 80) {
-    return { ok: false, error: "Theme pack needs a name (1-80 characters)." };
+    return refused("themePackBadField", "name");
   }
-  if (record.mode !== "light" && record.mode !== "dark") {
-    return { ok: false, error: "Theme pack mode must be light or dark." };
-  }
+  if (record.mode !== "light" && record.mode !== "dark") return refused("themePackBadField", "mode");
   if (!record.colors || typeof record.colors !== "object" || Array.isArray(record.colors)) {
-    return { ok: false, error: "Theme pack colors must be an object." };
+    return refused("themePackBadField", "colors");
   }
   const colorsRaw = record.colors as Record<string, unknown>;
   for (const key of ["canvas", "base", "raised", "text"] as const) {
-    if (!isSafeColor(colorsRaw[key])) {
-      return { ok: false, error: `Invalid color for ${key}.` };
-    }
+    if (!isSafeColor(colorsRaw[key])) return refused("themePackBadField", `colors.${key}`);
   }
   if (colorsRaw.accent !== undefined && !isSafeColor(colorsRaw.accent)) {
-    return { ok: false, error: "Invalid color for accent." };
+    return refused("themePackBadField", "colors.accent");
   }
 
   let fontFamily: string | undefined;
   if (record.fontFamily !== undefined) {
     const clean = sanitizeFontFamily(record.fontFamily);
-    if (!clean) return { ok: false, error: "Invalid font family." };
+    if (!clean) return refused("themePackBadField", "fontFamily");
     fontFamily = clean;
   }
 
   let wallpaper: string | undefined;
   if (record.wallpaper !== undefined) {
-    if (!isSafeWallpaper(record.wallpaper)) {
-      return { ok: false, error: "Invalid or disallowed wallpaper value." };
-    }
+    if (!isSafeWallpaper(record.wallpaper)) return refused("themePackBadField", "wallpaper");
     wallpaper = record.wallpaper.trim();
   }
 
@@ -222,10 +218,12 @@ export function parseThemePack(raw: string): ThemePackParseResult {
   return { ok: true, pack, warnings: themePackWarnings(pack) };
 }
 
-/** Builds a shareable theme pack JSON string from the active app settings. */
-export function exportCurrentThemePack(settings: AppSettings, name = "My Draggy Theme"): string {
+/** The pack in use as JSON, or one made from the chosen theme and accent when none is. */
+export function exportCurrentThemePack(settings: AppSettings, name = "My Draggy Theme", prefersDark = true): string {
+  const active = activeThemePack();
+  if (active) return JSON.stringify(active, null, 2);
   const custom = colorTheme(settings.theme);
-  const mode: "light" | "dark" = custom ? (custom.dark ? "dark" : "light") : settings.theme === "light" ? "light" : "dark";
+  const mode = isDarkSetting(settings.theme, prefersDark) ? "dark" : "light";
   const palette = THEME_PALETTES[mode];
   const pack: ThemePack = {
     format: THEME_PACK_FORMAT,
@@ -235,9 +233,10 @@ export function exportCurrentThemePack(settings: AppSettings, name = "My Draggy 
     mode,
     colors: {
       canvas: custom?.canvas ?? palette.canvas,
-      base: custom?.base ?? palette.canvas,
+      base: custom?.base ?? palette.base,
       raised: custom?.raised ?? palette.raised,
       text: custom?.text ?? palette.primary,
+      accent: accentColor(settings.accent),
     },
   };
   return JSON.stringify(pack, null, 2);
@@ -260,13 +259,14 @@ export function readThemePacks(): ThemePack[] {
   }
 }
 
-export function saveThemePack(pack: ThemePack): ThemePack[] {
+/** Adds or replaces a pack. Returns null when the browser storage will not take it. */
+export function saveThemePack(pack: ThemePack): ThemePack[] | null {
   const existing = readThemePacks().filter((one) => one.id !== pack.id);
   const next = [pack, ...existing];
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Storage may be unavailable or full.
+    return null;
   }
   return next;
 }
@@ -285,7 +285,7 @@ export function setActiveThemePackId(id: string | null): void {
     if (id) localStorage.setItem(ACTIVE_KEY, id);
     else localStorage.removeItem(ACTIVE_KEY);
   } catch {
-    // Storage may be unavailable.
+    // silent-ok: with no storage there is nothing to remember and the page still paints.
   }
 }
 
@@ -294,7 +294,7 @@ export function removeThemePack(id: string): ThemePack[] {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Storage may be unavailable.
+    // silent-ok: with no storage there is nothing to remember and the page still paints.
   }
   if (readActiveThemePackId() === id) {
     clearActiveThemePack();
@@ -302,46 +302,40 @@ export function removeThemePack(id: string): ThemePack[] {
   return next;
 }
 
-const PACK_STYLE_KEYS = ["--accent", "--font-sans", "--theme-wallpaper"] as const;
+const PACK_STYLE_KEYS = ["--font-sans", "--theme-wallpaper"] as const;
+/** Used when a pack's own font is not installed, so the text does not drop to the browser's serif. */
+const FONT_FALLBACK = "system-ui, sans-serif";
 
-export function applyThemePack(pack: ThemePack): void {
-  const canvasHex = colorToHex(pack.colors.canvas);
-  const baseHex = colorToHex(pack.colors.base);
-  const raisedHex = colorToHex(pack.colors.raised);
-  const textHex = colorToHex(pack.colors.text);
-  if (!canvasHex || !baseHex || !raisedHex || !textHex) return;
+/** Lays a pack over the page. A pack with no accent of its own keeps the chosen one. */
+export function applyThemePack(pack: ThemePack, accent?: string): void {
+  const canvas = colorToHex(pack.colors.canvas);
+  const base = colorToHex(pack.colors.base);
+  const raised = colorToHex(pack.colors.raised);
+  const text = colorToHex(pack.colors.text);
+  if (!canvas || !base || !raised || !text) return;
 
+  const dark = pack.mode === "dark";
   const { classList, style } = document.body;
-  classList.toggle("dark", pack.mode === "dark");
-  const vars = themeVars({
-    id: pack.id,
-    label: pack.name,
-    dark: pack.mode === "dark",
-    canvas: canvasHex,
-    base: baseHex,
-    raised: raisedHex,
-    text: textHex,
-  });
-  for (const [name, value] of Object.entries(vars)) {
-    style.setProperty(name, value);
-  }
-  if (pack.colors.accent && isSafeColor(pack.colors.accent)) {
-    style.setProperty("--accent", pack.colors.accent.trim());
-  } else {
-    style.removeProperty("--accent");
-  }
-  const safeFont = sanitizeFontFamily(pack.fontFamily);
-  if (safeFont) style.setProperty("--font-sans", safeFont);
+  classList.toggle("dark", dark);
+  paintVars(themeVars({ id: pack.id, label: pack.name, dark, canvas, base, raised, text }));
+  const own = isSafeColor(pack.colors.accent) ? colorToHex(pack.colors.accent) : null;
+  applyAccent(own ?? accent, dark, raised);
+
+  const font = sanitizeFontFamily(pack.fontFamily);
+  if (font) style.setProperty("--font-sans", `${font}, ${FONT_FALLBACK}`);
   else style.removeProperty("--font-sans");
-  if (pack.wallpaper && isSafeWallpaper(pack.wallpaper) && WALLPAPER_DATA_RE.test(pack.wallpaper.trim())) {
-    style.setProperty("--theme-wallpaper", `url("${pack.wallpaper.trim()}")`);
-  } else {
-    style.removeProperty("--theme-wallpaper");
-  }
+
+  const picture = pack.wallpaper?.trim();
+  const drawn = picture && isSafeWallpaper(picture) ? picture : null;
+  if (drawn) style.setProperty("--theme-wallpaper", `url("${drawn}")`);
+  else style.removeProperty("--theme-wallpaper");
+  classList.toggle("has-wallpaper", drawn !== null);
 }
 
+/** Removes what only a pack sets. The colours are repainted by `paintAppearance`. */
 export function clearThemePackOverrides(): void {
-  const { style } = document.body;
+  const { classList, style } = document.body;
+  classList.remove("has-wallpaper");
   for (const key of PACK_STYLE_KEYS) style.removeProperty(key);
 }
 
@@ -350,15 +344,27 @@ export function clearActiveThemePack(): void {
   clearThemePackOverrides();
 }
 
-/** Re-applies the persisted active theme pack on startup or after theme resets. */
-export function reapplyActiveThemePack(): ThemePack | null {
+function activeThemePack(): ThemePack | null {
   const activeId = readActiveThemePackId();
   if (!activeId) return null;
-  const pack = readThemePacks().find((one) => one.id === activeId);
-  if (!pack) {
-    clearActiveThemePack();
-    return null;
-  }
-  applyThemePack(pack);
+  return readThemePacks().find((one) => one.id === activeId) ?? null;
+}
+
+/** Re-applies the persisted active theme pack, forgetting one that is gone. */
+export function reapplyActiveThemePack(accent?: string): ThemePack | null {
+  const pack = activeThemePack();
+  if (pack) applyThemePack(pack, accent);
+  else if (readActiveThemePackId()) clearActiveThemePack();
   return pack;
+}
+
+/** Paints the chosen theme and accent, then the active pack over them. */
+export function paintAppearance(
+  theme: AppSettings["theme"],
+  accent: string | undefined,
+  prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
+): void {
+  const dark = applyTheme(theme, prefersDark);
+  applyAccent(accent, dark, colorTheme(theme)?.raised);
+  reapplyActiveThemePack(accent);
 }

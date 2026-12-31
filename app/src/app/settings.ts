@@ -3,9 +3,8 @@ import type { AppSettings } from "../types";
 import { SETTINGS_KEY, requireLocalWrite, storageBackend } from "../storage";
 import { safeJsonParse, writeLocalStorage } from "../utils";
 import { logRendererEvent, swallowed } from "../logger";
-import { DEFAULT_ACCENT, applyAccent } from "./accent";
-import { applyTheme, colorTheme } from "./themes";
-import { reapplyActiveThemePack } from "./themePacks";
+import { DEFAULT_ACCENT } from "./accent";
+import { paintAppearance } from "./themePacks";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
 import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
@@ -414,9 +413,7 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   useEffect(() => {
     const query = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
     const apply = () => {
-      const dark = applyTheme(settings.theme, query?.matches ?? true);
-      applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
-      reapplyActiveThemePack();
+      paintAppearance(settings.theme, settings.accent, query?.matches ?? true);
     };
     apply();
     if (settings.theme !== "system" || !query) return;

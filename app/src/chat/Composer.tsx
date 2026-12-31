@@ -651,7 +651,7 @@ export function Composer({
         : toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
 
     return (
-        <div data-region="composer" tabIndex={-1} className={variant === "dock" ? "px-4 pb-4 pt-2 bg-surface-canvas z-10" : "w-full"}>
+        <div data-region="composer" tabIndex={-1} className={variant === "dock" ? "app-page px-4 pb-4 pt-2 bg-surface-canvas z-10" : "w-full"}>
             <div className={`${variant === "dock" ? "max-w-[var(--chat-column)]" : "max-w-[720px]"} mx-auto relative`}>
                 {mentioning && (
                     <div
