@@ -64,6 +64,7 @@ export function SessionFilterMenu({ filter, folders, tags, models, projects, onF
     <Menu
       label={t("filterSessions")}
       items={items}
+      fitWindow
       trigger={(props) => <IconButton {...props} name="funnel" label={t("filterSessions")} size="sm" />}
     />
   );
