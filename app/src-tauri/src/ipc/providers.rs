@@ -6,7 +6,8 @@ pub(crate) mod account;
 pub(crate) mod adapters;
 mod scan;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +15,7 @@ use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, targets};
-use draggy_providers::models::{ListError, ModelLister};
+use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
 };
@@ -51,6 +52,8 @@ static LAST_IDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static ACTIVE_CATALOG: RwLock<Option<Catalog>> = RwLock::new(None);
 /// When the last focus refresh started. None until the first.
 static LAST_FOCUS: Mutex<Option<Instant>> = Mutex::new(None);
+/// Providers whose last listing to land had failed.
+static FAILING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:catalog" => catalog);
@@ -165,20 +168,22 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     blocking(move || {
-        let saved_key = format!("providers.models.{id}");
+        let saved_key = saved_key(&id);
         let (sender, answer) = std::sync::mpsc::channel();
         let (worker, worker_id, worker_key) = (app.clone(), id.clone(), saved_key.clone());
         std::thread::spawn(move || {
+            let before = kv(&worker).get(&worker_key);
             let result = with_lister(&worker_id, |lister| {
                 lister.list(&store(&worker), &worker_id, refresh, now_ms())
             });
-            if let Ok(infos) = &result
-                && let Ok(text) = serde_json::to_string(infos)
-            {
-                kv(&worker).set(&worker_key, &text);
-            }
-            // The renderer got the saved list, so the fresh one is announced when it lands.
-            if sender.send(result).is_err() {
+            if land(
+                &mut kv(&worker),
+                &worker_key,
+                &FAILING,
+                before.as_deref(),
+                result,
+                &sender,
+            ) {
                 emit(
                     &worker,
                     MODELS_CHANGED,
@@ -208,6 +213,38 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         }
     })
     .await
+}
+
+type Listing = Result<Vec<ModelInfo>, ListError>;
+
+/// Saves a listing that has landed and hands it to the call waiting for it. True when the renderer has to be told:
+/// that call already answered with the saved list, and this is news. Every announcement makes every menu ask again,
+/// and a slow answer to that ask lands here too, so the same list or a repeated failure would go round without end.
+fn land(
+    kv: &mut impl KvStore,
+    key: &str,
+    failing: &Mutex<BTreeSet<String>>,
+    before: Option<&str>,
+    result: Listing,
+    waiting: &Sender<Listing>,
+) -> bool {
+    let mut failing = failing.lock().unwrap_or_else(PoisonError::into_inner);
+    let news = match &result {
+        Err(_) => failing.insert(key.to_owned()),
+        Ok(infos) => {
+            // Menus that heard of a failure have to hear that it is over, even when the list is the saved one.
+            let recovered = failing.remove(key);
+            match serde_json::to_string(infos) {
+                Ok(text) => {
+                    let changed = before != Some(text.as_str());
+                    kv.set(key, &text);
+                    recovered || changed
+                }
+                Err(_) => true,
+            }
+        }
+    };
+    waiting.send(result).is_err() && news
 }
 
 /// The hosts behind an OpenRouter account, for the host rules in its settings.
@@ -616,7 +653,15 @@ pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
     })
 }
 
+fn saved_key(id: &str) -> String {
+    format!("providers.models.{id}")
+}
+
 fn forget(id: &str) {
+    FAILING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&saved_key(id));
     with_lister(id, |lister| lister.forget(Some(id)));
 }
 
@@ -686,6 +731,66 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listing(id: &str) -> Listing {
+        Ok(vec![ModelInfo {
+            id: id.to_owned(),
+            reference: format!("@p/{id}"),
+            name: None,
+            context_length: None,
+            max_output_tokens: None,
+            capabilities: Vec::new(),
+            cloud: false,
+            pinned: false,
+            noise: false,
+            tools_stop_thinking: false,
+            override_flags: None,
+        }])
+    }
+
+    #[test]
+    fn a_late_listing_is_announced_only_when_it_differs() {
+        let mut saved = MemoryKv::default();
+        // The call gave up waiting and answered with the saved list.
+        let (gave_up, _) = std::sync::mpsc::channel();
+        let failing = Mutex::new(BTreeSet::new());
+        let mut lands = |result| {
+            let before = saved.get("models");
+            land(
+                &mut saved,
+                "models",
+                &failing,
+                before.as_deref(),
+                result,
+                &gave_up,
+            )
+        };
+
+        assert!(lands(listing("a")));
+        assert!(!lands(listing("a")), "nothing to ask again for");
+        assert!(lands(listing("b")));
+        assert!(lands(Err(ListError::Other("down".to_owned()))));
+        assert!(
+            !lands(Err(ListError::Other("down".to_owned()))),
+            "a failure is announced once"
+        );
+        assert!(
+            lands(listing("b")),
+            "menus that saw the failure hear it is over"
+        );
+        assert!(!lands(listing("b")));
+
+        let (waiting, answer) = std::sync::mpsc::channel();
+        assert!(!land(
+            &mut saved,
+            "models",
+            &failing,
+            None,
+            listing("c"),
+            &waiting
+        ));
+        assert_eq!(answer.recv(), Ok(listing("c")));
+    }
 
     #[derive(Default)]
     struct MemoryKv(HashMap<String, String>);
