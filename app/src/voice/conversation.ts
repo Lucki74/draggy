@@ -12,7 +12,7 @@ import {
   SEED_CHARS,
 } from "./constants";
 import { createGate } from "./gate";
-import { createNeuralVoice, isNeuralVoiceAvailable } from "./neuralVoice";
+import { createNeuralVoice, isNaturalVoiceStored, isNeuralVoiceAvailable } from "./neuralVoice";
 import { createCloudVoice } from "./cloudVoice";
 import type { CloudFailure } from "./cloudVoice";
 import { generateReply, searchTheWeb } from "./reply";
@@ -132,6 +132,8 @@ export interface ConversationConfig {
   history?: { role: "user" | "assistant"; text: string }[];
   /** How the local voice takes a turn. Hands-free unless set. */
   inputMode?: VoiceInputMode;
+  /** Whether a missing Natural voice (~398 MB) may be downloaded on demand. */
+  allowNaturalDownload?: boolean;
 }
 
 export interface ConversationStrings {
@@ -675,7 +677,7 @@ export async function openConversation(
     };
 
     const makeLocal = async (): Promise<VoiceEngine> => {
-      if (isNeuralVoiceAvailable(config.language)) {
+      if (isNeuralVoiceAvailable(config.language) && (config.allowNaturalDownload !== false || (await isNaturalVoiceStored()))) {
         step(hooks.strings.loadingNeuralVoice, 0, true);
         try {
           const neural = await createNeuralVoice(capture!.context, {

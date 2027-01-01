@@ -159,8 +159,10 @@ describe("the voice pack, on the first visit to Talk", () => {
     await show();
     expect(screen.queryByText(t("voicePackTitle"))).toBeNull();
     expect(api().download).not.toHaveBeenCalled();
+    expect(screen.getByText(t("naturalVoiceAskTitle"))).toBeTruthy();
+    await act(async () => void fireEvent.click(screen.getByText(t("download"))));
     expect(opened).toHaveLength(1);
-    expect(opened[0].config).toMatchObject({ engine: "neural", neuralVoice: "F1" });
+    expect(opened[0].config).toMatchObject({ engine: "neural", neuralVoice: "F1", allowNaturalDownload: true });
   });
 
   it("notices when a download that Settings started has failed", async () => {
@@ -182,7 +184,16 @@ describe("the voice pack, on the first visit to Talk", () => {
   ] as const)("is not asked about for %s", async (_what, patch) => {
     await show(patch);
     expect(api().status).not.toHaveBeenCalled();
-    expect(opened).toHaveLength(1);
+    if ("language" in patch && patch.language === "fr") {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText(translations.fr.naturalVoiceAskTitle)).toBeTruthy();
+      const cancelBtns = screen.getAllByText(translations.fr.cancel);
+      await act(async () => void fireEvent.click(cancelBtns[cancelBtns.length - 1]));
+      expect(opened).toHaveLength(1);
+      expect(opened[0].config).toMatchObject({ allowNaturalDownload: false });
+    } else {
+      expect(opened).toHaveLength(1);
+    }
   });
 });
 
