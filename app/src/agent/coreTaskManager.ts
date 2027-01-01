@@ -23,6 +23,7 @@ import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../type
 import type { CommandSandbox } from "../tools/registry";
 import { noLimitsOf } from "../noLimits/chatFlag";
 import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
+import { temporaryEnvironment, temporarySettings } from "../chat/temporaryChat";
 import { presetIdOf, samplingFor } from "../ai/sampling";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
@@ -139,8 +140,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const permission = context?.permission ?? context?.getPermission?.() ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
+    const temporary = Boolean(host.getSession(chatId)?.temporary);
     const persona = chatPersona(chatId);
-    const base = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), persona);
+    const placed = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), persona);
+    const base = temporary ? temporaryEnvironment(placed) : placed;
     // A file-defined agent never runs here yet, so the turn keeps the chat's own mode.
     const yolo = permission.mode === "auto";
     const place = host.commandPlace
@@ -157,7 +160,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: applyPersona(context?.settings ?? host.getSettings(), persona),
+      settings: temporary ? temporarySettings(applyPersona(context?.settings ?? host.getSettings(), persona)) : applyPersona(context?.settings ?? host.getSettings(), persona),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),

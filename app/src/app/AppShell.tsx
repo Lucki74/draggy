@@ -2013,7 +2013,7 @@ export default function AppShell({
           onForkChat={onForkChat}
           onRewindChat={onRewindChat}
           onEditMessageChat={onEditMessageChat}
-          onToggleTemporary={mode === "chat" && !coreRuntime ? toggleTemporaryChat : undefined}
+          onToggleTemporary={mode === "chat" ? toggleTemporaryChat : undefined}
           onStopGeneration={() => runs.stop(currentChatId!)}
           onContinueGeneration={() => runs.continueGeneration(currentChatId!)}
           onApproval={runs.answerApproval}

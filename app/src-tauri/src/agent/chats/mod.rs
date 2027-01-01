@@ -476,12 +476,13 @@ impl ChatTurns {
         // The lock is held through the write, so the chat cannot be read in between and miss the change.
         let mut state = self.lock();
         if let Some(session) = state.manager.session_mut(chat_id) {
+            let temporary = is_temporary(session);
             apply_meta(session, patch);
             if let Some(saved) = state.saved.get_mut(chat_id) {
                 apply_meta(saved, patch);
             }
             // A chat Rust holds but has not stored yet gets these fields with its first save.
-            if !Self::stored(&state, chat_id) {
+            if temporary || !Self::stored(&state, chat_id) {
                 return Ok(true);
             }
         }
@@ -769,6 +770,9 @@ impl ChatTurns {
             .retain(|chat_id, _| sessions.contains_key(chat_id));
 
         for (chat_id, queue) in queue_writes {
+            if state.manager.session(&chat_id).is_some_and(is_temporary) {
+                continue;
+            }
             let Some(storage) = &self.storage else {
                 continue;
             };
@@ -831,6 +835,9 @@ impl ChatTurns {
         prior: Option<&ChatSession>,
         queue: Option<&[QueuedMessage]>,
     ) -> Result<(), String> {
+        if is_temporary(session) {
+            return Ok(());
+        }
         let Some(storage) = &self.storage else {
             return Ok(());
         };
@@ -954,12 +961,17 @@ impl ChatTurns {
                 .session(&turn.chat_id)
                 .and_then(|session| session.workspace_id.clone())
                 .unwrap_or_else(|| view.workspace_id.clone());
+            let temporary = state
+                .manager
+                .session(&turn.chat_id)
+                .is_some_and(is_temporary);
             let start = SpendStart {
                 chat_id: turn.chat_id.clone(),
                 workspace_id,
                 model: turn.model.clone(),
                 budgets: view.budgets.clone(),
                 overridden: turn.options.over_budget,
+                temporary,
             };
             let spend = TurnSpend::new(start, self.storage.clone(), self.launch.prices());
             (
@@ -1383,6 +1395,11 @@ fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
+}
+
+/// Whether a chat is temporary (kept in memory only and never written to SQLite).
+fn is_temporary(session: &ChatSession) -> bool {
+    session.extra.get("temporary").and_then(Value::as_bool) == Some(true)
 }
 
 #[cfg(test)]
