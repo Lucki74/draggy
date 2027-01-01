@@ -7,6 +7,7 @@ import {
   applyThemePack,
   clearActiveThemePack,
   exportCurrentThemePack,
+  exportThemePacksBackup,
   isSafeColor,
   isSafeWallpaper,
   paintAppearance,
@@ -15,6 +16,7 @@ import {
   readThemePacks,
   reapplyActiveThemePack,
   removeThemePack,
+  restoreThemePacksBackup,
   sanitizeFontFamily,
   saveThemePack,
   setActiveThemePackId,
@@ -187,5 +189,33 @@ describe("themePacks", () => {
       ok: false,
       error: { key: "themePackBadField", field: "wallpaper" },
     });
+  });
+
+  it("round-trips theme packs and active id through backup", () => {
+    saveThemePack(VALID_PACK);
+    setActiveThemePackId(VALID_PACK.id);
+    const snapshot = exportThemePacksBackup();
+    expect(snapshot).toEqual({ packs: [VALID_PACK], activeId: VALID_PACK.id });
+
+    localStorage.clear();
+    expect(readThemePacks()).toEqual([]);
+    expect(readActiveThemePackId()).toBeNull();
+
+    expect(restoreThemePacksBackup(snapshot)).toEqual(snapshot);
+    expect(readThemePacks()).toEqual([VALID_PACK]);
+    expect(readActiveThemePackId()).toBe(VALID_PACK.id);
+  });
+
+  it("skips malformed entries and clears dangling active id on restore", () => {
+    expect(restoreThemePacksBackup(null)).toBeNull();
+    expect(restoreThemePacksBackup({ packs: "nope", activeId: null })).toBeNull();
+
+    const restored = restoreThemePacksBackup({
+      packs: [{ bad: true }, VALID_PACK, { ...VALID_PACK, wallpaper: "preset:grid" }],
+      activeId: "missing-id",
+    });
+    expect(restored).toEqual({ packs: [VALID_PACK], activeId: null });
+    expect(readThemePacks()).toEqual([VALID_PACK]);
+    expect(readActiveThemePackId()).toBeNull();
   });
 });

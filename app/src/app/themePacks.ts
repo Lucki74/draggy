@@ -240,6 +240,45 @@ export function exportCurrentThemePack(settings: AppSettings, name = "My Draggy 
   return JSON.stringify(pack, null, 2);
 }
 
+export interface ThemePackBackup {
+  packs: ThemePack[];
+  activeId: string | null;
+}
+
+/** Captures installed theme packs and the active pack id so sqlite settings backups preserve them. */
+export function exportThemePacksBackup(): ThemePackBackup {
+  return {
+    packs: readThemePacks(),
+    activeId: readActiveThemePackId(),
+  };
+}
+
+/** Restores validated theme packs from a backup blob, skipping malformed entries without throwing. */
+export function restoreThemePacksBackup(raw: unknown): ThemePackBackup | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.packs)) return null;
+  const packs: ThemePack[] = [];
+  for (const item of record.packs) {
+    try {
+      const checked = parseThemePack(JSON.stringify(item));
+      if (checked.ok) packs.push(checked.pack);
+    } catch {
+      // silent-ok: malformed backup entry is skipped during restore.
+    }
+  }
+  const activeRaw = typeof record.activeId === "string" ? record.activeId.trim() : "";
+  const activeId = activeRaw && packs.some((one) => one.id === activeRaw) ? activeRaw : null;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(packs));
+    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId);
+    else localStorage.removeItem(ACTIVE_KEY);
+  } catch {
+    return null;
+  }
+  return { packs, activeId };
+}
+
 export function readThemePacks(): ThemePack[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

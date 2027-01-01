@@ -2257,6 +2257,8 @@ export interface AppSettings {
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
   theme: "light" | "dark" | "system" | import("./app/themes").ColorThemeId;
+  /** Backed-up theme packs and active pack id synced with sqlite settings. */
+  themePacks?: import("./app/themePacks").ThemePackBackup;
   /** One of the seven accents in src/app/accent.ts. */
   accent: string;
   /** Interface text size in pixels, 7 to 16. All other text keeps its proportion to it. */
