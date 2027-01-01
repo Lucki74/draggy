@@ -155,6 +155,7 @@ pub fn parse_build(output: &str) -> u64 {
 pub struct EngineProbe {
     pub ok: bool,
     pub build: u64,
+    pub is_draggy_engine: bool,
 }
 
 /// Runs `llama-server --version` from its own folder: it loads every backend library, so a build that cannot start here
@@ -177,11 +178,13 @@ pub async fn probe_engine(
             EngineProbe {
                 ok: output.success && text.contains("version:"),
                 build: parse_build(&text),
+                is_draggy_engine: text.to_ascii_lowercase().contains("draggy-engine"),
             }
         }
         None => EngineProbe {
             ok: false,
             build: 0,
+            is_draggy_engine: false,
         },
     }
 }
@@ -373,13 +376,19 @@ where
         .map_or(0, build_number)
     {
         0 => {
-            probe_engine(
+            let probe = probe_engine(
                 kit.runner,
                 &server_path,
                 &engine_env(platform, user_data, vram_gb, &server_path, nvidia),
             )
-            .await
-            .build
+            .await;
+            if probe.is_draggy_engine {
+                checked(&mut meta, fetched);
+                return Ok(UpdateStatus::Current {
+                    tag: meta.get("tag").and_then(Value::as_str).map(str::to_owned),
+                });
+            }
+            probe.build
         }
         build => build,
     };
@@ -664,5 +673,38 @@ mod tests {
         meta.remove("source");
         meta.insert("variant".to_owned(), Value::from("draggy-engine-cuda"));
         assert!(!is_llama_cpp_source(&meta));
+    }
+
+    #[tokio::test]
+    async fn probe_detects_draggy_engine_banner_without_meta() {
+        use crate::command::CommandOutput;
+        struct FakeRunner(&'static str);
+        impl CommandRunner for FakeRunner {
+            async fn run(&self, _spec: ProcessSpec) -> Option<CommandOutput> {
+                Some(CommandOutput {
+                    success: true,
+                    stdout: self.0.to_owned(),
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let probe = probe_engine(
+            &FakeRunner("draggy-engine version: 0.1.0 (build 42)"),
+            Path::new("draggy-engine"),
+            &[],
+        )
+        .await;
+        assert!(probe.is_draggy_engine);
+        assert_eq!(probe.build, 0);
+
+        let llama = probe_engine(
+            &FakeRunner("version: 0.25.1 (build 11146, commit abc)"),
+            Path::new("llama-server"),
+            &[],
+        )
+        .await;
+        assert!(!llama.is_draggy_engine);
+        assert_eq!(llama.build, 11146);
     }
 }
