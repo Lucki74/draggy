@@ -7,6 +7,7 @@ pub(crate) mod adapters;
 mod scan;
 
 use std::collections::HashMap;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,7 +15,7 @@ use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, targets};
-use draggy_providers::models::{ListError, ModelLister};
+use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
 };
@@ -169,16 +170,17 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         let (sender, answer) = std::sync::mpsc::channel();
         let (worker, worker_id, worker_key) = (app.clone(), id.clone(), saved_key.clone());
         std::thread::spawn(move || {
+            let before = kv(&worker).get(&worker_key);
             let result = with_lister(&worker_id, |lister| {
                 lister.list(&store(&worker), &worker_id, refresh, now_ms())
             });
-            if let Ok(infos) = &result
-                && let Ok(text) = serde_json::to_string(infos)
-            {
-                kv(&worker).set(&worker_key, &text);
-            }
-            // The renderer got the saved list, so the fresh one is announced when it lands.
-            if sender.send(result).is_err() {
+            if land(
+                &mut kv(&worker),
+                &worker_key,
+                before.as_deref(),
+                result,
+                &sender,
+            ) {
                 emit(
                     &worker,
                     MODELS_CHANGED,
@@ -208,6 +210,28 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         }
     })
     .await
+}
+
+type Listing = Result<Vec<ModelInfo>, ListError>;
+
+/// Saves a listing that has landed and hands it to the call waiting for it. True when the renderer has to be told:
+/// that call already answered with the saved list, and this is something else. Announcing the same list makes every
+/// menu ask again, and an ask that is slow to answer would announce it once more, without end.
+fn land(
+    kv: &mut impl KvStore,
+    key: &str,
+    before: Option<&str>,
+    result: Listing,
+    waiting: &Sender<Listing>,
+) -> bool {
+    let mut news = true;
+    if let Ok(infos) = &result
+        && let Ok(text) = serde_json::to_string(infos)
+    {
+        news = before != Some(text.as_str());
+        kv.set(key, &text);
+    }
+    waiting.send(result).is_err() && news
 }
 
 /// The hosts behind an OpenRouter account, for the host rules in its settings.
@@ -686,6 +710,42 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listing(id: &str) -> Listing {
+        Ok(vec![ModelInfo {
+            id: id.to_owned(),
+            reference: format!("@p/{id}"),
+            name: None,
+            context_length: None,
+            max_output_tokens: None,
+            capabilities: Vec::new(),
+            cloud: false,
+            pinned: false,
+            noise: false,
+            tools_stop_thinking: false,
+            override_flags: None,
+        }])
+    }
+
+    #[test]
+    fn a_late_listing_is_announced_only_when_it_differs() {
+        let mut saved = MemoryKv::default();
+        // The call gave up waiting and answered with the saved list.
+        let (gave_up, _) = std::sync::mpsc::channel();
+        let mut lands = |result| {
+            let before = saved.get("models");
+            land(&mut saved, "models", before.as_deref(), result, &gave_up)
+        };
+
+        assert!(lands(listing("a")));
+        assert!(!lands(listing("a")), "nothing to ask again for");
+        assert!(lands(listing("b")));
+        assert!(lands(Err(ListError::Other("down".to_owned()))));
+
+        let (waiting, answer) = std::sync::mpsc::channel();
+        assert!(!land(&mut saved, "models", None, listing("c"), &waiting));
+        assert_eq!(answer.recv(), Ok(listing("c")));
+    }
 
     #[derive(Default)]
     struct MemoryKv(HashMap<String, String>);
