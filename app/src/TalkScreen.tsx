@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { translations } from "./translations";
 import { logSwallow } from "./logger";
 import { listInstalledModels } from "./llama";
 import { selectableModels } from "./modelKinds";
+import { formatBytes } from "./formatBytes";
 import Logo from "./Logo";
 import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 import { Icon } from "./ui/icons/Icon";
 import { Embers } from "./ui/signature/Embers";
 import { EMBER_BUDGET } from "./ui/signature/emberBudget";
@@ -19,7 +22,8 @@ import { hearthHeat, isMicBlocked } from "./voice/talkHeat";
 import { useUnfinished } from "./reload/unfinished";
 import { emptyConversationView, openConversation, planFor } from "./voice/conversation";
 import { usesNativeVoice } from "./voice/nativeVoice";
-import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
+import { NEURAL_VOICES, isNaturalVoiceStored, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
+import { SUPERTONIC_BYTES } from "./voice/supertonic";
 import { cloudVoiceEnded, LOCAL_VOICE } from "./voice/endedVoice";
 import { isSystemVoiceSupported } from "./voice/systemVoice";
 import { createEarconPlayer, type Earcon, type EarconPlayer } from "./voice/earcons";
@@ -165,7 +169,9 @@ export default function TalkScreen({ settings: saved, instructions, seed, onTurn
 
   // ------------------------------------------------------------------ actions
 
-  const start = useCallback(async () => {
+  const [askNatural, setAskNatural] = useState(false);
+
+  const startWith = useCallback(async (allowNaturalDownload: boolean) => {
     const attempt = ++attemptRef.current;
     const cancel = new AbortController();
     cancelRef.current = cancel;
@@ -175,7 +181,7 @@ export default function TalkScreen({ settings: saved, instructions, seed, onTurn
 
     try {
       const conversation = await openConversation(
-        { ...config, signal: cancel.signal, history: seedRef.current },
+        { ...config, allowNaturalDownload, signal: cancel.signal, history: seedRef.current },
         {
           // One that was left still closes behind the screen, and no longer says what it shows.
           onView: (next) => {
@@ -221,6 +227,17 @@ export default function TalkScreen({ settings: saved, instructions, seed, onTurn
       setView({ ...emptyConversationView(), stage: "failed" });
     }
   }, [config, plan, t]);
+
+  const start = useCallback(async () => {
+    if (!native && engine === "neural" && isNeuralVoiceAvailable(settings.language)) {
+      const stored = await isNaturalVoiceStored();
+      if (!stored) {
+        setAskNatural(true);
+        return;
+      }
+    }
+    await startWith(true);
+  }, [native, engine, settings.language, startWith]);
 
   // Chimes are off unless the user turned them on; the context exists only while one may sound.
   const chimes = useRef<{ context: AudioContext; player: EarconPlayer } | null>(null);
@@ -570,6 +587,41 @@ ${t("stageTranscribe")} ${view.stages.transcribeMs} ms · ${t("stageToken")} ${v
       </footer>
 
       <HearthGlow lit={live && !view.muted} />
+      {askNatural &&
+        createPortal(
+          <Dialog
+            open
+            onClose={() => {
+              setAskNatural(false);
+              void startWith(false);
+            }}
+            title={t("naturalVoiceAskTitle")}
+            description={t("naturalVoiceAskBody").replace("{size}", formatBytes(SUPERTONIC_BYTES, settings.language))}
+            closeLabel={t("closeDialog")}
+            actions={
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setAskNatural(false);
+                    void startWith(false);
+                  }}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setAskNatural(false);
+                    void startWith(true);
+                  }}
+                >
+                  {t("download")}
+                </Button>
+              </>
+            }
+          />,
+          document.body,
+        )}
     </div>
   );
 }

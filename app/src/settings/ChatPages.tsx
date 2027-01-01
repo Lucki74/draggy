@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Badge, Block, Button, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
+import { Dialog } from "../ui";
 import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import InstructionsEditor from "./InstructionsEditor";
@@ -12,7 +14,15 @@ import { useProviderGroups, withProviderModels } from "../providers/modelOptions
 import { effortOptions, newChatStartOptions, webOptions } from "./pages";
 import { allowedEfforts } from "../ai/effort";
 import { usesNativeVoice } from "../voice/nativeVoice";
-import { LOCAL_PHONON_VOICES, NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "../voice/neuralVoice";
+import {
+  LOCAL_PHONON_VOICES,
+  NEURAL_VOICES,
+  isNaturalVoiceStored,
+  isNeuralVoiceAvailable,
+  resolveLocalPhononVoice,
+  resolveNeuralVoice,
+} from "../voice/neuralVoice";
+import { SUPERTONIC_BYTES } from "../voice/supertonic";
 import { previewLocalVoice, previewVoice } from "../voice/preview";
 import { useVoicePack, voicePackProgress, type VoicePack } from "../voice/useVoicePack";
 import { isSystemVoiceSupported, listVoices } from "../voice/systemVoice";
@@ -271,9 +281,17 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [preview, setPreview] = useState<"idle" | "loading" | "playing">("idle");
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [askNatural, setAskNatural] = useState(false);
   const stopPreview = useRef<(() => void) | null>(null);
+  const gone = useRef(false);
 
-  useEffect(() => () => stopPreview.current?.(), []);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      stopPreview.current?.();
+    };
+  }, []);
 
   const neuralPossible = isNeuralVoiceAvailable(settings.language);
   const cloud = settings.voiceEngine === "cloud";
@@ -281,11 +299,7 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const native = usesNativeVoice({ language: settings.language, engine: settings.voiceEngine });
   const pack = useVoicePack(native);
 
-  const togglePreview = () => {
-    if (preview !== "idle") {
-      stopPreview.current?.();
-      return;
-    }
+  const startPreview = () => {
     setPreview("loading");
     setPreviewError(null);
     const shared = {
@@ -301,6 +315,22 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
     stopPreview.current = native
       ? previewLocalVoice({ ...shared, voice: resolveLocalPhononVoice(settings.neuralVoice) })
       : previewVoice({ ...shared, voice: resolveNeuralVoice(settings.neuralVoice), language: settings.language });
+  };
+
+  const togglePreview = () => {
+    if (preview !== "idle") {
+      stopPreview.current?.();
+      return;
+    }
+    if (!native && neural) {
+      void isNaturalVoiceStored().then((stored) => {
+        if (gone.current) return;
+        if (stored) startPreview();
+        else setAskNatural(true);
+      });
+      return;
+    }
+    startPreview();
   };
 
   useEffect(() => {
@@ -434,6 +464,33 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
           />
         </Row>
       </Group>
+      {askNatural &&
+        createPortal(
+          <Dialog
+            open
+            onClose={() => setAskNatural(false)}
+            title={t("naturalVoiceAskTitle")}
+            description={t("naturalVoiceAskBody").replace("{size}", formatBytes(SUPERTONIC_BYTES, settings.language))}
+            closeLabel={t("closeDialog")}
+            actions={
+              <>
+                <Button tone="plain" onClick={() => setAskNatural(false)}>
+                  {t("cancel")}
+                </Button>
+                <Button
+                  tone="primary"
+                  onClick={() => {
+                    setAskNatural(false);
+                    startPreview();
+                  }}
+                >
+                  {t("download")}
+                </Button>
+              </>
+            }
+          />,
+          document.body,
+        )}
     </Page>
   );
 }

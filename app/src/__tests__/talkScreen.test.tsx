@@ -103,6 +103,9 @@ describe("a cloud voice that ends", () => {
 
   it("gives way to the app's own voice from that day on, and says so in that conversation only", async () => {
     const { onUpdateSettings, rerender } = await talkOn(last, openai);
+    if (screen.queryByRole("dialog")) {
+      await act(async () => void fireEvent.click(screen.getByText(t("download"))));
+    }
     expect(opened[0].config.engine).toBe("neural");
     const moved = { ...openai, ...onUpdateSettings.mock.calls[0][0] };
     expect(moved).toMatchObject({ voiceEngine: "neural", cloudProvider: "" });
