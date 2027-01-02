@@ -2684,6 +2684,11 @@ declare global {
           path: string,
           name?: string,
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
+        /** A file by its path in the project folder; the code is `E_NOT_IN_PROJECT` when there is none. */
+        importFromProject: (
+          project: string,
+          path: string,
+        ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
         importBytes: (
           name: string,
           bytes: Uint8Array,

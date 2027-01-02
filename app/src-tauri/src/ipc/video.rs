@@ -12,6 +12,7 @@ use draggy_media::{
     MAX_VIEW_FRAMES, MediaError, VIEW_MAX_SIDE, VideoIndex, VideoMeta, select_frames,
 };
 use draggy_storage::Storage;
+use draggy_tools::fs_guard::{Guard, ResolveOptions};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -32,6 +33,7 @@ const MAX_PICK_READ_BYTES: u64 = 25 * 1024 * 1024;
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "video:pick" => pick);
     register!(registry, "video:import" => import);
+    register!(registry, "video:import-from-project" => import_from_project);
     register!(registry, "video:import-bytes" => import_bytes);
     register!(registry, "video:keep" => keep);
     register!(registry, "video:index" => start_index);
@@ -365,7 +367,46 @@ async fn import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let name = request
         .get("name")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(str::to_owned);
+    import_file(app, source, name).await
+}
+
+/// A video the model names by its path, found by the file tools' guard.
+async fn import_from_project(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let request = request(&args);
+    let text = |field: &str| request.get(field).and_then(Value::as_str);
+    let (Some(project), Some(path)) = (text("project"), text("path")) else {
+        return Ok(failed("E_BAD_ARGS", "A project and a file are required."));
+    };
+    let (project, path) = (PathBuf::from(project), path.to_owned());
+    let found = super::storage::blocking(move || in_project(&project, &path)).await?;
+    match found {
+        Some(source) => import_file(app, source, None).await,
+        None => Ok(failed(
+            "E_NOT_IN_PROJECT",
+            "There is no such file in the project folder.",
+        )),
+    }
+}
+
+fn in_project(project: &Path, path: &str) -> Option<PathBuf> {
+    let guard = Guard::new(crate::paths::data_dir(std::env::var_os("APPDATA")).ok());
+    let options = ResolveOptions {
+        must_exist: true,
+        create_parents: false,
+        op: "video",
+    };
+    guard
+        .resolve_within(&[project.to_path_buf()], path, options)
+        .ok()
+}
+
+async fn import_file(
+    app: AppHandle,
+    source: PathBuf,
+    name: Option<String>,
+) -> Result<Value, IpcError> {
+    let name = name
         .or_else(|| {
             source
                 .file_name()
@@ -780,5 +821,33 @@ mod tests {
             error: "boom".into(),
         };
         assert_eq!(status_json(&failed, HASH)["code"], "E_FAILED");
+    }
+
+    /// `shared/fixtures/tools/video-paths.json`, which the page and the core run too.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_path_leads_where_the_shared_fixture_says() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/video-paths.json"
+        ))
+        .expect("the fixture");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dir.path().canonicalize().expect("the real path");
+        for file in fixture["tree"]["files"].as_array().expect("files") {
+            let file = base.join(file.as_str().expect("a file"));
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+            std::fs::write(file, "a video").expect("a file");
+        }
+        for (link, target) in fixture["tree"]["links"].as_object().expect("links") {
+            let target = base.join(target.as_str().expect("a target"));
+            std::os::unix::fs::symlink(target, base.join(link)).expect("a link");
+        }
+        for case in fixture["cases"].as_array().expect("cases") {
+            let video = case["input"]["video"].as_str().expect("a name");
+            let video = video.replace("{base}", &base.to_string_lossy());
+            let expected = case["expected"].as_str().map(|file| base.join(file));
+            let found = in_project(&base.join("project"), &video);
+            assert_eq!(found, expected, "{}", case["name"]);
+        }
     }
 }
