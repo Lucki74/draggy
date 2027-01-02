@@ -20,9 +20,9 @@ use draggy_documents::office_files::{
 use draggy_storage::{Checkpoint as StoredCheckpoint, CheckpointInput, Storage};
 use draggy_tools::files::{
     Action, Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Query, Recycler,
-    StoreError, apply_edit, content_hash,
+    StoreError, content_hash, keep_blob,
 };
-use draggy_tools::fs_guard::{self, Guard, MAX_READ_BYTES, ResolveOptions};
+use draggy_tools::fs_guard::{self, Guard, ResolveOptions};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -138,17 +138,7 @@ impl Checkpoints {
 impl CheckpointStore for Checkpoints {
     fn keep(&self, bytes: &[u8]) -> Result<String, StoreError> {
         let hash = content_hash(bytes);
-        let target = self.blob(&hash);
-        if !target.exists() {
-            let parent = target
-                .parent()
-                .ok_or_else(|| StoreError("no blob folder".to_owned()))?;
-            fs::create_dir_all(parent).map_err(store_io)?;
-            // Written beside the blob and renamed in, so a crash never leaves half a blob under its name.
-            let staging = parent.join(format!("{hash}.tmp"));
-            fs::write(&staging, bytes).map_err(store_io)?;
-            fs::rename(&staging, &target).map_err(store_io)?;
-        }
+        keep_blob(&self.blob(&hash), bytes).map_err(store_io)?;
         Ok(hash)
     }
 
@@ -907,7 +897,6 @@ async fn fs_edit(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(outcome)
 }
 
-/// Replaces text with the core's edit, which tolerates CRLF files and whitespace at line ends.
 fn edit_now(
     s: &Services,
     workspace: &str,
@@ -917,47 +906,18 @@ fn edit_now(
     wanted: i64,
     chat: Option<&str>,
 ) -> Result<Value, String> {
-    let folders = s.folders(workspace);
-    let path = s
-        .guard
-        .resolve_within(
-            &folders,
-            target,
-            ResolveOptions {
-                must_exist: true,
-                create_parents: false,
-                op: "edit",
-            },
-        )
-        .map_err(|r| r.0)?;
-    let current =
-        fs_guard::read_editable(&path, MAX_READ_BYTES, "edit").map_err(|e| e.to_string())?;
-    let applied =
-        apply_edit(&current.text, find, replace, wanted).map_err(|error| error.to_string())?;
-    let next = applied.next;
-    let before = s.store.keep(current.text.as_bytes()).map_err(store_text)?;
-    fs::write(&path, next.as_bytes()).map_err(|e| format!("could not change the file: {e}"))?;
-    let after = s.store.keep(next.as_bytes()).map_err(store_text)?;
-    let id = s
-        .store
-        .add(&NewCheckpoint {
-            workspace_id: workspace.to_owned(),
-            chat_id: chat.map(str::to_owned),
-            path: path.clone(),
-            action: Action::Write,
-            detail: None,
-            before_hash: Some(before),
-            after_hash: Some(after),
-        })
-        .map_err(store_text)?;
+    let edited = s
+        .ops
+        .edit(workspace, target, find, replace, wanted, chat)
+        .map_err(|error| error.to_string())?;
     Ok(json!({
         "success": true,
-        "path": path_text(&path),
-        "checkpointId": id,
-        "replaced": applied.replaced,
-        "before": current.text,
-        "after": next,
-        "bytes": next.len(),
+        "path": path_text(&edited.path),
+        "checkpointId": edited.checkpoint_id,
+        "replaced": edited.replaced,
+        "before": edited.before,
+        "after": edited.after,
+        "bytes": edited.bytes,
     }))
 }
 
@@ -1001,10 +961,6 @@ pub(crate) fn record_synced(
         before_hash,
         after_hash,
     });
-}
-
-fn store_text(error: StoreError) -> String {
-    error.0
 }
 
 async fn fs_move(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1644,8 +1600,7 @@ mod tests {
     #[test]
     fn an_edit_refuses_a_file_that_is_not_utf8_and_leaves_it_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = build(dir.path().to_path_buf()).unwrap();
-        s.guard = Guard::default();
+        let s = build(dir.path().to_path_buf()).unwrap();
         let folder = dir.path().join("chats").join("c1");
         fs::create_dir_all(&folder).unwrap();
         let original = b"x = 1\r\nname = Gr\xf6\xdfe\r\n";
@@ -1663,6 +1618,35 @@ mod tests {
         );
     }
 
+    /// Whoever has the file open keeps the whole old text, so a full disk or a crash can't cut it short.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_never_writes_over_the_open_file_and_can_be_undone() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let s = build(dir.path().to_path_buf()).unwrap();
+        let folder = dir.path().join("chats").join("c1");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.txt");
+        fs::write(&file, "one two\n").unwrap();
+        let mut open = fs::File::open(&file).unwrap();
+
+        let answer = edit_now(&s, "chat:c1", "a.txt", "two", "three", 1, Some("c1")).unwrap();
+        let mut old = String::new();
+        open.read_to_string(&mut old).unwrap();
+        assert_eq!(old, "one two\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one three\n");
+        let real = fs::canonicalize(&file).unwrap();
+        let id = answer["checkpointId"].as_i64().unwrap();
+        assert_eq!(
+            answer,
+            json!({ "success": true, "path": path_text(&real), "checkpointId": id, "replaced": 1,
+                    "before": "one two\n", "after": "one three\n", "bytes": 10 })
+        );
+        s.ops.revert(id).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one two\n");
+    }
+
     #[test]
     fn checkpoint_blobs_round_trip_and_refuse_damage() {
         let dir = tempfile::tempdir().unwrap();
@@ -1676,6 +1660,10 @@ mod tests {
         fs::write(store.blob(&hash), b"tampered").unwrap();
         assert!(store.read(&hash).is_none());
         assert!(store.read("../../etc").is_none());
+
+        fs::write(store.blob(&hash), b"hel").unwrap();
+        store.keep(b"hello").unwrap();
+        assert_eq!(store.read(&hash).as_deref(), Some(&b"hello"[..]));
     }
 }
 
