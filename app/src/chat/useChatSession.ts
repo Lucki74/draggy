@@ -74,7 +74,7 @@ import type {
     InstalledSkill,
     VideoRef,
 } from "../types";
-import { logRendererError, swallowed } from "../logger";
+import { logRendererError, logRendererEvent, swallowed } from "../logger";
 import { useUnfinished } from "../reload/unfinished";
 
 const MEASURE_DELAY_MS = 400;
@@ -417,6 +417,7 @@ export function useChatSession({
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
     const videoRefusal = (file: FileFacts, reply: { code?: string; error: string }) => {
         const key = videoErrorKey(reply.code);
+        logRendererEvent("chat", "WARN", "video refused", { code: reply.code, reason: reply.error });
         return key || !reply.error ? refusalText(file, key ?? "unsupportedFile", { visionSupported }, t) : `${file.name} - ${reply.error}`;
     };
 
