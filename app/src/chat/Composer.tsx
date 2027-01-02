@@ -40,6 +40,8 @@ import { isPasted } from "./pastedText";
 import { replaceSelection } from "./replaceSelection";
 import { videoRefOf } from "./videoRef";
 import { SoundTile } from "./SoundAttachment";
+import { attachmentItem } from "../media/mediaItem";
+import { ChatMediaContext, MediaViewerContext } from "../media/openMedia";
 import { soundRefOf } from "./soundRef";
 import { useWritingWords } from "./soundWords";
 import type { ModelInfo } from "../llama";
@@ -468,6 +470,10 @@ export function Composer({
         if (bare) pickSlash(bare);
         return bare !== null;
     };
+    const viewer = useContext(MediaViewerContext);
+    /** What the viewer steps through from here: the files of this message, and not those of the chat above. */
+    const waitingMedia = () => attachedFiles.map(attachmentItem).filter((item) => item !== null);
+
     // A message sent now would go without the words of its recording.
     const writingWords = useWritingWords(attachedFiles);
 
@@ -853,19 +859,27 @@ export function Composer({
                             <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
                                 {/* Image, video and sound tiles */}
                                 {attachedFiles.some(isTile) && (
-                                    <div className="flex flex-wrap gap-2">
-                                        {attachedFiles.filter(isTile).map((file, idx) => {
-                                            const video = videoRefOf(file);
-                                            const onDelete = () => removeFile(attachedFiles.indexOf(file));
-                                            const sound = soundRefOf(file);
-                                            if (sound) return <SoundTile key={`tile-${idx}`} sound={sound} t={t} onDelete={onDelete} />;
-                                            return video ? (
-                                                <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
-                                            ) : (
-                                                <ImagePreview key={`tile-${idx}`} src={file.content} alt={file.name} onDelete={onDelete} size="md" />
-                                            );
-                                        })}
-                                    </div>
+                                    <ChatMediaContext value={waitingMedia}>
+                                        <div className="flex flex-wrap gap-2">
+                                            {attachedFiles.filter(isTile).map((file, idx) => {
+                                                const video = videoRefOf(file);
+                                                const onDelete = () => removeFile(attachedFiles.indexOf(file));
+                                                const sound = soundRefOf(file);
+                                                if (sound) return <SoundTile key={`tile-${idx}`} sound={sound} t={t} onDelete={onDelete} />;
+                                                if (video) return <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />;
+                                                const item = attachmentItem(file);
+                                                return (
+                                                    <ImagePreview
+                                                        key={`tile-${idx}`}
+                                                        src={file.content}
+                                                        alt={file.name}
+                                                        onDelete={onDelete}
+                                                        onOpen={item ? (event) => viewer.open(item, event.currentTarget, waitingMedia()) : undefined}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
+                                    </ChatMediaContext>
                                 )}
                                 {photosUnseen && (
                                     <UnseenPhotos

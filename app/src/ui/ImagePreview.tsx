@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "./icons/Icon";
 import { uiText } from "../i18n";
 
@@ -8,6 +8,8 @@ interface ImagePreviewProps {
     src: string;
     alt: string;
     onDelete?: () => void;
+    /** Shows the picture large. */
+    onOpen?: (event: MouseEvent<HTMLButtonElement>) => void;
     size?: TileSize;
 }
 
@@ -44,10 +46,24 @@ export function MediaTile({
     );
 }
 
-export function ImagePreview({ src, alt, onDelete, size = "md" }: ImagePreviewProps) {
+export function ImagePreview({ src, alt, onDelete, onOpen, size = "md" }: ImagePreviewProps) {
     return (
         <MediaTile onDelete={onDelete} size={size}>
-            {(className) => <img src={src} alt={alt} className={className} />}
+            {(className) => {
+                const picture = <img src={src} alt={alt} className={className} />;
+                if (!onOpen) return picture;
+                return (
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        title={alt}
+                        aria-label={`${uiText("imageEnlarge")}: ${alt}`}
+                        className="block cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                        {picture}
+                    </button>
+                );
+            }}
         </MediaTile>
     );
 }
