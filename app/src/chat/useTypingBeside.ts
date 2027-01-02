@@ -35,12 +35,13 @@ export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject
     const place = screen.current?.querySelector("[data-ask-place]");
     if (!digitsWrite || !place) return;
     const turned = (event: Event) => {
-      // The card takes the focus by itself, which says nothing about the person.
-      if (event.type === "pointerdown" || !(event.target as Element).matches("[data-approval]")) setDigitsWrite(false);
+      // The card takes the focus by itself, which says nothing about the person. A press counts once it is over:
+      // the numbers that then appear would move a button from under it.
+      if (event.type === "click" || (event.target as Element).matches(":focus-visible:not([data-approval])")) setDigitsWrite(false);
     };
-    for (const type of ["pointerdown", "focusin"]) place.addEventListener(type, turned);
+    for (const type of ["click", "focusin"]) place.addEventListener(type, turned);
     return () => {
-      for (const type of ["pointerdown", "focusin"]) place.removeEventListener(type, turned);
+      for (const type of ["click", "focusin"]) place.removeEventListener(type, turned);
     };
   }, [digitsWrite, screen]);
 
