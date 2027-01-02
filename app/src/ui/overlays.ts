@@ -70,7 +70,7 @@ export function underLayer(element: Element | null): boolean {
  * clips their middle. A card reads this before a key answers it. */
 export function inPlainView(...elements: (Element | null)[]): boolean {
     return elements.every((element) => {
-        if (!element || underLayer(element)) return false;
+        if (!element || underLayer(element) || element.closest("[inert]")) return false;
         // jsdom lays nothing out and has no hit test, so there only the open layers count.
         if (typeof document.elementFromPoint !== "function") return true;
         const box = element.getBoundingClientRect();

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { asksForCode, AsksForCodeContext } from "./asksForCode";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { shownQuestion } from "./shownQuestion";
@@ -10,6 +10,7 @@ import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button, Icon } from "../ui";
+import { AskPlaceContext } from "./askPlace";
 import { ChatImagesContext } from "./AnswerImage";
 import { ChatIdContext } from "./openEdits";
 import { trackImages } from "../images/imageTracker";
@@ -334,6 +335,9 @@ export function Transcript({
   // A tool call the turn is parked on; when it has scrolled out of view the bar brings it back.
   const pending = allSteps(chat.messages.at(-1)?.steps).find((step) => step.type === "approval" && step.approval && !step.answer)?.approval;
 
+  // Asked at the message box it is in view already.
+  const askedBelow = useContext(AskPlaceContext)?.includes(pending?.id ?? "") ?? false;
+
   const showApproval = () => {
     if (!pending) return;
     const card = [
@@ -443,7 +447,7 @@ export function Transcript({
           t={t}
         />
       )}
-      {scrolledAway && pending ? (
+      {scrolledAway && pending && !askedBelow ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-4">
           <div
             role="status"

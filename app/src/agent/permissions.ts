@@ -704,6 +704,15 @@ function named(value: unknown): string {
   return typeof value === "object" && value !== null ? JSON.stringify(value) : "";
 }
 
+/** What a call was given besides `target`, one argument a line, so its question shows all of it. */
+export function givenBeside(args: Record<string, unknown>, target: string | null): string | undefined {
+  const about = target && Object.keys(args).find((key) => named(args[key]) === target);
+  const lines = Object.entries(args)
+    .filter(([key, value]) => key !== about && value != null && value !== "")
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  return lines.join("\n") || undefined;
+}
+
 /** What the call is about. A command is judged by its command alone, whatever else the call carries. */
 export function targetFromArgs(args: Record<string, unknown>, executes = false): string | null {
   // The text the command tools run, whatever type the model sent.

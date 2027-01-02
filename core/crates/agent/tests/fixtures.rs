@@ -31,8 +31,9 @@ use draggy_agent::parsing::{
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant,
-    command_read_only, decide, denied_by_user, grant_covers, grants_for, missing_target,
-    mode_change_note, path_covers, paths_from_args, paths_sent, refusal_for, target_from_args,
+    command_read_only, decide, denied_by_user, given_beside, grant_covers, grants_for,
+    missing_target, mode_change_note, path_covers, paths_from_args, paths_sent, refusal_for,
+    target_from_args,
 };
 use draggy_agent::pricing::{TurnCost, cost_fields, price_provider_of, with_child_costs};
 use draggy_agent::project_files::render_project_files;
@@ -490,6 +491,7 @@ fn permissions(input: &Value) -> Value {
             annotations(&input["annotations"]),
             Some(input["shell"].as_str().unwrap_or("bash")),
         )),
+        "givenBeside" => json!(given_beside(&input["args"], input["target"].as_str())),
         "targetFromArgs" => json!(target_from_args(&input["args"])),
         "pathsFromArgs" => json!(paths_from_args(&input["args"])),
         "pathRule" => {

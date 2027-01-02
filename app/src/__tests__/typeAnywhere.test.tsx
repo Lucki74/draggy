@@ -255,8 +255,12 @@ describe("typing leaves the focus alone", () => {
       </>,
     );
     act(() => (document.activeElement as HTMLElement).blur());
+    // Its button is under More, so it gives no answer, and starts no message either.
     type("2");
-    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("step-1", "task");
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(box().value).toBe("");
+    type("1");
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("step-1", "once");
     expect(document.activeElement).toBe(document.body);
     type("9 lives");
     expect(box().value).toBe("9 lives");

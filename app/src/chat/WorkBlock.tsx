@@ -12,6 +12,7 @@ import { displayModelName, engineFileName } from "../llama";
 import UnifiedDiff from "./UnifiedDiff";
 import { diffStats } from "../project/gitView";
 import ApprovalCard from "./ApprovalCard";
+import { AskedHere } from "./AtMessageBox";
 import LiveArgs from "./LiveArgs";
 import QuestionCard from "./QuestionCard";
 import ResearchPlanCard from "./ResearchPlanCard";
@@ -577,7 +578,11 @@ export function WorkBlock({
   }
 
   if (step.type === "question") {
-    return <QuestionCard key={step.id} step={step} t={t} />;
+    return (
+      <AskedHere key={step.id} id={step.id} t={t}>
+        <QuestionCard step={step} t={t} />
+      </AskedHere>
+    );
   }
 
   if (step.type === "research_plan") {
@@ -593,12 +598,9 @@ export function WorkBlock({
     if (step.answer && step.answer !== "no" && !verbose) return null;
     if (drawApproval) return drawApproval({ step, t, onAnswer: onApproval });
     return (
-      <ApprovalCard
-        key={step.id}
-        step={step}
-        t={t}
-        onAnswer={onApproval}
-      />
+      <AskedHere key={step.id} id={step.id} t={t}>
+        <ApprovalCard step={step} t={t} onAnswer={onApproval} />
+      </AskedHere>
     );
   }
 

@@ -37,6 +37,7 @@ import {
   missingTarget,
   pathsFromArgs,
   pathsSent,
+  givenBeside,
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
@@ -255,6 +256,8 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         (input.annotations ?? {}) as ToolAnnotations,
         (input.shell as string | undefined) ?? "bash",
       );
+    case "givenBeside":
+      return givenBeside(input.args as Record<string, unknown>, (input.target as string | undefined) ?? null) ?? null;
     case "targetFromArgs":
       return targetFromArgs(input.args as Record<string, unknown>);
     case "pathsFromArgs":

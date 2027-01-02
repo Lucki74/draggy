@@ -122,6 +122,7 @@ import {
   nobodyToAsk,
   refusalFor,
   grantsFor,
+  givenBeside,
   targetFromArgs,
   declaredArgs,
   pathsFromArgs,
@@ -1682,7 +1683,9 @@ async function runTurn(
       ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
     };
     const change = fileChange(name, args, toolContext);
-    pushStep({ id: stepId, type: "approval", content: host.t("approvalNeeded"), isComplete: false, approval: { ...approval, ...(change ? { change } : {}) } });
+    // A command line says it all. A commit counts as a command too, and has only its arguments to show.
+    const given = typing || change || (kind && target) ? undefined : givenBeside(args, target);
+    pushStep({ id: stepId, type: "approval", content: host.t("approvalNeeded"), isComplete: false, approval: { ...approval, ...(change ? { change } : {}), ...(given ? { given } : {}) } });
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();

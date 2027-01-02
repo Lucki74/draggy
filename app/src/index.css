@@ -1431,6 +1431,28 @@ main h2:focus {
     }
 }
 
+/* A question in the place of the message box grows out of the box's own height, and the box fades back in after it. */
+.ask-grow {
+    animation: ask-grow var(--motion-calm) var(--ease-out);
+}
+@keyframes ask-grow {
+    from {
+        clip-path: inset(calc(100% - 96px) 0 0 round 20px);
+    }
+    to {
+        clip-path: inset(0 0 0 round 20px);
+    }
+}
+.ask-back > * {
+    animation: fade-in var(--motion-base) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+    .ask-grow,
+    .ask-back > * {
+        animation: none;
+    }
+}
+
 /* Web switch. Off: a muted globe struck through. On: a filled accent globe on accent wash with a lit pixel under it. */
 .web-switch:not([data-on]):not(:hover) {
     color: var(--text-tertiary);

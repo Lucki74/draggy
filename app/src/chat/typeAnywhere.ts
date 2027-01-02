@@ -4,14 +4,14 @@ import { composing, modHeld, onMac } from "../ui/shortcuts";
 
 /** Whether the press writes a character, as Option on macOS and AltGr elsewhere also do. Space scrolls
  * the page or presses a button, so it never counts. */
-function writes(event: KeyboardEvent): boolean {
+export function writes(event: KeyboardEvent): boolean {
   if (event.key !== "Dead" && [...event.key.trim()].length !== 1) return false;
   if (event.metaKey) return false;
   return event.getModifierState("AltGraph") || (!event.ctrlKey && (!event.altKey || onMac()));
 }
 
 /** Mod+V, by key code, since a Cyrillic layout names the key "м". */
-const pastes = (event: KeyboardEvent): boolean => modHeld(event) && !event.altKey && event.keyCode === 86;
+export const pastes = (event: KeyboardEvent): boolean => modHeld(event) && !event.altKey && event.keyCode === 86;
 
 /** The keys that walk the focus from one control to the next. */
 const WALKS = /^(Tab|Arrow.+|Home|End|F6)$/;

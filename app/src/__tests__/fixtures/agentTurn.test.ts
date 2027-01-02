@@ -207,6 +207,7 @@ function stepShape(step: SearchStep): Json {
             ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
             ...(step.approval.rerouted ? { rerouted: true } : {}),
             ...(step.approval.change ? { change: step.approval.change } : {}),
+            ...(step.approval.given ? { given: step.approval.given } : {}),
             // What "Always" would remember, so a card that offers it where it must not differs.
             // Empty on a card that is no command: no lasting answer is offered for it.
             ...(step.approval.allows?.length || (!step.approval.kind && step.approval.allows) ? { allows: step.approval.allows } : {}),
@@ -481,9 +482,9 @@ export async function driveTurn(input: Json): Promise<Json> {
           requestApproval: async (request) => {
             const shape = { tool: request.tool, target: request.target, reason: request.reason };
             approvals.push(shape);
-            // What the card on screen shows of the change while it waits.
-            const change = shown.steps.at(-1)?.approval?.change;
-            events.push({ type: "approval", ...shape, ...(change ? { change } : {}) });
+            // What the card on screen shows of the change, or of the call, while it waits.
+            const { change, given } = shown.steps.at(-1)?.approval ?? {};
+            events.push({ type: "approval", ...shape, ...(change ? { change } : {}), ...(given ? { given } : {}) });
             const answer = answers.shift();
             if (answer === undefined) throw new Error("the fixture has no approval answer left");
             return answer as never;

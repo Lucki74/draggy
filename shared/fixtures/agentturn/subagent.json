@@ -2930,7 +2930,8 @@
             "type": "approval",
             "tool": "run_subagent",
             "target": null,
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "task: Fix a.txt\ntools: files\nallow_edits: true"
           },
           {
             "type": "subagent",
@@ -2984,7 +2985,8 @@
             "type": "approval",
             "tool": "write_file",
             "target": "a.txt",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: again"
           },
           {
             "type": "tool",

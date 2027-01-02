@@ -16,6 +16,7 @@ import TurnTime from "./TurnTime";
 import { CitationContext, runOf } from "./citationContext";
 import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
 import SubagentChat from "./SubagentChat";
+import { AnswerAwaitedContext, AskPlaceContext, awaitsAnswer } from "./askPlace";
 import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import MadeThings from "./MadeThings";
@@ -394,6 +395,7 @@ export function AssistantTurn({
     <CitationContext.Provider value={run}>
     <TurnSettingsContext.Provider value={settings}>
     <OpenSubagentContext.Provider value={setViewedSubagent}>
+    <AnswerAwaitedContext value={isGenerating && awaitsAnswer(steps)}>
       {msg.attachments && msg.attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-3">
           {msg.attachments.map((file, fIdx) =>
@@ -566,8 +568,11 @@ export function AssistantTurn({
         onClose={() => setPreviewFile(null)}
       />
       {steps.filter((step) => step.id === viewedSubagent).map((step) => (
-        <SubagentChat key={step.id} step={step} onClose={() => setViewedSubagent(null)} onApproval={onApproval} onRevert={onRevert} t={t} />
+        <AskPlaceContext key={step.id} value={null}>
+          <SubagentChat step={step} onClose={() => setViewedSubagent(null)} onApproval={onApproval} onRevert={onRevert} t={t} />
+        </AskPlaceContext>
       ))}
+    </AnswerAwaitedContext>
     </OpenSubagentContext.Provider>
     </TurnSettingsContext.Provider>
     </CitationContext.Provider>

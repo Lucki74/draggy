@@ -1,7 +1,8 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { Button, Icon } from "../ui";
 import { escapeIsFree, inPlainView, isTyping } from "../ui/overlays";
 import { AnswerQuestionContext } from "./questionContext";
+import { RailContext } from "./railContext";
 import type { QuestionAnswer, QuestionItem, SearchStep } from "../types";
 import { composing } from "../ui/shortcuts";
 
@@ -14,12 +15,15 @@ const given = (answer: QuestionAnswer | undefined) =>
 export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const question = step.question;
   const answer = useContext(AnswerQuestionContext);
+  // On a rail the node beside the card is the icon.
+  const onRail = useContext(RailContext);
   const items: QuestionItem[] = question ? [question, ...(question.more ?? [])] : [];
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<QuestionAnswer[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [text, setText] = useState("");
   const asked = useRef<HTMLParagraphElement>(null);
+  const askedId = useId();
   const optionList = useRef<HTMLDivElement>(null);
   const pending = Boolean(question && !step.reply && answer);
   const item = items[index];
@@ -134,92 +138,83 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
       role="group"
       aria-live="polite"
       aria-label={t("questionAsked")}
+      aria-describedby={askedId}
+      tabIndex={-1}
       data-approval={question.id}
-      className="mb-4 overflow-hidden rounded-md border border-rule-strong bg-surface-base"
+      className="mb-4 flex flex-col rounded-md border border-rule bg-surface-base p-4 outline-none"
     >
-      <div className="flex items-center gap-2 border-b border-rule px-4 py-2 text-[0.75rem] text-accent-ink">
-        <Icon name="chat-circle" size={14} className="flex-shrink-0" />
-        <span className="font-medium">{t("questionAsked")}</span>
+      <div className="-mx-4 min-h-0 overflow-y-auto px-4 pb-0.5">
+      <div className="flex items-start gap-2">
+        {!onRail && <Icon name="chat-circle" size={18} className="mt-[3px] flex-shrink-0 text-text-tertiary" />}
+        <p ref={asked} id={askedId} className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[0.9375rem] leading-6 font-medium text-text-primary">{item.text}</p>
         {items.length > 1 && (
-          <>
-            <span className="ms-auto text-text-tertiary">
-              {t("questionProgress").replace("{current}", String(index + 1)).replace("{total}", String(items.length))}
-            </span>
-            <span aria-hidden="true" className="flex gap-1">
-              {items.map((_, at) => (
-                <span
-                  key={at}
-                  className={`h-1.5 w-4 rounded-full ${at === index ? "bg-accent" : at < index ? "bg-accent-soft" : "bg-rule"}`}
-                />
-              ))}
-            </span>
-          </>
+          <span className="flex-shrink-0 text-[0.75rem] leading-6 text-text-tertiary">
+            {t("questionProgress").replace("{current}", String(index + 1)).replace("{total}", String(items.length))}
+          </span>
         )}
       </div>
 
-      <div className="p-4">
-        <p ref={asked} className="whitespace-pre-wrap break-words text-[0.9375rem] font-medium text-text-primary">{item.text}</p>
-
-        {hasOptions && (
-          <div ref={optionList} role={item.multiple ? "group" : "radiogroup"} className="mt-3 flex flex-col gap-1.5">
-            {item.options.map((option, at) => {
-              const on = picked.includes(option);
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  role={item.multiple ? "checkbox" : "radio"}
-                  aria-checked={on}
-                  aria-keyshortcuts={String(at + 1)}
-                  onClick={() => toggle(option)}
-                  className={`flex items-start gap-2.5 rounded-sm border px-3 py-2 text-start text-[0.875rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
-                    on ? "border-accent bg-accent-soft text-text-primary" : "border-rule text-text-primary hover:border-rule-control hover:bg-surface-canvas"
-                  }`}
+      {hasOptions && (
+        <div ref={optionList} role={item.multiple ? "group" : "radiogroup"} className="mt-2 -mx-2 flex flex-col">
+          {item.options.map((option, at) => {
+            const on = picked.includes(option);
+            return (
+              <button
+                key={option}
+                type="button"
+                role={item.multiple ? "checkbox" : "radio"}
+                aria-checked={on}
+                aria-keyshortcuts={String(at + 1)}
+                onClick={() => toggle(option)}
+                className={`flex items-start gap-2.5 rounded-sm px-2 py-1.5 text-start leading-5 text-[0.875rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+                  on ? "bg-accent-soft text-text-primary" : "text-text-primary hover:bg-surface-raised"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-xs bg-surface-tint font-mono text-[0.6875rem] text-text-tertiary"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="mt-px flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-xs border border-rule font-mono text-[0.6875rem] text-text-tertiary"
-                  >
-                    {at + 1}
-                  </span>
-                  <span className="min-w-0 flex-1 break-words">{option}</span>
-                  {on && <Icon name="check" size={16} className="mt-0.5 flex-shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <textarea
-          value={text}
-          rows={hasOptions ? 1 : 3}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (composing(event)) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              if (hasAnswer) advance(picked, text);
-            }
-          }}
-          aria-label={hasOptions ? t("questionOther") : item.text}
-          placeholder={hasOptions ? t("questionOther") : ""}
-          className="mt-3 w-full resize-none rounded-sm border border-rule bg-surface-canvas px-3 py-2 text-[0.875rem] text-text-primary outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus"
-        />
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {index > 0 && (
-            <Button variant="ghost" size="dense" onClick={back}>
-              {t("questionBack")}
-            </Button>
-          )}
-          <Button variant="primary" size="dense" disabled={!hasAnswer} onClick={() => advance(picked, text)}>
-            {last ? t("questionSend") : t("questionNext")}
-          </Button>
-          <Button variant="ghost" size="dense" onClick={skip}>
-            {t("questionSkip")}
-          </Button>
-          <span className="ms-auto hidden text-[0.6875rem] text-text-tertiary sm:inline">{t("questionHint")}</span>
+                  {at + 1}
+                </span>
+                <span className="min-w-0 flex-1 break-words">{option}</span>
+                {on && <Icon name="check" size={16} className="mt-0.5 flex-shrink-0 text-accent-ink" />}
+              </button>
+            );
+          })}
         </div>
+      )}
+
+      <textarea
+        value={text}
+        rows={hasOptions ? 1 : 3}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (composing(event)) return;
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            if (hasAnswer) advance(picked, text);
+          }
+        }}
+        aria-label={hasOptions ? t("questionOther") : item.text}
+        placeholder={hasOptions ? t("questionOther") : ""}
+        className="mt-2 w-full resize-none rounded-sm border border-rule bg-surface-canvas px-3 py-2 text-[0.875rem] text-text-primary outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus"
+      />
+
+      </div>
+
+      <div className="mt-3 flex flex-none flex-wrap items-center gap-2">
+        {index > 0 && (
+          <Button variant="ghost" onClick={back}>
+            {t("questionBack")}
+          </Button>
+        )}
+        <Button variant="primary" disabled={!hasAnswer} onClick={() => advance(picked, text)}>
+          {last ? t("questionSend") : t("questionNext")}
+        </Button>
+        <Button variant="ghost" onClick={skip}>
+          {t("questionSkip")}
+        </Button>
+        <span className="ms-auto hidden text-[0.6875rem] text-text-tertiary sm:inline">{t("questionHint")}</span>
       </div>
     </div>
   );
