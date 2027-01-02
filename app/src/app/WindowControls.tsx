@@ -43,7 +43,7 @@ function Glyph({ name }: { name: keyof typeof GLYPH }) {
 }
 
 const BUTTON =
-  "inline-flex h-10 w-[46px] shrink-0 items-center justify-center text-text-primary transition-colors duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-text-primary";
+  "inline-flex h-10 w-[46px] shrink-0 items-center justify-center text-text-primary transition-colors duration-120 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus";
 
 export interface WindowControlsProps {
   t: (key: string) => string;

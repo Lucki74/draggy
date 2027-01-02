@@ -124,7 +124,7 @@ function Hosts({ instance, ordered, chosen, onChange, t }: { instance: ProviderI
             {ordered && <span className="tabular-nums text-text-tertiary">{index + 1}</span>}
             <span dir="ltr">{nameOf(slug)}</span>
             {ordered && index > 0 && (
-              <button type="button" aria-label={fill(t("routingMoveUp"), { name: nameOf(slug) })} onClick={() => moveUp(index)} className="rounded-full p-1 text-text-secondary hover:text-text-primary">
+              <button type="button" aria-label={fill(t("routingMoveUp"), { name: nameOf(slug) })} onClick={() => moveUp(index)} className="rounded-full p-1.5 text-text-secondary hover:text-text-primary">
                 <Icon name="arrow-up" size={12} />
               </button>
             )}
@@ -132,7 +132,7 @@ function Hosts({ instance, ordered, chosen, onChange, t }: { instance: ProviderI
               type="button"
               aria-label={fill(t("routingRemoveHost"), { name: nameOf(slug) })}
               onClick={() => onChange(chosen.filter((host) => host !== slug))}
-              className="rounded-full p-1 text-text-secondary hover:text-text-primary"
+              className="rounded-full p-1.5 text-text-secondary hover:text-text-primary"
             >
               <Icon name="x" size={12} />
             </button>

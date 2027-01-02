@@ -21,7 +21,7 @@ export function Checkbox({
         disabled={disabled}
         aria-label={label}
         onChange={(event) => !disabled && onChange(event.target.checked)}
-        className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer appearance-none rounded-[4px] opacity-0 outline-none disabled:cursor-not-allowed"
+        className="peer absolute -inset-1 z-10 m-0 size-6 cursor-pointer appearance-none rounded-[4px] opacity-0 outline-none disabled:cursor-not-allowed"
       />
       <span
         aria-hidden="true"

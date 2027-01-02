@@ -21,7 +21,7 @@ export default function VoicePicker({ voices, active, label, onPick }: VoicePick
           {...props}
           type="button"
           aria-label={`${label}: ${active}`}
-          className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-rule bg-surface-base px-3 text-[0.8125rem] font-medium text-text-primary transition-colors duration-120 hover:bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas"
+          className="inline-flex h-8 items-center gap-1.5 rounded-pill border border-rule bg-surface-base px-3 text-[0.8125rem] font-medium text-text-primary transition-colors duration-120 hover:bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas"
         >
           <Icon name="waveform" size={16} aria-hidden />
           <span>{active}</span>

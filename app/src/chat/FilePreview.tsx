@@ -248,7 +248,7 @@ export function FilePreview({
   if (isSheet) {
     if (tableRows.length === 0) {
       return (
-        <div className="p-4 text-xs font-mono text-[var(--text-muted)]">
+        <div className="p-4 text-xs font-mono text-text-tertiary">
           {t("previewUnavailable")}
         </div>
       );
@@ -259,7 +259,7 @@ export function FilePreview({
 
     return (
       <div className={`flex flex-col w-full overflow-hidden ${fullHeight ? "h-full flex-1" : ""}`}>
-        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
+        <div className="px-3 py-1.5 bg-surface-raised border-b border-rule text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
           <span>
             {tableRows.length} {t("rowCount")} · {header.length} {t("columnCount")}
           </span>
@@ -322,7 +322,7 @@ export function FilePreview({
   if (isPptx) {
     if (slides.length === 0) {
       return (
-        <div className="p-4 text-xs font-mono text-[var(--text-muted)]">
+        <div className="p-4 text-xs font-mono text-text-tertiary">
           {t("previewUnavailable")}
         </div>
       );
@@ -330,7 +330,7 @@ export function FilePreview({
 
     return (
       <div className={`flex flex-col w-full overflow-hidden ${fullHeight ? "h-full flex-1" : ""}`}>
-        <div className="px-3 py-1.5 bg-[var(--hover-bg)] border-b border-[var(--border-light)] text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
+        <div className="px-3 py-1.5 bg-surface-raised border-b border-rule text-[0.6875rem] font-medium text-text-secondary flex items-center justify-end">
           <span>{slides.length} {t("slideCount")}</span>
         </div>
         <div
@@ -461,7 +461,7 @@ export function FilePreview({
         tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`p-4 bg-[var(--bg-base)] text-[var(--text-main)] overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
+        className={`p-4 bg-surface-canvas text-text-primary overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
       >
         {content.trim().length === 0 && isWriting ? (
           <span className="ember-caret" aria-hidden="true" />
@@ -500,7 +500,7 @@ export function FilePreview({
         tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`p-4 bg-[var(--bg-base)] text-[var(--text-main)] overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
+        className={`p-4 bg-surface-canvas text-text-primary overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
         dangerouslySetInnerHTML={{ __html: asHtml }}
       />
     );
@@ -511,12 +511,12 @@ export function FilePreview({
       tabIndex={reachable}
       onScroll={handleScroll}
       style={{ overflowAnchor: "none" }}
-      className={`flex flex-col ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-[var(--bg-base)] p-4`}
+      className={`flex flex-col ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-surface-canvas p-4`}
     >
       {visibleRange.isWindowed && topSpacerHeight > 0 && (
         <div style={{ height: `${topSpacerHeight}px`, flexShrink: 0 }} />
       )}
-      <pre className="whitespace-pre font-mono text-xs leading-5 m-0 p-0 text-[var(--text-main)]">
+      <pre className="whitespace-pre font-mono text-xs leading-5 m-0 p-0 text-text-primary">
         {visibleText}
         {isWriting && <EmberCaret className="ms-0.5 inline-block align-middle" />}
       </pre>

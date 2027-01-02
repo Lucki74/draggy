@@ -43,13 +43,13 @@ export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(function Chip
             type={type}
             disabled={disabled}
             aria-pressed={selected ? "true" : undefined}
-            className={`inline-flex items-center min-w-0 font-medium rounded-pill border transition-colors duration-120 select-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas ${sizeClasses} ${stateClasses} ${className}`}
+            className={`inline-flex items-center min-w-0 font-medium rounded-pill border transition-colors duration-120 select-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas ${sizeClasses} ${stateClasses} ${className}`}
             {...props}
         >
             {icon && <span className="shrink-0 inline-flex items-center">{icon}</span>}
             <span className="truncate">{label}</span>
             {count !== undefined && (
-                <span className="px-1.5 py-0.2 rounded-pill bg-surface-raised text-[0.625rem] tabular-nums font-mono">
+                <span className="px-1.5 py-0.5 leading-none rounded-pill bg-surface-raised text-[0.625rem] tabular-nums font-mono">
                     {count}
                 </span>
             )}
@@ -72,7 +72,7 @@ export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(function Chip
                             onDelete(e as unknown as React.MouseEvent);
                         }
                     }}
-                    className="ms-0.5 p-0.5 rounded-full hover:bg-surface-raised hover:text-danger cursor-pointer"
+                    className="relative before:absolute before:-inset-1 ms-0.5 p-0.5 rounded-full hover:bg-surface-raised hover:text-danger cursor-pointer"
                 >
                     <Icon name="x" size={12} aria-hidden />
                 </span>
