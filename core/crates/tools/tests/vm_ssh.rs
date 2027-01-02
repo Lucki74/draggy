@@ -619,7 +619,8 @@ async fn the_git_folder_or_file_here_is_left_alone() {
     let sandbox = bench.start().await;
     run(
         &sandbox,
-        "test ! -e .git && mkdir .git .GIT && echo x > .git/config && echo x > .GIT/config",
+        // Where case does not count, both are one folder.
+        "test ! -e .git && mkdir -p .git .GIT && echo x > .git/config && echo x > .GIT/config",
     )
     .await;
     assert_eq!(bench.here(), [".git", "a.txt"]);

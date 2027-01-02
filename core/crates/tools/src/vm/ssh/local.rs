@@ -271,8 +271,8 @@ fn replace(beside: &Path, target: &Path) -> io::Result<()> {
     fs::set_permissions(beside, open.clone())?;
     fs::set_permissions(target, open)?;
     let placed = fs::rename(beside, target);
-    fs::set_permissions(target, marked)?;
-    placed
+    let restored = fs::set_permissions(target, marked);
+    placed.and(restored)
 }
 
 #[cfg(unix)]

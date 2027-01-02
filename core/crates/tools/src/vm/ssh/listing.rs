@@ -121,6 +121,7 @@ pub(super) fn folders_above(name: &[u8]) -> impl Iterator<Item = &[u8]> {
 
 /// The script that lists `folder`. Each record starts with `//`, which no path from `find` holds, so a name with a
 /// line break stays whole. The shell prints names beyond ASCII too, as some `stat` replace bytes that are not UTF-8.
+/// BSD's `stat` ends a record with a line break only if the name has none at its end, so a dot goes between them.
 /// `xargs` makes the groups, as a BusyBox `find` may drop one too large for the system and still report success.
 pub(super) fn script(root: &str, folder: &str, mark: &str) -> String {
     format!(
@@ -128,7 +129,7 @@ pub(super) fn script(root: &str, folder: &str, mark: &str) -> String {
          [ -f '{mark}' ] || echo //lost\n\
          touch '../{folder}.clock'\n\
          if stat -c %n . >/dev/null 2>&1; then set -- -c '//x%f %s %.9Y %.9Z %n'\n\
-         else set -- -f '//o%p %z %Fm %Fc %N'; fi\n\
+         else set -- -f '//o%p %z %Fm %Fc %N.'; fi\n\
          stat \"$@\" '../{folder}.clock'\n\
          exec 3>&1\n\
          ended=$({{ {{ find . -path ./.git -prune -o -print0; echo $? >&4; }} | xargs -0 /bin/sh -c '\n\
@@ -203,14 +204,14 @@ fn entry(record: &[u8]) -> Option<(&[u8], There)> {
     let mut parts = record.splitn(5, |&byte| byte == b' ');
     let mut text = || std::str::from_utf8(parts.next()?).ok();
     let mode = text()?;
-    let mode = match mode.split_at_checked(1)? {
-        ("x", digits) => u32::from_str_radix(digits, 16).ok()?,
-        ("o", digits) => u32::from_str_radix(digits, 8).ok()?,
+    let (mode, end) = match mode.split_at_checked(1)? {
+        ("x", digits) => (u32::from_str_radix(digits, 16).ok()?, &b"\n"[..]),
+        ("o", digits) => (u32::from_str_radix(digits, 8).ok()?, &b".\n"[..]),
         _ => return None,
     };
     let len = text()?.parse().ok()?;
     let (modified, changed) = (nanoseconds(text()?)?, nanoseconds(text()?)?);
-    let name = parts.next()?.strip_suffix(b"\n")?;
+    let name = parts.next()?.strip_suffix(end)?;
     let kind = match mode & 0o170_000 {
         0o100_000 => Kind::File,
         0o040_000 => Kind::Folder,
@@ -247,12 +248,12 @@ mod tests {
 
     #[test]
     fn each_dialect_reads_the_same_and_a_name_may_break_the_line() {
-        let gnu = b"//x81a4 0 9.000000007 9.000000007 ../k-1.clock\n//x41ed 4096 5.5 5.5 .\n//x81ed 7 5.500000000 6.25 ./a\nb \n//x81a4 0 1 1 ./.draggy-sandbox-1\n//end 0 0\n";
-        let bsd = b"//o100644 0 9.000000007 9.000000007 ../k-1.clock\n//o100755 7 5.500000000 6.250000000 ./a\nb \n//end 0 0\n";
+        let gnu = b"//x81a4 0 9.000000007 9.000000007 ../k-1.clock\n//x41ed 4096 5.5 5.5 .\n//x81ed 7 5.500000000 6.25 ./a\nb\n\n//x81a4 0 1 1 ./.draggy-sandbox-1\n//end 0 0\n";
+        let bsd = b"//o100644 0 9.000000007 9.000000007 ../k-1.clock.\n//o40755 64 5.500000000 5.500000000 ..\n//n./a\nb\n\n//o100755 7 5.500000000 6.250000000 ./a\nb\n.\n//end 0 0\n";
         for output in [&gnu[..], &bsd[..]] {
             let listing = parse(output, MARK).expect("reads");
             assert!(listing.ours && listing.whole && !listing.coarse());
-            let there = listing.file(b"a\nb ").expect("file");
+            let there = listing.file(b"a\nb\n").expect("file");
             assert_eq!((there.mode, there.len), (0o755, 7));
             assert_eq!(there.changed, 6_250_000_000);
             assert_eq!(listing.entries.len(), 1, "the mark is not the project's");
