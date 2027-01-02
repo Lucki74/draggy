@@ -19,6 +19,7 @@ use crate::models::large_store::sha256_unless;
 use draggy_models::download::{Cancel, DownloadError, DownloadRequest, Downloaded};
 use draggy_models::gguf::{GgufHeader, read_header};
 use draggy_models::huggingface::Download;
+use draggy_tools::files::write_whole;
 use families::{Family, ModelFile};
 
 /// Staged name a file downloads under until its hash matches; the image folder never lists it.
@@ -212,18 +213,23 @@ fn staged_bytes(dir: &Path, file: &ModelFile) -> u64 {
     size_of(&staged).max(size_of(&partial)).min(file.size)
 }
 
+/// One of the two notes, empty when there is none. An error when it could not be read, so nothing is saved over it.
+fn read_note<T: serde::de::DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
+    match fs::read(path) {
+        Ok(text) => Ok(serde_json::from_slice(&text).unwrap_or_default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Families recorded at download, for a file whose own name does not say what it is.
 fn read_family_map(dir: &Path) -> serde_json::Map<String, Value> {
-    fs::read_to_string(dir.join(FAMILY_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+    read_note(&dir.join(FAMILY_FILE)).unwrap_or_default()
 }
 
 /// Records, or with `None` forgets, the family of a downloaded file.
 pub fn record_family(dir: &Path, filename: &str, family: Option<&str>) -> std::io::Result<()> {
-    let mut map = read_family_map(dir);
+    let mut map: serde_json::Map<String, Value> = read_note(&dir.join(FAMILY_FILE))?;
     match family {
         Some(id) => {
             map.insert(filename.to_owned(), Value::from(id));
@@ -235,14 +241,11 @@ pub fn record_family(dir: &Path, filename: &str, family: Option<&str>) -> std::i
     fs::create_dir_all(dir)?;
     let text =
         serde_json::to_string_pretty(&Value::Object(map)).unwrap_or_else(|_| "{}".to_owned());
-    fs::write(dir.join(FAMILY_FILE), text)
+    write_whole(&dir.join(FAMILY_FILE), text.as_bytes())
 }
 
-fn fetched_files(dir: &Path) -> BTreeSet<String> {
-    fs::read_to_string(dir.join(FETCHED_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+fn fetched_files(dir: &Path) -> std::io::Result<BTreeSet<String>> {
+    read_note(&dir.join(FETCHED_FILE))
 }
 
 /// Notes that Draggy downloaded a file, or with `false` that it is gone.
@@ -250,7 +253,7 @@ fn record_fetched(dir: &Path, filename: &str, there: bool) -> std::io::Result<()
     // Two downloads can finish a file at the same time.
     static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut names = fetched_files(dir);
+    let mut names = fetched_files(dir)?;
     let changed = if there {
         names.insert(filename.to_owned())
     } else {
@@ -259,7 +262,7 @@ fn record_fetched(dir: &Path, filename: &str, there: bool) -> std::io::Result<()
     if !changed {
         return Ok(());
     }
-    fs::write(dir.join(FETCHED_FILE), json!(names).to_string())
+    write_whole(&dir.join(FETCHED_FILE), json!(names).to_string().as_bytes())
 }
 
 /// GGUF header of a file, if it parses. Anything else gives None.
@@ -472,7 +475,9 @@ pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io
     let Some(name) = name else {
         return Ok(false);
     };
-    let map = read_family_map(dir);
+    // Read before anything is removed, as they decide what goes along.
+    let map = read_note(&dir.join(FAMILY_FILE))?;
+    let fetched = fetched_files(dir)?;
     let parts = parts_needed_by(dir, name, &map);
     match fs::remove_file(dir.join(name)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
@@ -502,7 +507,6 @@ pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io
             );
         }
     }
-    let fetched = fetched_files(dir);
     for part in parts {
         let path = dir.join(part.filename);
         // With another size it is not the file that was downloaded.
@@ -971,7 +975,7 @@ mod tests {
         assert!(vae.exists(), "Chroma still needs it");
         delete(temp.path(), CHROMA);
         assert!(!vae.exists());
-        assert!(fetched_files(temp.path()).is_empty());
+        assert!(fetched_files(temp.path()).expect("read").is_empty());
     }
 
     #[test]
@@ -1022,6 +1026,29 @@ mod tests {
     }
 
     #[test]
+    fn a_note_that_could_not_be_read_is_never_saved_over() {
+        for note in [FETCHED_FILE, FAMILY_FILE] {
+            let (temp, vae) = folder_with_vae(&[FLUX]);
+            let path = temp.path().join(note);
+            let _ = fs::remove_file(&path);
+            // A folder in its place can't be read on any system.
+            fs::create_dir(&path).expect("a folder");
+
+            assert!(delete_image_model(temp.path(), &format!("file:{FLUX}"), &[]).is_err());
+            assert!(temp.path().join(FLUX).exists() && vae.exists(), "{note}");
+            assert_eq!(
+                record_fetched(temp.path(), CHROMA, true).is_err(),
+                note == FETCHED_FILE
+            );
+            assert_eq!(
+                record_family(temp.path(), CHROMA, Some("chroma")).is_err(),
+                note == FAMILY_FILE
+            );
+            assert!(path.is_dir());
+        }
+    }
+
+    #[test]
     fn a_catalogue_model_has_one_file_of_its_own() {
         for entry in CATALOGUE {
             let shared =
@@ -1064,7 +1091,7 @@ mod tests {
             .await
             .expect("install");
         assert_eq!(
-            fetched_files(temp.path()),
+            fetched_files(temp.path()).expect("read"),
             BTreeSet::from(["fetched.gguf".to_owned()])
         );
     }
