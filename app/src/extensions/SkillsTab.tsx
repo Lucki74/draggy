@@ -7,11 +7,11 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import { Toggle } from "../settings/Controls";
 import { localDescription } from "./descriptions";
 import { ExtensionList } from "./ExtensionRow";
-import type { InstalledSkill, LoadedSkill } from "../types";
+import type { InstalledSkill, LoadedSkill, OwnSkillText } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 import { SkillEditor } from "./SkillEditor";
 import { SkillDoctor } from "./SkillDoctor";
-import type { SkillDraft } from "../agent/skillDraft";
 
 interface SkillsTabProps {
   /** A project whose own skills folder is listed too. Left out, the library and the user's show. */
@@ -39,9 +39,10 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<LoadedSkill | null>(null);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; draft: SkillDraft } | null>(null);
   const [doctorOpen, setDoctorOpen] = useState(false);
   const doctorId = useId();
+  const [editing, setEditing] = useState<{ id: string; skill: OwnSkillText } | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   const api = window.draggy?.skills;
 
@@ -87,10 +88,10 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   };
 
   const edit = async (skill: InstalledSkill) => {
-    const result = await api.read(workspaceId || "default", skill.id).catch(swallowed("extensions", "the main process already logged this call"));
-    if (result?.success && result.skill) {
-      setEditing({ id: skill.id, draft: { name: skill.id, description: result.skill.description, body: result.skill.body } });
-    }
+    const result = await api.forEditing(skill.id).catch(swallowed("extensions", "the main process already logged this call"));
+    const opened = result?.success ? result.skill : undefined;
+    setOpenError(opened ? null : backendError(result?.error) || t("backendSkillUnreadable"));
+    if (opened) setEditing({ id: skill.id, skill: opened });
   };
 
   const wanted = filter.trim().toLowerCase();
@@ -165,6 +166,12 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
 
       {doctorOpen && skills.length > 0 && (
         <SkillDoctor id={doctorId} skills={skills} workspaceId={workspaceId} t={t} />
+      )}
+
+      {openError && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {openError}
+        </p>
       )}
 
       {skills.length === 0 ? (
@@ -273,8 +280,8 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
         {editing && (
           <SkillEditor
             key={editing.id}
-            initial={editing.draft}
-            existing
+            initial={{ name: editing.id, ...editing.skill }}
+            opened={editing.skill.text}
             t={t}
             onCancel={() => setEditing(null)}
             onSaved={() => {

@@ -7,8 +7,8 @@ import { useUnfinished } from "../reload/unfinished";
 
 interface SkillEditorProps {
   initial: SkillDraft;
-  /** Editing a skill that exists: the name is its folder, so it is fixed, and saving replaces it. */
-  existing?: boolean;
+  /** The file of a skill that exists, as it was opened. Its name is its folder, so it is fixed. */
+  opened?: string;
   t: (key: string) => string;
   onSaved: (id: string) => void;
   onCancel: () => void;
@@ -19,7 +19,7 @@ const FIELD =
   "w-full rounded-sm bg-surface-base px-3 py-1.5 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none placeholder:text-text-tertiary focus-visible:ring-2 focus-visible:ring-focus";
 
 /** One skill's name, description and instructions, as the SKILL.md it will become. Nothing is written until Save. */
-export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, cancelLabel }: SkillEditorProps) {
+export function SkillEditor({ initial, opened, t, onSaved, onCancel, cancelLabel }: SkillEditorProps) {
   const [name, setName] = useState(initial.name);
   const [description, setDescription] = useState(initial.description);
   const [body, setBody] = useState(initial.body);
@@ -28,6 +28,7 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
 
   useUnfinished("text", name !== initial.name || description !== initial.description || body !== initial.body);
 
+  const existing = opened !== undefined;
   const slug = existing ? name : slugify(name);
   const ready = slug.length > 0 && description.trim().length > 0 && body.trim().length > 0 && !busy;
 
@@ -37,11 +38,11 @@ export function SkillEditor({ initial, existing = false, t, onSaved, onCancel, c
     setBusy(true);
     setError(null);
     try {
-      const result = await api.save({ name: slug, description, body, overwrite: existing });
+      const result = await api.save({ name: slug, description, body, opened });
       if (result?.success) onSaved(result.id ?? slug);
       else setError(backendError(result?.error) || t("skillSaveFailed"));
     } catch (failure) {
-      logRendererError("extensions", "skill save failed", failure, { overwrite: existing });
+      logRendererError("extensions", "skill save failed", failure, { existing });
       setError(t("skillSaveFailed"));
     } finally {
       setBusy(false);

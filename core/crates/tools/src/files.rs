@@ -1413,7 +1413,7 @@ fn lookup(table: &[(&'static str, &'static str)], ext: &str) -> Option<&'static 
 
 /// Puts `data` in place of a file's contents. It is written beside the file and renamed over it, so a full disk or a
 /// crash leaves the old contents. Only a file that has to stay the same one, or has no room beside it, is written into.
-fn write_whole(path: &Path, data: &[u8]) -> io::Result<()> {
+pub fn write_whole(path: &Path, data: &[u8]) -> io::Result<()> {
     let old = match fs::metadata(path) {
         Ok(meta) => Some(meta),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
