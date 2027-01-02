@@ -23,6 +23,16 @@ describe("ShortcutsSheet", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: t("closeDialog") }));
     expect(onClose).toHaveBeenCalled();
   });
+
+  it("lists the three ways to send during a reply", () => {
+    render(<ShortcutsSheet open onClose={vi.fn()} t={t} />);
+    const dialog = screen.getByRole("dialog");
+    const keyFor = (label: string) => within(dialog).getByText(t(label)).parentElement?.querySelector("kbd")?.textContent;
+
+    expect(keyFor("queueSendNext")).toBe("Enter");
+    expect(keyFor("queueAdd")).toBe("Ctrl+Enter");
+    expect(keyFor("queueSendNow")).toBe("Ctrl+Shift+Enter");
+  });
 });
 
 describe("CommandPalette", () => {

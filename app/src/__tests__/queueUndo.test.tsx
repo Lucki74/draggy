@@ -90,6 +90,28 @@ describe("undo after Clear", () => {
     expect(turns).toHaveLength(1);
   });
 
+  it("brings back the notes for the next turn as well, in the queue once the reply has ended", async () => {
+    fireEvent.change(field(), { target: { value: "use tabs" } });
+    await act(async () => fireEvent.keyDown(field(), { key: "Enter" }));
+    await settle();
+    const all = () => [...document.querySelectorAll("form li")].map((row) => row.getAttribute("aria-label") ?? row.textContent);
+    const before = all();
+    expect(before).toHaveLength(3);
+
+    await clear();
+    expect(screen.getByText("3 queued messages cleared")).toBeTruthy();
+    await act(async () => fireEvent.click(undo()!));
+    expect(all()).toEqual(before);
+
+    await clear();
+    await act(async () => turns[0].resolve({ content: "Done.", steps: [], stopped: false } as unknown as AgentResult));
+    await settle();
+    await act(async () => fireEvent.click(undo()!));
+    await settle();
+    expect(rows()).toEqual(["1. use tabs", "2. first", "3. second"]);
+    expect(turns).toHaveLength(1);
+  });
+
   it("goes after eight seconds, though the reply is still being written", async () => {
     vi.useFakeTimers();
     await clear();

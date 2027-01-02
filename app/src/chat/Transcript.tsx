@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { asksForCode, AsksForCodeContext } from "./asksForCode";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { shownQuestion } from "./shownQuestion";
@@ -10,8 +10,6 @@ import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button, Icon } from "../ui";
-import { ComposerQueueContext } from "./composerQueue";
-import { restoreToComposer } from "./mentions";
 import { ChatImagesContext } from "./AnswerImage";
 import { ChatIdContext } from "./openEdits";
 import { trackImages } from "../images/imageTracker";
@@ -116,10 +114,6 @@ export function Transcript({
   );
   const showJumpList = prompts.length >= JUMP_LIST_MIN_PROMPTS;
   const [currentPrompt, setCurrentPrompt] = useState<string | null>(null);
-
-  const queueCtx = useContext(ComposerQueueContext);
-  // Notes the turn has not read yet stay in view as sent, until the turn folds them in.
-  const pendingNotes = queueCtx?.chatId === chat.id && chat.isGenerating ? (queueCtx.pendingSteers ?? []) : [];
 
   const anchors = () =>
     [...(scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? [])];
@@ -435,30 +429,6 @@ export function Transcript({
         <ViewWatcherContext.Provider value={watcher}>
           <ChatIdContext.Provider value={chatId}>{rows}</ChatIdContext.Provider>
         </ViewWatcherContext.Provider>
-        {pendingNotes.map((note, index) => (
-          <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[0.875rem] text-text-secondary">
-            <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
-              <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
-              {note}
-              <span className="text-text-tertiary ms-1.5">{t("steerPending")}</span>
-            </span>
-            {queueCtx?.unsteer && (
-              // Takes the note back before the turn reads it and puts it in the composer to edit.
-              <button
-                type="button"
-                aria-label={t("steerCancel")}
-                title={t("steerCancel")}
-                onClick={() => {
-                  if (queueCtx.unsteer?.(index)) restoreToComposer(note);
-                }}
-                className="flex size-6 flex-none items-center justify-center rounded-xs text-text-tertiary opacity-0 transition-opacity hover:text-text-primary focus-visible:opacity-100 group-hover/steer:opacity-100"
-              >
-                <Icon name="x" size={14} />
-              </button>
-            )}
-          </div>
-        ))}
         <div ref={messagesEndRef} />
         <div aria-live="polite" className="sr-only">
           {turnAnnouncement}

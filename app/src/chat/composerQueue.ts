@@ -7,7 +7,7 @@ export interface ComposerQueue {
   /** A turn runs in this chat. False while its message only waits behind another chat's turn. */
   running: boolean;
   queue: QueuedMessage[];
-  /** Notes the running turn has not read yet; the transcript shows them as sent. */
+  /** Notes the running turn has not read yet; the composer lists them above the queue. */
   pendingSteers?: string[];
   /** `typedText` is the line as typed when `content` is a command's prompt, here and in the calls below. */
   enqueue: (content: string, attachments?: Attachment[], typedText?: string) => void;
@@ -17,8 +17,8 @@ export interface ComposerQueue {
   sendNow: (content: string, attachments?: Attachment[], typedText?: string) => void;
   editQueued: (id: string, content: string, typedText?: string) => void;
   removeQueued: (id: string) => void;
-  /** Offers to put back what Clear just removed. */
-  onCleared?: (items: QueuedMessage[]) => void;
+  /** Offers to put back what Clear just removed: the queue and the notes for the running turn. */
+  onCleared?: (items: QueuedMessage[], notes: string[]) => void;
   moveQueued: (id: string, offset: number) => void;
   sendQueuedNow: (id: string) => void;
 }

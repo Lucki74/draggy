@@ -1,19 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Icon, IconButton, Kbd } from "../ui";
+import { Button, Icon, IconButton } from "../ui";
 import type { QueuedMessage } from "../types";
 import { typedLine } from "./composerQueue";
 import { fileNames } from "./pastedText";
-import { composing, keyLabel } from "../ui/shortcuts";
+import { composing } from "../ui/shortcuts";
 
 /** How a message written during a reply goes out: read before the next model step, after the reply, or in its place. */
 export type SendMode = "steer" | "queue" | "now";
-
-/** What each key does, with the action spelled out for its tooltip and for screen readers. */
-const SEND_KEYS: { mode: SendMode; keys: string; label: string; action: string }[] = [
-    { mode: "steer", keys: "Enter", label: "queueKeyNext", action: "queueSendNext" },
-    { mode: "queue", keys: "Mod+Enter", label: "queueKeyQueue", action: "queueAdd" },
-    { mode: "now", keys: "Mod+Shift+Enter", label: "queueKeyInterrupt", action: "queueSendNow" },
-];
 
 /** What a waiting message brings along. After a restart its files are named once they are read. */
 const filesOf = (item: QueuedMessage, t: (key: string) => string): string =>
@@ -37,24 +30,31 @@ export interface QueueCardProps {
     onUnsteer?: (index: number) => void;
     onSendSteerNow?: (index: number) => void;
     onRemoveSteer?: (index: number) => void;
-    /** Sends what the field holds. Given while a reply runs, when there is more than one way to send. */
-    onSend?: (mode: SendMode) => void;
-    canSend?: boolean;
     t: (key: string) => string;
 }
 
 /** Messages waiting for their turn, one line each inside the composer card, above the field. */
-export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSendNow, onRemove, onClear, steers = [], onUnsteer, onSendSteerNow, onRemoveSteer, onSend, canSend = false, t }: QueueCardProps) {
+export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSendNow, onRemove, onClear, steers = [], onUnsteer, onSendSteerNow, onRemoveSteer, t }: QueueCardProps) {
     const [dragId, setDragId] = useState<string | null>(null);
     const [announce, setAnnounce] = useState("");
-    const previous = useRef(queue.length);
+    const total = steers.length + queue.length;
+    const previous = useRef(total);
+    const editRef = useRef<HTMLTextAreaElement>(null);
 
     useEffect(() => {
-        if (queue.length > previous.current) {
-            setAnnounce(t("queueAnnounce").replace("{count}", String(queue.length)));
+        if (total > previous.current) {
+            setAnnounce(t("queueAnnounce").replace("{count}", String(total)));
         }
-        previous.current = queue.length;
-    }, [queue.length, t]);
+        previous.current = total;
+    }, [total, t]);
+
+    useEffect(() => {
+        const field = editRef.current;
+        if (!editing?.id || !field) return;
+        field.focus();
+        const end = field.value.length;
+        field.setSelectionRange(end, end);
+    }, [editing?.id]);
 
     const drop = (targetId: string) => {
         const from = queue.findIndex((item) => item.id === dragId);
@@ -79,10 +79,10 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
 
     return (
         <section aria-label={t("queuedMessages")} className="border-b border-rule">
-            {queue.length > 0 && (
+            {total > 0 && (
             <header className="flex items-center gap-2 ps-3 pe-1 pt-1 text-[0.75rem] text-text-secondary">
                 <Icon name="clock" size={14} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{t("queuedMessages")} · {queue.length}</span>
+                <span className="min-w-0 flex-1 truncate">{t("queuedMessages")} · {total}</span>
                 <button
                     type="button"
                     onClick={onClear}
@@ -138,6 +138,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         <span className="w-4 shrink-0 text-end text-[0.6875rem] text-text-tertiary">{index + 1}</span>
                         {editing?.id === item.id ? (
                             <textarea
+                                ref={editRef}
                                 autoFocus
                                 aria-label={t("edit")}
                                 value={editing.text}
@@ -190,19 +191,6 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                     </li>
                 ))}
             </ul>
-            {onSend && (
-                <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
-                    {SEND_KEYS.map(({ mode, keys, label, action }) => {
-                        const name = `${t(action)} (${keyLabel(keys)})`;
-                        return (
-                            <Button key={mode} variant="secondary" size="dense" disabled={!canSend} aria-label={name} title={name} onMouseDown={keepFocus} onClick={() => onSend(mode)}>
-                                <Kbd>{keyLabel(keys)}</Kbd>
-                                {t(label)}
-                            </Button>
-                        );
-                    })}
-                </div>
-            )}
             <p role="status" className="sr-only">{announce}</p>
         </section>
     );

@@ -95,7 +95,7 @@ describe("Composer while a reply generates", () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
-  it("keeps the Stop button and names the three keys", () => {
+  it("keeps the Stop button while a reply runs", () => {
     render(
       <ComposerQueueContext.Provider value={queueFixture()}>
         <ComposerPreview generating />
@@ -103,37 +103,46 @@ describe("Composer while a reply generates", () => {
     );
 
     expect(screen.getByRole("button", { name: /^Stop/ })).toBeTruthy();
-    expect(screen.getByText("Ctrl+Shift+Enter").parentElement?.textContent).toContain("send now");
-    expect(screen.getByText("Ctrl+Enter").parentElement?.textContent).toContain("queue");
-    expect(screen.getByText("Enter").parentElement?.textContent).toContain("next turn");
+  });
+
+  it("shows nothing of the queue in the message box while a reply runs and nothing waits", () => {
+    render(
+      <ComposerQueueContext.Provider value={{ ...queueFixture(), queue: [], pendingSteers: [] }}>
+        <ComposerPreview generating attachedFiles={[]} />
+      </ComposerQueueContext.Provider>,
+    );
+
+    expect(document.querySelector("form section")).toBeNull();
+    expect(screen.queryByRole("button", { name: /next turn/i })).toBeNull();
+  });
+
+  it("offers Send now on a message that waits", () => {
+    render(
+      <ComposerQueueContext.Provider value={queueFixture()}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+
+    const rows = [...document.querySelectorAll<HTMLElement>("form li")];
+    expect(rows).toHaveLength(2);
+    rows.forEach((row) => expect(within(row).getByRole("button", { name: "Send now" })).toBeTruthy());
   });
 
   it.each([
-    ["Send for the next turn (Enter)", {}],
-    ["Add to the queue (Ctrl+Enter)", { ctrlKey: true }],
-    ["Send now (Ctrl+Shift+Enter)", { ctrlKey: true, shiftKey: true }],
-  ])("the button %s does what its key does and leaves the field ready to type", (name, keys) => {
-    const calls = (["press", "click"] as const).map((way) => {
-      const queue = queueFixture();
-      render(
-        <ComposerQueueContext.Provider value={queue}>
-          <ComposerPreview generating attachedFiles={[]} />
-        </ComposerQueueContext.Provider>,
-      );
-      fireEvent.change(field(), { target: { value: "one more thing" } });
-      if (way === "press") fireEvent.keyDown(field(), { key: "Enter", ...keys });
-      else {
-        const button = screen.getByRole("button", { name });
-        button.focus();
-        fireEvent.click(button);
-        expect(document.activeElement).toBe(field());
-      }
-      expect(field().value).toBe("");
-      cleanup();
-      return [queue.steer, queue.enqueue, queue.sendNow].map((call) => vi.mocked(call).mock.calls);
-    });
-    expect(calls[1]).toEqual(calls[0]);
-    expect(calls[1].flat()).toHaveLength(1);
+    ["steer", {}],
+    ["enqueue", { ctrlKey: true }],
+    ["sendNow", { ctrlKey: true, shiftKey: true }],
+  ] as const)("the key for %s does its job and leaves the field ready to type", (job, keys) => {
+    const queue = queueFixture();
+    render(
+      <ComposerQueueContext.Provider value={queue}>
+        <ComposerPreview generating attachedFiles={[]} />
+      </ComposerQueueContext.Provider>,
+    );
+    fireEvent.change(field(), { target: { value: "one more thing" } });
+    fireEvent.keyDown(field(), { key: "Enter", ...keys });
+    expect(field().value).toBe("");
+    expect((["steer", "enqueue", "sendNow"] as const).filter((call) => vi.mocked(queue[call]).mock.calls.length > 0)).toEqual([job]);
   });
 
   it("a press on a send button does not take the focus from the field", () => {
@@ -145,23 +154,27 @@ describe("Composer while a reply generates", () => {
     for (const button of screen.getAllByRole("button", { name: /^Send now/ })) expect(fireEvent.mouseDown(button)).toBe(false);
   });
 
-  it("the send buttons are dead until there is something to send", () => {
-    const sendButtons = () => screen.getAllByRole<HTMLButtonElement>("button", { name: /\((Ctrl\+(Shift\+)?)?Enter\)$/ });
-    const composer = (files?: []) => (
-      <ComposerQueueContext.Provider value={queueFixture()}>
-        <ComposerPreview generating attachedFiles={files} />
-      </ComposerQueueContext.Provider>
+  it("the keys do nothing until there is something to send", () => {
+    const queue = queueFixture();
+    render(
+      <ComposerQueueContext.Provider value={queue}>
+        <ComposerPreview generating attachedFiles={[]} />
+      </ComposerQueueContext.Provider>,
     );
-    const { rerender } = render(composer([]));
-    expect(sendButtons().map((button) => button.disabled)).toEqual([true, true, true]);
+    for (const keys of [{}, { ctrlKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      fireEvent.keyDown(field(), { key: "Enter", ...keys });
+    }
     fireEvent.change(field(), { target: { value: "  " } });
-    expect(sendButtons().map((button) => button.disabled)).toEqual([true, true, true]);
-    fireEvent.change(field(), { target: { value: "words" } });
-    expect(sendButtons().map((button) => button.disabled)).toEqual([false, false, false]);
+    for (const keys of [{}, { ctrlKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      fireEvent.keyDown(field(), { key: "Enter", ...keys });
+    }
+    expect(queue.steer).not.toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+    expect(queue.sendNow).not.toHaveBeenCalled();
 
-    fireEvent.change(field(), { target: { value: "" } });
-    rerender(composer());
-    expect(sendButtons().map((button) => button.disabled)).toEqual([false, false, false]);
+    fireEvent.change(field(), { target: { value: "words" } });
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(queue.steer).toHaveBeenCalledWith("words");
   });
 
   it("shows every control of a waiting message without hovering", () => {
@@ -305,9 +318,66 @@ describe("Queue card", () => {
     expect(queue.removeQueued).toHaveBeenCalledWith("a");
     expect(queue.removeQueued).toHaveBeenCalledWith("b");
   });
+
+  it("counts next-turn notes together with queued messages so the header matches the rows", () => {
+    const queue = { ...queueFixture(), pendingSteers: ["use tabs"], unsteer: vi.fn(() => true) };
+    render(
+      <ComposerQueueContext.Provider value={queue}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+
+    expect(document.querySelectorAll("form li")).toHaveLength(3);
+    expect(screen.getByText("Queued · 3")).toBeTruthy();
+  });
+
+  it("clears next-turn notes and offers only those back that the reply had not read", () => {
+    const queue = {
+      ...queueFixture(),
+      queue: [],
+      pendingSteers: ["use tabs", "keep it short"],
+      unsteer: vi.fn((index: number) => index > 0),
+      onCleared: vi.fn(),
+    };
+    render(
+      <ComposerQueueContext.Provider value={queue}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+
+    expect(screen.getByText("Queued · 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(queue.onCleared).toHaveBeenCalledExactlyOnceWith([], ["keep it short"]);
+  });
 });
 
 describe("Composer queue editing", () => {
+  it("puts the cursor at the end when Edit is clicked or ArrowUp opens the last waiting message", () => {
+    render(
+      <ComposerQueueContext.Provider value={queueFixture()}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    let editor = screen.getByRole("textbox", { name: "Edit" }) as HTMLTextAreaElement;
+    expect(editor.value).toBe("first note");
+    expect(editor.selectionStart).toBe(editor.value.length);
+    expect(editor.selectionEnd).toBe(editor.value.length);
+    cleanup();
+
+    render(
+      <ComposerQueueContext.Provider value={queueFixture()}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+    fireEvent.keyDown(field(), { key: "ArrowUp" });
+    editor = screen.getByRole("textbox", { name: "Edit" }) as HTMLTextAreaElement;
+    expect(editor.value).toBe("second note");
+    expect(editor.selectionStart).toBe(editor.value.length);
+    expect(editor.selectionEnd).toBe(editor.value.length);
+  });
+
   it("ArrowUp in an empty composer edits the last queued message, Enter saves", () => {
     const queue = queueFixture();
     render(

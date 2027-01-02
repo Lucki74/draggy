@@ -170,20 +170,9 @@ describe("a note added before the next turn", () => {
       </ComposerQueueContext.Provider>,
     );
 
-  it("shows in the transcript as sent while the turn runs", () => {
+  it("does not duplicate unread notes in the transcript while they wait in the composer queue", () => {
     renderWith(queueWith(["use tabs"]));
 
-    const note = screen.getByText("use tabs").parentElement!;
-    expect(note.textContent).toContain("You added");
-    expect(note.textContent).toContain("before the next turn");
-  });
-
-  it("stays out of another chat and out of a finished turn", () => {
-    renderWith(queueWith(["use tabs"], "elsewhere"));
-    expect(screen.queryByText("use tabs")).toBeNull();
-    cleanup();
-
-    renderWith(queueWith(["use tabs"]), { ...chatWith([]), isGenerating: false });
     expect(screen.queryByText("use tabs")).toBeNull();
   });
 });
