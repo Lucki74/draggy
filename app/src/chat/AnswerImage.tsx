@@ -6,7 +6,7 @@ import { hostnameOf } from "../utils";
 import type { TrackedImage } from "../images/imageTracker";
 import { isVector, localMediaPath, mediaAddress, mediaKindOf, trackedItem, type MediaItem, type MediaKind } from "../media/mediaItem";
 import { useMediaSource } from "../media/mediaSource";
-import { useMedia } from "../media/openMedia";
+import { keepPlaced, useMedia } from "../media/openMedia";
 import { SoundCard } from "./SoundAttachment";
 import { PlayBadge } from "./VideoAttachment";
 import { codeRanges } from "./streamReveal";
@@ -153,9 +153,12 @@ function LinkedMedia({ path, title }: { path: string; title?: string }) {
         <span>{found.problem}</span>
       </span>
     );
-  if (found.item.kind === "video") return <PlacedVideo item={found.item} />;
-  if (found.item.kind === "audio") return <SoundCard item={found.item} t={uiText} />;
-  return <PlacedImage item={found.item} title={title} />;
+  const { item } = found;
+  return (
+    <span data-placed className="contents" ref={(element) => keepPlaced(element, item)}>
+      {item.kind === "video" ? <PlacedVideo item={item} /> : item.kind === "audio" ? <SoundCard item={item} t={uiText} /> : <PlacedImage item={item} title={title} />}
+    </span>
+  );
 }
 
 /** What an answer places with `![](address)` or a media tag, whose kind comes along. */

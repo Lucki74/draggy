@@ -65,12 +65,25 @@ function decoded(link: string): string {
   }
 }
 
+const placed = new WeakMap<Element, MediaItem>();
+
+/** Keeps what an answer placed by its path: only drawing it finds the file, so no list of the chat knows it. */
+export function keepPlaced(element: Element | null, item: MediaItem): void {
+  if (element) placed.set(element, item);
+}
+
+/** What the answers of the chat around `opener` placed, from top to bottom. */
+function placedAround(opener: HTMLElement | null): MediaItem[] {
+  const answers = opener?.closest('[data-region="transcript"]')?.querySelectorAll("[data-placed]") ?? [];
+  return [...answers].flatMap((element) => placed.get(element) ?? []);
+}
+
 /** Opens and finds media within the chat around the caller. */
 export function useMedia() {
   const viewer = useContext(MediaViewerContext);
   const chat = useContext(ChatMediaContext);
   return useMemo(() => {
-    const open = (item: MediaItem, opener: HTMLElement | null) => viewer.open(item, opener, chat());
+    const open = (item: MediaItem, opener: HTMLElement | null) => viewer.open(item, opener, [...chat(), ...placedAround(opener)]);
     const find = (link: string) => findMedia(link, chat(), viewer.workspaceId);
     /** Opens the file a link or a step names. One that is not there is said in the app's notice. */
     const openPath = async (link: string, opener: HTMLElement | null) => {
