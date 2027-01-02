@@ -93,7 +93,7 @@ To use the app's models, turn on **Serve an OpenAI-compatible API on this comput
 | `--recipe-servers` | Also start the recipe's MCP servers, with the variables they name taken from this shell | |
 | `--max-tokens <n>` | Limit each answer's length | |
 | `--temperature <x>` | Sampling temperature, 0 to 2 | |
-| `--timeout <secs>` | Stop each prompt after this long | 600 |
+| `--timeout <secs>` | Stop each prompt after this long. The time a permission question waits for your answer does not count | 600 |
 | `--setup` | Choose the Draggy app or a provider, save its API key, and exit | |
 | `-h`, `--help` | Show the help | |
 | `-V`, `--version` | Show the build number | |

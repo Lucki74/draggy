@@ -93,7 +93,7 @@ Pour utiliser les modèles de l'application, activez **Servir une API compatible
 | `--recipe-servers` | Démarre aussi les serveurs MCP de la recette, avec les variables qu'ils nomment prises dans ce shell | |
 | `--max-tokens <n>` | Limite la longueur de chaque réponse | |
 | `--temperature <x>` | Température d'échantillonnage, de 0 à 2 | |
-| `--timeout <secs>` | Arrête chaque requête au bout de cette durée | 600 |
+| `--timeout <secs>` | Arrête chaque requête au bout de cette durée. Le temps pendant lequel une demande de permission attend votre réponse ne compte pas | 600 |
 | `--setup` | Choisit l'application Draggy ou un fournisseur, enregistre sa clé API, puis se termine | |
 | `-h`, `--help` | Affiche l'aide | |
 | `-V`, `--version` | Affiche le numéro de build | |

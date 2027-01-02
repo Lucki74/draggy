@@ -15,6 +15,7 @@ pub mod context_breakdown;
 pub mod context_fit;
 pub mod effort;
 pub mod engine_errors;
+pub mod fold;
 pub mod hook_runner;
 pub mod hooks;
 pub mod image_reference;

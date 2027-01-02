@@ -391,7 +391,7 @@ export async function runCompaction(
         // A window the provider does not state can still refuse the piece, so a smaller one is tried.
         const size = renderTranscript(slice, room).length;
         if (size <= SMALLEST_PIECE_CHARS || halvings >= PIECE_HALVINGS) break;
-        cap = size / 2;
+        cap = Math.floor(size / 2);
         halvings++;
         continue;
       }

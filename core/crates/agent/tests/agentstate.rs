@@ -21,6 +21,7 @@ use draggy_agent::context_breakdown::{
     context_details, describe_context_window, format_token_count, max_limit_for, measure_breakdown,
     parse_token_count, tokens_of,
 };
+use draggy_agent::fold::{Fold, NoReply, run_compaction};
 use draggy_agent::hook_runner::{HookNotice, hook_notice_text};
 use draggy_agent::hooks::HookEvent;
 use draggy_agent::json::canonical;
@@ -254,8 +255,50 @@ fn compaction(input: &Value) -> Value {
             SummaryReply::OnlyThoughts => json!({"refused": "onlyThoughts"}),
             SummaryReply::Failed => json!({"refused": "failed"}),
         },
+        "runCompaction" => fold_case(input),
         other => panic!("no compaction op {other}"),
     }
+}
+
+/// Runs a fold against scripted replies, as `foldCase` in the TypeScript runner does.
+fn fold_case(input: &Value) -> Value {
+    let mut replies: std::collections::VecDeque<Value> =
+        input["replies"].as_array().expect("replies").clone().into();
+    let mut requests = Vec::new();
+    let messages = messages_of(&input["messages"]);
+    let existing = optional_state(&input["existing"]);
+    let fold = Fold {
+        window_tokens: input["windowTokens"].as_i64(),
+        messages: &messages,
+        plan: plan_of(&input["plan"]),
+        existing: existing.as_ref(),
+        now: 0.0,
+    };
+    let state = run_compaction(&fold, &mut |asked, max_tokens| {
+        let asked: Vec<char> = asked[1].content.chars().collect();
+        let starts: String = asked.iter().take(40).collect();
+        let ends: String = asked[asked.len().saturating_sub(40)..].iter().collect();
+        requests.push(json!({
+            "maxTokens": max_tokens, "chars": asked.len(), "starts": starts, "ends": ends,
+        }));
+        let reply = replies.pop_front().expect("a scripted reply");
+        if reply["stops"] == true {
+            return Err(NoReply::Stopped);
+        }
+        if reply["breaks"] == true {
+            return Err(NoReply::Failed("fetch failed".to_string()));
+        }
+        let message = json!({"content": reply["content"], "reasoning_content": reply["reasoning"]});
+        let body = json!({"choices": [{"message": message}]}).to_string();
+        Ok(read_summary_reply(reply["status"].is_null(), &body))
+    });
+    json!({
+        "notes": state.map(|state| json!({
+            "throughIndex": state.through_index, "summary": state.summary,
+        })),
+        "requests": requests,
+        "unused": replies.len(),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
