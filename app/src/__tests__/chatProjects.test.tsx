@@ -367,6 +367,17 @@ describe("moving a chat", () => {
     await waitFor(() => expect(calls).toEqual(["dinner in thesis", "sources in default"]));
   });
 
+  it("leaves the chat on screen alone when a newer one comes out of a project", async () => {
+    stored = [...stored.slice(1), chat("dinner", "Dinner for six", "default", 5)];
+    await openApp();
+    expect(await screen.findByText("Question in Dinner for six")).toBeTruthy();
+    await unfoldThesis();
+    menuOf("Outline of chapter two");
+    await choose(words.removeFromProject);
+    expect(listed()).toEqual(["Sources on city trees", "Outline of chapter two", "Dinner for six"]);
+    expect(screen.getByText("Question in Dinner for six")).toBeTruthy();
+  });
+
   it("isn't offered in Code", async () => {
     await openApp();
     await press(screen.getByRole("radio", { name: "Code" }));
@@ -429,6 +440,17 @@ describe("deleting a project", () => {
     expect(listed()).toEqual(["Outline of chapter two", "Sources on city trees", "Dinner for six"]);
     expect(deleted).toEqual([]);
     await waitFor(() => expect(calls.slice(-2).sort()).toEqual(["outline in thesis", "sources in thesis"]));
+  });
+
+  it("leaves the chat on screen alone when newer ones come back, and the focus in the sidebar", async () => {
+    stored = [...stored.slice(1), chat("dinner", "Dinner for six", "default", 5)];
+    await openApp();
+    expect(await screen.findByText("Question in Dinner for six")).toBeTruthy();
+    await answer(await askToDelete(), words.deleteProject);
+    await waitFor(() => expect(within(sidebar()).queryByRole("button", { name: "Thesis" })).toBeNull());
+    expect(listed()[0]).toBe("Outline of chapter two");
+    expect(screen.getByText("Question in Dinner for six")).toBeTruthy();
+    expect(sidebar().contains(document.activeElement)).toBe(true);
   });
 
   it("asks nothing about chats when there are none", async () => {

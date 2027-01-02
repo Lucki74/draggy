@@ -898,15 +898,17 @@ export default function AppShell({
   /** Puts a chat into a project in Chat, or back among the others. The open chat takes the screen along. */
   const moveChat = (chatId: string, projectId: string | null) => {
     const workspaceId = projectId ?? DEFAULT_WORKSPACE_ID;
+    // Until a chat is picked the newest one is shown, and a chat that comes or goes could be that one.
+    setSelectedChatId(currentChatId);
     store.updateSession(chatId, (session) => ({ ...session, workspaceId }));
-    if (chatId !== currentChatId) return;
-    setSelectedChatId(chatId);
-    workspaces.select(workspaceId);
+    if (chatId === currentChatId) workspaces.select(workspaceId);
   };
 
   /** Deletes a project in Chat. Its chats go back among the others first, so a failure part-way loses none. */
   const deleteChatProject = async (id: string, withChats: boolean) => {
     const chats = sessionsIn(store.sessions, id).map((session) => session.id);
+    // The chats that come back may be newer than the one on screen, which stays.
+    if (active.id !== id) setSelectedChatId(currentChatId);
     const place = (workspaceId: string) => chats.forEach((chat) => store.updateSession(chat, (session) => ({ ...session, workspaceId })));
     place(DEFAULT_WORKSPACE_ID);
     await store.saved();
