@@ -237,6 +237,14 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** A plain loop, since `Uint8Array.from` with a callback freezes the window for seconds on a large file. */
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+  return bytes;
+}
+
 /** The day on the reader's clock, as 2026-09-06. `toISOString` would name the day in UTC. */
 export function localDay(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
