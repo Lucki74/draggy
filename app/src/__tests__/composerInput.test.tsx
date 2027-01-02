@@ -184,6 +184,14 @@ describe("adding files", () => {
     expect(session().fileErrors).toEqual(["a.mp4 - unsupportedFile"]);
   });
 
+  it("says plainly that a video is damaged, not what ffmpeg printed", async () => {
+    picks([{ path: "/a.mp4", name: "a.mp4", size: 5 }]);
+    video.import.mockResolvedValue({ success: false, code: "E_FFMPEG_FAILED", error: "ffmpeg exited with Some(1): moov atom not found" });
+    const { session } = open();
+    await act(() => session().pickFiles());
+    expect(session().fileErrors).toEqual(["a.mp4 - unreadableVideo"]);
+  });
+
   it("takes a file of any name whose contents are text, and offers every file for it", async () => {
     const zip = "PK\x03\x04\x00\x00";
     const big = (start: string) => btoa(start + "\xc3\xa9".repeat(600_000));

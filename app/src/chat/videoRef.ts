@@ -63,6 +63,8 @@ export function videoErrorKey(code: string | undefined): string | null {
       return "ffmpegMissing";
     case "E_NO_VIDEO_STREAM":
       return "videoNoStream";
+    case "E_FFMPEG_FAILED":
+      return "unreadableVideo";
     case "E_VIDEO_TOO_LONG":
       return "videoTooLong";
     case "E_VIDEO_TOO_LARGE":
