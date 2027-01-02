@@ -5,8 +5,10 @@ import { latestForeground, watchTasks } from "../tasks/taskStore";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Toast } from "../ui/Toast";
-import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
+import type { PaletteItem } from "../ui/CommandPalette";
 import { recallResults, useChatRecall } from "./useChatRecall";
+import { sortSessions } from "./sessionView";
+import { SearchDialog } from "./SearchDialog";
 import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
@@ -69,7 +71,6 @@ import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
-import { sortSessions } from "./sessionView";
 import { TitleBar } from "./TitleBar";
 import { useUpdateOffer } from "../updates/offer";
 import { MainColumn } from "./MainColumn";
@@ -232,6 +233,8 @@ export default function AppShell({
     () => localStorage.getItem("draggy_sidebar_open") !== "false",
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** Opened with the shortcut for commands, so every command is listed and not the recent chats. */
+  const [paletteCommands, setPaletteCommands] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteModels, setPaletteModels] = useState<{ name: string }[]>([]);
 
@@ -689,6 +692,7 @@ export default function AppShell({
 
       if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
         e.preventDefault();
+        setPaletteCommands(e.shiftKey);
         setPaletteOpen((prev) => !prev);
       } else if (e.key === "/" && !e.shiftKey) {
         e.preventDefault();
@@ -1644,7 +1648,7 @@ export default function AppShell({
             id: `session-${hit.chatId}`,
             label: hit.title || t("newDiscussion"),
             hint: hit.excerpt.replace(/\s+/g, " "),
-            category: t("paletteSectionSessions"),
+            category: t("paletteSectionMessages"),
             icon: "chat-circle" as const,
             onSelect: () => {
               setPaletteOpen(false);
@@ -1654,6 +1658,28 @@ export default function AppShell({
         : [],
     [paletteHits, store.sessions, t, openChat],
   );
+
+  const chatEntry = useCallback(
+    (session: ChatSession, category: string): PaletteItem => {
+      const project = projects.find((one) => one.id === workspaceIdOf(session));
+      return {
+        id: `session-${session.id}`,
+        label: session.title || t("newDiscussion"),
+        meta: project && workspaceLabel(project, t),
+        category,
+        icon: "chat-circle",
+        onSelect: () => {
+          setPaletteOpen(false);
+          openChat(session.id);
+        },
+      };
+    },
+    [projects, t, openChat],
+  );
+
+  const chatOnScreen = viewMode === "chat" && !codeHome ? currentChatId : null;
+  /** A temporary chat is found nowhere but on screen. */
+  const keptSessions = useMemo(() => store.sessions.filter((session) => !session.temporary), [store.sessions]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
@@ -1824,7 +1850,7 @@ export default function AppShell({
       for (const page of group.pages) {
         items.push({
           id: `settings-${page.id}`,
-          label: `${t("settings")}: ${t(page.label)}`,
+          label: t(page.label),
           category: t("paletteSectionSettings"),
           icon: page.icon,
           words: wordsFor(OLD_PLACES, page.label, settings.language).join(" "),
@@ -1837,7 +1863,7 @@ export default function AppShell({
     }
     items.push({
       id: "settings-updates",
-      label: `${t("settings")}: ${t("settingsUpdates")}`,
+      label: t("settingsUpdates"),
       category: t("paletteSectionSettings"),
       icon: "arrow-clockwise",
       onSelect: () => {
@@ -1846,19 +1872,7 @@ export default function AppShell({
       },
     });
 
-    for (const s of store.sessions) {
-      if (s.temporary) continue;
-      items.push({
-        id: `session-${s.id}`,
-        label: s.title || t("newDiscussion"),
-        category: t("paletteSectionSessions"),
-        icon: "chat-circle",
-        onSelect: () => {
-          setPaletteOpen(false);
-          openChat(s.id);
-        },
-      });
-    }
+    for (const s of sortSessions(keptSessions, "activity")) items.push(chatEntry(s, t("paletteSectionSessions")));
 
     for (const p of mode === "chat" ? [...chatProjects, ...projects] : [...projects, ...chatProjects]) {
       items.push({
@@ -1908,8 +1922,8 @@ export default function AppShell({
     currentDockLayout,
     openSettings,
     openUpdates,
-    store.sessions,
-    openChat,
+    keptSessions,
+    chatEntry,
     projects,
     chatProjects,
     handleSelectWorkspace,
@@ -2185,7 +2199,10 @@ export default function AppShell({
           onNewTask={(id) => void handleNewTask(id)}
           open={sidebarOpen}
           onToggleOpen={toggleSidebar}
-          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenPalette={() => {
+            setPaletteCommands(false);
+            setPaletteOpen(true);
+          }}
         />
         </ErrorBoundary>
 
@@ -2396,12 +2413,17 @@ export default function AppShell({
         </div>
       </div>
 
-      <CommandPalette
+      <SearchDialog
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        commands={paletteCommands}
         items={paletteItems}
         extraItems={paletteRecall}
         onQueryChange={setPaletteQuery}
+        sessions={keptSessions}
+        chatOnScreen={chatOnScreen}
+        chatEntry={chatEntry}
+        language={settings.language}
         t={t}
       />
 
