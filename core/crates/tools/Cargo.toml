@@ -32,7 +32,7 @@ known-folders = "1"
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["fs", "process", "signal", "user"] }
 # waitid sees that a child ended without collecting it; nix has no waitid for macOS.
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1.1.6", features = ["process"] }
 tokio = { version = "1", features = ["signal"] }
 
 # Unpacks the sandbox's root disk on macOS, which ships no zstd.
