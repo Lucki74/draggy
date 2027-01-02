@@ -1495,6 +1495,8 @@ export interface ImportItem {
   needsKey: boolean;
   /** Imported before, and since then without its arguments or its key field. Importing puts them back. */
   restores?: boolean;
+  /** A key was left out that Draggy has no field for. */
+  leftOut?: boolean;
   suggested: string;
 }
 
@@ -1502,6 +1504,7 @@ export interface ImportResult {
   key: string;
   status: "imported" | "skipped";
   reason: string | null;
+  /** It has a field in the list of servers that waits for a key. */
   needsKey: boolean;
 }
 

@@ -38,6 +38,7 @@ const NOTE_LABEL: Record<string, string> = {
   unsupportedServer: "importNoteServer",
   unsupported: "importNoteServer",
   needsKey: "importNeedsKey",
+  keyInAddress: "importNoteKeyInAddress",
   exists: "importReasonExists",
   badName: "importReasonBadName",
   copyFailed: "importReasonCopy",
@@ -188,6 +189,7 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
                     {item.description && (
                       <p className="truncate text-[0.75rem] text-text-secondary">{item.description}</p>
                     )}
+                    {item.leftOut && <p className="text-[0.75rem] text-text-secondary">{t("importKeyLeftOut")}</p>}
                     {item.restores && <p className="text-[0.75rem] text-text-secondary">{t("importRestores")}</p>}
                     {!item.supported && note && <p className="text-[0.75rem] text-text-tertiary">{note}</p>}
                     {item.clash && item.supported && (

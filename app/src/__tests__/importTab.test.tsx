@@ -69,6 +69,14 @@ describe("the import tab", () => {
     expect(await screen.findByText(t("importKeysHint"))).toBeTruthy();
   });
 
+  it("says when a key was left out that has no field in Draggy", async () => {
+    stub([item({ kind: "mcp", needsKey: true, leftOut: true }), item({ key: "b", kind: "mcp", name: "B", needsKey: true })]);
+    render(<ImportTab t={t} />);
+    await screen.findByLabelText("A");
+    expect(screen.getAllByText(t("importNeedsKey"))).toHaveLength(2);
+    expect(screen.getAllByText(t("importKeyLeftOut"))).toHaveLength(1);
+  });
+
   it("offers a server that lost its arguments again, ready to import", async () => {
     stub([item({ key: "claude:mcp:files", kind: "mcp", id: "files", name: "Files", restores: true }), item({ name: "Whole" })]);
     render(<ImportTab t={t} />);
