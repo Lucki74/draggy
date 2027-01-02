@@ -286,15 +286,18 @@
     "auth": "bearer",
     "capabilityPatterns": [
       {
-        "match": "reasoner",
+        "match": "flash",
         "capabilities": [
+          "tools",
+          "vision",
           "thinking"
         ]
       },
       {
-        "match": "chat",
+        "match": "^deepseek-",
         "capabilities": [
-          "tools"
+          "tools",
+          "thinking"
         ]
       }
     ],
@@ -303,7 +306,8 @@
       "deepseek-v4-pro"
     ],
     "quirks": {
-      "reasoningContent": true
+      "reasoningContent": true,
+      "needsReasoningBack": true
     }
   },
   {

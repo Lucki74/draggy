@@ -150,9 +150,14 @@ fn stream_events(input: &Value) -> Vec<StreamEvent> {
                 .collect()
         })
         .unwrap_or_default();
+    let model = input["modelId"].as_str().unwrap_or_default();
     let mut events = Vec::new();
     match protocol {
-        "openai" => feed(openai::stream(), &chunks, &mut events),
+        "openai" => feed(
+            openai::stream(instance.as_deref(), model),
+            &chunks,
+            &mut events,
+        ),
         "anthropic" => feed(anthropic::stream(instance.as_deref()), &chunks, &mut events),
         "gemini" => feed(gemini::stream(instance.as_deref()), &chunks, &mut events),
         "ollama" => feed(ollama::stream(), &chunks, &mut events),
@@ -697,8 +702,9 @@ fn answers_case(input: &Value) -> Value {
         Some(other) => other.as_str().map(str::to_owned),
     };
     let body = &input["body"];
+    let model = input["modelId"].as_str().unwrap_or_default();
     let outcome: Result<draggy_providers::types::Completion, ProviderError> = match protocol {
-        "openai" => openai::translate_json(body),
+        "openai" => openai::translate_json(body, instance.as_deref(), model),
         "anthropic" => anthropic::translate_json(body, instance.as_deref()),
         "gemini" => gemini::translate_json(body, instance.as_deref()),
         _ => Ok(ollama::translate_json(body)),

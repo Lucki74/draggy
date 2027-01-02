@@ -323,15 +323,18 @@
         "auth": "bearer",
         "capabilityPatterns": [
           {
-            "match": "reasoner",
+            "match": "flash",
             "capabilities": [
+              "tools",
+              "vision",
               "thinking"
             ]
           },
           {
-            "match": "chat",
+            "match": "^deepseek-",
             "capabilities": [
-              "tools"
+              "tools",
+              "thinking"
             ]
           }
         ],
@@ -340,7 +343,8 @@
           "deepseek-v4-pro"
         ],
         "quirks": {
-          "reasoningContent": true
+          "reasoningContent": true,
+          "needsReasoningBack": true
         }
       }
     },
@@ -1245,14 +1249,32 @@
       }
     },
     {
-      "name": "a deepseek reasoner thinks but does not call tools",
+      "name": "DeepSeek's flash model thinks, calls tools and sees",
       "input": {
         "op": "capabilities",
         "provider": "deepseek",
-        "model": "deepseek-reasoner"
+        "model": "deepseek-flash"
       },
       "expected": {
         "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "DeepSeek's pro model thinks and calls tools but does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "deepseek",
+        "model": "deepseek-v4-pro"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
           "thinking"
         ],
         "contextLength": null,

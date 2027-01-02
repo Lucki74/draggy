@@ -1600,3 +1600,55 @@ fn any_other_refusal_reaches_the_page_as_it_came() {
         assert_eq!(sent.len(), 1);
     }
 }
+
+/// What the app does between two passes of a turn: the thinking and its state go back beside the reply.
+fn passed_back(message: &Value) -> Value {
+    json!({
+        "messages": [
+            { "role": "user", "content": "The capital of France?" },
+            {
+                "role": "assistant", "content": message["content"],
+                "thinking": message["reasoning_content"], "provider_state": message["provider_state"],
+            },
+            { "role": "user", "content": "And of Spain?" },
+        ],
+    })
+}
+
+#[test]
+fn thinking_goes_back_under_the_name_it_came_in_and_only_to_the_model_that_wrote_it() {
+    let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let model = format!("@{id}/mistral-5-nano");
+    let whole = r#"{"choices":[{"message":{"content":"Paris.","reasoning":"Capital"},"finish_reason":"stop"}]}"#;
+    let net = Scripted::new(&[
+        (200, REASONED),
+        (200, SPOKEN),
+        (200, whole),
+        (200, SPOKEN),
+        (200, SPOKEN),
+    ]);
+
+    let (streamed, _) = ask(&registry, &net, &model, 0, json!({}));
+    let state = streamed
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find_map(|event| event.get("provider_state").cloned())
+        .expect("the stream says how the thinking came");
+    let message =
+        json!({ "content": "Paris.", "reasoning_content": "Capital", "provider_state": state });
+    ask(&registry, &net, &model, 0, passed_back(&message));
+    assert_eq!(net.sent.borrow()[1]["messages"][1]["reasoning"], "Capital");
+
+    let (whole, _) = ask(&registry, &net, &model, 0, json!({ "stream": false }));
+    let whole: Value = serde_json::from_str(&whole).expect("a whole answer is JSON");
+    let mut message = whole["choices"][0]["message"].clone();
+    message["provider_state"] = whole["provider_state"].clone();
+    ask(&registry, &net, &model, 0, passed_back(&message));
+    assert_eq!(net.sent.borrow()[3]["messages"][1]["reasoning"], "Capital");
+
+    let other = format!("@{id}/another-model");
+    ask(&registry, &net, &other, 0, passed_back(&message));
+    let told = net.sent.borrow()[4]["messages"][1].clone();
+    assert_eq!(told, json!({ "role": "assistant", "content": "Paris." }));
+}
