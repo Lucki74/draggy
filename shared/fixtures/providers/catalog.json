@@ -408,6 +408,14 @@
             "capabilities": []
           },
           {
+            "match": "^(qwen/qwen3\\.8-27b|meta-models/muse-spark-open)",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
+          {
             "match": "qwen3|gpt-oss|deepseek-r1",
             "capabilities": [
               "tools",
@@ -461,6 +469,14 @@
         "auth": "bearer",
         "capabilityPatterns": [
           {
+            "match": "inkling-2-small|qwen-3\\.8-27b|gemma-4-31b|kimi-k2\\.7-code|kimi-k3($|\\.1-pro)",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
+          {
             "match": "",
             "capabilities": [
               "tools"
@@ -486,6 +502,21 @@
         "keyUrl": "https://api.together.ai/settings/api-keys",
         "auth": "bearer",
         "capabilityPatterns": [
+          {
+            "match": "^(moonshotai/kimi-k3|qwen/qwen3\\.5-9b)$",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
+          {
+            "match": "^(moonshotai/kimi-k3\\.1-pro|nvidia/nvidia-nemotron-3\\.5-super-vl|stepfun-ai/step-5|tencent/hy4|thinkingmachines/inkling-2-small)$",
+            "capabilities": [
+              "tools",
+              "vision"
+            ]
+          },
           {
             "match": "",
             "capabilities": [
@@ -607,6 +638,14 @@
         "auth": "bearer",
         "capabilityPatterns": [
           {
+            "match": "^(qwen4-max|qwen3\\.8-(max|flash)|qwen3\\.[567]-(plus|flash)|deepseek-v4\\.1-flash(-1017)?$)",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
+          {
             "match": "vl",
             "capabilities": [
               "tools",
@@ -649,6 +688,14 @@
         "keyUrl": "https://platform.moonshot.ai/console/api-keys",
         "auth": "bearer",
         "capabilityPatterns": [
+          {
+            "match": "^kimi-k3($|\\.1-pro|\\.2-flash)",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
           {
             "match": "thinking",
             "capabilities": [
@@ -693,6 +740,14 @@
         "auth": "bearer",
         "capabilityPatterns": [
           {
+            "match": "^glm-5\\.(4|3-flash)",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
+          {
             "match": "\\d(\\.\\d+)?v\\b|vision",
             "capabilities": [
               "tools",
@@ -729,6 +784,14 @@
         "keyUrl": "https://www.minimax.io/platform",
         "auth": "bearer",
         "capabilityPatterns": [
+          {
+            "match": "^(minimax-m(3|3\\.1-flash|4(-highspeed)?)|deepseek-flash)$",
+            "capabilities": [
+              "tools",
+              "vision",
+              "thinking"
+            ]
+          },
           {
             "match": "",
             "capabilities": [
@@ -1276,6 +1339,283 @@
         "capabilities": [
           "tools",
           "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Qwen 3.8 27B on Groq sees",
+      "input": {
+        "op": "capabilities",
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Muse Spark Open on Groq sees",
+      "input": {
+        "op": "capabilities",
+        "provider": "groq",
+        "model": "meta-models/muse-spark-open"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "another Qwen 3 on Groq does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "groq",
+        "model": "qwen/qwen3-32b"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Qwen 3.7 Plus sees and thinks",
+      "input": {
+        "op": "capabilities",
+        "provider": "qwen",
+        "model": "qwen3.7-plus"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "DeepSeek V4.1 Flash at Qwen sees",
+      "input": {
+        "op": "capabilities",
+        "provider": "qwen",
+        "model": "deepseek-v4.1-flash"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Qwen 3.7 Max does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "qwen",
+        "model": "qwen3.7-max"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Kimi K3.1 Pro sees and thinks",
+      "input": {
+        "op": "capabilities",
+        "provider": "moonshot",
+        "model": "kimi-k3.1-pro"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "an older Kimi does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "moonshot",
+        "model": "kimi-k2-0905-preview"
+      },
+      "expected": {
+        "capabilities": [
+          "tools"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "GLM 5.3 Flash sees and thinks",
+      "input": {
+        "op": "capabilities",
+        "provider": "zai",
+        "model": "glm-5.3-flash"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "GLM 5.3 without Flash does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "zai",
+        "model": "glm-5.3"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Qwen 3.8 27B on Cerebras sees",
+      "input": {
+        "op": "capabilities",
+        "provider": "cerebras",
+        "model": "qwen-3.8-27b"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "another Qwen 3 on Cerebras does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "cerebras",
+        "model": "qwen-3-32b"
+      },
+      "expected": {
+        "capabilities": [
+          "tools"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Kimi K3 on Together sees and thinks",
+      "input": {
+        "op": "capabilities",
+        "provider": "together",
+        "model": "moonshotai/Kimi-K3"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "Step 5 on Together sees",
+      "input": {
+        "op": "capabilities",
+        "provider": "together",
+        "model": "stepfun-ai/Step-5"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "an older Kimi on Together does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "together",
+        "model": "moonshotai/Kimi-K2-Instruct"
+      },
+      "expected": {
+        "capabilities": [
+          "tools"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "MiniMax M4 sees and thinks",
+      "input": {
+        "op": "capabilities",
+        "provider": "minimax",
+        "model": "MiniMax-M4"
+      },
+      "expected": {
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ],
+        "contextLength": null,
+        "maxOutputTokens": null
+      }
+    },
+    {
+      "name": "an older MiniMax does not see",
+      "input": {
+        "op": "capabilities",
+        "provider": "minimax",
+        "model": "MiniMax-M2.7"
+      },
+      "expected": {
+        "capabilities": [
+          "tools"
         ],
         "contextLength": null,
         "maxOutputTokens": null
