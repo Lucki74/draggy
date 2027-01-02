@@ -1,9 +1,5 @@
 import { composing, letterKey } from "../ui/shortcuts";
-
-/** WebKitGTK, which draws the Linux app, can undo but has no key for it. WebView2, Chrome and macOS have their own. */
-function hasNoUndoKeys(agent: string): boolean {
-  return /X11/.test(agent) && /AppleWebKit/.test(agent) && !/Chrome/.test(agent);
-}
+import { onWebKitGtk } from "./webKitGtk";
 
 function commandFor(event: KeyboardEvent): "undo" | "redo" | null {
   if (!event.ctrlKey || event.altKey || event.metaKey || composing(event)) return null;
@@ -37,7 +33,8 @@ function runIn(field: Element, command: "undo" | "redo"): void {
 
 /** Lets Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y work in the app's text fields on Linux. A field that took the key itself keeps it. */
 export function undoByKey(target: Window = window): () => void {
-  if (!hasNoUndoKeys(target.navigator.userAgent)) return () => {};
+  // It can undo but has no key for it. WebView2, Chrome and macOS have their own.
+  if (!onWebKitGtk(target.navigator.userAgent)) return () => {};
   const onKeyDown = (event: KeyboardEvent) => {
     // Beside the message box the press has just moved the focus into it.
     const field = isField(event.target) ? event.target : document.activeElement;
