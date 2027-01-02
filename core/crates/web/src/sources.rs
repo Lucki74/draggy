@@ -395,6 +395,14 @@ pub fn merge_papers(lists: &[Vec<SourceResult>]) -> Vec<SourceResult> {
     out
 }
 
+/// The first row of each list, then the second of each, so a long list does not push the others off the end.
+fn take_turns(lists: &[Vec<SourceResult>]) -> Vec<SourceResult> {
+    (0..RESULT_CAP)
+        .flat_map(|rank| lists.iter().filter_map(move |list| list.get(rank)))
+        .cloned()
+        .collect()
+}
+
 pub fn parse_wiki_search(body: &str) -> Result<Vec<SourceResult>, serde_json::Error> {
     let json: Value = serde_json::from_str(body)?;
     Ok(array(&json["query"]["search"])
@@ -878,10 +886,10 @@ pub async fn search_source<H: HttpClient>(
             }
         }
     }
-    let merged = if name == "papers" {
-        merge_papers(&answered)
-    } else {
-        answered.concat()
+    let merged = match name {
+        "papers" => merge_papers(&answered),
+        "code" => take_turns(&answered),
+        _ => answered.concat(),
     };
     let results: Vec<SourceResult> = merged.into_iter().take(RESULT_CAP).collect();
     if results.is_empty() {

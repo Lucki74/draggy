@@ -1976,6 +1976,7 @@ dependencies = [
  "draggy-js",
  "encoding_rs",
  "futures-util",
+ "html5ever",
  "hyper-util",
  "reqwest 0.12.28",
  "rustls",
