@@ -338,6 +338,16 @@ describe("the chat and code switch", () => {
     await waitFor(() => expect(document.activeElement?.matches("textarea[data-chat-box]")).toBe(true));
   });
 
+  it("closes the list of shortcuts with Ctrl+N, which stands in it", async () => {
+    render(<App />);
+    await screen.findByRole("radio", { name: "Code" });
+    await act(async () => void fireEvent.keyDown(document.body, { key: "/", code: "Slash", ctrlKey: true }));
+    await screen.findByRole("dialog");
+    await pressNew();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.matches("textarea[data-chat-box]")).toBe(true));
+  });
+
   it("switches to Code, which asks for a folder when there is no project", async () => {
     render(<App />);
 
