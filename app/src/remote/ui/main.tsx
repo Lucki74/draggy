@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "../../index.css";
 import "./remote.css";
 import { applyAccent, DEFAULT_ACCENT } from "../../app/accent";
+import { ErrorBoundary } from "../../ErrorBoundary";
 import type { RemoteConnection } from "./connection";
 import { openExternal, setExternalLinkHandler } from "./links";
 import { RemoteApp } from "./RemoteApp";
@@ -26,5 +27,10 @@ export function mount(root: HTMLElement, connection: RemoteConnection) {
     openExternal(link.href);
   });
   root.replaceChildren();
-  createRoot(root).render(<RemoteApp connection={connection} />);
+  createRoot(root).render(
+    // Not the window's screen: the app on the PC goes on, and a phone has no title bar.
+    <ErrorBoundary scope="area" className="r-app">
+      <RemoteApp connection={connection} />
+    </ErrorBoundary>,
+  );
 }
