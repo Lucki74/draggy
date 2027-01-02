@@ -2099,6 +2099,322 @@
       }
     },
     {
+      "name": "stopped replies keep the words on screen, the finished call's result and the name of the one cut off",
+      "input": {
+        "model": "qwen3:8b",
+        "detail": true,
+        "ops": [
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "first"
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "toolResult",
+            "result": "a.ts"
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "reply",
+            "content": "Let me look.\n",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "t0",
+                "type": "text",
+                "content": "Let me look.",
+                "isComplete": true
+              },
+              {
+                "id": "s1",
+                "type": "command",
+                "content": "Ran `ls`",
+                "isComplete": true,
+                "stdout": "a.ts",
+                "tool": "run_command"
+              },
+              {
+                "id": "t1",
+                "type": "text",
+                "content": "There is one file, cal",
+                "isComplete": false
+              }
+            ]
+          },
+          {
+            "op": "sendNow",
+            "chatId": "a",
+            "content": "second"
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "abort": true
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "reply",
+            "content": "",
+            "textContent": "",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "command",
+                "content": "Running `make`",
+                "isComplete": false,
+                "tool": "run_command"
+              },
+              {
+                "id": "l1",
+                "type": "loading",
+                "content": "Loading",
+                "isComplete": false
+              }
+            ]
+          },
+          {
+            "op": "stop",
+            "chatId": "a"
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "toolResult",
+            "result": "too late"
+          },
+          {
+            "op": "patch",
+            "chatId": "a",
+            "kind": "reply",
+            "content": "more words",
+            "textContent": "more words",
+            "steps": [
+              {
+                "id": "s2",
+                "type": "command",
+                "content": "Running `make`",
+                "isComplete": true,
+                "stdout": "half",
+                "tool": "run_command"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "chatId": "a",
+            "content": "third"
+          },
+          {
+            "op": "fail",
+            "chatId": "a",
+            "abort": true
+          },
+          {
+            "op": "seen",
+            "chatId": "a"
+          }
+        ]
+      },
+      "expected": {
+        "queues": {},
+        "steers": {},
+        "steered": [],
+        "returned": [],
+        "started": [
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          },
+          {
+            "chatId": "a",
+            "model": "qwen3:8b",
+            "agent": null,
+            "growFrom": null
+          }
+        ],
+        "finished": [],
+        "folds": [],
+        "sessions": [
+          {
+            "id": "a",
+            "workspaceId": "default",
+            "isGenerating": true,
+            "isOutOfContext": false,
+            "compaction": null,
+            "plan": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "first",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "Let me look.\nThere is one file, cal",
+                "failed": false,
+                "textContent": "There is one file, cal",
+                "steps": [
+                  "text",
+                  "command"
+                ],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": true,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": [
+                  "a.ts"
+                ],
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "user",
+                "content": "second",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": "",
+                "steps": [
+                  "command"
+                ],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": true,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null,
+                "unfinished": [
+                  "s2"
+                ]
+              },
+              {
+                "role": "user",
+                "content": "third",
+                "failed": false,
+                "textContent": null,
+                "steps": null,
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "failed": false,
+                "textContent": null,
+                "steps": [],
+                "providerState": null,
+                "fold": null,
+                "currentVersionIndex": null,
+                "versions": [],
+                "error": null,
+                "errorKind": null,
+                "stopped": false,
+                "cut": false,
+                "interrupted": false,
+                "toolResults": null,
+                "typedText": null,
+                "notice": null,
+                "open": 0,
+                "label": null
+              }
+            ]
+          }
+        ],
+        "running": [
+          "a"
+        ],
+        "granted": [],
+        "answers": {},
+        "recorded": [],
+        "seen": [
+          {
+            "chatId": "a",
+            "contents": [
+              "first",
+              "Let me look.\nThere is one file, cal",
+              "second",
+              "",
+              "third"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "send now with nothing running just sends",
       "input": {
         "model": "qwen3:8b",
@@ -4594,7 +4910,10 @@
                 "typedText": null,
                 "notice": null,
                 "open": 0,
-                "label": null
+                "label": null,
+                "unfinished": [
+                  "s3"
+                ]
               }
             ]
           }
@@ -4796,7 +5115,7 @@
       }
     },
     {
-      "name": "a stopped turn's last words still land on its reply",
+      "name": "words a stopped turn writes after the stop are not added to its reply",
       "input": {
         "model": "qwen3:8b",
         "detail": true,
@@ -4811,14 +5130,12 @@
             "chatId": "a"
           },
           {
-            "op": "finish",
+            "op": "patch",
             "chatId": "a",
-            "result": {
-              "textContent": "late words",
-              "aborted": true,
-              "exhausted": true,
-              "steps": []
-            }
+            "kind": "reply",
+            "content": "late words",
+            "textContent": "late words",
+            "steps": []
           }
         ]
       },
@@ -4871,7 +5188,7 @@
                 "role": "assistant",
                 "content": "",
                 "failed": false,
-                "textContent": "late words",
+                "textContent": null,
                 "steps": [],
                 "providerState": null,
                 "fold": null,

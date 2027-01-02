@@ -591,6 +591,7 @@ function projectSession(session: ChatSession, detail: boolean) {
             stopped: Boolean(message.stopped),
             cut: Boolean(message.cut),
             ...(message.ending ? { ending: message.ending } : {}),
+            ...(message.steps?.some((step) => step.unfinished) ? { unfinished: message.steps.filter((step) => step.unfinished).map((step) => step.id) } : {}),
             ...(message.startContext ? { startContext: message.startContext } : {}),
             interrupted: Boolean(message.interrupted),
             toolResults: message.toolResults ?? null,
@@ -729,6 +730,9 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
             break;
           case "steps":
             turn.onSteps(op.steps as SearchStep[]);
+            break;
+          case "toolResult":
+            turn.onToolResult!(op.result as string);
             break;
           case "outOfContext":
             turn.onOutOfContext(op.value as boolean, (op.info ?? undefined) as never);

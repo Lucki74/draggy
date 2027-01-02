@@ -1245,6 +1245,11 @@ impl ChatTurns {
         {
             return self.notice(&mut state, &turn, notice, content, once_key.as_deref());
         }
+        if let EventBody::ToolResult { result } = &event.body {
+            let patch = TurnPatch::ToolResult(result.clone());
+            state.manager.patch_turn(&turn, patch, now_ms());
+            return;
+        }
         let patch = match &event.body {
             EventBody::Patch {
                 content,
