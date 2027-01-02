@@ -18,7 +18,7 @@ use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest, ns_string};
 use objc2_web_kit::{WKNavigation, WKWebView};
 use tauri::{Url, Webview};
 
-use super::page_load::{self, LoadStep};
+use super::page_load::{self, Fault, LoadStep};
 
 /// What a watched view has attached to it. Only used on the main thread, as the view itself.
 struct Watched {
@@ -135,11 +135,14 @@ extern "C-unwind" fn failed(
         .and_then(|url| url.downcast::<NSURL>().ok()?.absoluteString())
         .map(|url| url.to_string())
         .unwrap_or_default();
-    let reason = error.localizedDescription().to_string();
+    let fault = match error.domain().to_string().as_str() {
+        "NSURLErrorDomain" => Fault::of_url_error(error.code()),
+        _ => Fault::Other,
+    };
     report(view, navigation, |request| LoadStep::Failed {
         request,
         url,
-        reason,
+        fault,
     });
 }
 

@@ -401,6 +401,20 @@ pub async fn can_go_forward(cdp: &impl Cdp) -> bool {
     }
 }
 
+/// The address that WebView2's own error page stands for. That page calls itself `chrome-error:`, and the tab's history
+/// keeps what was asked for.
+pub async fn failed_address(cdp: &impl Cdp, shown: &str) -> Option<String> {
+    if !shown.starts_with("chrome-error:") {
+        return None;
+    }
+    let list = cdp
+        .call("Page.getNavigationHistory", json!({}))
+        .await
+        .ok()?;
+    let current = usize::try_from(list["currentIndex"].as_u64()?).ok()?;
+    list["entries"][current]["url"].as_str().map(str::to_owned)
+}
+
 fn forward_available(list: &Value) -> bool {
     let current = list
         .get("currentIndex")
@@ -576,6 +590,18 @@ mod tests {
         let got = history(&cdp, "back", Duration::ZERO).await;
         assert_eq!(got["error"]["message"], "There is no earlier page.");
         assert!(cdp.params_of("Page.navigateToHistoryEntry").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_error_page_stands_for_the_address_that_failed() {
+        let cdp = FakeCdp::default();
+        cdp.answer(
+            "Page.getNavigationHistory",
+            json!({ "currentIndex": 1, "entries": [{ "url": "https://a.example/" }, { "url": "https://gone.example/" }] }),
+        );
+        let failed = failed_address(&cdp, "chrome-error://chromewebdata/").await;
+        assert_eq!(failed.as_deref(), Some("https://gone.example/"));
+        assert_eq!(failed_address(&cdp, "https://a.example/").await, None);
     }
 
     #[tokio::test]
