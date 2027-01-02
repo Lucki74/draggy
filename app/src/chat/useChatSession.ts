@@ -219,50 +219,52 @@ export function useChatSession({
         if (key !== draftKeyOfChat(openChat.current)) setNotice(t("addedToEarlierChat"));
     };
 
-    const handleMicClick = async () => {
-        if (micBusy.current) return;
-
-        if (micState === "recording") {
-            const recorder = recorderRef.current;
-            recorderRef.current = null;
-            if (!recorder) {
-                setMicState("idle");
-                return;
-            }
-
-            micBusy.current = true;
-            setMicAnalyser(null);
-            setMicState("transcribing");
-            setMicDetail("");
-            try {
-                const audio = await recorder.stop();
-                const text = await transcribe(audio, {
-                    language: settings.language,
-                    onProgress: (progress) => {
-                        setMicState("loading");
-                        setMicDetail(`${Math.round(progress.percent)}%`);
-                    },
-                });
-                if (text) {
-                    deliver(recordingChat.current, ({ text: before }) => ({ text: before.trim() ? `${before.trim()} ${text}` : text }));
-                }
-            } catch (err) {
-                logRendererError("chat", "voice transcription failed", err);
-                setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
-            } finally {
-                micBusy.current = false;
-                setMicState("idle");
-                setMicDetail("");
-            }
+    /** Turns the recording into text for its draft, after a click or because the microphone was unplugged. */
+    const finishRecording = async (isLost: boolean) => {
+        const recorder = recorderRef.current;
+        recorderRef.current = null;
+        if (!recorder) {
+            setMicState("idle");
             return;
         }
+
+        micBusy.current = true;
+        setMicAnalyser(null);
+        setMicState("transcribing");
+        setMicDetail("");
+        if (isLost) setFileErrors([t("micLost")]);
+        try {
+            const audio = await recorder.stop();
+            const text = await transcribe(audio, {
+                language: settings.language,
+                onProgress: (progress) => {
+                    setMicState("loading");
+                    setMicDetail(`${Math.round(progress.percent)}%`);
+                },
+            });
+            if (text) {
+                deliver(recordingChat.current, ({ text: before }) => ({ text: before.trim() ? `${before.trim()} ${text}` : text }));
+            }
+        } catch (err) {
+            logRendererError("chat", "voice transcription failed", err);
+            if (!isLost) setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
+        } finally {
+            micBusy.current = false;
+            setMicState("idle");
+            setMicDetail("");
+        }
+    };
+
+    const handleMicClick = async () => {
+        if (micBusy.current) return;
+        if (micState === "recording") return finishRecording(false);
 
         recordingChat.current = chat.id;
         // Opening the microphone takes a moment, and a second click meanwhile must not open another.
         micBusy.current = true;
         setMicState("starting");
         try {
-            const recorder = await startRecording();
+            const recorder = await startRecording(() => void finishRecording(true));
             if (gone.current) {
                 recorder.cancel();
                 return;

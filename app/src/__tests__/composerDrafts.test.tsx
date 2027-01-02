@@ -244,4 +244,19 @@ describe("a result that takes a while goes to the chat it was started in", () =>
     screen.rerender({ chat: first });
     expect(screen.result.current.input).toBe("Sort by date and the totals");
   });
+
+  it("with dictated words when the microphone was unplugged in another chat", async () => {
+    const [first, second] = [chatWith(), chatWith()];
+    speech.startRecording.mockResolvedValue({ analyser: null, stop: async () => new Blob(), cancel: nothing });
+    speech.transcribe.mockResolvedValue("and the totals");
+    const screen = open(first);
+    act(() => screen.result.current.setInput("Sort by date"));
+    await act(() => screen.result.current.handleMicClick());
+    screen.rerender({ chat: second });
+    const unplug = speech.startRecording.mock.lastCall![0] as () => void;
+    await act(async () => unplug());
+    expect(screen.result.current.input).toBe("");
+    screen.rerender({ chat: first });
+    expect(screen.result.current.input).toBe("Sort by date and the totals");
+  });
 });
