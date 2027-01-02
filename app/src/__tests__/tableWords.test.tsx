@@ -16,7 +16,7 @@ const TABLE = ["| Price | File |", "| --- | --- |", ...WORDS.map((word) => `| ${
 const inChat = () => {
   const sheet = document.head.appendChild(document.createElement("style"));
   // What Tailwind fills in says nothing about words.
-  sheet.textContent = readFileSync("src/index.css", "utf8").match(/^\.markdown-body[^{}]*\{[^{}]*overflow-wrap[^{}]*\}/gm)!.join("\n");
+  sheet.textContent = readFileSync("src/index.css", "utf8").match(/^\.markdown-body[^{}]*\{[^{}]*(?:overflow-wrap|display)[^{}]*\}/gm)!.join("\n");
   const { container } = render(
     <div className="markdown-body" style={{ overflowWrap: "anywhere" }}>
       <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
@@ -53,5 +53,9 @@ describe.each([
     const marked = [...draw().querySelectorAll(".long-word")];
     expect(marked.map((part) => part.textContent)).toEqual([PATH, PATH, LINK]);
     expect(new Set(marked.map(wrap))).toEqual(new Set(["anywhere"]));
+  });
+
+  it("keeps the ground of a path in code behind every line of it", () => {
+    expect(getComputedStyle(draw().querySelector("td code")!).display).toBe("inline-block");
   });
 });
